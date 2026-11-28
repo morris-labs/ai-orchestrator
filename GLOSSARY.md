@@ -349,7 +349,7 @@ _Avoid_: Test review, audit
 
 **Test lock**:
 The engine's record of each test file's hash. The gate fails a Developer
-commit that changes a locked file.
+commit that changes a locked file other than in its formatting.
 _Avoid_: Freeze, protection
 
 **Test dispute**:

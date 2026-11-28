@@ -286,13 +286,18 @@ async function checkRound(
 const QUOTED_LINES = 10;
 
 /**
- * Runs the plan's type check and lint commands over the round's tests, and
- * returns one problem for each that fails other than as it did at preflight.
+ * Runs the plan's type check and lint commands, or only the `kinds` given,
+ * over the tests in the worktree, and returns one problem for each that
+ * fails other than as it did at preflight. A test dispute's amendment runs
+ * the lint commands this way too.
  */
-async function checkCommands(ctx: BuildContext): Promise<string[]> {
+export async function checkCommands(
+  ctx: BuildContext,
+  kinds: readonly ("typecheck" | "lint")[] = ["typecheck", "lint"],
+): Promise<string[]> {
   const baseline = await loadBaseline(ctx.store);
   const problems: string[] = [];
-  for (const kind of ["typecheck", "lint"] as const) {
+  for (const kind of kinds) {
     for (const cmd of ctx.plan.commands[kind]) {
       if (ctx.signal.aborted) return problems;
       const result = await runGateCommand(kind, cmd, {

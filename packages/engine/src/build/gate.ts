@@ -344,9 +344,7 @@ export async function runTaskGate(options: TaskGateOptions): Promise<TaskGateRes
         deferred.push(cmd.command);
         continue;
       }
-      commands.push(
-        await runTestCommand(cmd, timed, baseline, protect, false, aside.paths.length),
-      );
+      commands.push(await runTestCommand(cmd, timed, baseline, protect, false, aside.paths.length));
     }
     // The tests that earlier tasks made pass, each by its own command, unless
     // a plan test command is the same command.
@@ -395,6 +393,10 @@ function outcome(c: GateCommandResult): string {
   return c.noTests ? "ran no tests" : `exited ${c.exitCode}`;
 }
 
+/** The gate report's note on a lint failure in a build with locked tests. */
+export const LOCKED_FORMAT_NOTE =
+  "When the lint fails on the formatting of a locked test, run the project's formatter on that test. The test lock accepts a change to a locked test that changes only its formatting: whitespace, line breaks, trailing commas, and quote style. The engine checks that, and locks the reformatted test when the gate passes.";
+
 /** One line that says why the gate failed. */
 export function gateFailureLine(result: TaskGateResult): string {
   const parts: string[] = [];
@@ -429,7 +431,7 @@ export function gateReport(result: TaskGateResult): string {
   if (result.lock && !result.lock.passed) {
     parts.push(
       [
-        "Test lock: you changed these locked tests, so the engine put them back. Don't change a locked test; when you believe one is wrong, put a test dispute in your report, with your reason.",
+        "Test lock: you changed these locked tests beyond their formatting, so the engine put them back. Don't change what a locked test says; when you believe one is wrong, put a test dispute in your report, with your reason.",
         ...result.lock.changed.map((p) => `  ${p}`),
       ].join("\n"),
     );
@@ -448,6 +450,9 @@ export function gateReport(result: TaskGateResult): string {
         "\n",
       ),
     );
+  }
+  if (result.lock && result.commands.some((c) => c.kind === "lint" && !c.passed)) {
+    parts.push(LOCKED_FORMAT_NOTE);
   }
   return parts.join("\n\n");
 }

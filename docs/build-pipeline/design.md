@@ -524,15 +524,21 @@ before any Developer starts:
   engineer revises once.
 - **Test lock:** the engine records a hash of each test file. The gate fails
   a Developer commit that changes a locked file. A Developer can add tests of
-  its own.
+  its own. A change that only reformats a locked file, such as the project's
+  formatter makes, passes: the engine compares the two versions token by
+  token, ignoring whitespace, trailing commas, and quote style, and locks the
+  reformatted file when the gate passes. Files whose indentation carries
+  meaning, such as Python and YAML, take no such change.
 
 A Developer that believes a locked test is wrong sends a test dispute with
 its reason. The dispute goes to the Test engineer, not to the Project
 manager, and it doesn't count as a gate attempt. It ends in one of these
 ways:
 
-- **Amended:** the Test engineer fixes the test. The engine locks the fixed
-  version and records the amendment with its reason.
+- **Amended:** the Test engineer fixes the test. The fixed test must pass the
+  red check and the plan's lint commands; a fix that fails the lint goes
+  back to the Test engineer once. The engine locks the fixed version and
+  records the amendment with its reason.
 - **Rejected:** the Test engineer answers with its reason, and the Developer
   continues.
 - **Ruled on:** a second dispute about one test, or a third dispute in one

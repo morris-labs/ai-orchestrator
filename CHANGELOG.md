@@ -6,6 +6,17 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A test dispute's amendment could lock a test that fails the plan's lint
+  commands. No attempt could then pass the task gate: putting the test back
+  failed the lint, and formatting it failed the test lock. The engine now runs
+  the lint commands on an amended test and sends a failing fix back to the
+  Test engineer once before it locks the test. The test lock also accepts a
+  change to a locked test that changes only its formatting, and locks the
+  reformatted test when the task's gate passes, so a build paused on this
+  deadlock goes on after a retry.
+
 ## [3.4.1] - 2026-11-28
 
 ### Changed

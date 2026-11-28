@@ -38,7 +38,7 @@ import { escalationForCallError, type EscalationDraft } from "../escalations.js"
 import { failureFingerprint, sameFingerprint } from "../fingerprint.js";
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
-import { readTestLock } from "../test-lock.js";
+import { lockFiles, readTestLock, relockReformatted, writeTestLock } from "../test-lock.js";
 import { setupNote } from "../test-command.js";
 import type { StepOutcome } from "./types.js";
 
@@ -483,6 +483,38 @@ async function diagnosisFiles(ctx: BuildContext, taskId: string, last: number): 
 }
 
 /**
+ * Locks the locked tests that the passing attempt `n` reformatted, as they
+ * are at `commit`. The gate proved each change formatting-only. A file that
+ * the lock already has as it is stays as it is, so a restarted build
+ * doesn't record it twice.
+ */
+async function relock(
+  ctx: BuildContext,
+  task: BuildTask,
+  n: number,
+  commit: string,
+  paths: readonly string[],
+): Promise<void> {
+  const lock = await readTestLock(ctx.store);
+  if (!lock || paths.length === 0) return;
+  const locked = new Map(lock.files.map((f) => [f.path, f.sha256]));
+  const files = (await lockFiles(ctx.worktree, paths)).filter(
+    (f) => locked.has(f.path) && locked.get(f.path) !== f.sha256,
+  );
+  if (files.length === 0) return;
+  const at = new Date(ctx.services.clock.now()).toISOString();
+  await writeTestLock(
+    ctx.store,
+    relockReformatted(
+      lock,
+      commit,
+      files,
+      files.map((f) => ({ taskId: task.id, attempt: n, test: f.path, commit, at })),
+    ),
+  );
+}
+
+/**
  * Works one task to a passing gate. Returns `"wait"` when the task
  * escalated, and it and its dependents wait for a decision.
  */
@@ -535,6 +567,7 @@ async function runTask(ctx: BuildContext, task: BuildTask): Promise<StepOutcome>
         await ctx.worktree.commitAll(`chore(build): finish task ${task.id}, ${task.title}`);
       }
       progress.commit = await ctx.worktree.head();
+      await relock(ctx, task, n, progress.commit, gated.gate.lock?.reformatted ?? []);
       delete progress.lastFailure;
       await ctx.setTaskStatus(task.id, "done");
       return "next";

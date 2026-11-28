@@ -1,9 +1,15 @@
 // The test lock: the engine's record of each test file's hash after the red
 // check passed. The task gate fails a Developer attempt that changes a
 // locked file. A Developer can still add test files of its own.
+//
+// A change that only reformats a locked file, as `format-only.ts` proves it,
+// doesn't fail the lock check: the project's own lint can demand a layout
+// that the locked bytes don't have. Once the task's gate passes, the engine
+// locks the reformatted file and records it in the lock's `reformats`.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { formattingOnly } from "./format-only.js";
 import type { ListedTest } from "./red-check.js";
 import type { BuildStore } from "./store.js";
 import type { BuildWorktree } from "./worktree.js";
@@ -33,6 +39,19 @@ export interface Amendment {
   at: string;
 }
 
+/** A locked test that a Developer reformatted, as the lock records it. */
+export interface Reformat {
+  /** The task whose gate passed with the reformatted file. */
+  taskId: string;
+  /** The task's attempt that passed. */
+  attempt: number;
+  /** The file, relative to the repository root. */
+  test: string;
+  /** The build branch commit that holds the reformatted file. */
+  commit: string;
+  at: string;
+}
+
 /** The test lock, as `test-lock.json` saves it. */
 export interface TestLock {
   /** The build branch commit that holds the locked files. */
@@ -45,12 +64,19 @@ export interface TestLock {
   lockedAt: string;
   /** The locked tests that test disputes changed, oldest first. */
   amendments?: Amendment[];
+  /** The locked tests that Developers reformatted, oldest first. */
+  reformats?: Reformat[];
 }
 
-/** The test lock check: the locked files whose content differs from the lock. */
+/**
+ * The test lock check: the locked files whose content differs from the lock
+ * other than in formatting, and the files that differ only in formatting.
+ */
 export interface LockCheck {
   passed: boolean;
   changed: string[];
+  /** Locked files that differ from the lock only in formatting; they don't fail the check. */
+  reformatted?: string[];
 }
 
 async function fileHash(worktree: BuildWorktree, path: string): Promise<string | null> {
@@ -76,13 +102,83 @@ export async function lockFiles(
   return files;
 }
 
-/** Compares each locked file in the worktree with its hash. A deleted file counts as changed. */
+/**
+ * The locked content of `file` from the lock's commit, or `null` when that
+ * commit doesn't hold exactly the locked bytes.
+ */
+async function lockedContent(
+  worktree: BuildWorktree,
+  lock: TestLock,
+  file: LockedFile,
+): Promise<string | null> {
+  try {
+    const content = await worktree.git.run(["show", `${lock.commit}:${file.path}`]);
+    return createHash("sha256").update(content).digest("hex") === file.sha256 ? content : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the worktree's copy of `file` differs from its locked content only in formatting. */
+async function reformatted(
+  worktree: BuildWorktree,
+  lock: TestLock,
+  file: LockedFile,
+): Promise<boolean> {
+  const locked = await lockedContent(worktree, lock, file);
+  if (locked === null) return false;
+  try {
+    return formattingOnly(
+      file.path,
+      locked,
+      await readFile(join(worktree.path, file.path), "utf8"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Compares each locked file in the worktree with its hash. A deleted file
+ * counts as changed. A file that differs only in formatting counts as
+ * reformatted, which passes.
+ */
 export async function checkLock(worktree: BuildWorktree, lock: TestLock): Promise<LockCheck> {
   const changed: string[] = [];
+  const formatted: string[] = [];
   for (const file of lock.files) {
-    if ((await fileHash(worktree, file.path)) !== file.sha256) changed.push(file.path);
+    if ((await fileHash(worktree, file.path)) === file.sha256) continue;
+    if (await reformatted(worktree, lock, file)) formatted.push(file.path);
+    else changed.push(file.path);
   }
-  return { passed: changed.length === 0, changed };
+  return {
+    passed: changed.length === 0,
+    changed,
+    ...(formatted.length > 0 ? { reformatted: formatted } : {}),
+  };
+}
+
+/**
+ * The lock after a task's gate passed with reformatted locked files: each
+ * file's new hash and its record, at `commit`, which holds every locked
+ * file as the new lock has it. The tests and the other files stay locked as
+ * they are.
+ */
+export function relockReformatted(
+  lock: TestLock,
+  commit: string,
+  files: readonly LockedFile[],
+  reformats: readonly Reformat[],
+): TestLock {
+  const paths = new Set(files.map((f) => f.path));
+  return {
+    ...lock,
+    commit,
+    files: [...lock.files.filter((f) => !paths.has(f.path)), ...files].sort((a, b) =>
+      a.path.localeCompare(b.path),
+    ),
+    reformats: [...(lock.reformats ?? []), ...reformats],
+  };
 }
 
 /**
