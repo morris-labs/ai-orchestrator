@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-11-29
+
 ### Added
 
 - An owner grant that lets one box drive another project's boxes. Grant
