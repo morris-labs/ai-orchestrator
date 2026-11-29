@@ -29,6 +29,15 @@ import { commandKey, loadBaseline, type BaselineTests, type TestBaseline } from 
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import { ulid } from "../ids.js";
+import { ownerCriteriaText } from "../owner-criteria.js";
+import {
+  amendLock,
+  checkLock,
+  lockFiles,
+  readTestLock,
+  writeTestLock,
+  type TestLock,
+} from "../test-lock.js";
 import type { StepOutcome } from "./types.js";
 
 /** The seat that fills the review run's fixer role. */
@@ -64,12 +73,26 @@ interface ReviewRecord {
   runId: string;
 }
 
-/** The fixer's task context: the build plan's title, criteria, and tasks. */
-export function reviewTaskContext(ctx: BuildContext): string {
+/**
+ * What the fixer does with a confirmed finding that a derived criterion or a
+ * locked test stands against: the owner's criteria decide, not the derived
+ * ones.
+ */
+export const LOCKED_TEST_RULE = [
+  "A derived acceptance criterion or a locked test alone is no reason to leave a confirmed finding unfixed.",
+  "When a confirmed finding conflicts with a derived acceptance criterion or a locked test, and the owner's criteria support the fix, fix it, update the locked test to match in the same commit, and name the owner's criterion that supports the fix in the commit message.",
+  "The engine records each locked test you change as an amendment of the test lock.",
+  "Leave a finding unfixed under `notFixed` only when an owner's criterion requires the current behavior, and name that owner's criterion in the reason, such as `owner criterion 8 requires it`.",
+].join(" ");
+
+/** The fixer's task context: the owner's criteria, the build plan's title, criteria, and tasks, and the locked tests. */
+export function reviewTaskContext(ctx: BuildContext, lock: TestLock | null = null): string {
   const { plan } = ctx;
   const criteria = new Map(plan.criteria.map((c) => [c.id, c.text]));
+  const owner = ownerCriteriaText(plan.ownerCriteria);
   const lines = [
     `This change is the build "${plan.title}" on the branch ${ctx.state.branch}. Keep each fix within the task it belongs to.`,
+    ...(owner !== "" ? ["", "Owner's criteria:", owner] : []),
   ];
   for (const task of plan.tasks) {
     lines.push(
@@ -81,7 +104,59 @@ export function reviewTaskContext(ctx: BuildContext): string {
       ...task.criteria.map((id) => `- ${id}: ${criteria.get(id) ?? ""}`),
     );
   }
+  if (lock && lock.files.length > 0) {
+    lines.push(
+      "",
+      "Locked tests, which tests first wrote against the acceptance criteria:",
+      ...lock.files.map((f) => `- ${f.path}`),
+    );
+  }
+  lines.push("", LOCKED_TEST_RULE);
   return lines.join("\n");
+}
+
+/**
+ * Locks the locked tests that the review run's fixer changed, each as an
+ * amendment that names the run, so the test lock matches the reviewed
+ * branch. A test the fixer deleted leaves the lock. Does nothing for a
+ * build without a test lock or when no locked test changed.
+ */
+export async function relockReviewed(ctx: BuildContext, runId: string): Promise<void> {
+  let lock = await readTestLock(ctx.store);
+  if (!lock) return;
+  const { changed } = await checkLock(ctx.worktree, lock);
+  if (changed.length === 0) return;
+  const commit = await ctx.worktree.head();
+  const at = new Date(ctx.services.clock.now()).toISOString();
+  for (const test of changed) {
+    const taskId = ctx.plan.tasks.find((t) => t.tests.includes(test))?.id ?? "review";
+    const amendment = {
+      dispute: `review/run-${runId}`,
+      taskId,
+      test,
+      reason: `The fixer of review run ${runId} changed the test to fix a confirmed finding.`,
+      commit,
+      at,
+    };
+    const [file] = await lockFiles(ctx.worktree, [test]);
+    if (file) {
+      lock = amendLock(
+        lock,
+        amendment,
+        file,
+        lock.tests.filter((t) => t.file === test),
+      );
+    } else {
+      lock = {
+        ...lock,
+        commit,
+        files: lock.files.filter((f) => f.path !== test),
+        tests: lock.tests.filter((t) => t.file !== test),
+        amendments: [...(lock.amendments ?? []), amendment],
+      };
+    }
+  }
+  await writeTestLock(ctx.store, lock);
 }
 
 /**
@@ -144,7 +219,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
         buildId: ctx.state.id,
         fixer: {
           placement: { ...placement, fresh: session === undefined },
-          context: reviewTaskContext(ctx),
+          context: reviewTaskContext(ctx, await readTestLock(ctx.store)),
           ...(session ? { session } : {}),
         },
         gate: {
@@ -257,6 +332,7 @@ export async function runReview(ctx: BuildContext): Promise<StepOutcome> {
   if (runId === null) return "wait";
   const run = await settled(ctx, runs, runId);
   if (run.status === "finished" && run.stopReason && CLEAN_REVIEW.includes(run.stopReason)) {
+    await relockReviewed(ctx, run.id);
     return "next";
   }
   await ctx.escalate({

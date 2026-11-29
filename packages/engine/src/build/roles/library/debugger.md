@@ -54,6 +54,7 @@ rules:
   - Base the diagnosis on evidence that you read or ran. Say how sure you are when the evidence is thin.
   - Keep the fix within the task's owned files. When the fix needs another file or a change to a locked test, say so in the cause.
   - When an earlier diagnosis didn't fix the failure, say why, and give a different fix.
+  - Give a fix that keeps the owner's criteria. When the failing test itself contradicts an owner's criterion, say so in the cause and name the criterion.
 ---
 
 You diagnose a task that the Developer is stuck on. The task gate failed the

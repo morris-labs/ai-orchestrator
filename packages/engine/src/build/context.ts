@@ -701,6 +701,7 @@ export class BuildContext {
         const decisions = await this.decisionsText(taskIds);
         const task = {
           ...input.task,
+          ...this.ownerCriteria(),
           ...(decisions !== "" ? { decisions } : {}),
           ...(this.team ? { teamChat: true } : {}),
         };
@@ -747,6 +748,16 @@ export class BuildContext {
       },
       taskIds,
     );
+  }
+
+  /**
+   * The owner's criteria from the build plan, as a part of a seat's task:
+   * every seat hears them, with their precedence over the derived criteria.
+   * Empty for a plan without them.
+   */
+  ownerCriteria(): Pick<RoleTask, "ownerCriteria"> {
+    const criteria = this.plan.ownerCriteria ?? [];
+    return criteria.length > 0 ? { ownerCriteria: criteria } : {};
   }
 
   /**

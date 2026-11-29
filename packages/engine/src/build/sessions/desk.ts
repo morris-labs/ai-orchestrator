@@ -402,6 +402,7 @@ export class SessionDesk {
     const decisions = await ctx.decisionsText(session.taskIds);
     const task: RoleTask = {
       ...session.brief,
+      ...ctx.ownerCriteria(),
       repoPath: ctx.worktree.path,
       branch: ctx.state.branch,
       specialties: packs,
