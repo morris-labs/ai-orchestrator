@@ -79,7 +79,10 @@ What doesn't hold, and why the owner accepts it:
   it.
 - **Approvals.** The server types nothing while a session shows a dialog, so
   a driver can't press a dialog's keys. A driven box that runs with bypass
-  permissions shows few dialogs; others wait for the owner.
+  permissions shows few dialogs; others wait for the owner. A box that the
+  drive create route makes records its driver as `drivenBy`, and its session
+  runs without the `AskUserQuestion` tool, so its agent asks questions as
+  chat text that a driver's message can answer.
 
 ## Consequences
 

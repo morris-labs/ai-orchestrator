@@ -20,10 +20,13 @@ short kebab-case name, such as `cart-total`.
 Run this first, every time the skill loads:
 
 ```bash
-echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:-none}"; command -v aio-build
+echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:-none} driven=${AIO_DRIVEN_BY:-no}"; command -v aio-build
 
 ```
 
+- `driven=BOX_ID`: another box created this box through `aio-drive new`
+  and drives it. Ask every question as chat text; see "When another box
+  drives this box". The check still passes.
 - `claude=no`: you aren't Claude Code. The Project manager role runs only in
   a Claude box, because the engine types its pointers only into Claude Code
   sessions. Stop, and tell the owner to run the build from a Claude box of
@@ -32,7 +35,27 @@ echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:
   the box's container predates builds. Stop, and tell the owner to run the
   build from a box, restarting the project's boxes if the container is old.
 
-The check passes when all three values are set and `aio-build` has a path.
+The check passes when the first three values are set and `aio-build` has a
+path.
+
+### When another box drives this box
+
+A driver box speaks for the owner: it types messages into your session with
+`aio-drive message` and reads your screen. It can't answer a dialog, and
+the server types nothing while one shows, so a dialog stalls the build. The
+server starts a driven box's session without the `AskUserQuestion` tool.
+
+When `driven` names a box, keep every question and approval that this skill
+asks of the owner, but ask them as plain chat text:
+
+- Never use the `AskUserQuestion` tool or another dialog.
+- Put every open question of the step in one message, numbered, each with
+  its recommended answer, so the driver can answer in one message, such as
+  `1 yes, 2 recommended`.
+- Ask for plan approval, the flow choice, and the push answer the same way:
+  in text, with your recommendation.
+- End the message there, and wait for the reply. Take only what the reply
+  answers; ask again, in text, for what it leaves open.
 
 ## 2. Recover the build
 

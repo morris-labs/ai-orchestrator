@@ -170,6 +170,8 @@ describe("drive routes through the broker", () => {
         .json;
     }
     expect(job).toMatchObject({ status: "finished", boxId: "aio-agent-new", error: null });
+    // The new box knows its driver, so its session asks its questions as text.
+    expect(h.core.views.get("aio-agent-new")?.box.drivenBy).toBe(driver.id);
     const other = await call("GET", `${BROKER_ROUTES.driveJobs}/${res.json.id}?boxId=${idle.id}`);
     expect(other.status).toBe(404);
     expect(

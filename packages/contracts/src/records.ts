@@ -462,6 +462,12 @@ export type BoxAccountsPatch = z.infer<typeof BoxAccountsPatchSchema>;
 export const MAX_DRIVE_PROJECTS = 50;
 
 /**
+ * The environment variable that names a driven box's driver in its
+ * session, from `Box.drivenBy`. Unset in a box that the owner created.
+ */
+export const DRIVEN_BY_ENV = "AIO_DRIVEN_BY";
+
+/**
  * A box: one conversation, run as a tmux session in its project's container.
  *
  * A box's working directory is `worktree` when set, else `targetDir` (see
@@ -522,6 +528,14 @@ export const BoxSchema = z.object({
    * changes it. Absent or empty: none. See `docs/box-drive.md`.
    */
   driveProjects: z.array(z.string().min(1)).max(MAX_DRIVE_PROJECTS).optional(),
+  /**
+   * The box that created this box through `aio-drive new`, and so drives
+   * it. The server sets it at that create and never changes it. A driven
+   * box's session gets the driver in `AIO_DRIVEN_BY`, and runs without the
+   * question dialog, since a driver's messages can't answer a dialog.
+   * Absent for a box that the owner created. See `docs/box-drive.md`.
+   */
+  drivenBy: z.string().min(1).optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });

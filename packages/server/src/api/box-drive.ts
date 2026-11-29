@@ -213,7 +213,11 @@ export function createBoxDrive(deps: BoxDriveDeps, options: BoxDriveOptions = {}
       const job = deps.jobs.start(
         { kind: "box_create", command: `Create box "${label}" (driven by ${box.id})` },
         async (io) => {
-          const created = await deps.core.boxes.create(body, (text) => io.write(text));
+          // The new box records its driver, so its session asks its
+          // questions as text that the driver's messages can answer.
+          const created = await deps.core.boxes.create(body, (text) => io.write(text), {
+            drivenBy: box.id,
+          });
           return { exitCode: 0, result: { box: created } };
         },
       );

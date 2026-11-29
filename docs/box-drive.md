@@ -57,12 +57,13 @@ In the driver box's session, `aio-drive` takes the following requests:
   the project's folder and waits until it's created. It takes `--platform`,
   `--model`, `--effort`, `--layout`, `--no-skip-permissions`, `--no-start`,
   and `--no-wait`, as `aio box new` does. The box starts a new conversation
-  and uses the default accounts.
+  and uses the default accounts. The server records the driver in the new
+  box, so the box asks its questions as chat text; see
+  [A driven box asks in text](#a-driven-box-asks-in-text).
 - `aio-drive message BOX_ID TEXT`: types one message into the box's session,
   as `aio box message` does. Everything after `BOX_ID` is the message. The
   server types nothing while the session shows a dialog or holds unsent
-  text, so answer a dialog's question with a message once the input box
-  shows.
+  text, so a message can't answer a dialog.
 - `aio-drive screen BOX_ID --lines 200`: prints the text of the box's session
   pane with 200 lines of scrollback. The default is 100, and the most is
   2,000. The read changes nothing in the session.
@@ -83,6 +84,30 @@ a usage error, 3 when the broker can't be reached, 4 when the server refuses
 the request, and 6 when a run waits for a decision in the Review app. A
 request for a project that no grant names fails with status 4 and a message
 that names the grant to ask for.
+
+## A driven box asks in text
+
+A driver answers a box only with messages, and a message can't answer a
+dialog. So a box that `aio-drive new` creates is a *driven* box, and it asks
+its questions as chat text:
+
+- The server stores the driver's box ID in the new box's record as
+  `drivenBy`. Only the drive create route sets it, and it stays for the
+  box's life, so each restart of the box keeps the following two settings.
+- The box's session gets the driver's box ID in the `AIO_DRIVEN_BY`
+  environment variable.
+- The server starts the session's Claude Code with
+  `--disallowedTools=AskUserQuestion`, so the agent can't open the question
+  dialog.
+- The `aio-build` skill reads `AIO_DRIVEN_BY`. When it's set, the Project
+  manager still asks every question and asks for plan approval, but in one
+  plain-text message, numbered, with a recommended answer for each, and
+  waits for the reply. The driver answers with one `aio-drive message`.
+
+A box that you create, or an existing box that a driver messages, isn't
+driven, and can still open a dialog. Other dialogs, such as a permission
+prompt in a box without `--allow-dangerously-skip-permissions`, still need
+you at the Boxes app.
 
 ## What a grant allows
 

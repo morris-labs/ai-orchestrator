@@ -18,6 +18,13 @@ section's heading must have the form `## [X.Y.Z]`.
   pointer, or an `aio-build` command that exits with status 3, the Project
   manager runs `aio-build status`, resumes a paused build, and runs again a
   seat call or meeting that the restart failed.
+- A box that `aio-drive new` creates is a driven box: the server records
+  the driver's box ID in the box record as `drivenBy`, sets it in the
+  session as `AIO_DRIVEN_BY`, and starts the session's Claude Code with
+  `--disallowedTools=AskUserQuestion`, at every start. The `aio-build`
+  skill then asks every question and the plan approval as one numbered
+  chat message with recommended answers, which the driver answers with
+  `aio-drive message`. See `docs/box-drive.md`.
 
 ## [3.6.0] - 2026-11-29
 
