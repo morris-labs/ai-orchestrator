@@ -6,6 +6,19 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- After a box restart, the server types one restart pointer,
+  `[aio-build SLUG restart-ID] This box restarted, ...`, into the restored
+  session of the box that runs an open build, once the session can take
+  input. The pointer tells the Project manager to check and resume the
+  build, so the build no longer waits for the owner to type `continue`.
+  Each restore gets one pointer, ahead of the inbox items that wait.
+- The `aio-build` skill says what to do after a restart: on a restart
+  pointer, or an `aio-build` command that exits with status 3, the Project
+  manager runs `aio-build status`, resumes a paused build, and runs again a
+  seat call or meeting that the restart failed.
+
 ## [3.6.0] - 2026-11-29
 
 ### Added
