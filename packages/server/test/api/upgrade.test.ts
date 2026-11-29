@@ -497,3 +497,121 @@ describe("upgrade with a failed image build", () => {
     ]);
   });
 });
+
+describe("upgrade plans", () => {
+  it("keeps the image and the containers when the engine content is unchanged", async () => {
+    const h = makeHarness();
+    const box = await h.core.boxes.create({
+      targetDir: h.dir("app"),
+      layout: "root",
+      conversationName: "Working",
+      start: true,
+    });
+    const before = await h.docker.listContainers({ all: true });
+    const core = apiCoreOf(h.core, {} as Docker);
+    const build = vi.fn(async () => "latest" as const);
+    const clearRequest = vi.fn();
+    const recreate = vi.fn(core.projects.recreateContainer!);
+    core.projects.recreateContainer = recreate;
+    const upgrade = new UpgradeService({
+      core,
+      recordFile: path.join(h.home, "kept.json"),
+      plan: async () => ({ action: "keep" }),
+      build,
+      clearRequest,
+      runs: () => [],
+      resume: async () => {},
+    });
+    await upgrade.prepare();
+    const report = await upgrade.start();
+    expect(report).toMatchObject({ image: "kept", fallback: false, error: null });
+    expect(build).not.toHaveBeenCalled();
+    expect(recreate).not.toHaveBeenCalled();
+    expect(clearRequest).not.toHaveBeenCalled();
+    expect(report.boxes).toEqual([{ id: box.id, name: "Working", restored: true, reason: null }]);
+    expect(await h.docker.listContainers({ all: true })).toEqual(before);
+    expect(upgrade.hasOpenWork).toBe(false);
+  });
+
+  it("restores a box the server restart left stopped without recreating its container", async () => {
+    const h = makeHarness();
+    const box = await h.core.boxes.create({ targetDir: h.dir("app"), layout: "root", start: true });
+    const core = apiCoreOf(h.core, {} as Docker);
+    const upgrade = new UpgradeService({
+      core,
+      recordFile: path.join(h.home, "stopped.json"),
+      plan: async () => ({ action: "keep" }),
+      build: async () => "latest",
+      runs: () => [],
+      resume: async () => {},
+    });
+    await upgrade.prepare();
+    await core.boxes.stop(box.id);
+    const before = (await h.docker.listContainers({ all: true })).map((c) => c.id);
+    const report = await upgrade.start();
+    expect(report.boxes[0]).toMatchObject({ id: box.id, restored: true });
+    expect((await core.boxes.get(box.id)).status).toBe("running");
+    const after = (await h.docker.listContainers({ all: true })).map((c) => c.id);
+    expect(after.filter((id) => !before.includes(id))).toEqual([]);
+  });
+
+  it("passes the plan to the build and clears the CLI update request once it succeeds", async () => {
+    const h = makeHarness();
+    const core = apiCoreOf(h.core, {} as Docker);
+    const clearRequest = vi.fn();
+    const plan = { action: "update-cli", reason: "requested" } as const;
+    const build = vi.fn(async () => "latest" as const);
+    const report = await new UpgradeService({
+      core,
+      recordFile: path.join(h.home, "update.json"),
+      plan: async () => plan,
+      build,
+      clearRequest,
+      runs: () => [],
+      resume: async () => {},
+    }).start();
+    expect(report.image).toBe("latest");
+    expect(build).toHaveBeenCalledWith(expect.anything(), expect.any(Function), plan);
+    expect(clearRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the CLI update request when the build fails, so a retry still updates", async () => {
+    const h = makeHarness();
+    const clearRequest = vi.fn();
+    const report = await new UpgradeService({
+      core: apiCoreOf(h.core, {} as Docker),
+      recordFile: path.join(h.home, "retry.json"),
+      plan: async () => ({ action: "update-cli", reason: "requested" }),
+      build: async () => {
+        throw new Error("Both builds failed");
+      },
+      clearRequest,
+      runs: () => [],
+      resume: async () => {},
+    }).start();
+    expect(report.image).toBe("failed");
+    expect(clearRequest).not.toHaveBeenCalled();
+  });
+
+  it("reports a rebuild with the image's CLIs and recreates the containers", async () => {
+    const h = makeHarness();
+    await h.core.boxes.create({ targetDir: h.dir("app"), layout: "root", start: true });
+    const before = await h.docker.listContainers({ all: true });
+    const core = apiCoreOf(h.core, {} as Docker);
+    const report = await new UpgradeService({
+      core,
+      recordFile: path.join(h.home, "reused.json"),
+      plan: async () => ({
+        action: "reuse-cli",
+        cli: { claude: "1.0.0", codex: "1.0.0", copilot: "1.0.0" },
+        cliBuiltAt: 0,
+      }),
+      build: async () => "reused",
+      runs: () => [],
+      resume: async () => {},
+    }).start();
+    expect(report).toMatchObject({ image: "reused", fallback: false });
+    const after = await h.docker.listContainers({ all: true });
+    expect(after.every((c) => !before.some((old) => old.id === c.id))).toBe(true);
+  });
+});

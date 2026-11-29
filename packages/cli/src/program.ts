@@ -25,6 +25,7 @@ import {
   type AccountSeedReport,
   VendorSchema,
   UpgradePreviewSchema,
+  type UpgradeReport,
   type AccountSignIn,
   runDepth,
   type AccountView,
@@ -288,6 +289,22 @@ function fleetRows(parts: FleetPart[]) {
 /** True when an error means the server has no machine routes, as an older server doesn't. */
 function noMachineRoutes(err: unknown): boolean {
   return err instanceof ApiCallError && [404, 405, 501].includes(err.status);
+}
+
+/** The upgrade summary's first line: what the upgrade did with the image. */
+function upgradeImageLine(report: UpgradeReport): string {
+  switch (report.image) {
+    case "failed":
+      return `Image build failed: ${report.error}`;
+    case "kept":
+      return "Image kept: the engine is unchanged.";
+    case "reused":
+      return "Image rebuilt with the CLI versions it already had.";
+    case "pinned":
+      return "Image built with pinned CLI versions (latest failed; fallback used).";
+    case "latest":
+      return "Image built with latest CLI versions.";
+  }
 }
 
 function ceilingText(c: Ceiling): string {
@@ -2239,9 +2256,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           report,
           () =>
             [
-              report.image === "failed"
-                ? `Image build failed: ${report.error}`
-                : `Image built with ${report.image === "pinned" ? "pinned CLI versions (latest failed; fallback used)" : "latest CLI versions"}.`,
+              upgradeImageLine(report),
               ...report.boxes.map(
                 (b) => `Box ${b.name} (${b.id}): ${b.restored ? "restored" : b.reason}`,
               ),

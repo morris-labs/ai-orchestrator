@@ -1087,6 +1087,23 @@ class SourceUnitTest(unittest.TestCase):
         self.assertIn("ExecStart=/usr/bin/aio-server", unit.read_text())
         self.assertFalse(self.systemctl_log.exists())
 
+    def test_cli_update_request_goes_to_the_unit_data_directory_without_migrating(self):
+        self.unit_dir.mkdir(parents=True)
+        data = self.tmp / "custom data"
+        unit_file = self.unit_dir / "aio-server.service"
+        unit = f'[Service]\nExecStart=/opt/node/bin/node /checkout/main.js --data-dir "{data}"\n'
+        unit_file.write_text(unit)
+        self.run_script("--request-cli-update")
+        self.assertEqual(json.loads((data / "upgrade-request.json").read_text()), {"updateCli": True})
+        self.assertEqual(unit_file.read_text(), unit)
+        self.assertFalse(self.systemctl_log.exists())
+
+    def test_cli_update_request_defaults_to_the_home_data_directory(self):
+        self.run_script("--request-cli-update")
+        request = self.home / ".ai-orchestrator/upgrade-request.json"
+        self.assertEqual(json.loads(request.read_text()), {"updateCli": True})
+        self.assertFalse(self.systemctl_log.exists())
+
     def test_install_keeps_an_existing_drop_in(self):
         self.dropin_dir.mkdir(parents=True)
         op_conf = "[Service]\nEnvironmentFile=%h/.config/aio/op.env\n"

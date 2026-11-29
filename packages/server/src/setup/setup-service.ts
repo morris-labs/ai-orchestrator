@@ -461,17 +461,22 @@ export class SetupService {
    * build argument, packs the engine in a source checkout, and uses the
    * engine tarball the package ships otherwise.
    */
-  buildArgv(kind: ImageBuildKind): string[] {
+  buildArgv(kind: ImageBuildKind, extraArgs: string[] = []): string[] {
     return [
       imageBuildScript(this.opts.imageContext),
       "--tag",
       this.opts.core.settings.get().engineImage,
       ...imageBuildScriptArgs(kind),
+      ...extraArgs,
     ];
   }
 
-  /** Builds or updates the image as an `image_build` job. */
-  buildImage(kind: ImageBuildKind): Job {
+  /**
+   * Builds or updates the image as an `image_build` job. `extraArgs` go to
+   * the build script after the kind's own options, as the upgrade's plan
+   * needs.
+   */
+  buildImage(kind: ImageBuildKind, extraArgs: string[] = []): Job {
     const context = this.opts.imageContext;
     if (!existsSync(join(context, "Dockerfile"))) {
       throw new ApiError(
@@ -486,7 +491,7 @@ export class SetupService {
         `The image build needs ${script} beside the build context ${context}, and the context directory must be named image. Set AIO_IMAGE_CONTEXT to the image directory of a source checkout or of the installed package.`,
       );
     }
-    const built = this.buildArgv(kind);
+    const built = this.buildArgv(kind, extraArgs);
     // On macOS and Windows the image's user name can't come from `id -un`,
     // so the server names the one it runs `docker exec --user` with.
     const scriptArgs = [

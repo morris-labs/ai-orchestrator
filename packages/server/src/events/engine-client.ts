@@ -2,6 +2,7 @@
 // engine API, a health check with the version check, and a subscription to
 // the engine's event socket that relays events and answers lease requests.
 import {
+  engineContentMatches,
   ApiErrorSchema,
   ClientHelloSchema,
   EngineHealthSchema,
@@ -126,7 +127,8 @@ export class EngineClient {
         // The engine compares itself with the version the server launched it
         // with; the server also compares with the version it expects now.
         versionMatches:
-          health.versionMatches && health.engineVersion === this.options.expectedVersion,
+          health.versionMatches &&
+          engineContentMatches(health.engineVersion, this.options.expectedVersion),
       });
       return health;
     } catch (err) {

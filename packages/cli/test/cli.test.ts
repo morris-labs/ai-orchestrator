@@ -2287,6 +2287,17 @@ describe("package upgrade command", () => {
     expect(out).toContain("fallback used");
     expect(out).toContain("Sign in required");
   });
+  it.each([
+    ["kept", "Image kept: the engine is unchanged."],
+    ["reused", "Image rebuilt with the CLI versions it already had."],
+  ])("says what the upgrade did with the image when it was %s", async (image, line) => {
+    server.on("GET /api/v1/health", { body: { version: "1.0.0", uptimeS: 1 } });
+    server.on("POST /api/v1/upgrade", {
+      body: { image, fallback: false, error: null, boxes: [], runs: [] },
+    });
+    expect(await cli(["upgrade", "--timeout", "1"])).toBe(0);
+    expect(out).toContain(line);
+  });
   it("names work that no longer exists without failing the upgrade", async () => {
     server.on("GET /api/v1/health", { body: { version: "1.0.0", uptimeS: 1 } });
     server.on("POST /api/v1/upgrade", {

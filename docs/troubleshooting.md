@@ -85,9 +85,11 @@ rebuild the image from the setup wizard, or run the following command:
 ```
 
 The engine version has the form `VERSION+HASH`, where `HASH` identifies the
-engine code. An image built before the hash existed records only `VERSION` and
-reads as stale. To update the agent CLIs as well, add `--update-cli`, which
-writes the latest npm versions to `image/versions.env` before it builds.
+engine code. The server compares only `HASH`, so an image from an earlier
+release still matches when the engine code is the same. An image built before
+the hash existed records only `VERSION` and reads as stale. To update the
+agent CLIs as well, add `--update-cli`, which writes the latest npm versions
+to `image/versions.env` before it builds.
 
 The image records its versions in `/etc/aio-engine-version`,
 `/etc/claude-code-version`, `/etc/codex-version`, and `/etc/copilot-version`.

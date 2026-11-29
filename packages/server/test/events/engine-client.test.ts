@@ -79,6 +79,22 @@ describe("EngineClient", () => {
     expect(engine.hellos).toHaveLength(0);
   });
 
+  it("accepts an engine with the same content under an older release number", async () => {
+    engine.version = "3.4.2+0123456789ab";
+    const c = build({ expectedVersion: "3.4.3+0123456789ab" });
+    await c.health();
+    expect(c.info.versionMatches).toBe(true);
+    await c.confirmVersion();
+  });
+
+  it("refuses an engine whose content differs under the same release number", async () => {
+    engine.version = "3.4.3+ba9876543210";
+    const c = build({ expectedVersion: "3.4.3+0123456789ab" });
+    await c.health();
+    expect(c.info.versionMatches).toBe(false);
+    expect(() => c.assertVersion()).toThrow(expect.objectContaining({ code: "engine_mismatch" }));
+  });
+
   it("checks health before confirming a version that is still unknown", async () => {
     engine.version = "3.9.0";
     const c = build();

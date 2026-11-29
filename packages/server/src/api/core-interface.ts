@@ -52,6 +52,7 @@ import type {
   PurgeResultSchema,
   BoxUpdateResultSchema,
 } from "@aio/contracts";
+import type { ImageUpgradeFacts } from "../setup/upgrade-plan.js";
 import type Docker from "dockerode";
 import type { z } from "zod";
 
@@ -184,6 +185,8 @@ export interface CoreDocker {
 
 export interface CoreImage {
   status(): Promise<ImageStatus>;
+  /** What an upgrade needs to know about the image, or null without one. */
+  upgradeFacts?(): Promise<ImageUpgradeFacts | null>;
 }
 
 export interface CoreCatalog {

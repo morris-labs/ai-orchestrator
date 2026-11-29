@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { UpgradePreviewSchema, type UpgradePreview, type UpgradeReport } from "@aio/contracts";
 import type { Core } from "../api/core-interface.js";
+import type { UpgradePlan } from "./upgrade-plan.js";
 
 const RecordSchema = UpgradePreviewSchema.extend({
   runs: z.array(z.object({ run_id: z.string(), name: z.string(), projectId: z.string() })),
@@ -60,14 +61,29 @@ export const DEFAULT_BUILD_STALL_MS = 600_000;
 export const RESTORE_BASE_MS = 120_000;
 export const RESTORE_PER_ITEM_MS = 60_000;
 
+/** How the build made the image: with the latest, pinned, or reused CLIs. */
+export type BuiltImage = "latest" | "pinned" | "reused";
+
 export interface UpgradeOptions {
   core: Core;
   recordFile: string;
   /**
-   * Builds the image. The build calls `progress` with each line of output;
-   * a build that stays silent for `buildStallMs` is stopped.
+   * Builds the image as `plan` says. The build calls `progress` with each
+   * line of output; a build that stays silent for `buildStallMs` is stopped.
    */
-  build(signal?: AbortSignal, progress?: (line: string) => void): Promise<"latest" | "pinned">;
+  build(
+    signal?: AbortSignal,
+    progress?: (line: string) => void,
+    plan?: UpgradePlan,
+  ): Promise<BuiltImage>;
+  /**
+   * Decides what the upgrade does with the image. A `keep` plan skips the
+   * build and leaves every container as it is. Default: update the CLIs,
+   * as every upgrade did before plans existed.
+   */
+  plan?(): Promise<UpgradePlan>;
+  /** Removes the owner's CLI update request after a successful build. */
+  clearRequest?(): void;
   runs(): { id: string; projectId: string; status: string }[];
   resume(projectId: string, runId: string, signal?: AbortSignal): Promise<void>;
   /**
@@ -165,7 +181,7 @@ export class UpgradeService {
    * Runs the image build for as long as it keeps printing, and stops it once
    * it stays silent for the stall window.
    */
-  private async buildWatched(): Promise<"latest" | "pinned"> {
+  private async buildWatched(plan: UpgradePlan): Promise<BuiltImage> {
     const stallMs = this.opts.buildStallMs ?? DEFAULT_BUILD_STALL_MS;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -192,7 +208,7 @@ export class UpgradeService {
     };
     arm();
     try {
-      return await Promise.race([this.opts.build(controller.signal, progress), stall]);
+      return await Promise.race([this.opts.build(controller.signal, progress, plan), stall]);
     } finally {
       clearTimeout(timer);
     }
@@ -230,12 +246,33 @@ export class UpgradeService {
       work.phase = "prepared";
       delete work.recreated;
     }
-    if (work.phase === "prepared") {
+    let plan: UpgradePlan = { action: "update-cli", reason: "requested" };
+    if (work.phase === "prepared" && this.opts.plan) {
+      try {
+        plan = await this.opts.plan();
+      } catch (err) {
+        // A failed look at the image must not skip the build.
+        this.opts.log?.(
+          `Upgrading: the image couldn't be read, so the upgrade rebuilds it: ${(err as Error).message}`,
+        );
+      }
+    }
+    if (work.phase === "prepared" && plan.action === "keep") {
+      // The image already carries this server's engine. The containers and
+      // their sessions kept running through the server restart, so nothing
+      // is recreated; the restore only starts what isn't running.
+      this.opts.log?.("Upgrading: the engine is unchanged, so the image and containers stay");
+      report.image = "kept";
+      work.phase = "recovery";
+      delete work.recreated;
+      this.writeRecord(work);
+    } else if (work.phase === "prepared") {
       this.currentStage = "building";
       this.opts.log?.("Upgrading: building the image");
       try {
-        report.image = await this.buildWatched();
+        report.image = await this.buildWatched(plan);
         report.fallback = report.image === "pinned";
+        this.opts.clearRequest?.();
       } catch (err) {
         report.error = String((err as Error).message);
         // The error appears once in the report; each item points back to it.

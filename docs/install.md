@@ -179,14 +179,26 @@ it.
 IMAGE_TAG=aio-agent:v4test /usr/share/ai-orchestrator/scripts/build-image.sh
 ```
 
-The server refuses to start a container whose engine version differs from
-its own, and offers a rebuild. The package upgrade rebuilds the
-image.
+The server refuses to start a container whose engine differs from its own,
+and offers a rebuild. The package upgrade rebuilds the image when the engine
+changed.
 
 The engine version includes a content hash of the built engine, as in
-`1.0.0-dev+0123456789ab`. A rebuild after any engine change therefore changes
-the version, and an image built from older engine code reads as stale although
-the package version stays the same.
+`1.0.0-dev+0123456789ab`. The hash covers the engine's built files, those of
+its workspace dependencies, and the workspace lockfile, but not the release
+number. The server compares only the hash: an image whose engine has the same
+hash matches under any release number, and an image built from other engine
+code reads as stale although the package version stays the same.
+
+Each build labels the image with the engine version (`aio.engine-version`),
+the agent CLI versions (`aio.cli.claude`, `aio.cli.codex`, and
+`aio.cli.copilot`), and the time the CLIs were built (`aio.cli.built-at`, in
+seconds since the epoch). To read them, run the following command:
+
+```sh
+docker image inspect --format '{{json .Config.Labels}}' aio-agent
+
+```
 
 The build uses the agent CLI versions pinned in `image/versions.env`. To
 update Claude Code, Codex, and Copilot, run the script with `--update-cli`.
@@ -242,11 +254,25 @@ For the roles, the firewall rules, and what crosses the link, see
 
 Install the new package with `sudo apt install ./ai-orchestrator_VERSION_amd64.deb`.
 For every user with `aio-server` enabled, the package records open work,
-restarts the server, builds the image with the latest agent CLIs (falling
-back to pins if needed), recreates project containers, and reopens boxes
-and review runs. Running work stops immediately. The terminal shows the
-build's latest output line while it builds, then a per-item summary. One
-previous image is retained for rollback.
+restarts the server, and then decides what the image needs:
+
+- When the release didn't change the engine and the image's agent CLIs are
+  less than 7 days old, the upgrade keeps the image. It skips the build and
+  recreates no containers. Boxes keep running through the server restart,
+  and the upgrade reopens any box or review run that stopped.
+- When the engine changed, the upgrade rebuilds the image with the agent CLI
+  versions the current image already carries. Docker's cache serves every
+  layer up to the engine, so only the engine layer rebuilds. The upgrade
+  then recreates project containers and reopens boxes and review runs.
+- When the image's agent CLIs are 7 days old or older, when there's no
+  image, or when you ask for it, the upgrade builds the image with the
+  latest agent CLIs, falling back to the pinned versions if that build
+  fails. It then recreates project containers and reopens open work.
+
+An image built before the labels existed always gets a rebuild. Work that
+the upgrade restarts stops immediately. The terminal shows the build's latest
+output line while it builds, then a per-item summary. One previous image is
+retained for rollback.
 
 The image build has no fixed time limit. The upgrade stops it only when it
 prints nothing for 10 minutes. Recreating containers and reopening work get
@@ -267,6 +293,22 @@ From a checkout, run `scripts/upgrade.sh`. It builds the workspace and the
 `.deb`, migrates the former checkout service to the installed command, and
 installs the package with `sudo apt install --reinstall`. It builds the revision you checked out;
 it never runs `git pull`. The server runs from the installed package.
+
+To update the agent CLIs to their latest versions during the upgrade, add
+`--update-cli`:
+
+```sh
+scripts/upgrade.sh --update-cli
+
+```
+
+The option leaves a request in `upgrade-request.json` in the server's data
+directory, which is `~/.ai-orchestrator` unless the service names another
+with `--data-dir`. The server's upgrade reads the request after the package
+install restarts the server, and removes it once the build succeeds. To ask
+for the same before you install a package by hand, run
+`/usr/share/ai-orchestrator/scripts/install-server-unit.sh --request-cli-update`
+first.
 
 ## Uninstall
 
@@ -437,6 +479,10 @@ The `scripts/` directory holds the following release tools:
 - `scripts/build-image.sh --update-cli`: resolves the latest CLI versions from
   npm, writes them to `image/versions.env`, and builds the image with them.
   Without the option, the build uses the pinned versions.
+- `scripts/build-image.sh --pin KEY=VERSION`: builds with `VERSION` for the
+  CLI pin `KEY` (`CLAUDE_CODE_VERSION`, `CODEX_VERSION`, or
+  `COPILOT_VERSION`) for this build only, without saving it. The upgrade
+  uses it, with `--upgrade --reuse-cli`, to keep the current image's CLIs.
 - `scripts/build-image.sh --print`: prints the `docker build` command
   without running it.
 

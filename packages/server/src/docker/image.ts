@@ -1,10 +1,14 @@
 // The engine image: its status, the engine version it carries, and builds.
-import { ENGINE_VERSION_FILE, type ImageStatus } from "@aio/contracts";
+import { ENGINE_VERSION_FILE, engineContentMatches, type ImageStatus } from "@aio/contracts";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import type { ImageUpgradeFacts } from "../setup/upgrade-plan.js";
 import type { DockerClient } from "./types.js";
 
-/** Image labels that W8's Dockerfile sets; the version files are the fallback. */
+/**
+ * Image labels that `scripts/build-image.sh` sets; the version files are the
+ * fallback for an image built before the labels existed.
+ */
 export const IMAGE_LABELS = {
   engineVersion: "aio.engine-version",
   claude: "aio.cli.claude",
@@ -121,6 +125,35 @@ export class ImageVersions {
   }
 }
 
+/** The label that records when the image's agent CLIs were built, in epoch seconds. */
+export const CLI_BUILT_AT_LABEL = "aio.cli.built-at";
+
+/**
+ * Reads what an upgrade needs to know about `image`, or null when it doesn't
+ * exist. The engine comes from the label only, so an image from before the
+ * label reads as differing. The CLI build time falls back to the image's
+ * creation time: before the label, every upgrade built the CLIs afresh.
+ */
+export async function imageUpgradeFacts(
+  docker: DockerClient,
+  versions: ImageVersions,
+  image: string,
+): Promise<ImageUpgradeFacts | null> {
+  const info = await docker.inspectImage(image);
+  if (!info) return null;
+  const v = (await versions.read(image))?.versions ?? {};
+  const label = info.labels[CLI_BUILT_AT_LABEL]?.trim() ?? "";
+  const created = Date.parse(info.created);
+  let cliBuiltAt: number | null = null;
+  if (/^[0-9]+$/.test(label)) cliBuiltAt = Number(label) * 1000;
+  else if (!Number.isNaN(created)) cliBuiltAt = created;
+  return {
+    engineLabel: info.labels[IMAGE_LABELS.engineVersion]?.trim() || null,
+    cli: { claude: v.claude ?? null, codex: v.codex ?? null, copilot: v.copilot ?? null },
+    cliBuiltAt,
+  };
+}
+
 /** The contract's image status. */
 export async function imageStatus(
   versions: ImageVersions,
@@ -138,7 +171,7 @@ export async function imageStatus(
     createdAt: info?.created ?? null,
     engineVersion: v.engineVersion ?? null,
     expectedEngineVersion,
-    engineMatches: v.engineVersion === expectedEngineVersion,
+    engineMatches: engineContentMatches(v.engineVersion, expectedEngineVersion),
     cliVersions: { claude: v.claude ?? null, codex: v.codex ?? null, copilot: v.copilot ?? null },
   };
 }

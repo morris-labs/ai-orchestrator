@@ -90,7 +90,10 @@ export function apiCoreOf(server: ServerCore, dockerApi: Docker): Core {
       ping: () => server.docker.ping(),
       refreshStats: () => server.monitor.poll({ sampleStats: true }),
     },
-    image: { status: () => server.image.status() },
+    image: {
+      status: () => server.image.status(),
+      upgradeFacts: () => server.image.upgradeFacts(),
+    },
 
     projects: {
       list: () => projects.summaries(),

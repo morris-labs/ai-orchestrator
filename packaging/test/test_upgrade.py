@@ -51,6 +51,41 @@ class UpgradeInstallTest(unittest.TestCase):
 
 
 class CheckoutUpgradeTest(unittest.TestCase):
+    def test_update_cli_records_the_request_before_the_install(self):
+        lines = self.upgrade('--update-cli', unit_log='echo "unit $*" >> "$CALLS"')
+        self.assertEqual(lines[:3], ['build', 'unit --request-cli-update', 'unit --remove-only'])
+        self.assertRegex(lines[3], r'^apt install --reinstall /.+/ai-orchestrator_1.0.0_amd64.deb$')
+
+    def test_without_update_cli_records_no_request(self):
+        lines = self.upgrade(unit_log='echo "unit $*" >> "$CALLS"')
+        self.assertNotIn('unit --request-cli-update', lines)
+
+    def test_rejects_unknown_options(self):
+        with self.assertRaises(AssertionError):
+            self.upgrade('--bogus')
+
+    def upgrade(self, *args, unit_log='echo migrate >> "$CALLS"'):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            scripts = tmp / 'scripts'
+            scripts.mkdir()
+            import shutil
+            shutil.copy2(ROOT / 'scripts/upgrade.sh', scripts / 'upgrade.sh')
+            log = tmp / 'calls'
+            programs = {
+                scripts / 'build-deb.sh': 'echo build >> "$CALLS"; mkdir -p "$2"; touch "$2/ai-orchestrator_1.0.0_amd64.deb"',
+                scripts / 'install-server-unit.sh': unit_log,
+                tmp / 'sudo': 'echo "$*" >> "$CALLS"',
+                tmp / 'dpkg-query': "printf 'install ok installed'",
+            }
+            for path, body in programs.items():
+                path.write_text('#!/bin/sh\n' + body + '\n')
+                path.chmod(0o755)
+            env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(log))
+            result = subprocess.run([str(scripts / 'upgrade.sh'), *args], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return log.read_text().splitlines()
+
     def test_builds_then_installs_exact_artifact_without_fetching(self):
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)

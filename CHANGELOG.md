@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The server identifies the engine by its content hash, not by the release
+  number. The hash covers the engine's built files, its workspace
+  dependencies, and the workspace lockfile, and leaves out version fields.
+  A release that doesn't change the engine keeps the image: the upgrade skips
+  the build, recreates no containers, and only reopens work that stopped.
+  The server still refuses an image or engine whose content differs.
+- A package upgrade keeps the agent CLI versions the current image carries,
+  so Docker's cache serves every layer up to the engine and only the engine
+  layer rebuilds. The upgrade updates the CLIs to their latest versions only
+  when they're 7 days old or older, or when you run
+  `scripts/upgrade.sh --update-cli`.
+- Each image build labels the image with the engine version, the agent CLI
+  versions, and the CLIs' build time (`aio.engine-version`, `aio.cli.*`).
+  The first upgrade after this release rebuilds an image without the labels.
+- `aio upgrade` says when the upgrade kept the image or rebuilt it with the
+  CLI versions it already had.
+
+### Added
+
+- `scripts/upgrade.sh --update-cli`, and
+  `install-server-unit.sh --request-cli-update`, which asks the server's next
+  upgrade to update the agent CLIs.
+- `scripts/build-image.sh` options `--pin KEY=VERSION`, `--reuse-cli`, and
+  `--cli-built-at SECONDS`.
+
 ## [3.4.2] - 2026-11-29
 
 ### Fixed

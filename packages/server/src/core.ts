@@ -18,8 +18,9 @@ import { ModelCatalog } from "./catalog/models.js";
 import { projectDirFor, transcriptPath } from "./catalog/paths.js";
 import { openDatabase, repositories, type Repositories } from "./db/index.js";
 import { DockerodeClient } from "./docker/dockerode.js";
-import { ImageVersions, imageStatus } from "./docker/image.js";
+import { ImageVersions, imageStatus, imageUpgradeFacts } from "./docker/image.js";
 import type { DockerClient } from "./docker/types.js";
+import type { ImageUpgradeFacts } from "./setup/upgrade-plan.js";
 import { needsImport, runImport, type ImportReport } from "./import/importer.js";
 import { ProjectService } from "./projects/service.js";
 import { accountDirFor, defaultHostEnv, homePaths, type HostEnv } from "./records/env.js";
@@ -73,6 +74,8 @@ export interface CoreStartOptions {
 /** The image route the core serves; `SetupService` runs builds as `docker build` jobs. */
 export interface ImageApi {
   status(): Promise<ImageStatus>;
+  /** What an upgrade needs to know about the image, or null without one. */
+  upgradeFacts(): Promise<ImageUpgradeFacts | null>;
 }
 
 export interface ServerCore {
@@ -213,6 +216,7 @@ export function createServerCore(options: CoreOptions): ServerCore {
   const image: ImageApi = {
     status: () =>
       imageStatus(imageVersions, docker, settings.get().engineImage, options.engineVersion),
+    upgradeFacts: () => imageUpgradeFacts(docker, imageVersions, settings.get().engineImage),
   };
 
   const core: ServerCore = {

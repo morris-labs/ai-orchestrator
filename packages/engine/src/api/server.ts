@@ -4,6 +4,7 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import {
+  engineContentMatches,
   EventsQuerySchema,
   engineRoutes,
   pathParamsSchema,
@@ -57,7 +58,7 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
 export async function buildEngineApp(options: EngineAppOptions): Promise<FastifyInstance> {
   const { log, token } = options;
   const startedAt = options.startedAt ?? Date.now();
-  const versionMatches = options.engineVersion === options.expectedVersion;
+  const versionMatches = engineContentMatches(options.engineVersion, options.expectedVersion);
   const handlers: EngineHandlers = {
     ...createHandlers({
       ...options,
