@@ -204,6 +204,12 @@ RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; bu
     printf '#!/bin/sh\n# Starts a review run of this box through the secrets broker, on the system Node.js 22.\nexec /usr/bin/node %s "$@"\n' \
       "${engine_pkg}/${review_bin#./}" > /usr/local/bin/aio-box-review && \
     chmod 0755 /usr/local/bin/aio-box-review && \
+    drive_bin="$(/usr/bin/node -p "require('${engine_pkg}/package.json').bin['aio-drive'] ?? ''")" && \
+    { test -n "${drive_bin}" || { echo "the engine package has no aio-drive bin" >&2; exit 1; }; } && \
+    { test -f "${engine_pkg}/${drive_bin#./}" || { echo "the drive bin ${drive_bin} is missing from the package" >&2; exit 1; }; } && \
+    printf '#!/bin/sh\n# Drives the boxes of a granted project through the secrets broker, on the system Node.js 22.\nexec /usr/bin/node %s "$@"\n' \
+      "${engine_pkg}/${drive_bin#./}" > /usr/local/bin/aio-drive && \
+    chmod 0755 /usr/local/bin/aio-drive && \
     rm -rf /tmp/aio-dist
 
 # The keeper scripts the server runs: keeper.sh is the container's PID 1

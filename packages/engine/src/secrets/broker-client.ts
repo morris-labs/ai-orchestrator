@@ -2,8 +2,9 @@
 // each project container, or under Docker Desktop, a TCP listener on the
 // host that checks a bearer token (see `docs/secrets.md`). The engine uses
 // it to get the credentials it hands vendor CLIs and `git`, the
-// `aio-secret` command wraps it for everything else in the container, and
-// the `aio-box-review` command uses its review routes.
+// `aio-secret` command wraps it for everything else in the container, the
+// `aio-box-review` command uses its review routes, and the `aio-drive`
+// command uses its drive routes.
 //
 // This module imports only Node built-ins and the contracts, so the
 // `aio-secret` command starts fast.
@@ -18,11 +19,25 @@ import {
   BrokerNamesResponseSchema,
   BrokerReadResponseSchema,
   BrokerReviewRunResponseSchema,
+  BrokerDriveBoxesResponseSchema,
+  BrokerDriveProjectsResponseSchema,
+  BrokerDriveScreenResponseSchema,
+  DriveBoxSchema,
+  DriveJobSchema,
   RunStateSchema,
+  type BrokerDriveCreateInput,
+  type BrokerDriveMessageRequest,
+  type BrokerDriveReviewStartRequest,
+  type BrokerDriveScreenResponse,
+  type BrokerDriveStopRequest,
   type BrokerReviewRunResponse,
   type BrokerReviewStartRequest,
+  type DriveBox,
+  type DriveJob,
+  type DriveProject,
   type RunState,
 } from "@aio/contracts";
+import type { z } from "zod";
 
 /**
  * Why a broker call failed:
@@ -37,6 +52,8 @@ import {
  * - `protocol`: the broker answered with something this client can't read.
  * - `run_not_found`, `conflict`, `engine_mismatch`: the server can't find
  *   or start the box's review run.
+ * - `image_missing`, `stale_mounts`: the server can't create or start a
+ *   driven box.
  * - `validation`, `internal`: the broker refused the request or failed.
  */
 export type BrokerClientErrorCode =
@@ -49,6 +66,8 @@ export type BrokerClientErrorCode =
   | "run_not_found"
   | "conflict"
   | "engine_mismatch"
+  | "image_missing"
+  | "stale_mounts"
   | "validation"
   | "internal";
 
@@ -69,6 +88,8 @@ const BROKER_CODES = new Set<BrokerClientErrorCode>([
   "run_not_found",
   "conflict",
   "engine_mismatch",
+  "image_missing",
+  "stale_mounts",
   "validation",
   "internal",
 ]);
@@ -258,6 +279,71 @@ export class BrokerClient {
     return parsed.data;
   }
 
+  /** The projects the drive grant of box `boxId` names. */
+  async driveProjects(boxId: string): Promise<DriveProject[]> {
+    const body = await this.call("GET", `${BROKER_ROUTES.driveProjects}?${query({ boxId })}`);
+    return this.parse(BrokerDriveProjectsResponseSchema, body).projects;
+  }
+
+  /** The boxes of granted project `projectId`. */
+  async driveBoxes(boxId: string, projectId: string): Promise<DriveBox[]> {
+    const route = `${BROKER_ROUTES.driveBoxes}?${query({ boxId, projectId })}`;
+    return this.parse(BrokerDriveBoxesResponseSchema, await this.call("GET", route)).boxes;
+  }
+
+  /** Starts creating a box in a granted project, and returns the job. */
+  async driveCreate(request: BrokerDriveCreateInput): Promise<DriveJob> {
+    return this.parse(DriveJobSchema, await this.call("POST", BROKER_ROUTES.driveBoxes, request));
+  }
+
+  /** A box creation job that box `boxId` started. */
+  async driveJob(boxId: string, jobId: string): Promise<DriveJob> {
+    const route = `${BROKER_ROUTES.driveJobs}/${encodeURIComponent(jobId)}?${query({ boxId })}`;
+    return this.parse(DriveJobSchema, await this.call("GET", route));
+  }
+
+  /** Types one message into a granted box's session. */
+  async driveMessage(request: BrokerDriveMessageRequest): Promise<void> {
+    await this.call("POST", BROKER_ROUTES.driveMessage, request);
+  }
+
+  /** The text of a granted box's pane, with `lines` lines of scrollback. */
+  async driveScreen(
+    boxId: string,
+    target: string,
+    lines?: number,
+  ): Promise<BrokerDriveScreenResponse> {
+    const route = `${BROKER_ROUTES.driveScreen}?${query({
+      boxId,
+      target,
+      ...(lines !== undefined ? { lines: String(lines) } : {}),
+    })}`;
+    return this.parse(BrokerDriveScreenResponseSchema, await this.call("GET", route));
+  }
+
+  /** Stops a granted box's session. */
+  async driveStop(request: BrokerDriveStopRequest): Promise<DriveBox> {
+    return this.parse(DriveBoxSchema, await this.call("POST", BROKER_ROUTES.driveStop, request));
+  }
+
+  /** Starts a review run in a granted project. */
+  async driveReviewStart(request: BrokerDriveReviewStartRequest): Promise<RunState> {
+    const body = await this.call("POST", BROKER_ROUTES.driveReviewStart, request);
+    return this.parse(RunStateSchema, body);
+  }
+
+  /** A granted project's run `runId`, with its findings. */
+  async driveReviewRun(boxId: string, runId: string): Promise<BrokerReviewRunResponse> {
+    const route = `${BROKER_ROUTES.driveReviewRuns}/${encodeURIComponent(runId)}?${query({ boxId })}`;
+    return this.parse(BrokerReviewRunResponseSchema, await this.call("GET", route));
+  }
+
+  private parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) throw this.protocolError();
+    return parsed.data;
+  }
+
   private protocolError(): BrokerError {
     return new BrokerError(
       "protocol",
@@ -348,4 +434,9 @@ export class BrokerClient {
       `Can't reach the secrets broker at ${this.socketPath}: ${err.message}. The AI Orchestrator server might be stopped.`,
     );
   }
+}
+
+/** A URL query string of `params`. */
+function query(params: Record<string, string>): string {
+  return new URLSearchParams(params).toString();
 }
