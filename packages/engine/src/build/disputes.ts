@@ -4,8 +4,11 @@
 // again. It ends in one of four ways:
 //
 // - Amended: the Test engineer fixes the test. The fixed test must pass the
-//   red check against the code as it was before the task, then the engine
-//   commits it, locks it again, and records the amendment in the lock.
+//   red check against the code as it was before the task, and the plan's
+//   lint commands, then the engine commits it, locks it again, and records
+//   the amendment in the lock. No Developer can change a locked test other
+//   than in formatting, so a fix that fails the lint goes back to the Test
+//   engineer once, with the lint's output.
 // - Rejected: the Test engineer answers with its reason, and the test stands.
 // - Ruled on: a second dispute about one test, or a third in one task, goes
 //   to the Project manager as an escalation. A `clarify` ruling goes to the
@@ -37,7 +40,7 @@ import { outsideWritable } from "./gate.js";
 import { runRedCheck, type ListedTest, type RedCheck } from "./red-check.js";
 import { setupNote, testEnvironmentNote } from "./test-command.js";
 import { rolePrompt, type RoleTask } from "./roles/index.js";
-import { TEST_ENGINEER } from "./steps/tests-first.js";
+import { TEST_ENGINEER, checkCommands } from "./steps/tests-first.js";
 import {
   amendLock,
   checkLock,
@@ -94,6 +97,10 @@ export interface DisputeRecord {
   held?: string[];
   /** The red check of the amended test, against the code as it was before the task. */
   check?: RedCheck;
+  /** The lint problems of the Test engineer's first fix, which went back to it. */
+  lint?: string[];
+  /** The Test engineer's answer after it fixed the lint problems. */
+  lintAnswer?: { vendor: string; model: string; output: Record<string, unknown> };
   /** The amendment that waits for the owner, relative to the build directory. */
   amendment?: string;
   /** The escalation that took the dispute, for `ruled` and `escalated`. */
@@ -299,6 +306,7 @@ function roleTask(
   task: BuildTask,
   record: DisputeRecord,
   lock: TestLock,
+  lint?: readonly string[],
 ): RoleTask {
   const locked = lock.tests.filter((t) => t.file === record.test);
   const ids = new Set([...task.criteria, ...locked.map((t) => t.criterion)]);
@@ -336,22 +344,35 @@ function roleTask(
       "The locked tests in the file:",
       ...locked.map((t) => `- ${t.name} (${t.criterion}): \`${t.command}\``),
       "",
-      "Judge the test against the acceptance criteria, not against the Developer's code. When the test is wrong, fix it in the file and answer amend. The fixed test must still fail on an assertion against the code as it was before the task. When the test is right, leave the file as it is and answer reject with the reason. When your fix changes what a criterion means, set changesCriterion: the owner decides that. Change no other file.",
+      "Judge the test against the acceptance criteria, not against the Developer's code. When the test is wrong, fix it in the file and answer amend. The fixed test must still fail on an assertion against the code as it was before the task, and the plan's lint commands must pass with it in place, so run the project's formatter on the file. When the test is right, leave the file as it is and answer reject with the reason. When your fix changes what a criterion means, set changesCriterion: the owner decides that. Change no other file.",
+      ...(lint?.length
+        ? [
+            "",
+            "Your fix passed the red check, but the plan's lint commands fail with it in place, and a locked test that fails the lint fails every gate. Make the lint pass: run the project's formatter on the file, or fix what the lint reports in it, without changing what the tests check. Then answer amend again. The lint output follows.",
+            "",
+            untrusted(lint.join("\n\n")),
+          ]
+        : []),
     ].join("\n"),
   };
 }
 
-/** The Test engineer's turn for a dispute; its session goes into the session registry. */
+/**
+ * The Test engineer's turn for a dispute; its session goes into the session
+ * registry. With `lint`, the turn fixes the lint problems of its fix.
+ */
 async function callTestEngineer(
   ctx: BuildContext,
   task: BuildTask,
   record: DisputeRecord,
   lock: TestLock,
+  lint?: readonly string[],
 ): Promise<NonNullable<DisputeRecord["answer"]>> {
   const role = ctx.role(TEST_ENGINEER);
-  const key = record.callKey ?? `${task.id}-dispute-${record.id}`;
+  const first = record.callKey ?? `${task.id}-dispute-${record.id}`;
+  const key = lint?.length ? `${first}-lint` : first;
   const specialties = await ctx.specialties(task.specialties);
-  const brief = roleTask(ctx, task, record, lock);
+  const brief = roleTask(ctx, task, record, lock, lint);
   // The drive lets go of the worktree while it waits for the seat.
   const outcome = await ctx.worktreeLock.outside((reclaim) =>
     ctx.sessions.run(TEST_ENGINEER, async () => {
@@ -398,17 +419,26 @@ async function callTestEngineer(
   return { vendor: outcome.vendor, model: outcome.model, output: outcome.output };
 }
 
+/** The checks of an amended test: the red check, and the plan's lint commands. */
+interface AmendmentCheck {
+  red: RedCheck;
+  /** One problem for each lint command that fails other than as it did at preflight. */
+  lint: string[];
+}
+
 /**
- * Runs the red check of the amended tests against the code as it was before
- * the task: the task's other changes are put back to its base for the run,
- * then restored from the commit where the Test engineer's turn began.
+ * Runs the red check of the amended tests and the plan's lint commands
+ * against the code as it was before the task: the task's other changes are
+ * put back to its base for the run, then restored from the commit where the
+ * Test engineer's turn began. The lint runs only after a red check that
+ * passed.
  */
-async function redCheck(
+async function checkAmendment(
   ctx: BuildContext,
   task: BuildTask,
   record: DisputeRecord,
   tests: readonly ListedTest[],
-): Promise<RedCheck> {
+): Promise<AmendmentCheck> {
   const start = turnStart(record);
   if (!start) throw new Error(`Dispute ${disputeFile(task.id, record.id)} has no start.`);
   const base = ctx.task(task.id).base ?? ctx.state.base;
@@ -417,7 +447,7 @@ async function redCheck(
   await save(ctx, record);
   await ctx.worktree.restorePaths(base, held);
   try {
-    return await runRedCheck({
+    const red = await runRedCheck({
       worktree: ctx.worktree,
       tests,
       commands: ctx.plan.commands,
@@ -425,6 +455,7 @@ async function redCheck(
       shell: ctx.services.shell,
       signal: ctx.signal,
     });
+    return { red, lint: red.passed ? await checkCommands(ctx, ["lint"]) : [] };
   } finally {
     await ctx.worktree.restorePaths(start, held);
     delete record.held;
@@ -433,31 +464,59 @@ async function redCheck(
 }
 
 /**
+ * Puts back every file other than the disputed test that the Test engineer
+ * changed since `start`, where its turn began.
+ */
+async function keepOnlyTest(
+  ctx: BuildContext,
+  record: DisputeRecord,
+  start: string,
+): Promise<void> {
+  const outside = outsideWritable(await ctx.worktree.changedSince(start), [record.test]);
+  if (outside.length > 0) await ctx.worktree.restorePaths(start, outside);
+}
+
+/**
  * Checks the amended test and locks it, or settles the dispute as rejected
- * when the amended test fails the red check.
+ * when the amended test fails the red check. A fix that fails the lint goes
+ * back to the Test engineer once; when the lint still fails, the dispute
+ * ends rejected.
  */
 async function amend(
   ctx: BuildContext,
   task: BuildTask,
   record: DisputeRecord,
   lock: TestLock,
-  output: Record<string, unknown>,
+  first: Record<string, unknown>,
 ): Promise<void> {
-  const tests = amendedTests(ctx, record, lock, output);
-  const check = await redCheck(ctx, task, record, tests);
+  let tests = amendedTests(ctx, record, lock, first);
+  let check = await checkAmendment(ctx, task, record, tests);
   if (ctx.signal.aborted) throw new RunCancelled();
-  record.check = check;
-  if (!check.passed) {
+  if (check.red.passed && check.lint.length > 0 && !record.lintAnswer) {
+    record.lint = check.lint;
+    await save(ctx, record);
+    record.lintAnswer = await callTestEngineer(ctx, task, record, lock, check.lint);
+    await save(ctx, record);
+    await keepOnlyTest(ctx, record, turnStart(record) ?? lock.commit);
+    const listed = record.lintAnswer.output.tests;
+    tests = amendedTests(ctx, record, lock, Array.isArray(listed) ? { tests: listed } : first);
+    check = await checkAmendment(ctx, task, record, tests);
+    if (ctx.signal.aborted) throw new RunCancelled();
+  }
+  record.check = check.red;
+  if (!check.red.passed || check.lint.length > 0) {
     await ctx.worktree.restorePaths(turnStart(record) ?? lock.commit, [record.test]);
     await settle(
       ctx,
       record,
       "rejected",
-      `The Test engineer's fix failed the red check, so the test stands as it is locked: ${check.problems.join(" ")}`,
+      check.red.passed
+        ? `The Test engineer's fix fails the plan's lint commands, so the test stands as it is locked: ${check.lint.join(" ")}`
+        : `The Test engineer's fix failed the red check, so the test stands as it is locked: ${check.red.problems.join(" ")}`,
     );
     return;
   }
-  const reason = text(output.reason) ?? "No reason given.";
+  const reason = text(first.reason) ?? "No reason given.";
   const commit = await ctx.worktree.commitAll(
     `test(build): amend ${record.test} after test dispute ${record.id} of task ${task.id}`,
   );
@@ -599,7 +658,8 @@ export async function settleDispute(
   if (!record.answer) {
     // A Developer's change to a locked test never reaches the Test engineer.
     const changed = await checkLock(ctx.worktree, lock);
-    if (!changed.passed) await ctx.worktree.restorePaths(lock.commit, changed.changed);
+    const back = [...changed.changed, ...(changed.reformatted ?? [])];
+    if (back.length > 0) await ctx.worktree.restorePaths(lock.commit, back);
     record.start ??= await saveTaskWork(ctx, task, record);
     record.callKey ??= `${task.id}-dispute-${record.id}`;
     await save(ctx, record);
@@ -607,8 +667,7 @@ export async function settleDispute(
     await save(ctx, record);
   }
   const start = turnStart(record) ?? lock.commit;
-  const outside = outsideWritable(await ctx.worktree.changedSince(start), [record.test]);
-  if (outside.length > 0) await ctx.worktree.restorePaths(start, outside);
+  await keepOnlyTest(ctx, record, start);
   const output = record.answer.output;
   const reason = text(output.reason) ?? "No reason given.";
   const changed = (await ctx.worktree.changedSince(start)).includes(record.test);
