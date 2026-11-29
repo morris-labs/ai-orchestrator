@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.4.2] - 2026-11-29
+
 ### Fixed
 
 - A test dispute's amendment could lock a test that fails the plan's lint
