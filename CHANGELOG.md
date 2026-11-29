@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-11-29
+
 ### Added
 
 - After a box restart, the server types one restart pointer,
