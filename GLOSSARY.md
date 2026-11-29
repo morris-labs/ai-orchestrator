@@ -226,8 +226,23 @@ _Avoid_: Baseline (for the flow), solo mode
 **Defaulted answer**:
 A planning question that the Project manager answers with the Analyst's
 recommended answer instead of asking the owner, because no answer would
-change an acceptance criterion. The build plan lists each one.
+change an acceptance criterion. The build plan lists each one. A departing
+question is never a defaulted answer.
 _Avoid_: Assumption, default
+
+**Owner's criterion**:
+A criterion the owner stated, kept word for word in the Analyst's spec and
+the build plan's `ownerCriteria` list. The planning team derives the
+acceptance criteria from the owner's criteria, and every seat hears them
+ranked above the acceptance criteria, the defaulted answers, and the
+policy's wording.
+_Avoid_: Original criterion, requirement
+
+**Departing question**:
+A planning question whose honest answer departs from an owner's criterion.
+It names the criterion in `conflictsWith`, has no recommended answer, and
+goes to the owner as "keep the criterion or change it?".
+_Avoid_: Conflict question
 
 **High-risk task**:
 A task that changes stored data, runs a migration, or crosses an account or

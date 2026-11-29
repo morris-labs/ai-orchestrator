@@ -85,6 +85,23 @@ the file's hash, its tests, the lock's commit, and a new entry in
 The task gate's permission check doesn't count a test that a dispute of the
 same task amended as the Developer's change.
 
+## Review amendments
+
+The build review run's fixer can change a locked test: when a confirmed
+finding conflicts with a derived acceptance criterion and the owner's
+criteria support the fix, the fixer fixes the code and updates the test in
+the same commit. After the run ends clean, the engine locks each locked
+test that differs from the lock and records an amendment for it:
+
+- **`dispute`:** `review/run-RUN_ID`, where `RUN_ID` is the review run's ID.
+- **`taskId`:** the task whose `tests` list the file, or `review` when no
+  task lists it.
+- **`reason`:** that the review run's fixer changed the test.
+- **`commit`:** the build branch head after the review run.
+
+A locked test that the fixer deleted leaves the lock, with an amendment
+that records it.
+
 ## Resolve a dispute escalation
 
 - **Ruled on:** resolve with `clarify` and the ruling, or with `retry` to keep

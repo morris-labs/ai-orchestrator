@@ -33,12 +33,15 @@ The seats answer as follows:
 
 - The Analyst writes the spec: stories, edge cases, numbered acceptance
   criteria with a verification method for each, a size, a usage estimate,
-  the secrets and services the build needs, a recommended flow, and the
-  open questions. Each question has a recommended answer and a flag for
-  whether another answer would change a criterion. The draft plan's
-  `defaultedAnswers` list takes the recommended answer for each question
-  that changes no criterion, and the Project manager asks the owner only
-  the rest.
+  the secrets and services the build needs, a recommended flow, the
+  owner's criteria word for word, and the open questions. Each question has
+  a recommended answer and a flag for whether another answer would change a
+  criterion. The draft plan's `defaultedAnswers` list takes the recommended
+  answer for each question that changes no criterion, and the Project
+  manager asks the owner only the rest. A question whose honest answer
+  departs from an owner's criterion names it in `conflictsWith` and has no
+  recommended answer: ask the owner whether to keep the criterion or change
+  it. See [Owner's criteria](design.md#owners-criteria).
 - The Architect writes the design: the architecture, the shared files, the
   milestones, and the task graph. Each task names its specialties, from
   the list of specialties that the engine gives the Architect, and lists
@@ -46,8 +49,10 @@ The seats answer as follows:
   in a medium or large build, the Contracts step writes them, with stubs,
   before tests first; see [Contracts](design.md#contracts).
 
-Each seat hears the issue, the spec and the design so far, and the
-specialties a task can name. After both the Analyst and the Architect
+Each seat hears the issue, the owner's criteria with their precedence, the
+defaulted answers, the spec and the design so far, and the specialties a
+task can name. To let the engine check the owner's criteria, paste them
+into the Analyst's brief word for word. After both the Analyst and the Architect
 answer, the engine drafts the full build plan in
 `.aio/builds/SLUG/planning/draft.json`, with the setup, test, type check,
 and lint commands from the project's policy file. The engine rewrites the draft

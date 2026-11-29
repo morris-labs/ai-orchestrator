@@ -149,6 +149,43 @@ build plan's `defaultedAnswers` field, which the planning status file and
 each hand-off show. The owner can still overrule a defaulted answer, and
 plan approval stays the owner's decision.
 
+### Owner's criteria
+
+The owner's criteria are the criteria the owner stated, word for word. The
+Analyst copies them into its spec's `ownerCriteria` list, and the engine
+refuses a spec whose owner's criteria no Analyst brief of the build holds
+word for word, white space and Markdown emphasis aside. A build that starts
+from an issue skips that check, because the engine doesn't read the issue.
+The draft plan and every frozen version keep the list in `ownerCriteria`.
+
+The owner's criteria rank above the acceptance criteria that the planning
+team derives from them, above the defaulted answers, and above the policy's
+wording. The engine enforces that order as follows:
+
+- **Departing questions:** the Analyst never recommends an answer that
+  departs from an owner's criterion. A question whose honest answer departs
+  from one names it in `conflictsWith`, has no recommended answer, and has
+  `changesCriterion` set. The planning status file asks it as "this departs
+  from owner criterion N: keep the criterion or change it?". The draft plan
+  never defaults it, even when the owner said to take the recommended
+  answers, and a freeze refuses a plan whose `defaultedAnswers` answer it.
+- **Every seat hears them:** the planning context of the Analyst, the
+  Architect, and the Critic, and the prompt of every execution seat, list
+  the owner's criteria with the precedence statement. The execution seats
+  include the Developer, the Test engineer, the Coverage checker, the
+  Debugger, the Scribe, and the review run's fixer.
+- **The Critic checks them:** before the plan freezes, the Critic checks
+  each acceptance criterion and each defaulted answer against the owner's
+  criteria, and raises each contradiction as a major point.
+- **The review fixer follows them:** the build review run's fixer fixes a
+  confirmed finding that a derived criterion or a locked test stands
+  against, when the owner's criteria support the fix, and updates the
+  locked test in the same commit. It leaves a finding unfixed only when an
+  owner's criterion requires the current behavior, and names that
+  criterion. After a clean review run, the engine locks each locked test
+  that the fixer changed and records it as an amendment; see
+  [Test disputes](test-disputes.md#review-amendments).
+
 ## Team
 
 The following sections list the roles. Each role is a Markdown file with YAML
