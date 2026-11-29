@@ -1719,6 +1719,24 @@ describe("accounts", () => {
     expect(await cli(["box", "account", BOX_ID, "gemini"])).toBe(2);
   });
 
+  it("sets, shows, and revokes a box's drive grant", async () => {
+    server.on(`PATCH /api/v1/boxes/${BOX_ID}`, {
+      status: 400,
+      body: { error: { code: "validation", message: "stop here" } },
+    });
+    await cli(["box", "drive", BOX_ID, "lab-1a2b3c4d", "test-5e6f7a8b"]);
+    expect(last()?.method).toBe("PATCH");
+    expect(last()?.body).toEqual({ driveProjects: ["lab-1a2b3c4d", "test-5e6f7a8b"] });
+    await cli(["box", "drive", BOX_ID, "--none"]);
+    expect(last()?.body).toEqual({ driveProjects: [] });
+    expect(await cli(["box", "drive", BOX_ID, "lab-1a2b3c4d", "--none"])).toBe(2);
+    server.on(`GET /api/v1/boxes/${BOX_ID}`, { body: boxView("running") });
+    out = "";
+    expect(await cli(["box", "drive", BOX_ID])).toBe(0);
+    expect(last()?.method).toBe("GET");
+    expect(out).toContain("may drive no other project");
+  });
+
   it("describes stored host mode as retired and offers only account mode", async () => {
     server.on("GET /api/v1/settings", { body: parseConfig({ accountsMode: "host" }) });
     expect(await cli(["accounts", "mode"])).toBe(0);

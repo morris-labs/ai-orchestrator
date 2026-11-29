@@ -932,6 +932,42 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     });
 
   box
+    .command("drive")
+    .description(
+      "Show or set the projects a box may drive with aio-drive: create, message, read, and stop their boxes, and start and read their review runs.",
+    )
+    .argument("<boxId>")
+    .argument("[projectIds...]", "The projects to grant; they replace the box's grant.")
+    .option("--none", "Revoke every grant.")
+    .action(async (ref: string, projectIds: string[], o: { none?: boolean }) => {
+      const boxId = boxRef(ref);
+      if (o.none && projectIds.length > 0) {
+        throw new UsageError("Give project IDs or --none, not both.");
+      }
+      const c = client();
+      if (!o.none && projectIds.length === 0) {
+        const v = await c.call("boxes.get", { params: { boxId } });
+        const granted = v.box.driveProjects ?? [];
+        print({ driveProjects: granted }, () =>
+          granted.length === 0
+            ? `${boxId} may drive no other project.\n`
+            : `${boxId} may drive: ${granted.join(", ")}.\n`,
+        );
+        return;
+      }
+      const r = await c.call("boxes.update", {
+        params: { boxId },
+        body: { driveProjects: o.none ? [] : projectIds },
+      });
+      const granted = r.box.box.driveProjects ?? [];
+      print(r, () =>
+        granted.length === 0
+          ? `${boxId} may drive no other project.\n`
+          : `${boxId} may drive: ${granted.join(", ")}.\n`,
+      );
+    });
+
+  box
     .command("remove")
     .description("Remove a stopped box from the dashboard; the conversation stays.")
     .argument("<boxId>")

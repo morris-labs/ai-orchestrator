@@ -712,6 +712,39 @@ export function BoxDialog(props: BoxDialogProps) {
           }}
         />
       </Collapsible>
+      {mode === "edit" && source && (
+        <Collapsible title="Drive other projects">
+          <div className="ab-hint">
+            The agent in this box can then create, message, read, and stop the boxes of each ticked
+            project, and start and read its review runs, with the aio-drive command. A message can
+            run commands in a driven box, so the agent reaches that project&apos;s secrets and files
+            through it. Every process in this box&apos;s container can use the grant. The change
+            takes effect at once.
+          </div>
+          {projects.filter((p) => p.id !== source.box.projectId).length === 0 && (
+            <div className="ab-hint">No other projects yet.</div>
+          )}
+          {projects
+            .filter((p) => p.id !== source.box.projectId)
+            .map((p) => (
+              <label key={p.id} className="ab-checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.driveProjects?.includes(p.id) ?? false}
+                  onChange={(e) =>
+                    set(
+                      "driveProjects",
+                      e.target.checked
+                        ? [...(form.driveProjects ?? []), p.id]
+                        : (form.driveProjects ?? []).filter((id) => id !== p.id),
+                    )
+                  }
+                />
+                {p.name} <span className="bx-dim">{p.root}</span>
+              </label>
+            ))}
+        </Collapsible>
+      )}
       {errors.length > 0 && (
         <div role="alert" className="ab-error-text">
           {errors.map((e) => (
