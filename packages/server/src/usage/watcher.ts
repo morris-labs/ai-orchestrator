@@ -1,7 +1,12 @@
 // The usage watcher: an account-wide check over builds and stand-alone
 // review runs. It alerts when a window nears its limit at the current burn
 // rate, on an abnormal jump, and when a build passes a multiple of its usage
-// estimate. It only alerts: nothing pauses because of it.
+// estimate. Alerts reach the owner through the apps and the desktop, never a
+// box's session. It only alerts: nothing pauses because of it.
+//
+// Each rule alerts at most once for each account and window until the window
+// resets, unless usage rises past the rule's next level: the limit itself for
+// the ceiling rule, and another jump's worth for the jump rule.
 import {
   WATCHED_WINDOWS,
   usageWatchOf,
@@ -17,15 +22,7 @@ import {
 import { FORECAST_SPAN_MS, accountLabel } from "./usage-service.js";
 import type { UsageStore } from "./usage-store.js";
 
-/** Build statuses whose Project manager still acts on alerts. */
-const ACTIVE_BUILD_STATUSES: ReadonlySet<BuildSummary["status"]> = new Set([
-  "planning",
-  "running",
-  "paused",
-  "waiting_escalation",
-]);
-
-/** One alert, for the desktop and the Project manager. */
+/** One alert, for the apps and the desktop. */
 export interface UsageAlert {
   /** `ceiling`: near the limit at the burn rate; `jump`: an abnormal rise; `build_estimate`: past the estimate. */
   rule: "ceiling" | "jump" | "build_estimate";
@@ -37,7 +34,7 @@ export interface UsageAlert {
   window: WatchedWindow | null;
   /** The build of a build alert; `null` for a window alert. */
   buildId: string | null;
-  /** The box whose Project manager runs the build, for a build alert. */
+  /** The box of the build's Project manager, for a build alert. */
   boxId: string | null;
 }
 
@@ -57,6 +54,22 @@ interface Crossing {
   ceiling: boolean;
   jump: boolean;
 }
+
+type WindowRule = keyof Crossing;
+
+/** The last alert of one rule for one account and window. */
+interface LastAlert {
+  /** The reset time of the window the alert was in. */
+  resetAt: string | null;
+  /** The usage the alert reported. */
+  level: number;
+}
+
+/** The length of each watched window, which bounds the samples of one reset period. */
+const WINDOW_MS: Record<WatchedWindow, number> = {
+  "5h": 5 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+};
 
 const VENDOR_NAMES: Record<Vendor, string> = {
   claude: "Claude",
@@ -110,8 +123,10 @@ export function crossingAt(
 }
 
 export class UsageWatcher {
-  /** The rules that held at the last sample, per `vendor|account|window`. */
-  private readonly state = new Map<string, Crossing>();
+  /** The last alert of each rule, per `vendor|account|window|rule`. */
+  private readonly last = new Map<string, LastAlert>();
+  /** The `vendor|account|window` keys whose earlier alerts are known since the server started. */
+  private readonly seeded = new Set<string>();
   /** Builds that got their estimate alert since the server started. */
   private readonly overEstimate = new Set<string>();
 
@@ -132,10 +147,7 @@ export class UsageWatcher {
     const vendor = event.vendor;
     const account = accountLabel(vendor, event.account, settings);
     const at = Date.parse(event.time);
-    // Twice the longest span the rules look back over, so the sample before
-    // this one has its own full history for the restart check below.
     const lookback = Math.max(FORECAST_SPAN_MS, rules.jumpMinutes * 60_000);
-    const history = this.opts.store.recent(vendor, window, account, at - 2 * lookback);
     const latest: TimedUsageSample = {
       vendor,
       account,
@@ -148,30 +160,30 @@ export class UsageWatcher {
       time: event.time,
     };
     const key = `${vendor}|${account}|${window}`;
-    let before = this.state.get(key);
-    if (before === undefined) {
-      // After a restart, the sample before this one says what was already reported.
-      const earlier = history.filter((s) => Date.parse(s.time) < at);
-      const previous = earlier[earlier.length - 1];
-      before = previous ? crossingAt(previous, earlier, rules) : { ceiling: false, jump: false };
+    if (!this.seeded.has(key)) {
+      this.seeded.add(key);
+      this.seed(key, latest, rules, lookback);
     }
-    const after = crossingAt(latest, history, rules);
-    this.state.set(key, after);
+    const history = this.opts.store.recent(vendor, window, account, at - lookback);
+    const due = this.due(key, latest, crossingAt(latest, history, rules), rules);
 
     const who = `${VENDOR_NAMES[vendor]} (${account})`;
     const span = WINDOW_NAMES[window];
     const resets =
       event.resetAt === null ? "" : ` The window resets at ${event.resetAt.slice(0, 16)}Z.`;
     const base = { vendor, account, window, buildId: null, boxId: null };
-    if (after.ceiling && !before.ceiling) {
+    if (due.ceiling) {
       this.opts.alert({
         ...base,
         rule: "ceiling",
         title: `${VENDOR_NAMES[vendor]} ${span} usage is at ${percent(event.utilization)}`,
-        body: `${who} is past ${percent(rules.ceilingAt)} of its ${span} window, and at the current rate it reaches the limit before the window resets.${resets}`,
+        body:
+          event.utilization >= 1
+            ? `${who} reached the limit of its ${span} window.${resets}`
+            : `${who} is past ${percent(rules.ceilingAt)} of its ${span} window, and at the current rate it reaches the limit before the window resets.${resets}`,
       });
     }
-    if (after.jump && !before.jump) {
+    if (due.jump) {
       this.opts.alert({
         ...base,
         rule: "jump",
@@ -179,6 +191,52 @@ export class UsageWatcher {
         body: `${who} used more than ${percent(rules.jump)} of its ${span} window in ${rules.jumpMinutes} minutes and is at ${percent(event.utilization)}.${resets}`,
       });
     }
+  }
+
+  /**
+   * After a restart, replays the earlier samples of the window's reset
+   * period without alerting, so an alert already sent isn't sent again.
+   */
+  private seed(
+    key: string,
+    latest: TimedUsageSample,
+    rules: UsageWatchWindow,
+    lookback: number,
+  ): void {
+    const window = latest.window as WatchedWindow;
+    const at = Date.parse(latest.time);
+    const earlier = this.opts.store
+      .recent(latest.vendor, window, latest.account, at - WINDOW_MS[window] - lookback)
+      .filter((s) => s.resetAt === latest.resetAt && Date.parse(s.time) < at);
+    let first = 0;
+    for (const [i, sample] of earlier.entries()) {
+      const time = Date.parse(sample.time);
+      while (Date.parse(earlier[first]?.time ?? sample.time) < time - lookback) first += 1;
+      this.due(key, sample, crossingAt(sample, earlier.slice(first, i + 1), rules), rules);
+    }
+  }
+
+  /** Which rules alert at `sample`, and records them as the last alerts. */
+  private due(
+    key: string,
+    sample: TimedUsageSample,
+    crossing: Crossing,
+    rules: UsageWatchWindow,
+  ): Crossing {
+    const u = sample.utilization;
+    const next: Record<WindowRule, (level: number) => boolean> = {
+      ceiling: (level) => level < 1 && u >= 1,
+      jump: (level) => u > level + rules.jump,
+    };
+    const due: Crossing = { ceiling: false, jump: false };
+    for (const rule of ["ceiling", "jump"] as const) {
+      if (!crossing[rule]) continue;
+      const last = this.last.get(`${key}|${rule}`);
+      if (last && last.resetAt === sample.resetAt && !next[rule](last.level)) continue;
+      this.last.set(`${key}|${rule}`, { resetAt: sample.resetAt, level: u });
+      due[rule] = true;
+    }
+    return due;
   }
 
   private onBuildUsage(buildId: string): void {
@@ -206,26 +264,4 @@ export class UsageWatcher {
       boxId: build.boxId,
     });
   }
-}
-
-/**
- * The boxes whose Project manager gets an alert: a build alert goes to its
- * build's box, and a window alert to the box of every active build, since
- * the window is account-wide.
- */
-export function projectManagerBoxes(alert: UsageAlert, builds: readonly BuildSummary[]): string[] {
-  if (alert.buildId !== null) return alert.boxId === null ? [] : [alert.boxId];
-  const boxes = builds
-    .filter((b) => ACTIVE_BUILD_STATUSES.has(b.status))
-    .flatMap((b) => (b.boxId === null ? [] : [b.boxId]));
-  return [...new Set(boxes)];
-}
-
-/**
- * The alert as one line for the Project manager's session, since the server
- * types it into the box's terminal. The owner decides whether to pause.
- */
-export function projectManagerMessage(alert: UsageAlert): string {
-  const text = `Usage alert: ${alert.title}. ${alert.body}`.replace(/\s+/g, " ").trim();
-  return `${text} Report this to the owner, who decides whether to pause or continue; nothing pauses on its own.`;
 }

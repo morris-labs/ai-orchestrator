@@ -488,9 +488,9 @@ the same windows, and shows `reset` for a window whose reset time has passed.
 Beside the ceilings, an account-wide usage watcher covers builds and
 stand-alone review runs. It only alerts: nothing pauses because of it. Each
 alert appears in the **Usage alerts** list of both apps and as a desktop
-notification from the Boxes app. An alert about a build also goes to the
-Project manager of the build's box, and an alert about a window goes to the
-Project manager of every active build.
+notification from the Boxes app. No alert goes into a box's session, so the
+Project manager never sees one. To pause a build after an alert, tell its
+Project manager.
 
 The watcher checks each vendor account's 5-hour and 7-day windows with two
 rules, and each build with a third:
@@ -506,27 +506,38 @@ rules, and each build with a third:
   once, and leaves out the Project manager's session, as the estimate does.
   Each build gets this alert once.
 
-A window rule alerts when it starts to hold, not again while it keeps
-holding. Shares are fractions from 0 to 1, so `0.8` means 80%. The default
-thresholds are the following:
+Each window rule alerts at most once for each account and window until the
+window resets, a server restart included. It alerts again in the same
+window only when usage rises past the rule's next level: the limit itself
+for the ceiling alert, and another `jump` above the last alert's usage for
+the jump alert. Shares are fractions from 0 to 1, so `0.9` means 90%. The
+default thresholds are the following:
 
 | Setting | 5-hour window | 7-day window |
 |---|---|---|
-| `ceilingAt` | `0.8` | `0.8` |
-| `jump` | `0.15` | `0.05` |
-| `jumpMinutes` | `10` | `60` |
+| `ceilingAt` | `0.9` | `0.9` |
+| `jump` | `0.3` | `0.1` |
+| `jumpMinutes` | `15` | `60` |
 
-The default `buildEstimateFactor` is `2`.
+The default `buildEstimateFactor` is `3`.
+
+The defaults leave room for a normal build. A build with several seats at
+work can spend 15% to 25% of a 5-hour window in 10 minutes, so the jump
+alert waits for 30% in 15 minutes, a pace that empties the window in under
+an hour. On the 7-day window, 10% in an hour empties the week in 10 hours.
+Measured builds of one size and task count vary by about a third either
+way, so a build past three times its high estimate means something went
+wrong, not that the estimate was off.
 
 To change the thresholds, send the `usageWatch` setting. A patch changes
 only the fields it names. For example, the following command sets the 7-day
-ceiling alert to 90% and the build estimate factor to 3:
+ceiling alert to 95% and the build estimate factor to 4:
 
 ```bash
 curl --cacert ~/.ai-orchestrator/server.crt \
     -H "Authorization: Bearer $(cat ~/.ai-orchestrator/server.token)" \
     -H "Content-Type: application/json" \
-    -X PATCH -d '{"usageWatch": {"7d": {"ceilingAt": 0.9}, "buildEstimateFactor": 3}}' \
+    -X PATCH -d '{"usageWatch": {"7d": {"ceilingAt": 0.95}, "buildEstimateFactor": 4}}' \
     https://127.0.0.1:21400/api/v1/settings
 
 ```

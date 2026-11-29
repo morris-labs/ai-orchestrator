@@ -17,8 +17,8 @@
 //   including one that queues behind a busy turn. So the server confirms a
 //   delivery there. A message whose marker the transcript holds is never
 //   typed twice. A message without a marker can repeat earlier text, such as
-//   a hold or a usage alert, so it's always typed, and only a new copy of
-//   its text in the transcript confirms it.
+//   a hold, so it's always typed, and only a new copy of its text in the
+//   transcript confirms it.
 // - A message can ask for a cleared session, such as the Project manager's
 //   milestone hand-off. Claude Code's `/clear` starts a fresh conversation
 //   with a new session ID, so the server clears only an idle session, waits

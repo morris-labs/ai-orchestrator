@@ -56,16 +56,11 @@ function buildOpen(build: BuildSummary): boolean {
   return build.status !== "finished" && build.status !== "cancelled" && !build.deletedAt;
 }
 
-/** How many usage alerts wait for one box at most; older ones give way to newer ones. */
-const ALERTS_PER_BOX = 5;
-
 export class PmDelivery {
   /** One chain of deliveries per box, so two pointers never interleave. */
   private readonly chains = new Map<string, Promise<void>>();
   /** The builds whose inboxes may hold items that wait. */
   private readonly pending = new Set<string>();
-  /** Usage alerts that wait for their box, by box. */
-  private readonly alerts = new Map<string, string[]>();
   /** The last reason each item waited, so the log says it once. */
   private readonly reasons = new Map<string, string>();
   /** The boxes seen stopping, stopped, or starting since they last ran. */
@@ -112,13 +107,6 @@ export class PmDelivery {
     this.sweep(event.boxId);
   }
 
-  /** Types a usage alert into box `boxId`'s session, or holds it until the box can take it. */
-  alert(boxId: string, text: string): void {
-    const waiting = [...(this.alerts.get(boxId) ?? []), text].slice(-ALERTS_PER_BOX);
-    this.alerts.set(boxId, waiting);
-    this.queue(boxId, () => this.deliverAlerts(boxId));
-  }
-
   /** Resolves once every delivery under way has finished. */
   async idle(): Promise<void> {
     for (;;) {
@@ -153,11 +141,6 @@ export class PmDelivery {
     for (const box of this.restarts.keys()) {
       if (boxId === undefined || box === boxId) {
         this.queue(box, () => this.deliverRestarts(box));
-      }
-    }
-    for (const [box, texts] of this.alerts) {
-      if (texts.length > 0 && (boxId === undefined || box === boxId)) {
-        this.queue(box, () => this.deliverAlerts(box));
       }
     }
     for (const id of this.pending) {
@@ -247,25 +230,6 @@ export class PmDelivery {
       }
       this.reasons.delete(key);
       this.restarts.set(boxId, (this.restarts.get(boxId) ?? []).slice(1));
-    }
-  }
-
-  private async deliverAlerts(boxId: string): Promise<void> {
-    for (;;) {
-      const [text] = this.alerts.get(boxId) ?? [];
-      if (text === undefined) return;
-      const result = await this.deps.boxes.deliver(boxId, { text });
-      if (!result.delivered && result.unsupported) {
-        // A session that never takes a message, such as a Codex session.
-        this.deps.log(`Dropped the usage alerts for box ${boxId}: ${result.reason}`);
-        this.alerts.delete(boxId);
-        return;
-      }
-      if (!result.delivered) {
-        if (!result.stopped) this.waited(`alert/${boxId}`, boxId, result.reason);
-        return;
-      }
-      this.alerts.set(boxId, (this.alerts.get(boxId) ?? []).slice(1));
     }
   }
 

@@ -26,6 +26,27 @@ section's heading must have the form `## [X.Y.Z]`.
   chat message with recommended answers, which the driver answers with
   `aio-drive message`. See `docs/box-drive.md`.
 
+- A built-in usage anchor for large builds: 9 tasks and about 31.5 million
+  tokens in, the median of three measured runs. Before it, the Analyst
+  scaled a large build from the medium row.
+
+### Changed
+
+- Usage alerts appear only in the apps and as desktop notifications. The
+  server no longer types them into the Project manager's session.
+- The usage watcher's defaults are quieter: the ceiling alert waits for 90%
+  on both windows, the jump alert for 30% in 15 minutes on the 5-hour window
+  and 10% in 60 minutes on the 7-day window, and the build estimate alert
+  for three times the high estimate. A setting the owner saved keeps its
+  values.
+
+### Fixed
+
+- A usage alert no longer repeats within one window. Each rule alerts once
+  for each account and window until the window resets or usage passes the
+  rule's next level, and a server restart no longer sends it again after
+  the burn rate eased.
+
 ## [3.6.0] - 2026-11-29
 
 ### Added
