@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-11-29
+
 ### Changed
 
 - The server identifies the engine by its content hash, not by the release
