@@ -6,6 +6,23 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- An owner grant that lets one box drive another project's boxes. Grant
+  projects to a box under **Drive other projects** in its **Edit Box**
+  dialog, or with `aio box drive BOX_ID PROJECT_ID`; the box record stores
+  them as `driveProjects`, and only the server API sets them.
+- The `aio-drive` command in the image. In a granted box it lists the
+  project's boxes, creates a box there, sends a box one message, reads a
+  box's screen, stops a box, and starts and reads review runs, through new
+  `/v1/drive/` routes of the secrets broker. The server refuses every
+  project that the box's grant doesn't name, and logs each request with the
+  driver box and the target. See `docs/box-drive.md` and ADR 0009.
+
+### Changed
+
+- Removing a project removes it from every box's drive grant.
+
 ## [3.5.0] - 2026-11-29
 
 ### Changed

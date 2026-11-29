@@ -253,6 +253,15 @@ Like a secret, a review request identifies the container and nothing finer:
 any process in the container can name any box of the project. The server
 logs each request with the container, the box, and the run.
 
+### Drive another project from a box
+
+With your grant, the broker also serves drive requests: an agent in one box
+creates, messages, reads, and stops the boxes of another project, and starts
+and reads its review runs, with the `aio-drive` command. A grant gives the
+agent most of what you can do in that project's sessions. For how to grant a
+project and what it allows, see
+[Drive another project's boxes](box-drive.md).
+
 ### Credentials for the engine
 
 The engine asks the broker for the credentials it hands the programs it
