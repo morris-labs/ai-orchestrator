@@ -65,8 +65,10 @@ while it keeps talking with you:
    services that the build needs, and the recommended flow. It asks you
    only the open questions whose answer would change an acceptance
    criterion, and lists the Analyst's answers to the rest as defaulted
-   answers, which you can overrule. Ask for changes until the spec is
-   right.
+   answers, which you can overrule. When the honest answer to a question
+   departs from one of your criteria, the Project manager asks you whether
+   to keep the criterion or change it; such a question has no default.
+   Ask for changes until the spec is right.
 1. The Architect writes the design: the milestones and the task graph.
 1. The Critic attacks the design in a meeting. The Project manager reports
    the outcome and any open objections before it asks for your approval.

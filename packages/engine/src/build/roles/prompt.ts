@@ -1,6 +1,7 @@
 // The prompt for one agent that fills a role's seat for one task.
-import type { RoleDefinition } from "@aio/contracts";
+import type { OwnerCriterion, RoleDefinition } from "@aio/contracts";
 import { jsonInstruction } from "../../prompts/schema.js";
+import { ownerCriteriaText } from "../owner-criteria.js";
 import type { SpecialtyPack } from "../specialties/load.js";
 
 /** The placeholder in a write permission's path globs for the task's owned files. */
@@ -21,6 +22,11 @@ export interface RoleTask {
   ownedFiles: readonly string[];
   /** The contract files that the task implements. */
   contracts?: readonly string[];
+  /**
+   * The criteria the owner stated, word for word, from the build plan. They
+   * rank above `criteria`, which the planning team derived from them.
+   */
+  ownerCriteria?: readonly OwnerCriterion[];
   /** The acceptance criteria that the task serves. */
   criteria: ReadonlyArray<{ id: string; text: string }>;
   /** The locked tests that must pass. */
@@ -123,6 +129,7 @@ export function rolePrompt(role: RoleDefinition, task: RoleTask): string {
     ),
     section("Owned files", list(task.ownedFiles)),
     section("Contracts", list(task.contracts)),
+    section("Owner's criteria", ownerCriteriaText(task.ownerCriteria)),
     section(
       "Acceptance criteria",
       list(task.criteria.map((criterion) => `${criterion.id}: ${criterion.text}`)),

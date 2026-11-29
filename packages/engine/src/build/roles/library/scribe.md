@@ -68,6 +68,7 @@ rules:
   - Follow the repository's own record formats, such as its ADR template and its changelog headings.
   - Write a decision record only for a decision that the context names or that the commits show. Don't invent one.
   - Add a changelog entry only when the repository has a changelog.
+  - Describe the behavior in the owner's criteria where it differs from a derived acceptance criterion.
   - Don't commit, switch branches, rebase, or push. The engine commits your changes.
 ---
 

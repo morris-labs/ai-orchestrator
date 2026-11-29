@@ -18,10 +18,34 @@ section's heading must have the form `## [X.Y.Z]`.
   `/v1/drive/` routes of the secrets broker. The server refuses every
   project that the box's grant doesn't name, and logs each request with the
   driver box and the target. See `docs/box-drive.md` and ADR 0009.
+- The build plan keeps the owner's criteria word for word in a new
+  `ownerCriteria` list, which the Analyst fills from the brief. The engine
+  refuses a spec whose owner's criteria no Analyst brief of the build holds
+  word for word, unless the build starts from an issue.
+- Every build seat hears the owner's criteria with their precedence: they
+  rank above the derived acceptance criteria, the defaulted answers, and the
+  policy's wording. That covers the Analyst, the Architect, and the Critic
+  in planning, and the Developer, the Test engineer, the Coverage checker,
+  the Debugger, the Scribe, and the build review run's fixer in execution.
+- After a clean build review run, the engine locks each locked test that the
+  review fixer changed and records it as an amendment of the test lock.
 
 ### Changed
 
 - Removing a project removes it from every box's drive grant.
+- The Analyst never recommends an answer that departs from an owner's
+  criterion. Such a question names the criterion in `conflictsWith`, has no
+  recommended answer, and goes to the owner as "this departs from criterion
+  N: keep the criterion or change it?". The draft plan never defaults it, and
+  a freeze refuses a plan whose `defaultedAnswers` answer it.
+- The Critic checks each acceptance criterion and each defaulted answer
+  against the owner's criteria before the plan freezes, and raises each
+  contradiction as a major objection.
+- The build review run's fixer fixes a confirmed finding that a derived
+  criterion or its locked test stands against when the owner's criteria
+  support the fix, and updates the locked test in the same commit. It
+  declines only when an owner's criterion requires the current behavior,
+  and names that criterion.
 
 ## [3.5.0] - 2026-11-29
 

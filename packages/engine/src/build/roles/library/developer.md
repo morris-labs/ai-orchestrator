@@ -96,6 +96,7 @@ turnTimeoutMinutes: 60
 rules:
   - Change only the task's owned files. When the task needs a change to another file, say so in the report instead of making it.
   - Never change what a locked test says. When you believe a locked test is wrong, leave it as it is and put a test dispute in your report, with the test and your reason. When the lint fails on a locked test's formatting, run the project's formatter on it, because the engine accepts a change that only reformats a locked test.
+  - When a locked test or an acceptance criterion contradicts an owner's criterion, follow the owner's criterion and dispute the test, naming the owner's criterion in your reason.
   - You can add tests of your own in your owned files.
   - Implement the contracts as written. Don't change a signature that another task depends on.
   - In the Contracts step, write only the contracts and the stubs that the task description asks for. Don't implement the behavior, and don't write or change tests.

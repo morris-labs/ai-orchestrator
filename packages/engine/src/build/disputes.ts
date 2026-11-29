@@ -324,6 +324,7 @@ function roleTask(
     branch: ctx.state.branch,
     ownedFiles: [record.test],
     contracts: task.contracts,
+    ...ctx.ownerCriteria(),
     criteria: ctx.plan.criteria
       .filter((c) => ids.has(c.id))
       .map((c) => ({ id: c.id, text: c.text })),

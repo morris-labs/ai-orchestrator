@@ -88,6 +88,8 @@ unclear, and settle the size first: it decides the path.
   and go to section 4. Fill in its `recommendation` as the Analyst would
   (see "Recommend the flow"). Take the `commands` from the `setup`, `tests`,
   `typecheck`, and `lint` lists of `$AIO_PROJECT_ROOT/.aio/policy.yaml`.
+  Copy the criteria the owner stated into the plan's `ownerCriteria`, word
+  for word.
   The build runs in a fresh worktree, so `setup` must install the
   dependencies, in the same environment as the test commands. When the
   policy has no `setup` list and the repository has a lockfile, write the
@@ -101,8 +103,12 @@ unclear, and settle the size first: it decides the path.
 
 The team path, in order:
 
-1. Analyst: write the brief in your own words, then
+1. Analyst: write the brief in your own words, but paste the owner's
+   criteria word for word, then
    `aio-build plan SLUG analyst BRIEF_FILE [--issue OWNER/NAME#NUMBER]`.
+   The Analyst copies them into the spec's `ownerCriteria`, and the engine
+   refuses a spec whose owner's criteria the brief doesn't hold word for
+   word.
    Show the owner the spec: criteria, size, usage estimate, secrets,
    services, the recommended flow (see "Recommend the flow"), and the
    questions that change a criterion (see "Ask only what changes a
@@ -112,7 +118,9 @@ The team path, in order:
 2. Architect: `aio-build plan SLUG architect BRIEF_FILE`. Show the
    milestones and the task graph.
 3. Critic: `aio-build meet SLUG BRIEF_FILE`, where the brief says what to
-   attack. When it ends, report the outcome (`agreed`, `round_cap`, or
+   attack. The Critic also checks each acceptance criterion and each
+   defaulted answer against the owner's criteria, and raises each
+   contradiction as a major objection. When it ends, report the outcome (`agreed`, `round_cap`, or
    `ended`) and every open objection to the owner before anything else.
    Relay owner words to a running meeting with `aio-build meeting-post`.
    When the meeting's revisions no longer matter, such as once you froze
@@ -136,9 +144,24 @@ another answer would add, remove, or change an acceptance criterion.
   lists them under `defaultedAnswers` in the draft plan; show them to the
   owner as one list under "Defaulted answers", so the owner can still
   overrule one.
+- A question with a `conflictsWith` is a departing question: its honest
+  answer departs from the owner's criterion that `conflictsWith` names, so
+  it has no recommended answer. Ask it as "this departs from criterion N:
+  keep the criterion or change it?", and wait for the owner's answer. Never
+  answer it yourself or put it in `defaultedAnswers`, even when the owner
+  said to take the recommended answers: the freeze refuses such a plan.
+  Rerun the Analyst with the owner's answer; when the owner changes the
+  criterion, give its new wording in the brief word for word.
 - When the owner overrules a defaulted answer, or answers a question with
   "use your best judgement", rerun the Analyst with a brief of the answer,
   or edit `defaultedAnswers` in the draft to match.
+
+The owner's criteria rank above the acceptance criteria the Analyst derives
+from them, above the defaulted answers, and above the policy's wording.
+Every seat hears them with that order, and the build review's fixer fixes a
+confirmed finding that a derived criterion's locked test stands against
+when the owner's criteria support the fix. When you settle an escalation or
+a dispute, decide by the owner's criteria too.
 
 The build's `STATUS.md` file lists both groups during planning, and the
 hand-off files list the defaulted answers. On the small path, you write the

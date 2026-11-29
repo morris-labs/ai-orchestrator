@@ -8,6 +8,8 @@ import {
   type BuildContractsProgress,
   buildFlowText,
   defaultedAnswers,
+  departingQuestionText,
+  departingQuestions,
   type BuildMeeting,
   type BuildPlan,
   type BuildPlanning,
@@ -32,16 +34,28 @@ function recommendationLines(recommendation: FlowRecommendation | null | undefin
  */
 function questionLines(questions: readonly BuildQuestion[]): string[] {
   if (questions.length === 0) return [];
-  const ask = questions.filter((q) => q.changesCriterion);
+  const departing = departingQuestions(questions);
+  const ask = questions.filter((q) => q.changesCriterion && q.conflictsWith == null);
   const defaulted = defaultedAnswers(questions);
   return [
     "## Questions for the owner",
     "",
     "Their answers can change an acceptance criterion, so ask the owner each one.",
+    ...(departing.length === 0
+      ? []
+      : [
+          "A question that departs from an owner's criterion has no recommended answer:",
+          "ask it as it stands, and never take it as a default.",
+        ]),
     "",
-    ...(ask.length === 0
+    ...(departing.length + ask.length === 0
       ? ["None."]
-      : ask.map((q) => `- ${cell(q.question)} Recommended: ${cell(q.recommendedAnswer)}`)),
+      : [
+          ...departing.map((q) => `- ${cell(departingQuestionText(q))}`),
+          ...ask.map(
+            (q) => `- ${cell(q.question)} Recommended: ${cell(q.recommendedAnswer ?? "")}`,
+          ),
+        ]),
     "",
     "## Defaulted answers",
     "",
