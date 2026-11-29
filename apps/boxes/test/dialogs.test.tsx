@@ -9,7 +9,7 @@ import { MountsDialog } from "../src/dialogs/MountsDialog";
 import { PromptsDialog } from "../src/dialogs/PromptsDialog";
 import { SetupWizard } from "../src/dialogs/SetupWizard";
 import { SshRemoteDialog, remoteProblems } from "../src/dialogs/SshDialogs";
-import { updateBody } from "../src/logic/newBox";
+import { formFromBox, updateBody } from "../src/logic/newBox";
 import { makeJob } from "@aio/ui/testing";
 import { renderWithServer } from "./helpers";
 
@@ -435,6 +435,62 @@ describe("BoxDialog, edit and fork modes", () => {
     const r = onAccept.mock.calls[0]![0];
     expect(r.handPicked).toEqual({ model: false, effort: false });
     expect(updateBody(view.box, r.form, r.handPicked)).toEqual({ conversationName: "Renamed" });
+  });
+
+  it("grants and revokes driving other projects, and offers it only when editing", async () => {
+    const user = userEvent.setup();
+    const lab = makeProject({ root: "/w/lab", id: "lab-1a2b3c4d" });
+    const other = makeProject({ root: "/w/other", id: "other-5e6f7a8b" });
+    const granted = makeBoxView({ box: { ...view.box, driveProjects: [other.id] } });
+    const server = new FakeServer({ boxes: [granted], projects: [lab, other] });
+    const onAccept = vi.fn(async (_r: BoxDialogResult) => null as string | null);
+    renderWithServer(
+      <BoxDialog
+        mode="edit"
+        source={granted}
+        projects={server.state.projects}
+        settings={server.state.settings}
+        initialDir="/w/site"
+        onAccept={onAccept}
+        onCancel={() => undefined}
+        onManageRemotes={() => undefined}
+      />,
+      server,
+    );
+    await user.click(screen.getByRole("button", { name: /Drive other projects/ }));
+    const labBox = screen.getByRole("checkbox", { name: /lab/ });
+    const otherBox = screen.getByRole("checkbox", { name: /other/ });
+    expect(labBox).not.toBeChecked();
+    expect(otherBox).toBeChecked();
+    // The box's own project isn't offered.
+    expect(screen.queryByRole("checkbox", { name: /\/w\/site/ })).toBeNull();
+    await user.click(labBox);
+    await user.click(otherBox);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onAccept).toHaveBeenCalledTimes(1));
+    const r = onAccept.mock.calls[0]![0];
+    expect(updateBody(granted.box, r.form, r.handPicked)).toEqual({ driveProjects: [lab.id] });
+  });
+
+  it("leaves the drive grant out of a fork and of an unchanged edit", async () => {
+    const granted = makeBoxView({ box: { ...view.box, driveProjects: ["other-5e6f7a8b"] } });
+    const server = new FakeServer({ boxes: [granted] });
+    renderWithServer(
+      <BoxDialog
+        mode="fork"
+        source={granted}
+        projects={server.state.projects}
+        settings={server.state.settings}
+        initialDir="/w/site"
+        onAccept={async () => null}
+        onCancel={() => undefined}
+        onManageRemotes={() => undefined}
+      />,
+      server,
+    );
+    expect(screen.queryByRole("button", { name: /Drive other projects/ })).toBeNull();
+    const form = formFromBox(granted.box, "edit", { model: "claude-opus-5-5", effort: "high" });
+    expect(updateBody(granted.box, form, { model: false, effort: false })).toEqual({});
   });
 
   it("lets a fork follow the settings for a model and effort the source leaves to them", async () => {

@@ -10,7 +10,8 @@
     "aio-engine": "./dist/main.js",
     "aio-secret": "./dist/secret-main.js",
     "aio-build": "./dist/build-main.js",
-    "aio-box-review": "./dist/box-review-main.js"
+    "aio-box-review": "./dist/box-review-main.js",
+    "aio-drive": "./dist/drive-main.js"
   },
   "exports": {
     ".": {

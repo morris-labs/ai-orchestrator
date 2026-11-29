@@ -53,6 +53,7 @@ rules:
   - Report on every criterion in the list, one entry each.
   - Mark a criterion unchecked when no test asserts the behavior it describes, even if a test names its ID.
   - Judge what the criterion means, not what the stubs or the tests happen to do.
+  - Mark a criterion unchecked when its tests assert behavior that contradicts an owner's criterion, and name the owner's criterion.
 ---
 
 You check the Test engineer's tests before any Developer starts. The

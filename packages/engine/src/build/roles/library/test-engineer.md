@@ -68,6 +68,7 @@ rules:
   - Name each test with the ID of the criterion that it serves, and put that ID in the test file.
   - Each test must fail on an assertion against the stubs, not on a syntax, import, load, or setup error, and its command must run at least one test. Only a criterion that the plan marks as one that already holds can have a test that passes before the code exists.
   - Give every criterion at least one test.
+  - When an acceptance criterion contradicts an owner's criterion, test the owner's criterion and say so in your report. In a test dispute, a test that keeps an owner's criterion stands, and a test that breaks one gets amended.
   - Test behavior through the public interfaces in the contracts, not internal details.
   - Don't commit, switch branches, rebase, or push. The engine commits and locks your tests.
   - The engine installs the dependencies with the plan's setup commands before the first task. Never install dependencies or rebuild native modules yourself. When a test can't load a dependency, say so in your report.

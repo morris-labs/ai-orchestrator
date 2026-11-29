@@ -164,6 +164,12 @@ export interface CoreBoxes {
   /** Types one message into the box's interactive session. */
   message(boxId: string, text: string): Promise<void>;
   /**
+   * The text of the box's main session pane, without styles, with up to
+   * `lines` lines of scrollback above it. Reads only. Throws `conflict`
+   * when the box isn't running.
+   */
+  screen(boxId: string, lines: number): Promise<string>;
+  /**
    * Types a message into the box's session when it can take it, and
    * confirms it from the transcript; never throws for a stopped box or a
    * session that shows a dialog. See `boxes/delivery.ts`.

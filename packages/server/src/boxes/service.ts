@@ -1340,6 +1340,13 @@ export class BoxService {
       else (next as Record<string, unknown>)[key] = v;
     }
     if (u.sshRemoteRefs !== undefined) next.sshRemoteRefs = u.sshRemoteRefs;
+    if (u.driveProjects !== undefined) {
+      const projects = [...new Set(u.driveProjects)];
+      // `get` throws `not_found` for a project that doesn't exist.
+      for (const projectId of projects) this.deps.projects.get(projectId);
+      if (projects.length > 0) next.driveProjects = projects;
+      else delete next.driveProjects;
+    }
     if (u.accounts !== undefined) {
       this.requireAccounts(u.accounts);
       const merged: BoxAccounts = { ...box.accounts };
@@ -1497,6 +1504,38 @@ export class BoxService {
   async sendMessage(id: string, text: string): Promise<void> {
     const result = await this.deliver(id, { text, confirm: false });
     if (!result.delivered) throw new ApiError("conflict", `${id}: ${result.reason}`);
+  }
+
+  /**
+   * `CoreBoxes.screen`: the text of the box's main session pane, without
+   * styles, with up to `lines` lines of scrollback. `capture-pane` only
+   * reads the pane. Throws `conflict` when the box isn't running.
+   */
+  async screen(id: string, lines: number): Promise<string> {
+    const box = this.get(id);
+    if (!this.isRunning(box)) throw new ApiError("conflict", `${id} is not running.`);
+    const scrollback = Math.max(0, Math.floor(lines));
+    const r = await this.deps.docker.exec(box.container, {
+      cmd: [
+        "tmux",
+        "capture-pane",
+        "-t",
+        `=${boxTmuxSession(box)}:`,
+        "-p",
+        "-J",
+        "-S",
+        String(-scrollback),
+      ],
+      user: this.env.user,
+      timeoutMs: 10_000,
+    });
+    if (r.exitCode !== 0) {
+      throw new ApiError(
+        "conflict",
+        `Could not read the session: ${(r.stderr || r.stdout).trim()}`,
+      );
+    }
+    return r.stdout;
   }
 
   /**
@@ -1673,6 +1712,18 @@ export class BoxService {
       // No container, or Docker is away; the record goes either way.
     }
     this.repos.projects.delete(project.id);
+    // A project's ID comes from its folder, so a grant left behind would
+    // cover a project added again at the same folder.
+    for (const b of this.repos.boxes.list()) {
+      if (!b.driveProjects?.includes(project.id)) continue;
+      const next: Box = {
+        ...b,
+        driveProjects: b.driveProjects.filter((id) => id !== project.id),
+        updatedAt: this.now(),
+      };
+      if (next.driveProjects?.length === 0) delete next.driveProjects;
+      this.publish(this.repos.boxes.put(next), this.status(next));
+    }
     return { removed: true, boxes: boxes.map((b) => b.id) };
   }
 

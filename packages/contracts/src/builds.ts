@@ -95,21 +95,73 @@ export const FlowRecommendationSchema = z
 export type FlowRecommendation = z.infer<typeof FlowRecommendationSchema>;
 
 /**
+ * A criterion the owner stated, in the owner's words. The planning team
+ * derives the plan's acceptance criteria from these, and every seat hears
+ * them with their precedence: where a derived criterion, a defaulted answer,
+ * or the policy's wording conflicts with one, the owner's criterion wins.
+ */
+export const OwnerCriterionSchema = z
+  .object({
+    /** The owner's own number or label, such as `3`, or `O1`, `O2`, and so on for unlabeled ones. */
+    id: PlanIdSchema,
+    /** The criterion, word for word as the owner wrote it. */
+    text: z.string().min(1),
+  })
+  .strict();
+export type OwnerCriterion = z.infer<typeof OwnerCriterionSchema>;
+
+/**
  * An open question in the Analyst's spec, with the answer the Analyst
  * recommends. The Project manager takes the recommended answer for a
  * question that changes no acceptance criterion, and asks the owner the
- * rest.
+ * rest. A question whose honest answer departs from an owner's criterion
+ * names it in `conflictsWith` and has no recommended answer: the owner
+ * decides whether to keep the criterion or change it.
  */
 export const BuildQuestionSchema = z
   .object({
     /** The question, in one sentence. */
     question: z.string().min(1),
-    /** The answer the Analyst recommends, in one or two sentences. */
-    recommendedAnswer: z.string().min(1),
+    /**
+     * The answer the Analyst recommends, in one or two sentences. `null` or
+     * absent only for a question that departs from an owner's criterion.
+     */
+    recommendedAnswer: z.string().min(1).nullable().optional(),
     /** Whether an answer other than the recommended one would change an acceptance criterion. */
     changesCriterion: z.boolean(),
+    /**
+     * The owner's criterion that the question's honest answer departs from,
+     * by its ID in `ownerCriteria`. `null` or absent for any other question.
+     */
+    conflictsWith: PlanIdSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((q, ctx) => {
+    if (q.conflictsWith == null) {
+      if (q.recommendedAnswer == null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["recommendedAnswer"],
+          message: "give the question a recommended answer",
+        });
+      }
+      return;
+    }
+    if (q.recommendedAnswer != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["recommendedAnswer"],
+        message: `a question that departs from owner criterion ${q.conflictsWith} has no recommended answer: the owner keeps the criterion or changes it`,
+      });
+    }
+    if (!q.changesCriterion) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["changesCriterion"],
+        message: `a question that departs from owner criterion ${q.conflictsWith} changes a criterion`,
+      });
+    }
+  });
 export type BuildQuestion = z.infer<typeof BuildQuestionSchema>;
 
 /**
@@ -292,6 +344,8 @@ function checkMilestones(
 const BuildSpecFieldsSchema = BuildSpecTextSchema.extend({
   /** The build plan's title. */
   title: z.string().min(1),
+  /** The criteria the owner stated, word for word. Empty when the owner stated none. */
+  ownerCriteria: z.array(OwnerCriterionSchema).default([]),
   criteria: z.array(BuildCriterionSchema.extend({ verification: VerificationMethodSchema })).min(1),
   size: BuildSizeSchema,
   usageEstimate: UsageEstimateSchema,
@@ -306,10 +360,29 @@ function checkSpec(
   spec: {
     size: BuildSize;
     criteria: readonly { id: string }[];
+    ownerCriteria: readonly OwnerCriterion[];
+    questions: readonly BuildQuestion[];
     recommendation: FlowRecommendation | null;
   },
   ctx: z.RefinementCtx,
 ): void {
+  for (const id of duplicates(spec.ownerCriteria.map((c) => c.id))) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["ownerCriteria"],
+      message: `owner criterion ${id} is listed twice`,
+    });
+  }
+  const owned = new Set(spec.ownerCriteria.map((c) => c.id));
+  spec.questions.forEach((q, i) => {
+    if (q.conflictsWith != null && !owned.has(q.conflictsWith)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["questions", i, "conflictsWith"],
+        message: `ownerCriteria has no criterion ${q.conflictsWith}`,
+      });
+    }
+  });
   if (spec.recommendation) {
     const { flow, highRisk } = spec.recommendation;
     const expected = thresholdFlow(spec.size, highRisk);
@@ -416,6 +489,12 @@ export const BuildPlanSchema = z
      * needs it. A frozen plan without it runs as a pipeline build.
      */
     flow: BuildFlowSchema.nullable().optional(),
+    /**
+     * The criteria the owner stated, word for word. They rank above the
+     * derived `criteria`, the defaulted answers, and the policy's wording.
+     * Absent rather than empty, so that a plan without them keeps its hash.
+     */
+    ownerCriteria: z.array(OwnerCriterionSchema).optional(),
     criteria: z.array(BuildCriterionSchema).min(1),
     /** The Architect's architecture, in Markdown. */
     architecture: z.string().min(1).nullable().default(null),
@@ -508,6 +587,7 @@ export function draftBuildPlan(
     services: spec.services,
     recommendation: spec.recommendation,
     flow: null,
+    ...(spec.ownerCriteria.length > 0 ? { ownerCriteria: spec.ownerCriteria } : {}),
     criteria: spec.criteria,
     architecture: design.architecture,
     sharedFiles: design.sharedFiles,
@@ -522,12 +602,33 @@ export function draftBuildPlan(
 
 /**
  * The answers that the Project manager takes by default: the recommended
- * answer of each question that changes no acceptance criterion.
+ * answer of each question that changes no acceptance criterion. A question
+ * that departs from an owner's criterion is never one of them, whatever the
+ * owner said about recommended answers.
  */
 export function defaultedAnswers(questions: readonly BuildQuestion[]): BuildDefaultedAnswer[] {
-  return questions
-    .filter((q) => !q.changesCriterion)
-    .map((q) => ({ question: q.question, answer: q.recommendedAnswer }));
+  return questions.flatMap((q) =>
+    !q.changesCriterion && q.conflictsWith == null && q.recommendedAnswer != null
+      ? [{ question: q.question, answer: q.recommendedAnswer }]
+      : [],
+  );
+}
+
+/** The questions that depart from an owner's criterion, which only the owner answers. */
+export function departingQuestions(
+  questions: readonly BuildQuestion[],
+): Array<BuildQuestion & { conflictsWith: string }> {
+  return questions.filter(
+    (q): q is BuildQuestion & { conflictsWith: string } => q.conflictsWith != null,
+  );
+}
+
+/** How the owner hears a departing question: the criterion, the departure, and the choice. */
+export function departingQuestionText(question: {
+  question: string;
+  conflictsWith: string;
+}): string {
+  return `This departs from owner criterion ${question.conflictsWith}: ${question.question} Keep the criterion or change it?`;
 }
 
 /** A request to start a build. */

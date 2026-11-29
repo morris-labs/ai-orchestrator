@@ -323,6 +323,11 @@ The image, `aio-agent` by default, is built on the host from
   its result. It sends `AIO_BOX_ID`; the server takes the project from the
   broker socket or token and refuses another project's box or another
   branch. Run `aio-box-review --help` for its requests.
+- `/usr/local/bin/aio-drive`, from the engine package, which drives the
+  boxes and review runs of a project the owner granted the box, through the
+  secrets broker. It sends `AIO_BOX_ID`; the server checks the box's
+  `driveProjects` grant for every target. See
+  [Drive another project's boxes](box-drive.md).
 
 The server creates each container with the keeper as its command, the
 project root mounted at its container path (the same path on Linux and

@@ -117,6 +117,17 @@ describe("the aio-build skill", () => {
     expect(plan.push).toBeNull();
     expect(plan.flow).toBeNull();
     expect(plan.recommendation?.flow).toBe("single_session");
+    expect(plan.ownerCriteria?.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the owner's criteria word for word and never defaults a departing question", () => {
+    const text = fs.readFileSync(path.join(PACKAGED_SKILLS_DIR, "aio-build", "SKILL.md"), "utf8");
+    expect(text).toMatch(/owner's\s+criteria\s+word\s+for\s+word/);
+    expect(text).toContain("`conflictsWith`");
+    expect(text).toMatch(/keep\s+the\s+criterion\s+or\s+change\s+it/);
+    expect(text).toMatch(
+      /even\s+when\s+the\s+owner\s+said\s+to\s+take\s+the\s+recommended\s+answers/,
+    );
   });
 
   it("asks the owner only the questions that change a criterion", () => {

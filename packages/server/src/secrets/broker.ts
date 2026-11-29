@@ -18,6 +18,11 @@
 // its own branch and read its result (`BROKER_ROUTES.reviewStart` and
 // `reviewRuns`). The socket or token gives the project; the source checks
 // the box and the branch.
+//
+// With a drive source, the broker also serves the drive routes
+// (`BROKER_ROUTES.drive*`): a box that the owner granted another project
+// drives that project's boxes and review runs. The log line of each names
+// the driving box and the target. No broker route changes a grant.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -34,8 +39,15 @@ import {
   brokerTcpUrl,
   BrokerReadRequestSchema,
   BrokerReviewStartRequestSchema,
+  BrokerDriveCreateRequestSchema,
+  BrokerDriveMessageRequestSchema,
+  BrokerDriveReviewStartRequestSchema,
+  BrokerDriveStopRequestSchema,
+  DRIVE_DEFAULT_SCREEN_LINES,
+  DRIVE_MAX_SCREEN_LINES,
   type BrokerErrorCode,
 } from "@aio/contracts";
+import type { BoxDrive } from "../api/box-drive.js";
 import type { BoxReview } from "../api/box-review.js";
 import { ApiError, STATUS_BY_CODE, toApiError } from "../api/errors.js";
 
@@ -72,6 +84,8 @@ export interface SecretsBrokerOptions {
   source: BrokerSource;
   /** Serves a box's review requests. Absent means the broker has no review routes. */
   review?: BoxReview;
+  /** Serves the drive routes of granted boxes. Absent means the broker has no drive routes. */
+  drive?: BoxDrive;
   /** The host directory that holds a container's socket. */
   dirFor: (container: string) => string;
   log: (message: string) => void;
@@ -438,6 +452,14 @@ export class SecretsBroker {
           throw new ApiError("validation", "Name a run ID in the path and a boxId in the query.");
         }
         send(res, 200, await this.opts.review.get(target.projectId, boxId, runId));
+      } else if (this.opts.drive && route?.startsWith("/v1/drive/")) {
+        const out = { kind: `drive ${kind}`, caller: "" };
+        try {
+          await this.handleDrive(this.opts.drive, target, req, res, route, out);
+        } finally {
+          kind = out.kind;
+          caller = out.caller;
+        }
       } else {
         throw new ApiError("not_found", `The secrets broker has no route ${kind}.`);
       }
@@ -449,6 +471,104 @@ export class SecretsBroker {
         : "internal";
       this.logRequest(target.container, kind, names, caller, code);
       send(res, STATUS_BY_CODE[code], { error: { code, message: apiError.message } });
+    }
+  }
+
+  /**
+   * Serves one drive route. It fills `out` with what the log line names,
+   * the route and the driving box with its target, before it acts, so a
+   * refused request is logged with its target too. Message text never
+   * reaches the log.
+   */
+  private async handleDrive(
+    drive: BoxDrive,
+    target: BrokerTarget,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    route: string,
+    out: { kind: string; caller: string },
+  ): Promise<void> {
+    const query = new URL(req.url ?? "", "http://broker").searchParams;
+    const queryBox = query.get("boxId") ?? "";
+    const needBox = () => {
+      if (queryBox === "") throw new ApiError("validation", "Name the driving box in boxId.");
+    };
+    const project = target.projectId;
+    const body = async () => JSON.parse(await readBody(req)) as unknown;
+    if (req.method === "GET" && route === BROKER_ROUTES.driveProjects) {
+      out.kind = "drive projects";
+      out.caller = `box ${queryBox}`;
+      needBox();
+      send(res, 200, await drive.projects(project, queryBox));
+    } else if (req.method === "GET" && route === BROKER_ROUTES.driveBoxes) {
+      const projectId = query.get("projectId") ?? "";
+      out.kind = "drive list";
+      out.caller = `box ${queryBox} project ${projectId}`;
+      needBox();
+      if (projectId === "") throw new ApiError("validation", "Name the project in projectId.");
+      send(res, 200, await drive.boxes(project, queryBox, projectId));
+    } else if (req.method === "POST" && route === BROKER_ROUTES.driveBoxes) {
+      out.kind = "drive create";
+      const request = BrokerDriveCreateRequestSchema.parse(await body());
+      out.caller = `box ${request.boxId} project ${request.projectId}`;
+      const job = await drive.create(project, request);
+      out.caller += ` job ${job.id}`;
+      send(res, 201, job);
+    } else if (req.method === "GET" && route.startsWith(`${BROKER_ROUTES.driveJobs}/`)) {
+      const jobId = decodeURIComponent(route.slice(BROKER_ROUTES.driveJobs.length + 1));
+      out.kind = "drive job";
+      out.caller = `box ${queryBox} job ${jobId}`;
+      needBox();
+      if (jobId === "" || jobId.includes("/")) {
+        throw new ApiError("validation", "Name a job ID in the path.");
+      }
+      send(res, 200, await drive.job(project, queryBox, jobId));
+    } else if (req.method === "POST" && route === BROKER_ROUTES.driveMessage) {
+      out.kind = "drive message";
+      const request = BrokerDriveMessageRequestSchema.parse(await body());
+      out.caller = `box ${request.boxId} target ${request.target} (${request.text.length} characters)`;
+      await drive.message(project, request);
+      send(res, 200, { ok: true });
+    } else if (req.method === "GET" && route === BROKER_ROUTES.driveScreen) {
+      const targetBox = query.get("target") ?? "";
+      out.kind = "drive screen";
+      out.caller = `box ${queryBox} target ${targetBox}`;
+      needBox();
+      if (targetBox === "") throw new ApiError("validation", "Name the box to read in target.");
+      const rawLines = query.get("lines");
+      const lines = rawLines === null ? DRIVE_DEFAULT_SCREEN_LINES : Number(rawLines);
+      if (!Number.isInteger(lines) || lines < 0 || lines > DRIVE_MAX_SCREEN_LINES) {
+        throw new ApiError(
+          "validation",
+          `lines takes a whole number from 0 to ${DRIVE_MAX_SCREEN_LINES}.`,
+        );
+      }
+      send(res, 200, await drive.screen(project, queryBox, targetBox, lines));
+    } else if (req.method === "POST" && route === BROKER_ROUTES.driveStop) {
+      out.kind = "drive stop";
+      const request = BrokerDriveStopRequestSchema.parse(await body());
+      out.caller = `box ${request.boxId} target ${request.target}`;
+      send(res, 200, await drive.stop(project, request));
+    } else if (req.method === "POST" && route === BROKER_ROUTES.driveReviewStart) {
+      out.kind = "drive review start";
+      const request = BrokerDriveReviewStartRequestSchema.parse(await body());
+      out.caller = `box ${request.boxId} project ${request.projectId}${
+        request.targetBox ? ` target ${request.targetBox}` : ""
+      }`;
+      const run = await drive.startReview(project, request);
+      out.caller += ` run ${run.id}`;
+      send(res, 201, run);
+    } else if (req.method === "GET" && route.startsWith(`${BROKER_ROUTES.driveReviewRuns}/`)) {
+      const runId = decodeURIComponent(route.slice(BROKER_ROUTES.driveReviewRuns.length + 1));
+      out.kind = "drive review run";
+      out.caller = `box ${queryBox} run ${runId}`;
+      needBox();
+      if (runId === "" || runId.includes("/")) {
+        throw new ApiError("validation", "Name a run ID in the path.");
+      }
+      send(res, 200, await drive.reviewRun(project, queryBox, runId));
+    } else {
+      throw new ApiError("not_found", `The secrets broker has no route ${out.kind}.`);
     }
   }
 

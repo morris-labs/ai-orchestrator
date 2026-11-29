@@ -28,6 +28,11 @@ export interface BoxForm {
   /** The account (`VENDOR/NAME`) of the platform's CLI; `""` uses the vendor's default. */
   account: string;
   sshRemoteRefs: string[];
+  /**
+   * The projects this box may drive with `aio-drive`. Edit mode only;
+   * absent leaves the grant as it is.
+   */
+  driveProjects?: string[];
 }
 
 /**
@@ -206,6 +211,7 @@ export function formFromBox(
     skipPermissions: box.skipPermissions,
     account: box.accounts?.[box.platform] ?? "",
     sshRemoteRefs: [...box.sshRemoteRefs],
+    ...(mode === "edit" ? { driveProjects: [...(box.driveProjects ?? [])] } : {}),
   };
 }
 
@@ -242,5 +248,10 @@ export function updateBody(
   const refs = [...form.sshRemoteRefs].sort();
   if (JSON.stringify(refs) !== JSON.stringify([...box.sshRemoteRefs].sort()))
     out.sshRemoteRefs = form.sshRemoteRefs;
+  if (form.driveProjects !== undefined) {
+    const drive = [...form.driveProjects].sort();
+    if (JSON.stringify(drive) !== JSON.stringify([...(box.driveProjects ?? [])].sort()))
+      out.driveProjects = form.driveProjects;
+  }
   return out;
 }

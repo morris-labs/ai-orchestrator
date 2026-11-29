@@ -2,10 +2,18 @@
 // socket that the server opens for each project container and mounts into
 // it, or, under Docker Desktop, over TCP on the host's loopback address with
 // a bearer token. The engine and the `aio-secret` client in the image speak
-// it, and the `aio-box-review` client uses its review routes to start a
-// review run of a box's own branch. See `docs/secrets.md`.
+// it, the `aio-box-review` client uses its review routes to start a
+// review run of a box's own branch, and the `aio-drive` client uses its
+// drive routes to drive the boxes of a project the owner granted. See
+// `docs/secrets.md` and `docs/box-drive.md`.
 import { z } from "zod";
-import { ApiErrorCodeSchema, EnvVarNameSchema } from "./common.js";
+import {
+  ApiErrorCodeSchema,
+  EffortSchema,
+  EnvVarNameSchema,
+  IsoDateTimeSchema,
+  PlatformSchema,
+} from "./common.js";
 import { FindingSchema } from "./findings.js";
 import { ProfileSchema, RunDepthSchema, RunStateSchema } from "./runs.js";
 
@@ -87,6 +95,32 @@ export const BROKER_ROUTES = {
    * with its findings. See `BrokerReviewRunResponseSchema`.
    */
   reviewRuns: "/v1/review/runs",
+  /**
+   * `GET /v1/drive/projects?boxId=BOX_ID`: the projects the box's drive
+   * grant names. See `BrokerDriveProjectsResponseSchema`.
+   */
+  driveProjects: "/v1/drive/projects",
+  /**
+   * `GET /v1/drive/boxes?boxId=BOX_ID&projectId=PROJECT_ID`: a granted
+   * project's boxes. `POST`: creates a box there, as a job. See
+   * `BrokerDriveCreateRequestSchema`.
+   */
+  driveBoxes: "/v1/drive/boxes",
+  /** `GET /v1/drive/jobs/JOB_ID?boxId=BOX_ID`: a box creation job that box started. */
+  driveJobs: "/v1/drive/jobs",
+  /** `POST`: types one message into a granted box's session. */
+  driveMessage: "/v1/drive/message",
+  /**
+   * `GET /v1/drive/screen?boxId=BOX_ID&target=TARGET&lines=N`: the text of
+   * a granted box's session pane, with `N` lines of scrollback.
+   */
+  driveScreen: "/v1/drive/screen",
+  /** `POST`: stops a granted box's session. */
+  driveStop: "/v1/drive/stop",
+  /** `POST`: starts a review run in a granted project. */
+  driveReviewStart: "/v1/drive/review/start",
+  /** `GET /v1/drive/review/runs/RUN_ID?boxId=BOX_ID`: a granted project's run and its findings. */
+  driveReviewRuns: "/v1/drive/review/runs",
 } as const;
 
 /** The most names one read request can ask for. */
@@ -149,19 +183,168 @@ export const BrokerReviewRunResponseSchema = z.object({
 });
 export type BrokerReviewRunResponse = z.infer<typeof BrokerReviewRunResponseSchema>;
 
+// ---------------------------------------------------------------------------
+// Drive routes
+
+/**
+ * A box's status, as `BoxStatusSchema` in `events.ts` names it. Repeated
+ * here because `events.ts` imports this module through `records.ts`.
+ */
+const DriveBoxStatusSchema = z.enum(["running", "starting", "stopping", "stopped"]);
+
+/** A box ID as the drive routes take it. */
+const DriveBoxIdSchema = z.string().min(1).max(200);
+
+/** The most scrollback lines one screen read returns. */
+export const DRIVE_MAX_SCREEN_LINES = 2000;
+
+/** The scrollback lines a screen read returns by default. */
+export const DRIVE_DEFAULT_SCREEN_LINES = 100;
+
+/** The longest message one drive request can type. */
+export const DRIVE_MAX_MESSAGE_CHARS = 8000;
+
+/** A granted project, as `GET /v1/drive/projects` lists it. */
+export const DriveProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  /** The project's folder, which is every box's target directory there. */
+  root: z.string().min(1),
+});
+export type DriveProject = z.infer<typeof DriveProjectSchema>;
+
+export const BrokerDriveProjectsResponseSchema = z.object({
+  projects: z.array(DriveProjectSchema),
+});
+export type BrokerDriveProjectsResponse = z.infer<typeof BrokerDriveProjectsResponseSchema>;
+
+/**
+ * A box of a granted project, as the drive routes show it: what a driver
+ * needs to work with it, and nothing of its accounts, remotes, or settings.
+ */
+export const DriveBoxSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  conversationName: z.string(),
+  platform: PlatformSchema,
+  status: DriveBoxStatusSchema,
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  branch: z.string().min(1).optional(),
+  /** The directory the box works in, as its container sees it. */
+  workDir: z.string().min(1),
+  /** The run that holds the box's working tree, or `null`. */
+  activeRunId: z.string().min(1).nullable(),
+});
+export type DriveBox = z.infer<typeof DriveBoxSchema>;
+
+export const BrokerDriveBoxesResponseSchema = z.object({ boxes: z.array(DriveBoxSchema) });
+export type BrokerDriveBoxesResponse = z.infer<typeof BrokerDriveBoxesResponseSchema>;
+
+/**
+ * The body of `POST /v1/drive/boxes`: a new box in a granted project, with
+ * the options of `aio box new` that touch nothing outside the project. The
+ * box's target directory is the project's folder, it starts a new
+ * conversation, and it uses the default accounts.
+ */
+export const BrokerDriveCreateRequestSchema = z
+  .object({
+    /** The driving box: `AIO_BOX_ID` in its session. */
+    boxId: DriveBoxIdSchema,
+    projectId: z.string().min(1).max(200),
+    /** The conversation name; a worktree or workspace layout needs one. */
+    name: z.string().max(200).default(""),
+    platform: PlatformSchema.default("claude"),
+    model: z.string().min(1).max(200).optional(),
+    effort: EffortSchema.optional(),
+    layout: z.enum(["worktree", "workspace", "root", "auto"]).default("auto"),
+    /** Passes `--allow-dangerously-skip-permissions`. Default: true, as for `aio box new`. */
+    skipPermissions: z.boolean().default(true),
+    /** False saves the box without starting it. Default: true. */
+    start: z.boolean().default(true),
+  })
+  .strict();
+export type BrokerDriveCreateRequest = z.infer<typeof BrokerDriveCreateRequestSchema>;
+export type BrokerDriveCreateInput = z.input<typeof BrokerDriveCreateRequestSchema>;
+
+/** A box creation job, as the drive routes show it. */
+export const DriveJobSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum(["running", "finished", "failed"]),
+  /** The box the job created, once known, or `null`. */
+  boxId: z.string().min(1).nullable(),
+  error: z.object({ code: ApiErrorCodeSchema, message: z.string() }).nullable(),
+  startedAt: IsoDateTimeSchema,
+  finishedAt: IsoDateTimeSchema.nullable(),
+});
+export type DriveJob = z.infer<typeof DriveJobSchema>;
+
+/** The body of `POST /v1/drive/message`. */
+export const BrokerDriveMessageRequestSchema = z
+  .object({
+    boxId: DriveBoxIdSchema,
+    /** The box to type into, in a granted project. */
+    target: DriveBoxIdSchema,
+    text: z.string().min(1).max(DRIVE_MAX_MESSAGE_CHARS),
+  })
+  .strict();
+export type BrokerDriveMessageRequest = z.infer<typeof BrokerDriveMessageRequestSchema>;
+
+/** The body of `POST /v1/drive/stop`. */
+export const BrokerDriveStopRequestSchema = z
+  .object({ boxId: DriveBoxIdSchema, target: DriveBoxIdSchema })
+  .strict();
+export type BrokerDriveStopRequest = z.infer<typeof BrokerDriveStopRequestSchema>;
+
+/** The response of `GET /v1/drive/screen`. */
+export const BrokerDriveScreenResponseSchema = z.object({
+  target: z.string().min(1),
+  status: DriveBoxStatusSchema,
+  /** The pane's text without styles, oldest line first. */
+  screen: z.string(),
+});
+export type BrokerDriveScreenResponse = z.infer<typeof BrokerDriveScreenResponseSchema>;
+
+/**
+ * The body of `POST /v1/drive/review/start`: a review run in a granted
+ * project, with the options of `aio review start`. Name the repository with
+ * `repo`, as the project's container sees it, or a box of the project with
+ * `targetBox`, whose working tree and branch the run then reviews and holds.
+ */
+export const BrokerDriveReviewStartRequestSchema = z
+  .object({
+    boxId: DriveBoxIdSchema,
+    projectId: z.string().min(1).max(200),
+    targetBox: DriveBoxIdSchema.optional(),
+    /** An absolute path inside the project's folder. */
+    repo: z.string().min(1).max(1000).optional(),
+    base: z.string().min(1).max(500).optional(),
+    tip: z.string().min(1).max(500).optional(),
+    exactBase: z.boolean().optional(),
+    readOnly: z.boolean().optional(),
+    profile: ProfileSchema.optional(),
+    depth: RunDepthSchema.optional(),
+  })
+  .strict();
+export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStartRequestSchema>;
+
 /**
  * The error codes the broker returns: `not_found` for a name the project
- * doesn't list or a box outside the project, `secrets_locked` and
- * `secrets_unavailable` as in the server API, `validation` for a malformed
- * request or another branch, `unauthorized` for a TCP request without the
- * right bearer token, `run_not_found`, `conflict`, and `engine_mismatch` for
- * a review request the project's engine can't take, and `internal`.
+ * doesn't list, a box outside the project, or a project that no drive grant
+ * names, `secrets_locked` and `secrets_unavailable` as in the server API,
+ * `validation` for a malformed request or another branch, `unauthorized`
+ * for a TCP request without the right bearer token, `run_not_found`,
+ * `conflict`, and `engine_mismatch` for a review request the project's
+ * engine can't take, `image_missing` and `stale_mounts` for a box the
+ * server can't create or start, and `internal`.
  */
 export const BrokerErrorCodeSchema = ApiErrorCodeSchema.extract([
   "not_found",
   "run_not_found",
   "conflict",
   "engine_mismatch",
+  "image_missing",
+  "stale_mounts",
   "unauthorized",
   "secrets_locked",
   "secrets_unavailable",
