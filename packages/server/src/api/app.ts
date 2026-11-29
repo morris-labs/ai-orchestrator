@@ -56,7 +56,7 @@ import { installService, serviceInstalled } from "../systemd/service.js";
 import { DockerExecBackend, type ExecBackend } from "../terminals/exec.js";
 import { UsageService } from "../usage/usage-service.js";
 import { UsageStore } from "../usage/usage-store.js";
-import { UsageWatcher, projectManagerBoxes, projectManagerMessage } from "../usage/watcher.js";
+import { UsageWatcher } from "../usage/watcher.js";
 import { PmDelivery } from "../events/pm-delivery.js";
 
 export interface AppOptions {
@@ -254,7 +254,8 @@ export async function startApp(options: AppOptions): Promise<App> {
     releaseBox: (boxId) =>
       sessionMessages.send(boxId, RELEASE_EDITS_MESSAGE, { withdraws: HOLD_EDITS_MESSAGE }),
   });
-  // Escalations, digests, and usage alerts reach the Project manager's session.
+  // Escalations and digests reach the Project manager's session. Usage
+  // alerts don't: they reach the owner through the apps and the desktop only.
   const pmDelivery = new PmDelivery({
     builds: buildMirror,
     engines: { get: (container) => engineSupervisor?.get(container) },
@@ -266,13 +267,7 @@ export async function startApp(options: AppOptions): Promise<App> {
     settings,
     build: (buildId) => buildMirror.get(buildId),
     alerted: (buildId) => notifier.hasBuildAlert(buildId),
-    alert: (alert) => {
-      notifier.usageAlert(alert);
-      const text = projectManagerMessage(alert);
-      for (const boxId of projectManagerBoxes(alert, buildMirror.list())) {
-        pmDelivery.alert(boxId, text);
-      }
-    },
+    alert: (alert) => notifier.usageAlert(alert),
   });
   let apiServer: ApiServer | null = null;
   const multiHost = new MultiHost({

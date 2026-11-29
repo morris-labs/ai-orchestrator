@@ -185,10 +185,9 @@ transcript shows its marker. When the transcript holds the marker already,
 the server marks the item delivered without typing it again.
 
 The server tries again when a box starts, when the server starts, and once
-a minute for items that wait. Usage watcher alerts take the same path, and
-an alert for a stopped box waits in the server's memory until the box
-starts. An alert, a hold or release edits message, and a `boxes.message`
-request have no marker, and their text can repeat an earlier message, so
+a minute for items that wait. Usage watcher alerts never reach a box's
+session: they appear only in the apps and as desktop notifications. A hold
+or release edits message and a `boxes.message` request have no marker, and their text can repeat an earlier message, so
 the server types each one every time. The transcript confirms such a
 message when it holds one more copy of the text than before the server
 typed it.
@@ -198,7 +197,7 @@ review run holds or releases a box's edits, use the same checks: a Claude
 Code session that shows a dialog or holds unsent text refuses the message
 with `conflict`. The server can't read a Codex or GitHub Copilot session's
 screen, so it types nothing into one: `boxes.message` refuses it with
-`conflict`, and pointers and usage alerts for it don't go out.
+`conflict`, and pointers for it don't go out.
 
 The hold and release edits messages wait while the session can't take
 them: the server tries again every five seconds, for up to 30 minutes. When
