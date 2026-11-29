@@ -120,10 +120,7 @@ describe("a Claude call that the engine stops", () => {
   it("records the tokens its stream reported, in its lease and a call record", async () => {
     const world = await buildWorld();
     world.script({
-      claude: [
-        { match: "Task T1", delayMs: 20_000, tokens: { input: 3000, output: 40 } },
-        CLOSING,
-      ],
+      claude: [{ match: "Task T1", delayMs: 20_000, tokens: { input: 3000, output: 40 } }, CLOSING],
       codex: [CLOSING],
     });
 

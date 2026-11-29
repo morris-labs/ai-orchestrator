@@ -37,6 +37,13 @@ import { SecretsService } from "../secrets/secrets-service.js";
 import { brokerDirFor, dataDirOf, dataPath } from "../records/env.js";
 import { MultiHost, type MachineRole, type MultiHostOptions } from "../hub/multihost.js";
 import { UpgradeService, imageBuildFailureMessage, saveImageBuildLog } from "../setup/upgrade.js";
+import {
+  UPGRADE_REQUEST_FILE,
+  clearUpgradeRequest,
+  planUpgrade,
+  readUpgradeRequest,
+  upgradeBuildArgs,
+} from "../setup/upgrade-plan.js";
 import { SetupService } from "../setup/setup-service.js";
 import { UpdateChecker } from "../setup/updates.js";
 import { HOLD_EDITS_MESSAGE, RELEASE_EDITS_MESSAGE } from "./handlers.js";
@@ -355,6 +362,10 @@ export async function startApp(options: AppOptions): Promise<App> {
     dataDirOf({ home: options.home, dataDir: options.dataDir }),
     "upgrade-image-build.log",
   );
+  const upgradeRequestFile = path.join(
+    dataDirOf({ home: options.home, dataDir: options.dataDir }),
+    UPGRADE_REQUEST_FILE,
+  );
   const upgrade = new UpgradeService({
     core,
     recordFile: path.join(
@@ -362,12 +373,29 @@ export async function startApp(options: AppOptions): Promise<App> {
       "upgrade-open-work.json",
     ),
     runs: () => runMirror.list(),
+    plan: async () => {
+      const plan = planUpgrade({
+        image: core.image.upgradeFacts ? await core.image.upgradeFacts() : null,
+        expectedEngine: options.expectedEngineVersion,
+        updateCliRequested: readUpgradeRequest(upgradeRequestFile).updateCli,
+        now: Date.now(),
+      });
+      log(
+        plan.action === "keep"
+          ? "Upgrade plan: keep the image, because the engine is unchanged"
+          : plan.action === "reuse-cli"
+            ? "Upgrade plan: rebuild the engine layer with the image's CLI versions"
+            : `Upgrade plan: rebuild with the latest CLI versions (${plan.reason})`,
+      );
+      return plan;
+    },
+    clearRequest: () => clearUpgradeRequest(upgradeRequestFile),
     imageCurrent: async () => {
       const status = await core.image.status();
       return status.exists && status.engineMatches;
     },
-    build: async (signal, progress) => {
-      const job = setup.buildImage("upgrade");
+    build: async (signal, progress, plan) => {
+      const job = setup.buildImage("upgrade", plan ? upgradeBuildArgs(plan) : []);
       upgradeBuildJob = job.id;
       const stop = () => jobs.stop(job.id);
       signal?.addEventListener("abort", stop, { once: true });
@@ -405,7 +433,8 @@ export async function startApp(options: AppOptions): Promise<App> {
         signal?.removeEventListener("abort", stop);
         attachment.detach();
       }
-      return output.includes("AIO_UPGRADE_IMAGE=pinned") ? "pinned" : "latest";
+      if (output.includes("AIO_UPGRADE_IMAGE=pinned")) return "pinned";
+      return output.includes("AIO_UPGRADE_IMAGE=reused") ? "reused" : "latest";
     },
     resume: async (projectId, runId, signal) => {
       const deadline = Date.now() + 240_000;

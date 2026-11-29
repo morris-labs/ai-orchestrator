@@ -12,7 +12,15 @@
 #
 # The CLI versions come from the pins in image/versions.env. With
 # --update-cli, the script first resolves the latest versions from npm,
-# builds with them and saves the pins only when the build succeeds.
+# builds with them and saves the pins only when the build succeeds. With
+# --pin, it builds with the given version for this build only.
+#
+# Every build labels the image with the engine identity (aio.engine-version),
+# the CLI versions (aio.cli.claude, aio.cli.codex, aio.cli.copilot), and the
+# time the CLIs were built (aio.cli.built-at, in epoch seconds). The server
+# reads them to decide whether an upgrade needs a build at all, and which
+# CLI versions a rebuild keeps. Labels set with --label don't change any
+# layer, so they never stop Docker's cache from serving one.
 #
 # The engine build writes a content hash to dist/identity. The image records
 # VERSION+HASH in /etc/aio-engine-version, and the server expects the
@@ -42,7 +50,14 @@ PRINT=0
 PACK_ONLY=0
 UPDATE_CLI=0
 UPGRADE=0
+REUSE_CLI=0
+CLI_BUILT_AT=""
 FORWARD_ARGS=()
+# The --pin and --cli-built-at options, which an upgrade forwards only to
+# its first build, not to the fallback.
+PIN_ARGS=()
+PIN_KEYS=()
+PIN_VALUES=()
 USER_NAME=""
 USER_UID=""
 USER_GID=""
@@ -67,6 +82,15 @@ Options:
   --gid GID              Give the image's user gid GID. Default: \$(id -g) on Linux,
                          else 1000.
   --upgrade              Build latest CLIs, fall back to pins on failure, and keep one previous image.
+  --reuse-cli            With --upgrade, build with the --pin versions instead of
+                         the latest CLIs. Nothing busts the CLI layer, so Docker's
+                         cache serves it when the versions match the last build.
+  --pin KEY=VERSION      Build with VERSION for KEY (CLAUDE_CODE_VERSION,
+                         CODEX_VERSION, or COPILOT_VERSION) instead of its pin,
+                         for this build only. Repeat it for each CLI.
+  --cli-built-at SECONDS Record SECONDS (epoch seconds) as the CLIs' build time in
+                         the aio.cli.built-at label. Default: now. An upgrade
+                         that keeps the CLIs passes their original build time.
   --update-cli           Update the agent CLIs to their latest versions. Resolves
                          the latest Claude Code, Codex, and Copilot versions from
                          npm, saves them to $VERSIONS after a successful build
@@ -85,13 +109,30 @@ USAGE
 }
 
 while (($#)); do
-  [[ "$1" == --upgrade ]] || FORWARD_ARGS+=("$1")
+  case "$1" in
+    --upgrade | --reuse-cli | --pin | --cli-built-at) ;;
+    *) FORWARD_ARGS+=("$1") ;;
+  esac
   case "$1" in
     --tag) FORWARD_ARGS+=("$2"); TAG="${2:?--tag needs a value}"; shift ;;
     --user) FORWARD_ARGS+=("$2"); USER_NAME="${2:?--user needs a value}"; shift ;;
     --uid) FORWARD_ARGS+=("$2"); USER_UID="${2:?--uid needs a value}"; shift ;;
     --gid) FORWARD_ARGS+=("$2"); USER_GID="${2:?--gid needs a value}"; shift ;;
     --upgrade) UPGRADE=1 ;;
+    --reuse-cli) REUSE_CLI=1 ;;
+    --pin)
+      pin="${2:-}"
+      [[ "$pin" =~ ^(CLAUDE_CODE_VERSION|CODEX_VERSION|COPILOT_VERSION)=[A-Za-z0-9._+-]+$ ]] ||
+        die "--pin takes CLAUDE_CODE_VERSION, CODEX_VERSION, or COPILOT_VERSION=VERSION, not: $pin"
+      PIN_ARGS+=(--pin "$pin")
+      PIN_KEYS+=("${pin%%=*}")
+      PIN_VALUES+=("${pin#*=}")
+      shift ;;
+    --cli-built-at)
+      CLI_BUILT_AT="${2:-}"
+      [[ "$CLI_BUILT_AT" =~ ^[0-9]+$ ]] || die "--cli-built-at takes epoch seconds, not: $CLI_BUILT_AT"
+      PIN_ARGS+=(--cli-built-at "$CLI_BUILT_AT")
+      shift ;;
     --update-cli) UPDATE_CLI=1; BUILD_ARGS+=(--build-arg "CACHEBUST=$(date +%s)") ;;
     --update-packages) BUILD_ARGS+=(--build-arg "CACHEBUST_PACKAGES=$(date +%s)") ;;
     --no-cache) BUILD_ARGS+=(--no-cache --pull) ;;
@@ -129,13 +170,25 @@ if ((UPGRADE)); then
   # containerd image store deletes an image when its last tag goes, so the
   # old image ID alone doesn't survive the build.
   [[ -z "$old_current" ]] || docker image tag "$TAG" "$pending"
-  if run_build "$0" "${FORWARD_ARGS[@]}" --update-cli; then
-    echo 'AIO_UPGRADE_IMAGE=latest'
+  # By default the first build takes the latest CLIs. With --reuse-cli it
+  # takes the --pin versions, which the server reads from the current image,
+  # and busts no layer, so only the layers after a change rebuild.
+  if ((REUSE_CLI)); then
+    first=(${PIN_ARGS[@]+"${PIN_ARGS[@]}"})
+    first_label=reused
+    first_name="The current agent CLI versions"
   else
-    log "Latest agent CLIs failed; falling back to pinned versions"
+    first=(--update-cli)
+    first_label=latest
+    first_name="Latest agent CLIs"
+  fi
+  if run_build "$0" "${FORWARD_ARGS[@]}" ${first[@]+"${first[@]}"}; then
+    echo "AIO_UPGRADE_IMAGE=$first_label"
+  else
+    log "$first_name failed; falling back to pinned versions"
     if ! run_build "$0" "${FORWARD_ARGS[@]}"; then
       [[ -z "$old_current" ]] || docker image rm "$pending" >/dev/null 2>&1 || true
-      die "the image build failed with both the latest and the pinned agent CLIs"
+      die "the image build failed with both the $first_label and the pinned agent CLIs"
     fi
     echo 'AIO_UPGRADE_IMAGE=pinned'
   fi
@@ -175,9 +228,12 @@ if ((!UPDATE_CLI)) && [[ ! -w "$VERSIONS" ]]; then
   fi
 fi
 
-# Prints the override of KEY, or nothing.
+# Prints the override of KEY, or nothing. A --pin wins over the others.
 override_of() {
   local i
+  for ((i = 0; i < ${#PIN_KEYS[@]}; i++)); do
+    [[ "${PIN_KEYS[i]}" == "$1" ]] && { printf '%s' "${PIN_VALUES[i]}"; return; }
+  done
   for ((i = 0; i < ${#OVERRIDE_KEYS[@]}; i++)); do
     [[ "${OVERRIDE_KEYS[i]}" == "$1" ]] && { printf '%s' "${OVERRIDE_VALUES[i]}"; return; }
   done
@@ -272,7 +328,22 @@ while IFS= read -r pair; do
   override="$(override_of "${pair%%=*}")"
   [[ -n "$override" ]] && pair="${pair%%=*}=$override"
   CMD+=(--build-arg "$pair")
+  case "${pair%%=*}" in
+    CLAUDE_CODE_VERSION) CMD+=(--label "aio.cli.claude=${pair#*=}") ;;
+    CODEX_VERSION) CMD+=(--label "aio.cli.codex=${pair#*=}") ;;
+    COPILOT_VERSION) CMD+=(--label "aio.cli.copilot=${pair#*=}") ;;
+  esac
 done < <(read_versions "$VERSIONS")
+CMD+=(--label "aio.cli.built-at=${CLI_BUILT_AT:-$(date +%s)}")
+# The engine identity the Dockerfile writes to /etc/aio-engine-version,
+# from the same packed engine. Without the identity file the image gets no
+# label, and the server reads its engine as differing.
+ENGINE_HASH=""
+[[ -f "$IMAGE_DIR/dist/engine-identity" ]] &&
+  ENGINE_HASH="$(tr -d '[:space:]' < "$IMAGE_DIR/dist/engine-identity")"
+if [[ "$ENGINE_HASH" =~ ^[0-9a-f]{8,64}$ ]]; then
+  CMD+=(--label "aio.engine-version=$ENGINE_VERSION+$ENGINE_HASH")
+fi
 # Bash 3.2 treats an empty array as unset under `set -u`.
 CMD+=(${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} "$IMAGE_DIR")
 

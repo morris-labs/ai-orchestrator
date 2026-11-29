@@ -6,6 +6,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import {
+  engineContentMatches,
   DEFAULT_ENGINE_PORT,
   ProjectInputSchema,
   ProjectUpdateSchema,
@@ -297,7 +298,9 @@ export class ProjectService {
 
   private versionMatches(health: EngineHealth): boolean | null {
     if (health.versionMatches !== undefined) return health.versionMatches;
-    return health.version === null ? null : health.version === this.deps.engineVersion;
+    return health.version === null
+      ? null
+      : engineContentMatches(health.version, this.deps.engineVersion);
   }
 
   /** A project with its box counts and container, as `projects.list` returns it. */
@@ -622,7 +625,7 @@ export class ProjectService {
     }
     const read = await this.deps.imageVersions.read(image);
     const have = read?.versions.engineVersion ?? null;
-    if (have !== this.deps.engineVersion) {
+    if (!engineContentMatches(have, this.deps.engineVersion)) {
       throw new ApiError(
         "engine_mismatch",
         have === null

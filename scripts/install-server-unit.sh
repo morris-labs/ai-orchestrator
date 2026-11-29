@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Migrate the former checkout service to the installed package command.
 # Keep custom service arguments and unrelated credential/settings drop-ins.
+#
+# --request-cli-update changes no unit. It asks the server's next upgrade to
+# update the agent CLIs, through upgrade-request.json in the data directory
+# that the unit's --data-dir names, else ~/.ai-orchestrator.
 set -euo pipefail
 UNIT_HOME="${AIO_HOME:-$HOME}"
 UNIT_DIR="$UNIT_HOME/.config/systemd/user"
@@ -8,18 +12,20 @@ case "${1:-}" in
   --print)
     printf 'Migrate %s/aio-server.service to /usr/bin/aio-server, preserving arguments; remove %s/aio-server.service.d/source-checkout.conf\n' "$UNIT_DIR" "$UNIT_DIR"
     exit 0 ;;
-  --remove-only|--upgrade-prepare|--upgrade-finish|'') ;;
+  --remove-only|--upgrade-prepare|--upgrade-finish|--request-cli-update|'') ;;
   -h|--help)
-    echo 'Usage: install-server-unit.sh [--print|--remove-only|--upgrade-prepare|--upgrade-finish]'
+    echo 'Usage: install-server-unit.sh [--print|--remove-only|--upgrade-prepare|--upgrade-finish|--request-cli-update]'
     exit 0 ;;
   *) echo 'Use a systemd drop-in for custom settings. See docs/install.md.' >&2; exit 1 ;;
 esac
-node - "$UNIT_DIR" "${1:-}" <<'JS'
+node - "$UNIT_DIR" "${1:-}" "$UNIT_HOME" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const [dir, phase] = process.argv.slice(2);
+const [dir, phase, home] = process.argv.slice(2);
 const file = path.join(dir, "aio-server.service");
+// A request changes no unit; it only needs the data directory.
+const requestOnly = phase === "--request-cli-update";
 let dataDir;
 if (fs.existsSync(file)) {
   const original = fs.readFileSync(file, "utf8");
@@ -39,7 +45,9 @@ if (fs.existsSync(file)) {
   const dataIndex = args.indexOf("--data-dir");
   dataDir = dataIndex >= 0 ? args[dataIndex + 1] : args.find((arg) => arg.startsWith("--data-dir="))?.slice(11);
   if (dataDir) dataDir = dataDir.replace(/%%/g, "%");
-  if (args.length) {
+  if (requestOnly) {
+    // Leave the unit as it is.
+  } else if (args.length) {
     const tail = line[1].slice(words[prefix].index);
     const updated = original.replace(line[0], () => `ExecStart=/usr/bin/aio-server ${tail}`);
     fs.writeFileSync(`${file}.tmp`, updated, { mode: 0o644 });
@@ -47,6 +55,15 @@ if (fs.existsSync(file)) {
   } else {
     fs.unlinkSync(file);
   }
+}
+if (requestOnly) {
+  const target = path.resolve(dataDir ?? path.join(home, ".ai-orchestrator"));
+  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+  const request = path.join(target, "upgrade-request.json");
+  fs.writeFileSync(`${request}.tmp`, `${JSON.stringify({ updateCli: true })}\n`, { mode: 0o600 });
+  fs.renameSync(`${request}.tmp`, request);
+  console.log(`Asked the next upgrade to update the agent CLIs (${request}).`);
+  process.exit(0);
 }
 fs.rmSync(path.join(dir, "aio-server.service.d/source-checkout.conf"), { force: true });
 if (phase === "--upgrade-prepare" || phase === "--upgrade-finish") {
@@ -60,7 +77,7 @@ if (phase === "--upgrade-prepare" || phase === "--upgrade-finish") {
   process.exit(result.status ?? 1);
 }
 JS
-if [[ "${1:-}" == --upgrade-* ]]; then
+if [[ "${1:-}" == --upgrade-* || "${1:-}" == --request-cli-update ]]; then
   exit 0
 fi
 systemctl --user daemon-reload

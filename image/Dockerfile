@@ -127,7 +127,11 @@ ENV PATH=${NVM_DIR}/current/bin:${SDKMAN_DIR}/candidates/gradle/current/bin:${PA
 # so a version bump, or --build-arg CACHEBUST=$(date +%s), rebuilds only
 # this layer and the ones after it. /usr/bin/npm is the system npm, not the
 # nvm one that PATH finds first. Each CLI's version goes in its own
-# /etc/*-version file, which the server reads for the image status.
+# /etc/*-version file, which the server reads for the image status. A
+# package upgrade passes the CLI versions the current image carries and no
+# CACHEBUST, so Docker's cache serves this layer and every one above it, and
+# only the engine layer rebuilds. Keep every ARG that changes with the release,
+# such as AIO_ENGINE_VERSION, below this layer, or each release would rebuild it.
 USER root
 ARG CACHEBUST=1
 ARG CLAUDE_CODE_VERSION

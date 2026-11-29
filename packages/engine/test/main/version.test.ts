@@ -52,4 +52,63 @@ describe("scripts/write-identity.mjs", () => {
     const pkg = scratch();
     expect(run(pkg)).toBe(run(pkg));
   });
+
+  // A scratch workspace like the real one: pnpm-workspace.yaml and
+  // pnpm-lock.yaml at the root, the engine in packages/engine, and a
+  // workspace dependency that pnpm links into the engine's node_modules.
+  function workspace(): { root: string; engine: string; contracts: string } {
+    const root = tempDir("engine-workspace-");
+    const engine = path.join(root, "packages", "engine");
+    const contracts = path.join(root, "packages", "contracts");
+    fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\nzod: 3.25.76\n");
+    fs.mkdirSync(path.join(engine, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(engine, "dist"), { recursive: true });
+    fs.copyFileSync(SCRIPT, path.join(engine, "scripts", "write-identity.mjs"));
+    fs.writeFileSync(path.join(engine, "dist", "index.js"), "export const a = 1;\n");
+    writePackage(engine, "@aio/engine", "1.0.0", { "@aio/contracts": "workspace:*", zod: "^3" });
+    fs.mkdirSync(path.join(contracts, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(contracts, "dist", "index.js"), "export const c = 1;\n");
+    writePackage(contracts, "@aio/contracts", "1.0.0", { zod: "^3" });
+    fs.mkdirSync(path.join(engine, "node_modules", "@aio"), { recursive: true });
+    fs.symlinkSync(contracts, path.join(engine, "node_modules", "@aio", "contracts"), "dir");
+    return { root, engine, contracts };
+  }
+
+  function writePackage(
+    dir: string,
+    name: string,
+    version: string,
+    dependencies: Record<string, string>,
+  ): void {
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      `${JSON.stringify({ name, version, type: "module", dependencies }, null, 2)}\n`,
+    );
+  }
+
+  it("stays the same across a version-only bump", () => {
+    const ws = workspace();
+    const before = run(ws.engine);
+    writePackage(ws.engine, "@aio/engine", "1.0.1", { "@aio/contracts": "workspace:*", zod: "^3" });
+    writePackage(ws.contracts, "@aio/contracts", "1.0.1", { zod: "^3" });
+    expect(run(ws.engine)).toBe(before);
+  });
+
+  it("changes with a workspace dependency's code", () => {
+    const ws = workspace();
+    const before = run(ws.engine);
+    fs.writeFileSync(path.join(ws.contracts, "dist", "index.js"), "export const c = 2;\n");
+    expect(run(ws.engine)).not.toBe(before);
+  });
+
+  it("changes with the engine's dependencies and the lockfile", () => {
+    const ws = workspace();
+    const before = run(ws.engine);
+    writePackage(ws.engine, "@aio/engine", "1.0.0", { "@aio/contracts": "workspace:*", zod: "^4" });
+    const changedSpec = run(ws.engine);
+    expect(changedSpec).not.toBe(before);
+    fs.writeFileSync(path.join(ws.root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\nzod: 4.0.0\n");
+    expect(run(ws.engine)).not.toBe(changedSpec);
+  });
 });

@@ -26,7 +26,7 @@ let runs: ReturnType<typeof fakeRunManager>;
 let builds: ReturnType<typeof fakeBuildManager>;
 let app: FastifyInstance;
 
-async function build(expectedVersion = "1.0.0-dev") {
+async function build(expectedVersion = "1.0.0-dev", engineVersion = "1.0.0-dev") {
   const hub = newHub();
   runs = fakeRunManager();
   builds = fakeBuildManager();
@@ -34,7 +34,7 @@ async function build(expectedVersion = "1.0.0-dev") {
     token: TOKEN,
     container: CONTAINER,
     projectRoot: PROJECT_ROOT,
-    engineVersion: "1.0.0-dev",
+    engineVersion,
     expectedVersion,
     hub,
     leases: newBroker(hub),
@@ -386,6 +386,13 @@ describe("engine API behavior", () => {
     await build("4.0.1");
     const res = await app.inject({ method: "GET", url: "/api/v1/health" });
     expect(res.json()).toMatchObject({ versionMatches: false, engineVersion: "1.0.0-dev" });
+  });
+
+  it("reports versionMatches true for the same content under another release number", async () => {
+    await app.close();
+    await build("3.4.3+0123456789ab", "3.4.2+0123456789ab");
+    const res = await app.inject({ method: "GET", url: "/api/v1/health" });
+    expect(res.json()).toMatchObject({ versionMatches: true, engineVersion: "3.4.2+0123456789ab" });
   });
 
   it("refuses a wrong token", async () => {

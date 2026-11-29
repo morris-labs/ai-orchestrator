@@ -172,9 +172,11 @@ keeper script, the container's first process, starts it.
   start returns it to that wait. A box stop holds a build in planning as
   well: its seat calls and meeting turns wait until the box starts. The owner pauses, resumes, cancels, and
   deletes a build from the build view in the Boxes app, through the server.
-- It refuses to start when its version differs from
-  `AIO_ENGINE_VERSION`, the version the server expects. The image
-  records its engine version in `/etc/aio-engine-version`.
+- It reports a mismatch when its content hash differs from the one in
+  `AIO_ENGINE_VERSION`, the version the server expects. Versions have the
+  form `VERSION+HASH`, and only `HASH` counts, so a release that doesn't
+  change the engine keeps its image. The image records its engine version in
+  `/etc/aio-engine-version` and in the `aio.engine-version` label.
 
 ### Apps
 

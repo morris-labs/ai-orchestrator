@@ -591,7 +591,13 @@ export const UpgradePreviewSchema = z.object({
 });
 export type UpgradePreview = z.infer<typeof UpgradePreviewSchema>;
 export const UpgradeReportSchema = z.object({
-  image: z.enum(["latest", "pinned", "failed"]),
+  /**
+   * What the upgrade did with the image: built it with the latest CLIs
+   * (`latest`), with the pinned CLIs after the latest failed (`pinned`), with
+   * the CLIs the image already carried (`reused`), kept it because the engine
+   * was unchanged (`kept`), or failed to build it (`failed`).
+   */
+  image: z.enum(["latest", "pinned", "reused", "kept", "failed"]),
   fallback: z.boolean(),
   error: z.string().nullable(),
   boxes: z.array(

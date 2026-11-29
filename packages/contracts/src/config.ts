@@ -42,6 +42,40 @@ export const BUILDS_DIR = ".aio/builds";
 export const ENGINE_VERSION_FILE = "/etc/aio-engine-version";
 
 /**
+ * The content hash in an engine identity such as `3.4.2+0123456789ab`, or
+ * null when the identity has none.
+ */
+export function engineContentHash(identity: string | null | undefined): string | null {
+  const text = identity?.trim() ?? "";
+  const plus = text.indexOf("+");
+  if (plus < 0) return null;
+  const hash = text.slice(plus + 1);
+  return hash === "" ? null : hash;
+}
+
+/**
+ * Reports whether two engine identities name the same engine content.
+ *
+ * An identity is `VERSION+HASH`, where the build computes `HASH` over the
+ * engine's built files and its dependencies, leaving out the release
+ * number. Two identities with a hash match when the hashes do, whatever
+ * their versions, so a release that doesn't change the engine keeps its
+ * image. An identity without a hash, as from an image built before the
+ * hash existed, never matches one with a hash. Two identities without a
+ * hash, as in tests that run the engine from source, compare whole.
+ */
+export function engineContentMatches(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (a == null || b == null) return false;
+  const ha = engineContentHash(a);
+  const hb = engineContentHash(b);
+  if (ha === null && hb === null) return a.trim() === b.trim();
+  return ha !== null && ha === hb;
+}
+
+/**
  * The configuration file schema: global settings with defaults. Its output is
  * a complete `GlobalSettings`.
  */

@@ -769,15 +769,13 @@ export class AgentCalls {
         try {
           result =
             spec.request.toolPolicy === "read-only"
-              ? await this.treeGuardFor(spec.request.repoPath).run(
-                  invoke,
-                  (message) =>
-                    log?.warn("A failed read-only call changed the worktree", {
-                      runId: host.id,
-                      agentId,
-                      vendor,
-                      error: message,
-                    }),
+              ? await this.treeGuardFor(spec.request.repoPath).run(invoke, (message) =>
+                  log?.warn("A failed read-only call changed the worktree", {
+                    runId: host.id,
+                    agentId,
+                    vendor,
+                    error: message,
+                  }),
                 )
               : await invoke();
         } catch (error) {

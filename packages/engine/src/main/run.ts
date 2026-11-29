@@ -2,6 +2,7 @@
 // repositories, port discovery, API, and the active-runs file, in that
 // order, and stops them in reverse on a signal.
 import {
+  engineContentMatches,
   BROKER_ENV,
   BUILD_SOCKET_ENV,
   BUILD_SOCKET_PATH,
@@ -177,7 +178,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
   const port = env[ENGINE_ENV.port];
   const engineVersion = readPackageVersion();
   const expectedVersion = env[ENGINE_ENV.engineVersion];
-  if (engineVersion !== expectedVersion) {
+  if (!engineContentMatches(engineVersion, expectedVersion)) {
     log.warn("The engine version differs from the one the server expects", {
       engineVersion,
       expectedVersion,

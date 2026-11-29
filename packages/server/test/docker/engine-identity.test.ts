@@ -59,6 +59,10 @@ describe("a stale engine image", () => {
     );
   });
 
+  it("matches when only the release number differs", async () => {
+    expect((await status("1.0.0+aaaaaaaaaaaa", "1.0.1+aaaaaaaaaaaa")).engineMatches).toBe(true);
+  });
+
   it("matches when the hash is the same", async () => {
     expect((await status("1.0.0-dev+aaaaaaaaaaaa", "1.0.0-dev+aaaaaaaaaaaa")).engineMatches).toBe(
       true,
