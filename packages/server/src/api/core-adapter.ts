@@ -148,6 +148,7 @@ export function apiCoreOf(server: ServerCore, dockerApi: Docker): Core {
       setPlatform: async (boxId, platform, restart) =>
         view(await boxes.setPlatform(boxId, platform, restart)),
       message: (boxId, text) => boxes.sendMessage(boxId, text),
+      screen: (boxId, lines) => boxes.screen(boxId, lines),
       deliver: (boxId, request) => boxes.deliver(boxId, request),
       startAll: (onlyWasRunning) => boxes.startAll(onlyWasRunning),
       stopAll: () => boxes.stopAll(),

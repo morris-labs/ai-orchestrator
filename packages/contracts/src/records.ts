@@ -458,6 +458,9 @@ export const BoxAccountsPatchSchema = z
   .strict();
 export type BoxAccountsPatch = z.infer<typeof BoxAccountsPatchSchema>;
 
+/** The most projects one box's drive grant can name. */
+export const MAX_DRIVE_PROJECTS = 50;
+
 /**
  * A box: one conversation, run as a tmux session in its project's container.
  *
@@ -512,6 +515,13 @@ export const BoxSchema = z.object({
     .optional(),
   wasRunning: z.boolean(),
   sshRemoteRefs: z.array(z.string().min(1)),
+  /**
+   * The projects whose boxes and review runs this box may drive through the
+   * secrets broker, with the `aio-drive` command. Only the owner sets it,
+   * through the server API, the CLI, or the Boxes app; the broker never
+   * changes it. Absent or empty: none. See `docs/box-drive.md`.
+   */
+  driveProjects: z.array(z.string().min(1)).max(MAX_DRIVE_PROJECTS).optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });

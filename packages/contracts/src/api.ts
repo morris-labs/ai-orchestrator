@@ -137,6 +137,7 @@ import {
   TcpMapSchema,
   BoxAccountsPatchSchema,
   BoxAccountsSchema,
+  MAX_DRIVE_PROJECTS,
 } from "./records.js";
 import {
   DecisionAnswerSchema,
@@ -446,6 +447,12 @@ export const BoxUpdateSchema = z.object({
   accounts: BoxAccountsPatchSchema.optional(),
   sessionUuid: z.string().uuid().nullable().optional(),
   sshRemoteRefs: z.array(z.string().min(1)).optional(),
+  /**
+   * The projects this box may drive with `aio-drive`, replacing the list.
+   * Each must exist. An empty list revokes every grant. Only this
+   * authenticated route sets it; the secrets broker can't.
+   */
+  driveProjects: z.array(z.string().min(1)).max(MAX_DRIVE_PROJECTS).optional(),
   force: z.boolean().optional(),
 });
 

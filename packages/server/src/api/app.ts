@@ -16,6 +16,7 @@ import {
 import type { Core, CoreFactory, CoreServices, EngineEndpoint } from "./core-interface.js";
 import type { ApiDeps } from "./deps.js";
 import { createApiServer, type ApiServer } from "./server.js";
+import { createBoxDrive, type BoxDrive } from "./box-drive.js";
 import { createBoxReview, type BoxReview } from "./box-review.js";
 import { loadOrCreateToken } from "./auth.js";
 import { loadOrCreateTlsIdentity } from "./tls.js";
@@ -152,6 +153,11 @@ export async function startApp(options: AppOptions): Promise<App> {
     if (!boxReview) throw new Error("The API server is not ready.");
     return boxReview;
   };
+  let boxDrive: BoxDrive | null = null;
+  const readyDrive = (): BoxDrive => {
+    if (!boxDrive) throw new Error("The API server is not ready.");
+    return boxDrive;
+  };
   const broker = new SecretsBroker({
     source: {
       names: async (projectId) => {
@@ -166,6 +172,18 @@ export async function startApp(options: AppOptions): Promise<App> {
     review: {
       start: (projectId, request) => readyReview().start(projectId, request),
       get: (projectId, boxId, runId) => readyReview().get(projectId, boxId, runId),
+    },
+    drive: {
+      projects: (projectId, boxId) => readyDrive().projects(projectId, boxId),
+      boxes: (projectId, boxId, target) => readyDrive().boxes(projectId, boxId, target),
+      create: (projectId, request) => readyDrive().create(projectId, request),
+      job: (projectId, boxId, jobId) => readyDrive().job(projectId, boxId, jobId),
+      message: (projectId, request) => readyDrive().message(projectId, request),
+      screen: (projectId, boxId, target, lines) =>
+        readyDrive().screen(projectId, boxId, target, lines),
+      stop: (projectId, request) => readyDrive().stop(projectId, request),
+      startReview: (projectId, request) => readyDrive().startReview(projectId, request),
+      reviewRun: (projectId, boxId, runId) => readyDrive().reviewRun(projectId, boxId, runId),
     },
     dirFor: (container) =>
       brokerDirFor({ home: options.home, dataDir: options.dataDir }, container),
@@ -625,6 +643,7 @@ export async function startApp(options: AppOptions): Promise<App> {
   };
   const api = await createApiServer(apiDeps);
   boxReview = createBoxReview(apiDeps);
+  boxDrive = createBoxDrive(apiDeps);
   apiServer = api;
   const config = settings();
   const port = await api.listen(options.port ?? config.serverPort, BIND_HOST);
