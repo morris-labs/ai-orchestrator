@@ -53,6 +53,32 @@ describe("session command", () => {
     expect(lastCommand(h)).toMatch(new RegExp(`^env \\S+ AIO_BOX_ID='${box.id}' claude `));
   });
 
+  it("marks a driven box's session with AIO_DRIVEN_BY and turns off the question dialog, at each start", async () => {
+    const h = makeHarness({ accounts: false });
+    const store = h.dir(".ai-orchestrator", "transcripts", "claude");
+    addAccount(h, "claude/personal", store);
+    accountsMode(h, { claude: "claude/personal" });
+    const box = await h.core.boxes.create(
+      { targetDir: h.dir("a"), layout: "root" },
+      { drivenBy: "aio-agent-driver" },
+    );
+    expect(box.drivenBy).toBe("aio-agent-driver");
+    expect(lastCommand(h)).toMatch(
+      new RegExp(`^env \\S+ AIO_BOX_ID='${box.id}' AIO_DRIVEN_BY='aio-agent-driver' claude `),
+    );
+    expect(lastCommand(h)).toContain("'--disallowedTools=AskUserQuestion'");
+
+    await h.core.boxes.stop(box.id);
+    await h.core.boxes.start(box.id);
+    expect(lastCommand(h)).toContain("AIO_DRIVEN_BY='aio-agent-driver'");
+    expect(lastCommand(h)).toContain("'--disallowedTools=AskUserQuestion'");
+
+    const own = await h.core.boxes.create({ targetDir: h.dir("b"), layout: "root" });
+    expect(own.drivenBy).toBeUndefined();
+    expect(lastCommand(h)).not.toContain("AIO_DRIVEN_BY");
+    expect(lastCommand(h)).not.toContain("--disallowedTools");
+  });
+
   it("prefixes CLAUDE_CONFIG_DIR with the box's account, and the default otherwise", async () => {
     const h = makeHarness({ accounts: false });
     const store = h.dir(".ai-orchestrator", "transcripts", "claude");

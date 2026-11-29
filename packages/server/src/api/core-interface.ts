@@ -7,6 +7,7 @@
 // error whose `code` property names a contract `ApiErrorCode` (for example an
 // `ApiError` from `./errors.ts`); the API maps it to a status code.
 import type { DeliveryRequest, DeliveryResult } from "../boxes/delivery.js";
+import type { BoxCreateOptions } from "../boxes/service.js";
 import type {
   AccountCreate,
   AccountPrepareRequest,
@@ -137,8 +138,11 @@ export interface CoreBoxes {
    * `engine_mismatch`, `stale_mounts`) answer the request itself.
    */
   validateCreate(input: BoxCreate): Promise<void>;
-  /** Creates (and with `start`, starts) the box; runs inside a `box_create` job. */
-  create(input: BoxCreate, log: JobLog): Promise<Box>;
+  /**
+   * Creates (and with `start`, starts) the box; runs inside a `box_create`
+   * job. `options.drivenBy` names the driving box of an `aio-drive new`.
+   */
+  create(input: BoxCreate, log: JobLog, options?: BoxCreateOptions): Promise<Box>;
   update(boxId: string, patch: BoxUpdate): Promise<BoxUpdateResult>;
   /** With `force`, starts the box although its container's mounts are stale. */
   start(boxId: string, options?: { force?: boolean }): Promise<BoxView>;

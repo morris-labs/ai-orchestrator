@@ -45,7 +45,14 @@ function item(id: string, ref: string): PmItem {
 }
 
 /** An engine that keeps one build's inbox, and the boxes the server types into. */
-function world(options: { running?: boolean; result?: DeliveryResult } = {}) {
+function world(
+  options: {
+    running?: boolean;
+    result?: DeliveryResult;
+    builds?: BuildSummary[];
+    now?: () => Date;
+  } = {},
+) {
   const items: PmItem[] = [];
   const calls: { key: string; input: EngineCallInput }[] = [];
   const engine = {
@@ -72,7 +79,10 @@ function world(options: { running?: boolean; result?: DeliveryResult } = {}) {
   const typed: { boxId: string; request: DeliveryRequest }[] = [];
   const logs: string[] = [];
   const delivery = new PmDelivery({
-    builds: { list: () => [build], get: (id) => (id === BUILD ? build : undefined) },
+    builds: {
+      list: () => options.builds ?? [build],
+      get: (id) => (options.builds ?? [build]).find((b) => b.id === id),
+    },
     engines: {
       get: (container) => (container === build.container ? (engine as never) : undefined),
     },
@@ -86,6 +96,7 @@ function world(options: { running?: boolean; result?: DeliveryResult } = {}) {
     },
     log: (m) => logs.push(m),
     retryMs: 60_000,
+    ...(options.now ? { now: options.now } : {}),
   });
   const added = (i: PmItem): AioEvent =>
     ({
@@ -207,33 +218,116 @@ describe("delivery to the Project manager", () => {
     expect(w.typed).toHaveLength(1);
     expect(w.items[0]?.deliveredAt).toBeNull();
   });
+});
 
-  it("holds a usage alert for a stopped box until the box starts", async () => {
-    const w = world({ running: false });
+/** A `box.changed` event for box `boxId`. */
+function boxChanged(status: string, boxId = "box-pm"): AioEvent {
+  return { type: "box.changed", boxId, status } as AioEvent;
+}
+
+describe("the pointer after a box restart", () => {
+  it("tells the Project manager of an open build once to resume it after its box restarts", async () => {
+    const w = world({ now: () => new Date("2026-11-29T10:00:00.000Z") });
     open = w.delivery;
 
-    w.delivery.alert("box-pm", "Usage alert: claude 5h window at 85%.");
+    w.delivery.ingest(boxChanged("stopped"));
+    w.delivery.ingest(boxChanged("starting"));
+    w.delivery.ingest(boxChanged("running"));
+    // The monitor and the session watcher report the running box again.
+    w.delivery.ingest(boxChanged("running"));
     await w.delivery.idle();
-    expect(w.typed).toEqual([]);
 
-    w.setRunning(true);
-    w.delivery.ingest({ type: "box.changed", boxId: "box-pm", status: "running" } as AioEvent);
+    expect(w.typed).toHaveLength(1);
+    const request = w.typed[0]?.request;
+    expect(request?.marker).toBe("[aio-build cart-total restart-20261129T100000000Z]");
+    expect(request?.text.startsWith(request.marker as string)).toBe(true);
+    expect(request?.text).toContain("aio-build status cart-total");
+    expect(request?.text).toContain("aio-build resume cart-total");
+    expect(request?.clear).toBeUndefined();
+  });
+
+  it("types a pointer for each restore, each with its own marker", async () => {
+    let now = new Date("2026-11-29T10:00:00.000Z");
+    const w = world({ now: () => now });
+    open = w.delivery;
+
+    w.delivery.ingest(boxChanged("stopped"));
+    w.delivery.ingest(boxChanged("running"));
     await w.delivery.idle();
-    expect(w.typed).toEqual([
-      { boxId: "box-pm", request: { text: "Usage alert: claude 5h window at 85%." } },
+    now = new Date("2026-11-29T11:30:00.000Z");
+    w.delivery.ingest(boxChanged("stopping"));
+    w.delivery.ingest(boxChanged("running"));
+    await w.delivery.idle();
+
+    expect(w.typed.map((t) => t.request.marker)).toEqual([
+      "[aio-build cart-total restart-20261129T100000000Z]",
+      "[aio-build cart-total restart-20261129T113000000Z]",
     ]);
   });
 
-  it("drops the usage alerts for a session that never takes a message, such as a Codex session", async () => {
+  it("types nothing for a box it never saw down, such as a running box at server start", async () => {
+    const w = world();
+    open = w.delivery;
+
+    w.delivery.start();
+    w.delivery.ingest(boxChanged("running"));
+    await w.delivery.idle();
+
+    expect(w.typed).toEqual([]);
+  });
+
+  it("types nothing for a finished, cancelled, or deleted build, or another box's build", async () => {
     const w = world({
-      result: { delivered: false, unsupported: true, reason: "The session runs codex." },
+      builds: [
+        { ...build, id: "01JB8Z5K3W6Q2V9X4T7R0M1N2A", slug: "done", status: "finished" },
+        { ...build, id: "01JB8Z5K3W6Q2V9X4T7R0M1N2B", slug: "gone", status: "cancelled" },
+        { ...build, id: "01JB8Z5K3W6Q2V9X4T7R0M1N2C", slug: "deleted", deletedAt: T0 },
+        { ...build, id: "01JB8Z5K3W6Q2V9X4T7R0M1N2D", slug: "other", boxId: "box-other" },
+      ],
     });
     open = w.delivery;
-    w.delivery.alert("box-pm", "Usage alert: claude 5h window at 85%.");
+
+    w.delivery.ingest(boxChanged("stopped"));
+    w.delivery.ingest(boxChanged("running"));
     await w.delivery.idle();
-    w.delivery.ingest({ type: "box.changed", boxId: "box-pm", status: "running" } as AioEvent);
+
+    expect(w.typed).toEqual([]);
+  });
+
+  it("keeps the pointer until the session can take it, and types it with the same marker", async () => {
+    const w = world({
+      now: () => new Date("2026-11-29T10:00:00.000Z"),
+      result: { delivered: false, reason: "The session shows a dialog." },
+    });
+    open = w.delivery;
+
+    w.delivery.ingest(boxChanged("stopped"));
+    w.delivery.ingest(boxChanged("running"));
     await w.delivery.idle();
     expect(w.typed).toHaveLength(1);
-    expect(w.logs.join("\n")).toContain("codex");
+
+    // A later sweep tries again with the same pointer.
+    w.delivery.ingest(boxChanged("running"));
+    await w.delivery.idle();
+    expect(w.typed.map((t) => t.request.marker)).toEqual([
+      "[aio-build cart-total restart-20261129T100000000Z]",
+      "[aio-build cart-total restart-20261129T100000000Z]",
+    ]);
+    expect(w.logs.join("\n")).toContain("The session shows a dialog.");
+  });
+
+  it("types the restart pointer before the items that wait in the inbox", async () => {
+    const w = world({ now: () => new Date("2026-11-29T10:00:00.000Z") });
+    open = w.delivery;
+    w.items.push(item("I1", "E1"));
+
+    w.delivery.ingest(boxChanged("stopped"));
+    w.delivery.ingest(boxChanged("running"));
+    await w.delivery.idle();
+
+    expect(w.typed.map((t) => t.request.marker)).toEqual([
+      "[aio-build cart-total restart-20261129T100000000Z]",
+      "[aio-build cart-total I1]",
+    ]);
   });
 });

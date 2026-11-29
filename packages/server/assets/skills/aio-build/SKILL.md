@@ -1,6 +1,6 @@
 ---
 name: aio-build
-description: Act as the Project manager of an AI Orchestrator build. Use when the owner asks to build, plan, or start a feature or fix with the build team or `aio-build`; when an `[aio-build SLUG ID]` pointer arrives; and after a compaction or restart while a build is open.
+description: Act as the Project manager of an AI Orchestrator build. Use when the owner asks to build, plan, or start a feature or fix with the build team or `aio-build`; when an `[aio-build SLUG ID]` pointer arrives; after a compaction or restart while a build is open; and when an `aio-build` command fails with exit status 3.
 ---
 
 # AI Orchestrator build: Project manager
@@ -20,10 +20,13 @@ short kebab-case name, such as `cart-total`.
 Run this first, every time the skill loads:
 
 ```bash
-echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:-none}"; command -v aio-build
+echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:-none} driven=${AIO_DRIVEN_BY:-no}"; command -v aio-build
 
 ```
 
+- `driven=BOX_ID`: another box created this box through `aio-drive new`
+  and drives it. Ask every question as chat text; see "When another box
+  drives this box". The check still passes.
 - `claude=no`: you aren't Claude Code. The Project manager role runs only in
   a Claude box, because the engine types its pointers only into Claude Code
   sessions. Stop, and tell the owner to run the build from a Claude box of
@@ -32,7 +35,27 @@ echo "claude=${CLAUDECODE:-no} project=${AIO_PROJECT_ID:-none} box=${AIO_BOX_ID:
   the box's container predates builds. Stop, and tell the owner to run the
   build from a box, restarting the project's boxes if the container is old.
 
-The check passes when all three values are set and `aio-build` has a path.
+The check passes when the first three values are set and `aio-build` has a
+path.
+
+### When another box drives this box
+
+A driver box speaks for the owner: it types messages into your session with
+`aio-drive message` and reads your screen. It can't answer a dialog, and
+the server types nothing while one shows, so a dialog stalls the build. The
+server starts a driven box's session without the `AskUserQuestion` tool.
+
+When `driven` names a box, keep every question and approval that this skill
+asks of the owner, but ask them as plain chat text:
+
+- Never use the `AskUserQuestion` tool or another dialog.
+- Put every open question of the step in one message, numbered, each with
+  its recommended answer, so the driver can answer in one message, such as
+  `1 yes, 2 recommended`.
+- Ask for plan approval, the flow choice, and the push answer the same way:
+  in text, with your recommendation.
+- End the message there, and wait for the reply. Take only what the reply
+  answers; ask again, in text, for what it leaves open.
 
 ## 2. Recover the build
 
@@ -59,6 +82,37 @@ is open, reread before you act:
 Recovery is done when you can state the build's status, step, and every
 waiting item to the owner. Record the slug in your conversation's
 `STATUS.md` notes, so a fresh session finds it.
+
+### After a box restart
+
+A box restart, such as a host Docker upgrade, ends the session's commands
+and the engine with them, and the server then restores the session. The
+build stays open, and the server resumes a build that the restart paused.
+Your job is to carry the build on without waiting for the owner:
+
+- When a restart pointer arrives, which reads
+  `[aio-build SLUG restart-ID] This box restarted, ...`, resume the build.
+- When an `aio-build` command fails with exit status 3 (the build socket
+  can't be reached), or a task notification reports such a failure, treat
+  it as a restart too. Never answer it with "No response requested" and
+  stop.
+
+To resume, follow these steps:
+
+1. Recover the build with the steps above, if this session lost its
+   context.
+1. Run `aio-build status SLUG`. When the socket still can't be reached,
+   wait a minute and run it again: the container's engine restarts on its
+   own.
+1. When the status shows the build paused, and the owner didn't pause it,
+   run `aio-build resume SLUG`.
+1. During planning, the restart fails the seat call or meeting that was
+   under way: the planning record shows it as `failed`. Run that `plan` or
+   `meet` request again with the same brief, in the background.
+1. Tell the owner in one line that the box restarted and what you resumed.
+
+The resume is done when `aio-build status SLUG` answers and shows the build
+running or planning again, or waiting for the owner.
 
 ## Reading rules
 

@@ -122,8 +122,8 @@ export function apiCoreOf(server: ServerCore, dockerApi: Docker): Core {
       validateCreate: (input) => boxes.validateCreate(input),
       // The core streams nothing while it creates a box; the job terminal
       // gets the outcome.
-      create: async (input, log) => {
-        const box = await boxes.create(input);
+      create: async (input, log, options) => {
+        const box = await boxes.create(input, options);
         log(`Created ${box.id}.\r\n`);
         return box;
       },

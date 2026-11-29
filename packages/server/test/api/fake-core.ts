@@ -129,13 +129,14 @@ export function createFakeCore(): FakeCore {
           throw new ApiError("adoption_refused", "A running box holds that session.");
         }
       },
-      create: async (input, log) => {
+      create: async (input, log, options) => {
         log("Creating\r\n");
         const b: Box = {
           ...boxFixture,
           id: "aio-agent-new",
           hostKey: "new",
           conversationName: input.conversationName,
+          ...(options?.drivenBy !== undefined ? { drivenBy: options.drivenBy } : {}),
         };
         views.set(b.id, viewOf(b, "starting"));
         return b;

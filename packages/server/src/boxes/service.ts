@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   ACCOUNT_DIR_ENV,
   BUILD_SOCKET_ENV,
+  DRIVEN_BY_ENV,
   BoxCreateSchema,
   BoxInputSchema,
   BoxUpdateSchema,
@@ -97,6 +98,12 @@ import {
 import { slugifyIssueName, uniqueBoxName } from "./names.js";
 
 export type BoxCreateInput = z.input<typeof BoxCreateSchema>;
+
+/** What only the server sets on a box it creates, never the `boxes.create` body. */
+export interface BoxCreateOptions {
+  /** The box that drives the new box, for a box created through `aio-drive new`. */
+  drivenBy?: string;
+}
 export type BoxUpdateInput = z.input<typeof BoxUpdateSchema>;
 
 export interface BulkResult {
@@ -382,9 +389,11 @@ export class BoxService {
       for (const problem of prepared.problems) this.deps.log?.(`${account.id}: ${problem}`);
     }
     // The box ID tells the `aio-build` command which box asks for a build.
+    // A driven box's driver tells the session to ask its questions as text.
     const command = buildSessionCommand(program, args, {
       [ACCOUNT_DIR_ENV[program]]: account.containerDir,
       [BUILD_SOCKET_ENV.boxId]: box.id,
+      ...(box.drivenBy !== undefined ? { [DRIVEN_BY_ENV]: box.drivenBy } : {}),
     });
     const workDir = hostToContainer(boxWorkDir(box), this.hostOs);
     if (account?.claude) {
@@ -619,8 +628,10 @@ export class BoxService {
    * `boxes.create`. Provisions the worktree or workspace, builds the opening
    * prompt, picks a unique name, and starts the session (unless `start` is
    * false). A worktree this call made is removed again when the start fails.
+   * `options.drivenBy` names the box that creates this one through
+   * `aio-drive new`; the record keeps it as `drivenBy`.
    */
-  async create(input: BoxCreateInput): Promise<Box> {
+  async create(input: BoxCreateInput, options: BoxCreateOptions = {}): Promise<Box> {
     this.requireAccountsMode();
     const req: BoxCreate = parseInput(BoxCreateSchema, input);
     const targetDir = normalizeRoot(path.resolve(req.targetDir), this.hostOs);
@@ -771,6 +782,7 @@ export class BoxService {
         session: id,
         wasRunning: false,
         sshRemoteRefs: req.sshRemoteRefs,
+        ...(options.drivenBy !== undefined ? { drivenBy: options.drivenBy } : {}),
         createdAt: now,
         updatedAt: now,
       });

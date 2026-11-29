@@ -35,10 +35,13 @@ const HistorySchema = z.object({ version: z.literal(1), builds: z.array(EntrySch
  * The measured builds that anchor a size with no finished build in the
  * project. Both are seat usage without the usage that engine defects
  * caused; see the "Usage watcher" section of the build pipeline design.
+ * The large anchor is the median of three runs of one 9-task build, which
+ * used 23.3 to 33.4 million tokens in.
  */
-const BUILT_IN: Readonly<Partial<Record<BuildSize, { tasks: number; tokensIn: number }>>> = {
+const BUILT_IN: Readonly<Record<BuildSize, { tasks: number; tokensIn: number }>> = {
   small: { tasks: 1, tokensIn: 2_000_000 },
   medium: { tasks: 10, tokensIn: 54_000_000 },
+  large: { tasks: 9, tokensIn: 31_500_000 },
 };
 
 /** Serializes writes per table, so two builds that finish together both land. */
@@ -221,11 +224,7 @@ export async function usageTableText(projectRoot: string): Promise<string> {
   const history = await readHistory(projectRoot);
   const rows = BuildSizeSchema.options.map((size) => {
     const own = history.filter((b) => b.size === size);
-    const builtIn = BUILT_IN[size];
-    const builds = own.length > 0 ? own : builtIn ? [builtIn] : [];
-    if (builds.length === 0) {
-      return `| ${size} | 0 | none | none | none | none | none | no build measured yet |`;
-    }
+    const builds = own.length > 0 ? own : [BUILT_IN[size]];
     const totals = builds.map((b) => b.tokensIn);
     const perTask = builds.map((b) => b.tokensIn / b.tasks);
     const tasks = builds.map((b) => b.tasks);

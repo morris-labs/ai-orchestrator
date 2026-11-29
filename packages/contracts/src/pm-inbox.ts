@@ -67,6 +67,30 @@ export function pmPointer(slug: string, item: Pick<PmItem, "id" | "summary" | "p
   return `${pmMarker(slug, item.id)} ${summary} Read ${item.path}`;
 }
 
+/**
+ * The ID of the restart pointer for a box session restored at `at`: unique
+ * to the restore, so a session's transcript shows whether that pointer
+ * reached it, and a later restore gets a pointer of its own.
+ */
+export function pmRestartId(at: Date): string {
+  return `restart-${at.toISOString().replace(/[^0-9A-Z]/g, "")}`;
+}
+
+/**
+ * The one line that the server types into the Project manager's session
+ * when the session's box restarts while build `slug` is open. A restart ends
+ * every `aio-build` command that ran in the session, so the Project manager
+ * checks the build and carries it on without waiting for the owner.
+ */
+export function pmRestartPointer(slug: string, restartId: string): string {
+  return (
+    `${pmMarker(slug, restartId)} This box restarted, and the restart ended every aio-build ` +
+    `command that ran in this session. Load the aio-build skill and resume build ${slug} ` +
+    `without waiting for the owner: run aio-build status ${slug}, run aio-build resume ${slug} ` +
+    `if the build is paused, and run again any seat call or meeting that the restart failed.`
+  );
+}
+
 /** The answer to an inbox request: the items that wait, oldest first, each with its pointer. */
 export const PmInboxSchema = z.object({
   buildId: BuildIdSchema,

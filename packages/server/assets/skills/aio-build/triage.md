@@ -87,8 +87,6 @@ theirs.
 
 ## Other messages
 
-- **Usage alert:** a line that starts with `Usage alert:`. Tell the owner,
-  and pause the build only when the owner says so.
 - **Plan change flag:** `aio-build decisions SLUG` shows owner posts that
   contradict the criteria. Ask the owner whether to change the criteria or
   withdraw the post.

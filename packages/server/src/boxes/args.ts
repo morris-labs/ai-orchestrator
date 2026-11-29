@@ -30,6 +30,9 @@ export function baseClaudeArgs(
   if (box.worktree) {
     args.push("--add-dir", hostToContainer(box.targetDir, hostOs));
   }
+  // A driver types messages and can't answer a dialog, so a driven box's
+  // session asks its questions as text. `=` keeps the list to one value.
+  if (box.drivenBy !== undefined) args.push("--disallowedTools=AskUserQuestion");
   return args;
 }
 

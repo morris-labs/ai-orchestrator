@@ -80,6 +80,9 @@ describe("the usage estimate table", () => {
 
     expect(row(prompt, "small")).toContain("2,000,000");
     expect(row(prompt, "medium")).toContain("54,000,000");
+    // The large anchor is the median of three measured runs of one 9-task build.
+    expect(row(prompt, "large")).toContain("31,500,000");
+    expect(row(prompt, "large")).toContain("3,500,000");
   });
 
   it("learns from finished builds: two builds change the third build's estimate", async () => {
