@@ -596,7 +596,7 @@ export function codexSubagentTokens(
   const threads = new Set([threadId]);
   const counted = new Set<string>();
   let total: CodexTotals | undefined;
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const c of candidates) {
       if (counted.has(c.file) || !threads.has(c.parent)) continue;
