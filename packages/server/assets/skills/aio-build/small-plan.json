@@ -7,6 +7,7 @@
     "stories": ["As a shopper, I want an empty cart to total zero, so that the cart page loads."],
     "edgeCases": ["A cart whose only item was removed totals zero."]
   },
+  "ownerCriteria": [{ "id": "1", "text": "An empty cart totals zero." }],
   "criteria": [
     {
       "id": "AC1",
