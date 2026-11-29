@@ -830,10 +830,10 @@ AI Orchestrator or stay a local add-on without a design change.
 Builds have no quota budgets. Instead, an account-wide watcher in AI
 Orchestrator covers builds and stand-alone review runs:
 
-- **Ceiling alert:** the watcher alerts when a 5-hour window passes 80%, but
+- **Ceiling alert:** the watcher alerts when a 5-hour window passes 90%, but
   only when the current burn rate reaches 100% before the window resets.
 - **Burn alarm:** the watcher alerts on an abnormal jump, such as more than
-  15% of a window in 10 minutes.
+  30% of a window in 15 minutes.
 - **7-day window:** the same two rules, with thresholds that the owner sets.
 
 For the thresholds and how to change them, see
@@ -843,8 +843,10 @@ Stand-alone review runs keep their usage ceilings, which pause and redirect
 calls. Build calls are exempt from the ceilings. The watcher reads the usage
 of one machine and doesn't combine machines.
 
-Alerts go to the desktop and to the Project manager. The owner tells the
-Project manager to pause or continue. Nothing pauses on its own, except when a
+Alerts appear in the apps and on the desktop, never in a box's session, and
+each rule alerts at most once for each account and window until the window
+resets or usage passes the rule's next level. The owner tells the Project
+manager to pause or continue. Nothing pauses on its own, except when a
 vendor actually hits its limit, in which case the engine waits for the reset,
 or moves a review role off a quota with no reset time; see
 [Limits and usage](#limits-and-usage).
@@ -854,8 +856,8 @@ spent.
 The engine attributes usage to each seat and each milestone loop step, so the
 owner can see which seats earn their cost. The Analyst's size estimate
 includes an expected usage range, and the watcher alerts when a build's
-corrected usage passes twice the high end of that range, a factor that the
-owner can change.
+corrected usage passes three times the high end of that range, a factor that
+the owner can change.
 
 A build's corrected usage is the tokens in of its agent calls: planning,
 every step, and its review runs. The Claude and Codex adapters record only a
@@ -874,10 +876,11 @@ the range when the row has few builds.
 
 A size with no finished build in the project shows a built-in measured
 build instead: a small bug fix with one task used about 2 million tokens in,
-and a medium feature with 10 tasks used about 54 million, without the usage
-that engine defects caused. Before these anchors, an Analyst estimated 1.5
-to 3.5 million for the medium build. A large build has no built-in anchor,
-so the Analyst scales from the medium row. The table reports medians, not a
+a medium feature with 10 tasks used about 54 million, and a large build
+with 9 tasks used about 31.5 million, without the usage that engine defects
+caused. Three runs of that large build used 23.3 to 33.4 million, and the
+anchor is their median. Before these anchors, an Analyst estimated 1.5 to
+3.5 million for the medium build. The table reports medians, not a
 fitted model; replace them with a fit once enough builds are measured.
 
 ## App

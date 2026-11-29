@@ -33,11 +33,21 @@ export const UsageWatchSchema = z
   .strict();
 export type UsageWatch = z.infer<typeof UsageWatchSchema>;
 
-/** The thresholds the watcher uses when the settings name none. */
+/**
+ * The thresholds the watcher uses when the settings name none.
+ *
+ * A build with several seats at work routinely spends 15 to 25 percent of a
+ * 5-hour window in 10 minutes, so a jump alert fires only on 30 percent in
+ * 15 minutes, a pace that empties the window in under an hour. On the 7-day
+ * window, 10 percent in an hour empties the week in 10 hours. The ceiling
+ * alerts wait for 90 percent, and still need a burn rate that reaches the
+ * limit before the reset. The build estimate factor is 3, since measured
+ * builds of one size and task count vary by about a third either way.
+ */
 export const DEFAULT_USAGE_WATCH: UsageWatch = {
-  "5h": { ceilingAt: 0.8, jump: 0.15, jumpMinutes: 10 },
-  "7d": { ceilingAt: 0.8, jump: 0.05, jumpMinutes: 60 },
-  buildEstimateFactor: 2,
+  "5h": { ceilingAt: 0.9, jump: 0.3, jumpMinutes: 15 },
+  "7d": { ceilingAt: 0.9, jump: 0.1, jumpMinutes: 60 },
+  buildEstimateFactor: 3,
 };
 
 /** The body of a settings patch's `usageWatch`: only the fields it names change. */

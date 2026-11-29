@@ -16,9 +16,9 @@ describe("usage watch settings", () => {
   it("defaults each window to its own thresholds", () => {
     const watch = usageWatchOf(defaultConfig());
     expect(watch).toEqual(DEFAULT_USAGE_WATCH);
-    expect(watch["5h"]).toEqual({ ceilingAt: 0.8, jump: 0.15, jumpMinutes: 10 });
-    expect(watch["7d"].ceilingAt).toBe(0.8);
-    expect(watch.buildEstimateFactor).toBe(2);
+    expect(watch["5h"]).toEqual({ ceilingAt: 0.9, jump: 0.3, jumpMinutes: 15 });
+    expect(watch["7d"]).toEqual({ ceilingAt: 0.9, jump: 0.1, jumpMinutes: 60 });
+    expect(watch.buildEstimateFactor).toBe(3);
   });
 
   it("holds separate thresholds for the 5-hour and the 7-day windows", () => {
