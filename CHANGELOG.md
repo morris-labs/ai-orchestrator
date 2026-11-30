@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review run can make every agent call on one vendor: pass
+  `--vendor VENDOR` to `aio review start`, `aio-box-review start`, or
+  `aio-drive review start`, or set `singleVendor` in a run request. The run
+  gives every role to the vendor, turns off the cross-vendor rule, makes the
+  sweep, triage, and root-cause calls on it, skips the post-push Copilot
+  review unless the vendor is Copilot, and never moves a call to another
+  vendor after a limit, a safety refusal, or a server redirect. The run
+  view and `aio review status` show the vendor. The server lists the
+  `runs.single-vendor.v1` capability, and `aio review start` refuses
+  `--vendor` for a server without it. See `docs/review-pipeline.md`.
+- The `aio-build plan --single-vendor VENDOR` option turns on the
+  single-vendor setting at planning. The planning record keeps it, every
+  planning seat runs on the vendor, the Critic runs as a fresh agent on the
+  Architect's vendor instead of refusing the meeting, and the freeze writes
+  the vendor into the build plan. The `aio-build` skill tells the Project
+  manager to set it when the owner asks for one vendor, such as "Claude
+  only".
+
+### Fixed
+
+- A build whose plan sets `singleVendor` runs its review run on that
+  vendor too, with the cross-vendor rule off. Before, the run's reviewers,
+  disprovers, and confirmers followed the default profile and called
+  Codex and Copilot.
+
 ## [3.7.0] - 2026-11-29
 
 ### Added

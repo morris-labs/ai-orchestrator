@@ -317,6 +317,19 @@ excludes that vendor, such as a coverage check whose Test engineer the plan
 places on Claude. A vendor that the plan, a live change, or a repository role
 chose stays, and the engine raises a placement escalation instead.
 
+The owner asks for the single-vendor setting, such as "Claude only", before
+planning starts. The Project manager passes `--single-vendor VENDOR` to the
+first `aio-build plan` request, and the planning record keeps the vendor:
+every planning seat, consults included, runs on it, and the Critic runs as
+a fresh agent on the Architect's vendor instead of refusing the meeting. A
+freeze writes the vendor into the build plan's `singleVendor` field, and
+refuses a plan that names another one. A build plan written without
+planning seats sets the field itself. During execution, the setting holds
+for every seat call, and the build's review run gives every role to the
+vendor with the cross-vendor rule off (see
+[Run on one vendor](../review-pipeline.md#run-on-one-vendor)). No call of
+the build, a limit fallback included, goes to another vendor.
+
 ## Team chat
 
 The team chat is where agents exchange messages and where the owner watches

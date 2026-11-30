@@ -155,6 +155,27 @@ unclear, and settle the size first: it decides the path.
   seat, minutes to hours, so run every `plan` and `meet` with
   `run_in_background` and keep talking with the owner meanwhile.
 
+### Run on one vendor when the owner asks
+
+When the owner asks for one vendor, such as "Claude only", "no Codex", or
+"only Copilot", turn on the single-vendor setting before the first agent
+call:
+
+- On the team path, pass `--single-vendor VENDOR` (`claude`, `codex`, or
+  `copilot`) to the first `aio-build plan` request. Every later planning
+  call, the Critic meeting, the build's seats, and its review run stay on
+  that vendor. The Critic then runs as a fresh agent on the Architect's
+  vendor. The freeze writes the vendor into the plan's `singleVendor`.
+- On the small path, set the plan's `singleVendor` field to the vendor.
+- Don't place a seat on another vendor in the plan's `placements`: the
+  engine refuses such a plan.
+- To review a branch outside a build on one vendor, pass `--vendor VENDOR`
+  to `aio-box-review start` or `aio-drive review start`.
+
+The setting can't change once planning has it. When the owner asks for
+another vendor after that, ask whether to start a new build with another
+slug.
+
 The team path, in order:
 
 1. Analyst: write the brief in your own words, but paste the owner's

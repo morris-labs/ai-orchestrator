@@ -11,7 +11,7 @@ To ask a planning seat for its answer, write a brief to a file and run the
 following command:
 
 ```bash
-aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE]
+aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR]
 
 ```
 
@@ -24,6 +24,13 @@ Replace the following:
   changes the owner wants to an earlier answer.
 - `ISSUE`: the GitHub issue the build starts from, as `OWNER/NAME#NUMBER`
   or as the issue's link. The build plan links back to it.
+- `VENDOR`: `claude`, `codex`, or `copilot`, when the owner wants the
+  build on one vendor, such as Claude only. Pass it with the first
+  planning request. From then on, every planning seat, consults and the
+  Critic meeting included, the build's seats, and its review run make
+  every call on that vendor. The planning record keeps the vendor in its
+  `singleVendor` field, and the engine refuses another vendor once it's
+  set.
 
 The engine runs the call under a lease that names the build, the seat, and
 the `planning` step, so planning usage counts by seat. The command waits
@@ -100,7 +107,9 @@ Code takes the turns:
 
 The Critic runs on a vendor other than the proposer's: Codex by default,
 against the Architect on Claude. When a repository places the Critic on the
-proposer's vendor, the engine refuses the meeting before any call.
+proposer's vendor, the engine refuses the meeting before any call. With the
+single-vendor setting, the Critic runs as a fresh agent on the proposer's
+vendor instead.
 
 The command waits until the meeting ends, which can take hours. Run it in
 the background. Planning takes no other request for the build while the
@@ -159,6 +168,10 @@ that changed since the last freeze as the next version, in
 change a frozen plan, freeze the changed plan; it becomes the next version.
 For a small build, write the plan yourself and freeze it without calling
 any seat.
+
+When planning has the single-vendor setting, the freeze writes its vendor
+into the plan's `singleVendor` field, and refuses a plan that names
+another vendor there. A plan for a small build sets the field itself.
 
 ## Start the build
 

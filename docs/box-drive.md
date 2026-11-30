@@ -72,7 +72,10 @@ In the driver box's session, `aio-drive` takes the following requests:
   repository in the project, as `aio review start` does. `PATH` must be an
   absolute path inside the project's folder. Give `--box BOX_ID` instead to
   review that box's working tree and branch. It takes `--base`, `--tip`,
-  `--exact-base`, `--read-only`, `--profile`, `--depth`, and `--wait`.
+  `--exact-base`, `--read-only`, `--profile`, `--depth`, `--vendor`, and
+  `--wait`. With `--vendor VENDOR`, where `VENDOR` is `claude`, `codex`, or
+  `copilot`, every agent call of the run goes to that vendor; see
+  [Run on one vendor](review-pipeline.md#run-on-one-vendor).
 - `aio-drive review status RUN_ID`: prints a run of a granted project and its
   confirmed findings. Add `--wait` to wait until the run ends.
 
