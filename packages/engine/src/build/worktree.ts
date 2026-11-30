@@ -161,6 +161,15 @@ export class BuildWorktree {
     return nul(await this.git.run(["diff", "--name-only", "--no-renames", "-z", from, to]));
   }
 
+  /** The paths in `paths` that are files at commit `sha`. */
+  async existingAt(sha: string, paths: readonly string[]): Promise<string[]> {
+    if (paths.length === 0) return [];
+    const found = new Set(
+      nul(await this.git.run(["ls-tree", "-r", "--name-only", "-z", sha, "--", ...paths])),
+    );
+    return paths.filter((p) => found.has(p));
+  }
+
   /**
    * The paths in `paths` whose worktree content matches commit `sha`: the
    * same content, or absent from both.

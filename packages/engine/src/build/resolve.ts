@@ -4,7 +4,9 @@
 //
 // The Project manager resolves what the build plan already covers: retries,
 // task order, and clarifications, and can give an escalation's task more
-// files to change, such as a file that the plan left out of every task. A
+// files to change, such as a file that the plan left out of every task.
+// The Contracts step, tests first, and the final gate fix can get files the
+// same way through their own escalations (see `step-files.ts`). A
 // decision that changes the acceptance
 // criteria, the scope, or the milestones belongs to the owner, so the engine
 // marks such an escalation for the owner instead of resolving it, and an
@@ -14,6 +16,8 @@
 // engine then writes the resolver's note to an engine defect note in the
 // build directory, for a separate session that fixes the engine, and the
 // controller pauses the build until the owner resumes it.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   OWNER_PLAN_CHANGES,
   type Escalation,
@@ -28,6 +32,7 @@ import { reopenReleaseReady } from "./steps/release-ready.js";
 import { reopenReview } from "./steps/review.js";
 import { reopenTask } from "./steps/tasks.js";
 import { reopenTestsFirst } from "./steps/tests-first.js";
+import { STEP_OWN_KINDS } from "./step-files.js";
 import { readTestLock } from "./test-lock.js";
 
 /** What a resolve request did: resolved the escalation, or handed it to the owner. */
@@ -124,9 +129,39 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
 }
 
 /**
- * Checks the files that a resolution gives the escalation's task: only a
- * retry or a clarification of a task can, and not a test path, which is
- * the Test engineer's, nor a file that another unfinished task owns.
+ * Checks the files that a resolution gives a build step without a task:
+ * never a locked test. The Contracts step gets a test path only when the
+ * file exists, such as a catalog test that a contract change breaks: tests
+ * first writes the new tests.
+ */
+async function checkStepOwn(
+  ctx: BuildContext,
+  escalation: Escalation,
+  own: readonly string[],
+): Promise<void> {
+  const locked = new Set((await readTestLock(ctx.store))?.files.map((f) => f.path) ?? []);
+  const isTest = pathMatcher(ctx.plan.tasks.flatMap((t) => t.tests));
+  for (const path of own) {
+    if (locked.has(path)) {
+      refuse(`${path} is a locked test, which no step changes beyond its formatting.`);
+    }
+    if (
+      escalation.kind === "contracts" &&
+      isTest(path) &&
+      !existsSync(join(ctx.worktree.path, path))
+    ) {
+      refuse(
+        `${path} is a test path that doesn't exist yet, and tests first writes new tests. The Contracts step can get an existing test only, such as a catalog test that its contract change breaks.`,
+      );
+    }
+  }
+}
+
+/**
+ * Checks the files that a resolution gives: only a retry or a
+ * clarification can. An escalation's task can't get a test path, which is
+ * the Test engineer's, nor a file that another unfinished task owns. A
+ * build step that changes files can get them too (see `checkStepOwn()`).
  */
 async function checkOwn(
   ctx: BuildContext,
@@ -135,10 +170,19 @@ async function checkOwn(
 ): Promise<void> {
   const own = request.own;
   if (!own) return;
-  if (!escalation.taskId || (request.action !== "retry" && request.action !== "clarify")) {
-    refuse(
-      "Only a retry or clarify of an escalation with a task can give the task files to change.",
-    );
+  const kinds =
+    "an escalation with a task, or of a contracts, tests first, or release ready escalation";
+  if (request.action !== "retry" && request.action !== "clarify") {
+    refuse(`Only a retry or clarify of ${kinds}, can give files to change.`);
+  }
+  if (!escalation.taskId) {
+    if (!STEP_OWN_KINDS.has(escalation.kind)) {
+      refuse(
+        `Only a retry or clarify of ${kinds}, can give files to change. Escalation ${escalation.id} is a ${escalation.kind} escalation without a task.`,
+      );
+    }
+    await checkStepOwn(ctx, escalation, own);
+    return;
   }
   const taskId = escalation.taskId;
   const isTest = pathMatcher(ctx.plan.tasks.flatMap((t) => t.tests));

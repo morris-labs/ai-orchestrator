@@ -69,6 +69,7 @@ import {
 import type { ListedTest } from "../red-check.js";
 import { runListedTest } from "../test-command.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
+import { stepGrants } from "../step-files.js";
 import {
   checkLock,
   lockFiles,
@@ -526,12 +527,14 @@ async function gateFixTask(
   n: number,
   locked: boolean,
 ): Promise<RoleTask> {
-  // Every file the plan's tasks own, and every file the build changed, such
-  // as the review fixer's and the Scribe's.
+  // Every file the plan's tasks own, every file the build changed, such as
+  // the review fixer's and the Scribe's, and every file that a resolution of
+  // a release ready escalation gave the step.
   const owned = [
     ...new Set([
       ...ctx.plan.tasks.flatMap((t) => t.ownedFiles),
       ...(await ctx.worktree.changedSince(ctx.state.base)),
+      ...stepGrants(ctx.state.escalations, "release_ready"),
     ]),
   ].sort();
   return {

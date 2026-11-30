@@ -408,6 +408,32 @@ describe("a tests first escalation", () => {
     const lock = JSON.parse(world.file("cart-total", "test-lock.json")) as SavedLock;
     expect(lock.redCheck).toBe("tests-first/round-4.json");
   });
+
+  it("lets the Test engineer change the files that a resolution gives tests first", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    const HELPER = "test-support/prices.mjs";
+    const withHelper = testRound(4, RED_TEST);
+    withHelper.writeFiles = {
+      ...withHelper.writeFiles,
+      [HELPER]: "export const PRICES = [2, 3];\n",
+    };
+    world.script({
+      codex: [withHelper, { ...testRound(1, GREEN_TEST), match: "round [123] of" }],
+      claude: [DEVELOPER],
+    });
+    await world.start("cart-total");
+    await world.settle("cart-total");
+
+    await world.manager.resolve("cart-total", { escalation: "E1", action: "retry", own: [HELPER] });
+    const state = await world.waitFor("cart-total", (s) => s.step === "review");
+
+    expect(world.calls()[3]?.prompt).toContain(HELPER);
+    const rounds = world.jsonFiles("cart-total", "tests-first") as SavedRound[];
+    expect(rounds.at(-1)?.check).toMatchObject({ passed: true, problems: [] });
+    expect(world.git(state.worktree, "show", `HEAD:${HELPER}`)).toBe(
+      "export const PRICES = [2, 3];",
+    );
+  });
 });
 
 interface SavedAttempt {
