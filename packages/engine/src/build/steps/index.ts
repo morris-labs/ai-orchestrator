@@ -28,7 +28,13 @@ export { RELEASE_FILES, SCRIBE } from "./release-ready.js";
 export { REVIEW_FIXER_SEAT, REVIEW_POLL_MS, reviewTaskContext } from "./review.js";
 export { ATTEMPT_CAP, type AttemptRecord } from "./tasks.js";
 export type { StepHandler, StepOutcome } from "./types.js";
-export { TESTS_FIRST_ROUND_CAP, TEST_ENGINEER, type RoundRecord } from "./tests-first.js";
+export {
+  TESTS_FIRST_MAX_ROUNDS,
+  TESTS_FIRST_ROUND_CAP,
+  TEST_ENGINEER,
+  testsFirstRoundCap,
+  type RoundRecord,
+} from "./tests-first.js";
 
 /** The steps a build runs, in order. */
 export const BUILD_PIPELINE: readonly BuildStep[] = [

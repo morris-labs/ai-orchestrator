@@ -6,6 +6,16 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tests first gives the Test engineer more rounds for more criteria: three
+  rounds, and one more for every five criteria it tests, up to ten. A round
+  after the third runs only while the round before it left fewer problems,
+  so a Test engineer that makes no progress still escalates. The Test
+  engineer's brief tells it to write a test for every criterion before it
+  adds cases to a criterion that already has one. Before, 3 rounds were
+  too few for a build with 27 criteria.
+
 ## [3.7.0] - 2026-11-29
 
 ### Added
