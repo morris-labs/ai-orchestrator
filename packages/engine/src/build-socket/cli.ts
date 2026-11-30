@@ -37,8 +37,9 @@ export const PLANNING_TIMEOUT_MS = 3 * 60 * 60_000;
 export const MEETING_TIMEOUT_MS = 8 * 60 * 60_000;
 
 export const BUILD_USAGE = `Usage:
-  aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--json]
-  aio-build meet SLUG BRIEF_FILE [--members SEAT,...] [--proposer SEAT] [--rounds N] [--json]
+  aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--base REF] [--json]
+  aio-build meet SLUG BRIEF_FILE [--members SEAT,...] [--proposer SEAT] [--rounds N]
+                 [--base REF] [--json]
   aio-build meeting-post SLUG MEETING POST_FILE [--json]
   aio-build meeting-end SLUG MEETING [--json]
   aio-build freeze SLUG [PLAN_FILE] [--push yes|no]
@@ -67,14 +68,19 @@ Requests:
             starts the build's planning record. The request waits until the
             seat answers, which can take many minutes. Once the Analyst and
             the Architect have answered, the engine drafts the build plan in
-            .aio/builds/SLUG/planning/draft.json.
+            .aio/builds/SLUG/planning/draft.json. The seats read the code
+            in a checkout at the build's base: --base REF names the branch,
+            tag, or commit the build starts from. Without it, planning
+            keeps the base it has, or takes HEAD on the first request.
+            The start then defaults to the same base.
   meet      Open a meeting of build SLUG on the proposer's latest answer,
             with the brief in BRIEF_FILE ("-" reads standard input), and
             print its outcome. Each member replies once per round with a
             position and a severity for each point; the proposer revises
             while a major objection remains, until the round cap. The
             request waits until the meeting ends, which can take hours.
-            The record is in .aio/builds/SLUG/meetings/.
+            The record is in .aio/builds/SLUG/meetings/. --base REF works
+            as for plan.
   meeting-post
             Relay the owner's post in POST_FILE to meeting MEETING of build
             SLUG, such as meeting-1, while it runs. Every member reads it
@@ -97,7 +103,8 @@ Requests:
             in PLAN_FILE when it has none. The build works on the branch
             build/SLUG in its own worktree. --base REF names the branch,
             tag, or commit the build branch starts from; the default is
-            HEAD.
+            the base the planning seats read, or HEAD without one. A base
+            other than the planning base is refused.
   status    Print the state of build SLUG: its status, step, tasks, and
             escalations. For a build in planning, print its planning
             record: the seat calls, the meetings, and the frozen plan.
@@ -238,6 +245,7 @@ export type BuildCommand =
       seat: string;
       briefFile: string;
       issue: BuildIssueInput | null;
+      base: string | null;
       json: boolean;
     }
   | {
@@ -247,6 +255,7 @@ export type BuildCommand =
       members: string[] | null;
       proposer: string | null;
       rounds: number | null;
+      base: string | null;
       json: boolean;
     }
   | { kind: "meeting-post"; slug: string; meeting: string; postFile: string; json: boolean }
@@ -307,8 +316,8 @@ const KINDS = new Set([
 
 /** The options each request takes, beyond `--json`. */
 const OPTIONS: Record<string, readonly string[]> = {
-  plan: ["--issue"],
-  meet: ["--members", "--proposer", "--rounds"],
+  plan: ["--issue", "--base"],
+  meet: ["--members", "--proposer", "--rounds", "--base"],
   freeze: ["--push", "--flow"],
   start: ["--base"],
   resolve: [
@@ -478,6 +487,7 @@ export function parseBuildArgs(argv: readonly string[]): BuildCommand {
       seat,
       briefFile: positional[2] as string,
       issue: issue === undefined ? null : parseIssue(issue),
+      base: values.get("--base") ?? null,
       json,
     };
   }
@@ -503,6 +513,7 @@ export function parseBuildArgs(argv: readonly string[]): BuildCommand {
       members: members === undefined ? null : members.split(",").map((m) => seatName(m.trim())),
       proposer: proposer === undefined ? null : seatName(proposer),
       rounds: rounds === undefined ? null : Number(rounds),
+      base: values.get("--base") ?? null,
       json,
     };
   }
@@ -846,6 +857,7 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       seat: command.seat,
       brief: input,
       ...(command.issue ? { issue: command.issue } : {}),
+      ...(command.base !== null ? { base: command.base } : {}),
     };
   } else if (command.kind === "meet") {
     body = {
@@ -854,6 +866,7 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       ...(command.members ? { members: command.members } : {}),
       ...(command.proposer ? { proposer: command.proposer } : {}),
       ...(command.rounds !== null ? { rounds: command.rounds } : {}),
+      ...(command.base !== null ? { base: command.base } : {}),
     };
   } else if (command.kind === "meeting-post") {
     body = { ...body, meeting: command.meeting, body: input };

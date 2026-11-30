@@ -11,7 +11,7 @@ To ask a planning seat for its answer, write a brief to a file and run the
 following command:
 
 ```bash
-aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE]
+aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--base REF]
 
 ```
 
@@ -24,9 +24,21 @@ Replace the following:
   changes the owner wants to an earlier answer.
 - `ISSUE`: the GitHub issue the build starts from, as `OWNER/NAME#NUMBER`
   or as the issue's link. The build plan links back to it.
+- `REF`: the branch, tag, or commit the build starts from, such as your
+  box's branch. Without it, planning keeps the base it has, or takes the
+  project checkout's `HEAD` on the first request.
 
 The engine runs the call under a lease that names the build, the seat, and
-the `planning` step, so planning usage counts by seat. The command waits
+the `planning` step, so planning usage counts by seat.
+
+The seats read the code that the build starts from, not the project
+checkout, which can be at another commit. The engine resolves the base to a
+commit, records it as `base` and `baseRef` in the planning record, and runs
+each seat in a checkout at that commit, in
+`.worktrees/plan-SLUG` under the project's repository. Each seat's brief
+names the commit and the checkout. Before each turn, the engine resets the
+checkout to the base, so a seat's change to a file doesn't reach the next
+seat. The engine refuses a base that isn't a commit. The command waits
 for the answer, which can take many minutes.
 
 The seats answer as follows:
@@ -66,7 +78,7 @@ the Architect answers. Write a brief to a file and run the following
 command:
 
 ```bash
-aio-build meet SLUG BRIEF_FILE [--members SEATS] [--proposer SEAT] [--rounds N]
+aio-build meet SLUG BRIEF_FILE [--members SEATS] [--proposer SEAT] [--rounds N] [--base REF]
 
 ```
 
@@ -78,6 +90,7 @@ Replace the following:
   `critic`.
 - `SEAT`: the seat whose latest answer the meeting discusses. The default
   is `architect`.
+- `REF`: the build's base, as for `aio-build plan`.
 - `N`: the round cap, from 1 to 10. The default comes from the size in
   the Analyst's spec: 1 for a small or medium build and 3 for a large build
   or a build with no spec yet.
@@ -169,9 +182,12 @@ aio-build start SLUG
 
 ```
 
-The build keeps the id that its planning calls used. The engine refuses a
-start with a plan file that differs from the frozen plan, and refuses
-planning requests once the build runs.
+The build keeps the id that its planning calls used. The build branch
+starts from the commit that the planning seats read. The engine refuses a
+start with `--base` at another commit, because the plan describes the code
+at the planning base, and it removes the planning checkout once the build
+starts. It also refuses a start with a plan file that differs from the
+frozen plan, and refuses planning requests once the build runs.
 
 ## Files
 
@@ -180,7 +196,7 @@ The engine keeps planning's files beside the build's other files in
 
 | File | Contents |
 |---|---|
-| `planning.json` | The planning record: the issue, each seat call, each meeting, and each frozen version |
+| `planning.json` | The planning record: the issue, the base, each seat call, each meeting, and each frozen version |
 | `planning/SEAT-N.json` | Each seat call's brief, and its answer or error |
 | `planning/draft.json` | The plan drafted from the latest spec and design, with your edits |
 | `planning/draft.engine.json` | The engine's own draft from the latest spec and design |

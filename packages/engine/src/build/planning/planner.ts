@@ -82,6 +82,11 @@ import { BuildStore } from "../store.js";
 import { usageTableText } from "../usage-history.js";
 import type { TeamChannel } from "../../team/index.js";
 import { Meeting, type MeetingHost } from "./meeting.js";
+import {
+  planningCheckoutPath,
+  preparePlanningCheckout,
+  removePlanningCheckout,
+} from "./checkout.js";
 
 /** The engine's own draft plan, beside the one the Project manager can edit. */
 export const ENGINE_DRAFT_FILE = "planning/draft.engine.json";
@@ -388,6 +393,85 @@ export class BuildPlanner {
     await this.store.appendEvent(event);
   }
 
+  /**
+   * Sets the commit the planning seats read: `ref` resolved in the project's
+   * repository, or, without `ref`, the base planning has, or `HEAD` for the
+   * first call. Throws `EngineError` `validation` for a ref that isn't a
+   * commit.
+   */
+  private async useBase(ref: string | undefined): Promise<void> {
+    if (ref === undefined && this.planning.base) return;
+    const name = ref ?? "HEAD";
+    const sha = await new Git(this.services.runner, this.planning.repoPath).tryRevParse(name);
+    if (!sha) {
+      throw new EngineError(
+        "validation",
+        `The base ${name} isn't a commit in ${this.planning.repoPath}. Name a branch, tag, or commit of the project's repository.`,
+      );
+    }
+    if (sha === this.planning.base && name === this.planning.baseRef) return;
+    this.planning.base = sha;
+    this.planning.baseRef = name;
+    this.planning.checkout = planningCheckoutPath(this.planning.repoPath, this.planning.slug);
+    await this.persist();
+  }
+
+  /**
+   * Readies the checkout at the planning base for a seat turn and returns
+   * its path, or the project's repository for a record without a base.
+   */
+  private async prepareCheckout(): Promise<string> {
+    const { base, checkout } = this.planning;
+    if (!base || !checkout) return this.planning.repoPath;
+    await preparePlanningCheckout(this.services.runner, this.planning.repoPath, checkout, base);
+    return checkout;
+  }
+
+  /** What a seat must know about the code it reads: the checkout and the base commit. */
+  private baseContext(): string {
+    const { base, baseRef, checkout } = this.planning;
+    if (!base || !checkout) return "";
+    const named = baseRef && baseRef !== base ? ` (${baseRef})` : "";
+    return [
+      "## The code base",
+      "",
+      `Read the code in ${checkout}, a checkout at commit ${base}${named}: the commit the build starts from. The project's own checkout at ${this.planning.repoPath} can be at another commit, so don't read the code there. Don't change any file in the checkout: the engine resets it before each turn.`,
+    ].join("\n");
+  }
+
+  /**
+   * The base a start of the build uses: `requested` when planning has no
+   * base or `requested` resolves to the same commit, and the planning base
+   * when the start names none. Throws `EngineError` `validation` for a
+   * start from another commit than the one the planning seats read.
+   */
+  async startBase(requested: string | undefined): Promise<string | undefined> {
+    const { base } = this.planning;
+    if (!base) return requested;
+    if (requested === undefined) return base;
+    const sha = await new Git(this.services.runner, this.planning.repoPath).tryRevParse(requested);
+    if (sha === base) return requested;
+    throw new EngineError(
+      "validation",
+      `Build ${this.planning.slug}'s planning seats read the code at ${base}${this.planning.baseRef && this.planning.baseRef !== base ? ` (${this.planning.baseRef})` : ""}, but the start names ${requested}. Start without --base to start from that commit, or call the planning seats again with --base ${requested} and freeze the plan again.`,
+    );
+  }
+
+  /** Removes the planning checkout, once the build started and planning is over. */
+  async removeCheckout(): Promise<void> {
+    const { checkout } = this.planning;
+    if (!checkout) return;
+    try {
+      await removePlanningCheckout(this.services.runner, this.planning.repoPath, checkout);
+    } catch (error) {
+      this.services.log.warn("Couldn't remove a build's planning checkout", {
+        build: this.planning.slug,
+        checkout,
+        error: String(error),
+      });
+    }
+  }
+
   /** Throws `EngineError` `conflict` while a seat call or a meeting is under way. */
   private refuseWhileBusy(): void {
     if (this.meeting) {
@@ -442,6 +526,7 @@ export class BuildPlanner {
   async callSeat(request: BuildSeatRequest): Promise<BuildSeatAnswer> {
     this.refuseWhileBusy();
     const role = this.seatRole(request.seat);
+    await this.useBase(request.base);
     if (request.issue) {
       const known = this.planning.issue;
       if (known && known.url !== request.issue.url) {
@@ -502,6 +587,7 @@ export class BuildPlanner {
       this.planning.calls.push(call);
       await this.persist();
       await this.saveCallFile(call.file, file);
+      const checkout = await this.prepareCheckout();
       const spec = seatCallSpec(role, input.placement, {
         seat,
         key: call.key,
@@ -510,19 +596,24 @@ export class BuildPlanner {
           id: `${seat}-${n}`,
           title: `Plan build ${this.planning.slug}`,
           description: input.brief,
-          repoPath: this.planning.repoPath,
+          repoPath: checkout,
           branch:
-            (await new Git(this.services.runner, this.planning.repoPath).currentBranch()) ?? "HEAD",
+            this.planning.baseRef ??
+            (await new Git(this.services.runner, this.planning.repoPath).currentBranch()) ??
+            "HEAD",
           ownedFiles: [],
           criteria: (await this.latest("analyst"))?.criteria ?? [],
           context: [
+            this.baseContext(),
             await this.context(input.omit),
             // The Analyst's usage estimate scales from the measured builds.
             ...(seat === "analyst" ? [await usageTableText(this.location.projectRoot)] : []),
             ...input.context,
-          ].join("\n\n"),
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n"),
         },
-        repoPath: this.planning.repoPath,
+        repoPath: checkout,
         scratchDir: this.store.scratchDir,
       });
       let answer: Record<string, unknown>;
@@ -594,6 +685,7 @@ export class BuildPlanner {
   async meet(request: BuildMeetingRequest): Promise<BuildMeetingAnswer> {
     this.refuseWhileBusy();
     for (const seat of [request.proposer, ...request.members]) this.seatRole(seat);
+    await this.useBase(request.base);
     const id = `meeting-${this.planning.meetings.length + 1}`;
     const record: BuildMeeting = {
       version: 1,

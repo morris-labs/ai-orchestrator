@@ -15,6 +15,13 @@ section's heading must have the form `## [X.Y.Z]`.
   engineer's brief tells it to write a test for every criterion before it
   adds cases to a criterion that already has one. Before, 3 rounds were
   too few for a build with 27 criteria.
+- The planning seats read the code at the build's base. They run in a
+  checkout at the base commit, `.worktrees/plan-SLUG`, and their brief
+  names the commit, so they no longer read the project checkout at another
+  version. `aio-build plan` and `aio-build meet` take `--base REF`;
+  without it, planning takes the project checkout's `HEAD` on its first
+  request. `aio-build start` defaults to the planning base, refuses a
+  `--base` at another commit, and removes the planning checkout.
 
 ## [3.7.0] - 2026-11-29
 

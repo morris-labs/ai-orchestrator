@@ -471,14 +471,18 @@ export class EngineBuildManager implements BuildManager {
         // A start without a box takes the box its planning used, and checks it the same way.
         const boxId = request.boxId ?? origin?.boxId ?? null;
         if (boxId !== null) await this.requireFreeBox(boxId, slug);
+        // The build starts from the commit its planning seats read.
+        const planner = await this.planner(slug);
+        const base = planner ? await planner.startBase(request.base) : request.base;
         const build = await BuildController.create(
-          { ...request, plan, taskLimit },
+          { ...request, plan, taskLimit, ...(base !== undefined ? { base } : {}) },
           this.location,
           this.services,
           this.deps.pipeline,
           origin,
         );
         this.controllers.set(slug, build);
+        await planner?.removeCheckout();
         return build;
       } catch (error) {
         throw toApiError(error);

@@ -1,7 +1,7 @@
 // Planning through the engine build API: the Project manager calls the
 // Analyst and the Architect, freezes the build plan, and starts the build
 // from it, with the mock vendor CLIs.
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -405,6 +405,82 @@ describe("starting a frozen build", () => {
       code: "conflict",
     });
     await expect(world.manager.plan(seat("analyst"))).rejects.toMatchObject({ code: "conflict" });
+  });
+});
+
+describe("the planning base", () => {
+  /** Adds a commit to the project's `main` after `base`, so the checkout no longer matches it. */
+  function moveOn(world: BuildWorld): { base: string; head: string } {
+    const base = world.git(world.root, "rev-parse", "HEAD");
+    writeFileSync(join(world.root, "README.md"), "# Shop, a later version\n");
+    world.git(world.root, "commit", "-q", "-am", "docs: describe a later version");
+    return { base, head: world.git(world.root, "rev-parse", "HEAD") };
+  }
+
+  it("runs the planning seats in a checkout at the base and names the base in their brief", async () => {
+    const world = await planningWorld();
+    const { base, head } = moveOn(world);
+
+    const { analyst } = await plan(world, { base });
+
+    expect(analyst.planning).toMatchObject({ base, baseRef: base });
+    const checkout = join(world.root, ".worktrees", `plan-${SLUG}`);
+    expect(world.git(checkout, "rev-parse", "HEAD")).toBe(base);
+    expect(readFileSync(join(checkout, "README.md"), "utf8")).toBe("# Shop\n");
+    const calls = world.calls().filter((c) => /You are the (Analyst|Architect)/.test(c.prompt));
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.cwd).toBe(checkout);
+      expect(call.prompt).toContain(`Repository: ${checkout}`);
+      expect(call.prompt).toContain(`at commit ${base}`);
+      expect(call.prompt).not.toContain(head);
+    }
+  });
+
+  it("reads the project checkout's HEAD when the Project manager names no base", async () => {
+    const world = await planningWorld();
+    const head = world.git(world.root, "rev-parse", "HEAD");
+
+    const { analyst } = await plan(world);
+
+    expect(analyst.planning).toMatchObject({ base: head, baseRef: "HEAD" });
+    expect(world.calls()[0]?.prompt).toContain(`at commit ${head}`);
+  });
+
+  it("refuses a base that isn't a commit", async () => {
+    const world = await planningWorld();
+    await expect(
+      world.manager.plan(seat("analyst", { base: "no-such-ref" })),
+    ).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(/no-such-ref isn't a commit/),
+    });
+  });
+
+  it("starts the build from the planning base and removes the planning checkout", async () => {
+    const world = await planningWorld();
+    const { base } = moveOn(world);
+    await plan(world, { base });
+    await world.manager.freeze(freeze({ push: true }));
+
+    const started = await world.manager.start({ projectId: PROJECT_ID, slug: SLUG });
+
+    expect(started.base).toBe(base);
+    expect(existsSync(join(world.root, ".worktrees", `plan-${SLUG}`))).toBe(false);
+  });
+
+  it("refuses a start from a base other than the one planning read", async () => {
+    const world = await planningWorld();
+    const { base } = moveOn(world);
+    await plan(world, { base });
+    await world.manager.freeze(freeze({ push: true }));
+
+    await expect(
+      world.manager.start({ projectId: PROJECT_ID, slug: SLUG, base: "main" }),
+    ).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(/planning seats read the code at/),
+    });
   });
 });
 
