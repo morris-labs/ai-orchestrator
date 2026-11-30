@@ -162,6 +162,38 @@ describe("gate", () => {
     ]);
   });
 
+  it("flags a lint command that failed at the baseline and now reports a file without a failure word", async () => {
+    // Prettier names each unformatted file on a `[warn]` line, which holds
+    // no failure word, so only the lint's diagnostic lines tell two runs apart.
+    const prettier = (files: string[]) => ({
+      exitCode: 1,
+      stdout: "Checking formatting...\n",
+      stderr: [
+        ...files.map((f) => `[warn] ${f}`),
+        `[warn] Code style issues found in ${files.length} files. Run Prettier with --write to fix.`,
+      ].join("\n"),
+      timedOut: false,
+    });
+    let files = ["test/legacy.test.ts"];
+    const shell: CommandRunner = { run: async () => prettier(files) };
+    const policy = PolicyFileSchema.parse({
+      version: 1,
+      lint: [{ command: "pnpm exec prettier --check ." }],
+    });
+    const baseline = await runGate(policy, { repoPath: "/repo", shell });
+    expect(compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed).toBe(
+      false,
+    );
+
+    files = ["src/records/events.ts", "test/legacy.test.ts"];
+    const worse = compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell }));
+
+    expect(worse.regressed).toBe(true);
+    expect(worse.regressions[0]?.newFailures).toContain("[warn] src/records/events.ts");
+    expect(worse.regressions[0]?.newFailures).not.toContain("[warn] test/legacy.test.ts");
+    expect(formatRegressions(worse)).toContain("src/records/events.ts");
+  });
+
   it("runs the policy's type check commands between its tests and lint", async () => {
     const seen: string[] = [];
     const shell: CommandRunner = {
