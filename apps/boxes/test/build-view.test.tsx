@@ -110,6 +110,10 @@ describe("build view messages", () => {
   it("narrows the conversation by task, by milestone, and by seat", async () => {
     const user = userEvent.setup();
     await renderView(serverWith());
+    // The task list loads apart from the messages, so wait for its options.
+    await within(screen.getByRole("combobox", { name: "Task" })).findByRole("option", {
+      name: /T2/,
+    });
     await user.selectOptions(screen.getByRole("combobox", { name: "Task" }), "T2");
     expect(shown()).toEqual(["T2 disputes a test", "Tester answers T2"]);
 
