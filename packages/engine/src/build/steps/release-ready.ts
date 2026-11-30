@@ -12,7 +12,10 @@
 // 3. The final gate (`release/gate.json`, saved only when it passes): the
 //    plan's full test, type check, and lint commands, on the build branch
 //    with the Scribe's record. Known failing and flaky tests from the
-//    baseline don't fail it.
+//    baseline don't fail it. A failure goes to a Developer call with the
+//    gate's report, at most `FINAL_GATE_FIXES` times
+//    (`release/gate-fixes.json`), and the gate runs again after each one.
+//    A failure past that escalates.
 // 4. The pull request description (`release/pull-request.md`): the Scribe's
 //    text, with the criteria, the owner checks, the known failing tests that
 //    still fail, the known failing tests that the build fixed, and the flaky
@@ -56,14 +59,26 @@ import {
 } from "../baseline.js";
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
-import { gateReport, outsideWritable, runTaskGate, type TaskGateResult } from "../gate.js";
+import {
+  LOCKED_FORMAT_NOTE,
+  gateReport,
+  outsideWritable,
+  runTaskGate,
+  type TaskGateResult,
+} from "../gate.js";
 import type { ListedTest } from "../red-check.js";
 import { runListedTest } from "../test-command.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
-import { readTestLock } from "../test-lock.js";
+import {
+  checkLock,
+  lockFiles,
+  readTestLock,
+  relockReformatted,
+  writeTestLock,
+} from "../test-lock.js";
 import { reportProjectManagerUsage, type TranscriptUsage } from "../pm-usage.js";
 import { seatStepTable, usageBySeatAndStep, type SeatStepUsage } from "../usage-history.js";
-import { CLEAN_REVIEW, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
+import { CLEAN_REVIEW, REVIEW_FIXER_SEAT, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
 import type { StepOutcome } from "./types.js";
 
 /** The seat that writes the record. */
@@ -74,6 +89,7 @@ export const RELEASE_FILES = {
   trace: "release/trace.json",
   scribe: "release/scribe.json",
   gate: "release/gate.json",
+  gateFixes: "release/gate-fixes.json",
   pullRequest: "release/pull-request.md",
   push: "release/push.json",
   digest: "digests/release-ready.md",
@@ -122,6 +138,17 @@ export interface FinalGateRecord {
   passed: true;
   /** The test failure lines that the final gate's runs still showed, by command. */
   failing: BaselineTests[];
+}
+
+/** The most Developer calls that try to fix a failing final gate before the step escalates. */
+export const FINAL_GATE_FIXES = 2;
+
+/** The final gate's fix calls, as `release/gate-fixes.json` saves them. */
+interface GateFixes {
+  /** Counts the escalations that a final gate failure resolved, so each round's call keys differ. */
+  round: number;
+  /** The fix calls this round started. */
+  attempts: number;
 }
 
 /** The push and CI loop's outcome, as `release/push.json` saves it. */
@@ -470,14 +497,8 @@ function stillFailing(result: TaskGateResult): BaselineTests[] {
     .filter((e) => e.failures.length > 0);
 }
 
-/**
- * Runs the final gate, or returns its saved record when it already passed.
- * Returns `null` when the gate failed and the step escalated.
- */
-async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
-  const path = ctx.store.path(RELEASE_FILES.gate);
-  const saved = await ctx.store.readJson<FinalGateRecord>(path);
-  if (saved) return saved;
+/** Runs the plan's full test, type check, and lint commands once on the build branch. */
+async function runFinalGate(ctx: BuildContext): Promise<TaskGateResult> {
   const result = await runTaskGate({
     worktree: ctx.worktree,
     // Nothing changes in the final gate, so it checks no writable paths.
@@ -495,20 +516,138 @@ async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
     ctx.store,
     (result.quarantined ?? []).map((t) => ({ ...t, source: { at: "release" as const } })),
   );
-  if (!result.passed) {
-    const failed = result.commands.filter((c) => !c.passed);
-    await ctx.escalate({
-      kind: "release_ready",
-      level: "project_manager",
-      taskId: null,
-      summary: `The final gate before release failed: ${failed.map((c) => `${c.kind} \`${c.command}\``).join(", ")}.`,
-      details: gateReport(result),
-    });
-    return null;
+  return result;
+}
+
+/** The Developer's task for fix `n` of a failing final gate. */
+async function gateFixTask(
+  ctx: BuildContext,
+  result: TaskGateResult,
+  n: number,
+  locked: boolean,
+): Promise<RoleTask> {
+  // Every file the plan's tasks own, and every file the build changed, such
+  // as the review fixer's and the Scribe's.
+  const owned = [
+    ...new Set([
+      ...ctx.plan.tasks.flatMap((t) => t.ownedFiles),
+      ...(await ctx.worktree.changedSince(ctx.state.base)),
+    ]),
+  ].sort();
+  return {
+    id: "final-gate",
+    title: `Final gate fix for ${ctx.plan.title}`,
+    description:
+      "Every task and the review run passed, and then the final gate before release failed on the build branch. Make the plan's test, type check, and lint commands pass: fix what the report names with the smallest change that does it, and change nothing else about what the code does. When the lint reports a file's formatting, run the project's formatter on that file.",
+    repoPath: ctx.worktree.path,
+    branch: ctx.state.branch,
+    ownedFiles: owned,
+    criteria: ctx.plan.criteria.map((c) => ({ id: c.id, text: c.text })),
+    context: [
+      `This is fix ${n} of at most ${FINAL_GATE_FIXES}. After it, the engine runs the final gate again; a gate that still fails after the last fix goes to the Project manager.`,
+      ...(locked ? ["", LOCKED_FORMAT_NOTE] : []),
+      "",
+      "The final gate's report:",
+      "",
+      untrusted(gateReport(result)),
+    ].join("\n"),
+  };
+}
+
+/**
+ * Fix `n` of a failing final gate: a Developer call with the gate's report.
+ * Puts back each change outside the Developer's paths and each locked test
+ * it changed beyond formatting, commits the rest, and locks the locked tests
+ * it reformatted.
+ */
+async function fixFinalGate(
+  ctx: BuildContext,
+  result: TaskGateResult,
+  fixes: GateFixes,
+): Promise<void> {
+  const n = fixes.attempts;
+  const lock = await readTestLock(ctx.store);
+  const task = await gateFixTask(ctx, result, n, lock !== null);
+  const paths = writablePaths(ctx.role(REVIEW_FIXER_SEAT), task);
+  let start = await ctx.worktree.head();
+  await ctx.callSeat({
+    seat: REVIEW_FIXER_SEAT,
+    key: `final-gate-fix-${fixes.round}-${n}`,
+    step: "release_ready",
+    task,
+    // Message turns can commit while the call waits for the seat.
+    started: async () => {
+      start = await ctx.worktree.head();
+    },
+  });
+  await ctx.calls.checkpoint();
+  const outside = outsideWritable(await ctx.worktree.changedSince(start), paths);
+  if (outside.length > 0) await ctx.worktree.restorePaths(start, outside);
+  const check = lock ? await checkLock(ctx.worktree, lock) : null;
+  if (lock && check && !check.passed) await ctx.worktree.restorePaths(lock.commit, check.changed);
+  const commit = (await ctx.worktree.dirty())
+    ? await ctx.worktree.commitAll("fix: make the final gate pass")
+    : await ctx.worktree.head();
+  const reformatted = check?.reformatted ?? [];
+  if (lock && reformatted.length > 0) {
+    const at = new Date(ctx.services.clock.now()).toISOString();
+    const files = await lockFiles(ctx.worktree, reformatted);
+    await writeTestLock(
+      ctx.store,
+      relockReformatted(
+        lock,
+        commit,
+        files,
+        files.map((f) => ({ taskId: task.id, attempt: n, test: f.path, commit, at })),
+      ),
+    );
   }
-  const record: FinalGateRecord = { passed: true, failing: stillFailing(result) };
-  await ctx.store.writeJson(path, record);
-  return record;
+}
+
+/**
+ * Runs the final gate, or returns its saved record when it already passed.
+ * A failure goes to a Developer fix call and the gate runs again, up to
+ * `FINAL_GATE_FIXES` calls. Returns `null` when the step escalated.
+ */
+async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
+  const path = ctx.store.path(RELEASE_FILES.gate);
+  const saved = await ctx.store.readJson<FinalGateRecord>(path);
+  if (saved) return saved;
+  const fixesPath = ctx.store.path(RELEASE_FILES.gateFixes);
+  for (;;) {
+    const result = await runFinalGate(ctx);
+    if (result.passed) {
+      const record: FinalGateRecord = { passed: true, failing: stillFailing(result) };
+      await ctx.store.writeJson(path, record);
+      return record;
+    }
+    const fixes = (await ctx.store.readJson<GateFixes>(fixesPath)) ?? { round: 0, attempts: 0 };
+    if (fixes.attempts >= FINAL_GATE_FIXES) {
+      const failed = result.commands.filter((c) => !c.passed);
+      await ctx.escalate({
+        kind: "release_ready",
+        level: "project_manager",
+        taskId: null,
+        summary: `The final gate before release failed: ${failed.map((c) => `${c.kind} \`${c.command}\``).join(", ")}.`,
+        details: [
+          gateReport(result),
+          "",
+          `The Developer tried to fix it ${fixes.attempts} times, and the gate still fails. A retry gives the Developer ${FINAL_GATE_FIXES} more fix calls.`,
+        ].join("\n"),
+      });
+      return null;
+    }
+    fixes.attempts += 1;
+    await ctx.store.writeJson(fixesPath, fixes);
+    try {
+      await fixFinalGate(ctx, result, fixes);
+    } catch (error) {
+      const draft = escalationForCallError(error, null);
+      if (!draft) throw error;
+      await ctx.escalate(draft);
+      return null;
+    }
+  }
 }
 
 /** Waits until `done` holds for the run. */
@@ -793,11 +932,13 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
  * resolved: answers or continues the build's review run when the escalation
  * names it. The step itself starts again from its last saved part.
  */
-export function reopenReleaseReady(
+export async function reopenReleaseReady(
   ctx: BuildContext,
   escalation: Escalation,
   request: EscalationResolve,
 ): Promise<void> {
+  // A final gate that failed after its fix calls gets new ones.
+  await nextGateFixRound(ctx);
   // A run that ended or was cancelled after its push can't push again, so
   // the step starts a new one. A clean run that couldn't push tries again.
   return reopenRun(ctx, escalation, request, (run) =>
@@ -805,4 +946,17 @@ export function reopenReleaseReady(
       ? "rerun"
       : "keep",
   );
+}
+
+/**
+ * Starts a new round of final gate fix calls while the final gate hasn't
+ * passed, so a retry after a final gate escalation doesn't only run the same
+ * failing gate again.
+ */
+async function nextGateFixRound(ctx: BuildContext): Promise<void> {
+  if (await ctx.store.readJson<FinalGateRecord>(ctx.store.path(RELEASE_FILES.gate))) return;
+  const path = ctx.store.path(RELEASE_FILES.gateFixes);
+  const fixes = await ctx.store.readJson<GateFixes>(path);
+  if (!fixes || fixes.attempts === 0) return;
+  await ctx.store.writeJson(path, { round: fixes.round + 1, attempts: 0 } satisfies GateFixes);
 }
