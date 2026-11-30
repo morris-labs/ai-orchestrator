@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-11-30
+
 ### Added
 
 - A review run can make every agent call on one vendor: pass
