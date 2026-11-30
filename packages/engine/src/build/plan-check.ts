@@ -4,8 +4,9 @@
 // single-vendor setting.
 //
 // A freeze also checks the plan for gaps in its ownership and order, which
-// would fail a task's gate on every attempt (see `planGaps()`).
-import { readFile } from "node:fs/promises";
+// would fail a task's gate, or the Contracts step's, on every attempt (see
+// `planGaps()`).
+import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import {
   TASK_LIMITS,
@@ -129,8 +130,179 @@ async function readText(path: string): Promise<string | null> {
   }
 }
 
-/** A plan's tasks and shared files, which `planGaps()` reads. */
-type PlanOwnership = Pick<BuildPlan, "tasks"> & Partial<Pick<BuildPlan, "sharedFiles">>;
+/** A plan's tasks, shared files, and size, which `planGaps()` reads. */
+type PlanOwnership = Pick<BuildPlan, "tasks"> & Partial<Pick<BuildPlan, "sharedFiles" | "size">>;
+
+/** Directories that the test file search skips: dependencies, output, and tool state. */
+const SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  "coverage",
+  "out",
+  ".worktrees",
+  ".aio",
+  ".claude",
+  ".next",
+  ".turbo",
+  "target",
+  "vendor",
+]);
+
+/** The most files the test file search reads, so that a huge repository stays quick. */
+const SEARCH_LIMIT = 50_000;
+
+/** A JavaScript or TypeScript test file by its name or its directory. */
+const TEST_FILE = /(?:^|\/)(?:__tests__|tests?)\/.*\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+/** The JavaScript and TypeScript test files in `root`, as repository paths. */
+async function repoTestFiles(root: string): Promise<string[]> {
+  const found: string[] = [];
+  let seen = 0;
+  const queue = [""];
+  for (let dir = queue.shift(); dir !== undefined && seen < SEARCH_LIMIT; dir = queue.shift()) {
+    let entries;
+    try {
+      entries = await readdir(join(root, dir), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      seen += 1;
+      const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+      if (entry.isDirectory() && !SKIP_DIRS.has(entry.name)) queue.push(path);
+      else if (entry.isFile() && TEST_FILE.test(path)) found.push(path);
+    }
+  }
+  return found;
+}
+
+/** The names that a source file exports by declaration or by an export list without `from`. */
+function exportedNames(source: string): Set<string> {
+  const names = new Set<string>();
+  const declared =
+    /\bexport\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:const|let|var|function\*?|class|enum|abstract\s+class)\s+([A-Za-z_$][\w$]*)/g;
+  for (const match of source.matchAll(declared)) if (match[1]) names.add(match[1]);
+  for (const match of source.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from)/g)) {
+    for (const item of (match[1] ?? "").split(",")) {
+      const name = item
+        .trim()
+        .split(/\s+as\s+/)
+        .at(-1);
+      if (name) names.add(name);
+    }
+  }
+  return names;
+}
+
+/** One name that a source file imports from a module: `{ imported as local } from spec`. */
+interface NamedImport {
+  spec: string;
+  imported: string;
+  local: string;
+}
+
+/** The named imports of a source file. */
+function namedImports(source: string): NamedImport[] {
+  const found: NamedImport[] = [];
+  const pattern = /\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
+  for (const match of source.matchAll(pattern)) {
+    const spec = match[2] ?? "";
+    for (const item of (match[1] ?? "").split(",")) {
+      const [imported, local] = item
+        .trim()
+        .replace(/^type\s+/, "")
+        .split(/\s+as\s+/);
+      if (imported) found.push({ spec, imported, local: local ?? imported });
+    }
+  }
+  return found;
+}
+
+/**
+ * True when `source` lists the entries of `name`: `Object.keys(name)`,
+ * `Object.entries(name)`, `Object.values(name)`, or a `for ... in name` loop.
+ */
+function enumerates(source: string, name: string): boolean {
+  const n = name.replace(/\$/g, "\\$");
+  return (
+    new RegExp(`\\bObject\\.(?:keys|entries|values)\\(\\s*${n}\\s*\\)`).test(source) ||
+    new RegExp(`\\bfor\\s*\\(\\s*(?:const|let|var)\\s+[\\w$]+\\s+in\\s+${n}\\b`).test(source)
+  );
+}
+
+/** The name in the nearest `package.json` file above `path` in `root`, or `null`. */
+async function packageName(root: string, path: string): Promise<string | null> {
+  for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+    const text = await readText(join(root, dir, "package.json"));
+    if (text !== null) {
+      try {
+        const name = (JSON.parse(text) as { name?: unknown }).name;
+        return typeof name === "string" ? name : null;
+      } catch {
+        return null;
+      }
+    }
+    if (dir === "." || dir === "/" || dir === "") return null;
+  }
+}
+
+/**
+ * The gaps of existing tests that enumerate a contract: a test in
+ * `repoRoot` that imports a name from a contract file and lists its
+ * entries, such as a catalog test with a case for every route, fails when
+ * the Contracts step adds an entry. The step can change only contract files
+ * and the tasks' owned files that aren't test paths, so the test must be in
+ * a task's contracts.
+ */
+async function enumeratingTestGaps(plan: PlanOwnership, repoRoot: string): Promise<string[]> {
+  const contracts = [...new Set(plan.tasks.flatMap((t) => t.contracts))];
+  if ((plan.size ?? "medium") === "small" || contracts.length === 0) return [];
+  const isContract = new Set(contracts);
+  const isTestPath = pathMatcher(plan.tasks.flatMap((t) => t.tests));
+  const owned = pathMatcher(plan.tasks.flatMap((t) => t.ownedFiles));
+  const listed = plan.tasks.flatMap((t) => t.tests).filter((p) => !isPathGlob(p));
+  const tests = [...new Set([...listed, ...(await repoTestFiles(repoRoot))])]
+    .filter((test) => !isContract.has(test) && (isTestPath(test) || !owned(test)))
+    .sort();
+  const sources = new Map<string, string>();
+  for (const test of tests) {
+    const source = await readText(join(repoRoot, test));
+    if (source !== null) sources.set(test, source);
+  }
+  const gaps: string[] = [];
+  for (const contract of contracts) {
+    if (isPathGlob(contract)) continue;
+    const source = await readText(join(repoRoot, contract));
+    if (source === null) continue;
+    const exported = exportedNames(source);
+    if (exported.size === 0) continue;
+    const pkg = await packageName(repoRoot, contract);
+    const users = plan.tasks.filter((t) => t.contracts.includes(contract)).map((t) => t.id);
+    const which =
+      users.length === 1
+        ? `task ${users[0]}, which lists`
+        : `one of tasks ${users.join(", ")}, which list`;
+    for (const [test, text] of sources) {
+      const names = namedImports(text)
+        .filter(
+          ({ spec, imported }) =>
+            exported.has(imported) &&
+            (spec.startsWith(".")
+              ? importCandidates(test, spec).includes(contract)
+              : pkg !== null && (spec === pkg || spec.startsWith(`${pkg}/`))),
+        )
+        .filter(({ local }) => enumerates(text, local))
+        .map(({ imported }) => imported);
+      if (names.length === 0) continue;
+      gaps.push(
+        `The existing test ${test} enumerates ${[...new Set(names)].join(", ")} from the contract file ${contract}, so a contract change that adds an entry to it fails the test until the test gets a case for the entry. The Contracts step can't change the test, because it is a test path or no task owns it. Add ${test} to the contracts of ${which} ${contract}, so that the Contracts step can add the case.`,
+      );
+    }
+  }
+  return gaps;
+}
 
 /**
  * The gaps in a plan's ownership and order that would fail a task's gate on
@@ -144,6 +316,10 @@ type PlanOwnership = Pick<BuildPlan, "tasks"> & Partial<Pick<BuildPlan, "sharedF
  * - A task's test that exists in `repoRoot`, the code the build starts
  *   from, and imports a file that another task owns, without a dependency
  *   on that task.
+ * - An existing test that enumerates a contract, such as a catalog test with
+ *   a case for every route, that no task lists in its contracts: the
+ *   Contracts step adds an entry and can't change the test (see
+ *   `enumeratingTestGaps()`).
  *
  * Tests that don't exist yet can't be read. The task gate's escalation for
  * unowned files catches what they need (see `steps/tasks.ts`).
@@ -192,6 +368,7 @@ export async function planGaps(plan: PlanOwnership, repoRoot: string): Promise<s
       }
     }
   }
+  gaps.push(...(await enumeratingTestGaps(plan, repoRoot)));
   return gaps;
 }
 

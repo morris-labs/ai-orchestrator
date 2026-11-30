@@ -187,6 +187,17 @@ close it:
 - A task whose test file another task owns.
 - A task's test that exists at the build's base and imports a file that
   another task owns, without a dependency on that task.
+- In a medium or large build, an existing test that enumerates a contract
+  file's export, such as a route catalog test that runs
+  `Object.entries(serverRoutes)` against its list of cases, when no task
+  lists the test in its `contracts`. The Contracts step adds an entry and
+  can't change a test path, so the test fails on every attempt. To close
+  the gap, add the test to the `contracts` of the task that lists the
+  contract file; the Contracts step can then add the case. The engine
+  searches the JavaScript and TypeScript test files at the build's base
+  for a named import from the contract file, by a relative path or by its
+  package's name, that the test passes to `Object.keys`, `Object.entries`,
+  or `Object.values`, or loops over with `for ... in`.
 
 The Architect and the Critic hear the gaps in the draft plan with their
 next call, so ask the Architect to close them, or close them in the draft
