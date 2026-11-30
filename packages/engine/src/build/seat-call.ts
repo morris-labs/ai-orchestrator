@@ -46,6 +46,8 @@ export interface SeatTurn {
   sessionId?: string;
   /** The account folder that holds `sessionId`; `null` for the CLI's home folder. */
   sessionFolder?: string | null;
+  /** How long the call can run. Default: the role's `turnTimeoutMinutes`. */
+  timeoutMinutes?: number;
 }
 
 /** The agent call for one turn of `role`'s seat on `placement`. */
@@ -67,7 +69,7 @@ export function seatCallSpec(
           repoPath: turn.repoPath,
           toolPolicy: writes ? "write" : "read-only",
           scratchDir: turn.scratchDir,
-          timeoutMs: role.turnTimeoutMinutes * 60_000,
+          timeoutMs: (turn.timeoutMinutes ?? role.turnTimeoutMinutes) * 60_000,
           output: turn.output ?? {
             schema: RoleAnswerSchema,
             json: (roleAnswerSchema(role) as Record<string, unknown> | null) ?? {

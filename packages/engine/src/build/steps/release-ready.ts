@@ -575,6 +575,7 @@ async function fixFinalGate(
     key: `final-gate-fix-${fixes.round}-${n}`,
     step: "release_ready",
     task,
+    kind: "final-gate-fix",
     // Message turns can commit while the call waits for the seat.
     started: async () => {
       start = await ctx.worktree.head();

@@ -156,6 +156,24 @@ describe("exitFailure", () => {
     expect(p.fail(result("", "error: 429 Too Many Requests"), "").kind).toBe("limit");
     expect(p.fail(result("", ""), "You've hit your usage limit.").kind).toBe("limit");
   });
+
+  it("names a call that stopped at the model's output limit", () => {
+    const p = new Probe();
+    const text = [
+      "Incomplete response returned, reason: max_output_tokens",
+      "Incomplete response returned, reason: max_output_tokens",
+    ].join("\n");
+    const error = p.fail(result('{"verdict":"reject"', ""), text);
+    expect(error.kind).toBe("output_limit");
+    expect(error.message).toMatch(/stopped at the model's output limit/);
+    expect(error.message).toContain("max_output_tokens");
+    // Claude Code's text for the same stop.
+    const claude = p.fail(
+      result("", "API Error: Claude's response exceeded the 32000 output token maximum."),
+      "",
+    );
+    expect(claude.kind).toBe("output_limit");
+  });
 });
 
 describe("vendor environment", () => {

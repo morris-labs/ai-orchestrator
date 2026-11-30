@@ -82,6 +82,7 @@ async function servicesFor(
     ...services,
     ...(policy.tierModels ? { tierModels: policy.tierModels } : {}),
     ...(policy.sessions ? { sessions: policy.sessions } : {}),
+    ...(policy.calls ? { callLimits: policy.calls } : {}),
   };
 }
 

@@ -2,6 +2,7 @@ import { fromVendorFinding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  NULL_FOR_ABSENT,
   parseStructured,
   parseStructuredText,
   toJsonSchema,
@@ -129,8 +130,31 @@ describe("toStrictJsonSchema", () => {
     expect(strict.required).toEqual(["a", "b", "c"]);
     expect(strict.additionalProperties).toBe(false);
     const props = strict.properties as Record<string, Record<string, unknown>>;
-    expect(props.b).toEqual({ anyOf: [{ type: "number" }, { type: "null" }] });
+    expect(props.b).toEqual({
+      anyOf: [{ type: "number" }, { type: "null" }],
+      description: NULL_FOR_ABSENT,
+    });
     expect(props.c).not.toHaveProperty("default");
+  });
+
+  it("tells the model to give null where a description says to leave a property out", () => {
+    // A model told to leave out a property that the strict schema requires
+    // can't end the object, and has written whitespace until its output limit.
+    const strict = toStrictJsonSchema({
+      type: "object",
+      required: ["verdict"],
+      properties: {
+        verdict: { type: "string" },
+        tests: {
+          type: "array",
+          description: "Leave it out when the names didn't change.",
+          items: { type: "string" },
+        },
+      },
+    });
+    const tests = (strict.properties as Record<string, Record<string, unknown>>).tests!;
+    expect(tests.description).toBe(`Leave it out when the names didn't change. ${NULL_FOR_ABSENT}`);
+    expect(tests.anyOf).toEqual([{ type: "array", items: { type: "string" } }, { type: "null" }]);
   });
 
   it("applies to nested objects in arrays", () => {

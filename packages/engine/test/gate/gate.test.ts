@@ -181,9 +181,9 @@ describe("gate", () => {
       lint: [{ command: "pnpm exec prettier --check ." }],
     });
     const baseline = await runGate(policy, { repoPath: "/repo", shell });
-    expect(compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed).toBe(
-      false,
-    );
+    expect(
+      compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed,
+    ).toBe(false);
 
     files = ["src/records/events.ts", "test/legacy.test.ts"];
     const worse = compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell }));

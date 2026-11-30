@@ -41,6 +41,24 @@ describe("policy", () => {
     expect(PolicyFileSchema.safeParse({ version: 1, setup: "npm ci" }).success).toBe(false);
   });
 
+  it("accepts call timeouts by seat, call kind, or review role, in whole minutes", () => {
+    const calls = { timeoutMinutes: { dispute: 10, "test-engineer": 45, reviewer: 15 } };
+    expect(PolicyFileSchema.parse({ version: 1, calls }).calls).toEqual(calls);
+    expect(PolicyFileSchema.parse({ version: 1, calls: {} }).calls).toEqual({ timeoutMinutes: {} });
+    expect(PolicyFileSchema.parse({ version: 1 }).calls).toBeUndefined();
+    for (const bad of [0, 1.5, 24 * 60 + 1]) {
+      const parsed = PolicyFileSchema.safeParse({
+        version: 1,
+        calls: { timeoutMinutes: { dispute: bad } },
+      });
+      expect(parsed.success).toBe(false);
+    }
+    expect(
+      PolicyFileSchema.safeParse({ version: 1, calls: { timeoutMinutes: { Dispute: 5 } } }).success,
+    ).toBe(false);
+    expect(PolicyFileSchema.safeParse({ version: 1, calls: { maxTokens: 5 } }).success).toBe(false);
+  });
+
   it("rejects an unknown version and an unknown key", () => {
     expect(PolicyFileSchema.safeParse({ version: 2 }).success).toBe(false);
     expect(PolicyFileSchema.safeParse({ version: 1, risk_paths: ["src/**"] }).success).toBe(false);
