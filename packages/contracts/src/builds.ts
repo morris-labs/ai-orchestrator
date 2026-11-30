@@ -789,6 +789,12 @@ export const EscalationKindSchema = z.enum([
    * tasks that ran since. The patch stays in the task's directory.
    */
   "set_aside",
+  /**
+   * A task's attempt passed every other gate check but changed files outside
+   * its owned files, which the plan left out of the task. The Project manager
+   * can give the task the files with `own`.
+   */
+  "unowned_files",
 ]);
 export type EscalationKind = z.infer<typeof EscalationKindSchema>;
 

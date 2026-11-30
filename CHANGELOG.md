@@ -60,6 +60,33 @@ section's heading must have the form `## [X.Y.Z]`.
   end its answer. The field takes `null` now, every optional field of a
   Codex schema says to give `null`, and the Codex prompt says so when its
   schema has optional fields.
+- Tests first gives the Test engineer more rounds for more criteria: three
+  rounds, and one more for every five criteria it tests, up to ten. A round
+  after the third runs only while the round before it left fewer problems,
+  so a Test engineer that makes no progress still escalates. The Test
+  engineer's brief tells it to write a test for every criterion before it
+  adds cases to a criterion that already has one. Before, 3 rounds were
+  too few for a build with 27 criteria.
+- The planning seats read the code at the build's base. They run in a
+  checkout at the base commit, `.worktrees/plan-SLUG`, and their brief
+  names the commit, so they no longer read the project checkout at another
+  version. `aio-build plan` and `aio-build meet` take `--base REF`;
+  without it, planning takes the project checkout's `HEAD` on its first
+  request. `aio-build start` defaults to the planning base, refuses a
+  `--base` at another commit, and removes the planning checkout.
+- A freeze refuses a plan with a gap in its ownership or order, and lists
+  each gap: a shared file that no task owns, a task that lists a contract
+  file another task owns without depending on it, a task whose test file
+  another task owns, and a task's existing test that imports another
+  task's file without a dependency. The Architect and the Critic hear the
+  draft plan's gaps, and the Architect's rules ask for an owner for every
+  shared file and registry, and for a dependency on every task whose code
+  a task's tests exercise.
+- A task attempt that passes the tests, type check, and lint but changes
+  files the task doesn't own raises an `unowned_files` escalation at once,
+  with each file and its owner, so the Project manager can give the task
+  the files with `--own`. Before, the engine put the files back on every
+  attempt until the attempt cap.
 
 ## [3.7.0] - 2026-11-29
 

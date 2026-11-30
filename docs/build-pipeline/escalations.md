@@ -31,12 +31,13 @@ The file holds the following fields:
 | :--- | :--- | :--- |
 | `attempt_cap` | A task fails its task gate on every attempt. The details list the attempt files and the Debugger's diagnosis files. | Project manager |
 | `oscillation` | A task breaks an earlier task's test again. | Project manager |
+| `unowned_files` | A task's attempt passes the plan's test, type check, and lint commands, but changes files outside the task's owned files, which the engine puts back. The details name each file and the task that owns it, if any. The engine raises it on the first such attempt instead of spending the task's other attempts. | Project manager |
 | `agent_call` | An agent call fails twice, a vendor refuses it, or it needs a decision; or a team chat message can't be delivered. A call that stops at its time limit or at the model's output limit says so in its reason. | Project manager |
 | `placement` | A seat can't be placed, such as a placement that breaks the single-vendor setting. | Project manager |
 | `specialty` | A task's specialty pack can't be loaded. | Project manager |
 | `preflight` | A setup command of the plan fails, or a test, type check, or lint command of the plan can't run. The details hold each command's output tail. | Project manager |
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
-| `tests_first` | The Test engineer's tests fail the engine's checks in every round or in the revision after the coverage check, or the plan lists no test paths. | Project manager |
+| `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
 | `release_ready` | A criterion has no passing locked test, the final gate still fails after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
@@ -117,7 +118,8 @@ Replace the following:
 - `ACTION`: one of the following:
   - `retry`: runs the paused work again. A task goes on with its next
     attempt and gets four more, and so does the Contracts step. Tests
-    first gets three more rounds. A
+    first gets a new set of rounds, by the same round cap as its first
+    set. A
     failed review run continues. A review run that ended without
     reporting the diff clean, or a push and CI loop that ended without a
     clean pull request or was cancelled, gets a new review run, which
@@ -141,7 +143,8 @@ For details, see [Engine defects](#engine-defects).
 With `retry` or `clarify`, `--own FILES` gives the escalation's task more
 files to change from its next attempt on, separated by commas, such as
 `--own packages/contracts/src/api.ts`. Use it when the task needs a file that
-the build plan left out of its owned files. The engine adds the files to the
+the build plan left out of its owned files, such as after an
+`unowned_files` escalation. The engine adds the files to the
 task's owned files in the build's `plan.json` file and records them in the
 resolution. It refuses a test path, which only the Test engineer changes,
 and a file that another unfinished task owns.

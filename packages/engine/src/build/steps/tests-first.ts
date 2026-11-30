@@ -1,7 +1,7 @@
 // The tests first step: the Test engineer writes the tests from the
 // acceptance criteria before any Developer starts. The engine checks each
 // round of tests and sends them back with the problems it found, up to the
-// round cap:
+// round cap (see `testsFirstRoundCap()`):
 //
 // - Each test names a criterion of the plan, and its file mentions that ID.
 // - Each criterion with a test verification has at least one test.
@@ -41,8 +41,32 @@ import { lockFiles, readTestLock, writeTestLock } from "../test-lock.js";
 import { COVERAGE_REPORT_FILE, runCoverageCheck, type CoverageReport } from "./coverage-check.js";
 import type { StepOutcome } from "./types.js";
 
-/** Rounds the Test engineer gets before tests first escalates. */
+/** Rounds the Test engineer always gets before tests first can escalate. */
 export const TESTS_FIRST_ROUND_CAP = 3;
+
+/** Criteria per extra round: a build with more criteria gets more rounds. */
+export const CRITERIA_PER_ROUND = 5;
+
+/** The most rounds tests first runs before it escalates, however many criteria it covers. */
+export const TESTS_FIRST_MAX_ROUNDS = 10;
+
+/**
+ * The round cap of tests first for `criteria` criteria: the base three
+ * rounds, and one more for every `CRITERIA_PER_ROUND` criteria, up to
+ * `TESTS_FIRST_MAX_ROUNDS`. A round after the base rounds runs only while
+ * the round before it made progress (see `madeProgress()`).
+ */
+export function testsFirstRoundCap(criteria: number): number {
+  return Math.min(
+    TESTS_FIRST_MAX_ROUNDS,
+    TESTS_FIRST_ROUND_CAP + Math.floor(criteria / CRITERIA_PER_ROUND),
+  );
+}
+
+/** True when a round left fewer problems than the round before it. */
+export function madeProgress(round: RoundCheck, before: RoundCheck | undefined): boolean {
+  return before === undefined || round.problems.length < before.problems.length;
+}
 
 /** The seat that writes the tests. */
 export const TEST_ENGINEER = "test-engineer";
@@ -102,6 +126,7 @@ function roleTask(ctx: BuildContext, scope: Scope, context: string): RoleTask {
     title: `Tests first for ${ctx.plan.title}`,
     description: [
       "Write the tests for these acceptance criteria before any code for them exists. Each test must fail on an assertion against the stubs.",
+      `Write at least one test for each of the ${scope.criteria.length} criteria in the list, and cover every criterion before you add more cases to a criterion that already has a test. The engine sends back a round that leaves any criterion without a test.`,
       "The plan's type check and lint commands must pass with your tests in place, because no Developer can change a locked test.",
       ctx.state.contracts?.status === "done"
         ? "The Contracts step wrote the contracts and their stubs, and committed them: import the real signatures from them, and test through them."
@@ -149,8 +174,15 @@ function revisionContext(report: CoverageReport): string {
   ].join("\n");
 }
 
-function roundContext(n: number, last: number, previous: RoundRecord | undefined): string {
-  const lines = [`This is round ${n} of ${last} of tests first.`];
+function roundContext(
+  n: number,
+  last: number,
+  base: number,
+  previous: RoundRecord | undefined,
+): string {
+  const lines = [
+    `This is round ${n} of at most ${last} of tests first. Rounds after round ${base} run only while each round leaves fewer problems than the round before it.`,
+  ];
   if (previous?.check && !previous.check.passed) {
     lines.push(
       "",
@@ -451,12 +483,26 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
   const first = await ctx.store.readJson<RoundRecord>(ctx.store.path(roundFile(1)));
   const scope: Scope = { base: first?.start ?? (await ctx.worktree.head()), criteria, paths };
   const from = (await ctx.store.readJson<RetryRecord>(ctx.store.path(RETRY_FILE)))?.from ?? 1;
-  const last = from + TESTS_FIRST_ROUND_CAP - 1;
+  const last = from + testsFirstRoundCap(criteria.length) - 1;
+  const base = from + TESTS_FIRST_ROUND_CAP - 1;
+  let ran = from - 1;
+  let stalled = false;
   try {
+    let before: RoundCheck | undefined;
     for (let n = from; n <= last; n += 1) {
       await ctx.calls.checkpoint();
-      const record = await round(ctx, scope, n, (previous) => roundContext(n, last, previous));
+      const record = await round(ctx, scope, n, (previous) =>
+        roundContext(n, last, base, previous),
+      );
+      ran = n;
       if (record.check.passed) return await afterRedCheck(ctx, scope, record);
+      // After the base rounds, a round that leaves as many problems as the
+      // one before it ends tests first: another round is unlikely to help.
+      if (n >= base && n < last && !madeProgress(record.check, before)) {
+        stalled = true;
+        break;
+      }
+      before = record.check;
     }
   } catch (error) {
     const draft = escalationForCallError(error, null);
@@ -464,16 +510,19 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
     await ctx.escalate(draft);
     return "wait";
   }
-  const lastRound = await ctx.store.readJson<RoundRecord>(ctx.store.path(roundFile(last)));
+  const lastRound = await ctx.store.readJson<RoundRecord>(ctx.store.path(roundFile(ran)));
+  const count = ran - from + 1;
   await ctx.escalate({
     kind: "tests_first",
     level: "project_manager",
     taskId: null,
-    summary: `The Test engineer's tests failed the engine's checks in all ${TESTS_FIRST_ROUND_CAP} rounds.`,
+    summary: stalled
+      ? `The Test engineer's tests failed the engine's checks in ${count} rounds, and round ${ran} made no progress: it left as many problems as the round before it.`
+      : `The Test engineer's tests failed the engine's checks in all ${count} rounds.`,
     details: [
       lastRound?.check ? roundReport(lastRound.check) : "",
       "",
-      `Round files: ${Array.from({ length: TESTS_FIRST_ROUND_CAP }, (_, i) => roundFile(from + i)).join(", ")}`,
+      `Round files: ${Array.from({ length: count }, (_, i) => roundFile(from + i)).join(", ")}`,
     ].join("\n"),
   });
   return "wait";
@@ -481,8 +530,8 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
 
 /**
  * Prepares tests first to run again after its escalation was resolved: the
- * Test engineer gets `TESTS_FIRST_ROUND_CAP` more rounds after the last one,
- * and a round that passes gets a new coverage check.
+ * Test engineer gets a new set of rounds after the last one, by the same
+ * round cap, and a round that passes gets a new coverage check.
  */
 export async function reopenTestsFirst(ctx: BuildContext): Promise<void> {
   let last = 0;

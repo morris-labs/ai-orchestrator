@@ -58,6 +58,8 @@ export interface MockResponse {
 /** One call that reached a mock CLI, as its log line records it. */
 export interface MockCall {
   cli: string;
+  /** The directory the CLI ran in. */
+  cwd: string;
   prompt: string;
   argv: string[];
   /** The Codex thread a `codex exec resume` call resumed. */

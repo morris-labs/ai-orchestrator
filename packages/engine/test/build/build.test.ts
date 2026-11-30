@@ -144,7 +144,7 @@ describe("the task gate", () => {
     expect(world.calls()[1]?.prompt).toContain(`${kind} command`);
   });
 
-  it("fails an attempt that changes a file outside the role's writable paths, and puts it back", async () => {
+  it("fails an attempt that changes a file outside the role's writable paths, puts it back, and escalates", async () => {
     const world = await buildWorld();
     world.script({
       claude: [
@@ -158,7 +158,27 @@ describe("the task gate", () => {
     });
 
     await world.start("cart-total");
-    const state = await world.settle("cart-total");
+    const waiting = await world.settle("cart-total");
+
+    // The attempt passed every other check, so the engine escalates at once
+    // and names the files, instead of spending the other attempts.
+    expect(waiting).toMatchObject({ status: "waiting_escalation" });
+    expect(waiting.tasks[0]).toMatchObject({ status: "failed", attempts: 1 });
+    expect(waiting.escalations).toEqual([
+      expect.objectContaining({
+        kind: "unowned_files",
+        taskId: "T1",
+        summary:
+          "Task T1 passed the tests in attempt 1 but changed files it doesn't own: README.md, notes.txt.",
+      }),
+    ]);
+    expect(world.file("cart-total", "escalations/E1.json")).toContain("--own README.md,notes.txt");
+    await world.manager.resolve("cart-total", {
+      escalation: "E1",
+      action: "clarify",
+      note: "The task doesn't need README.md or notes.txt.",
+    });
+    const state = await world.waitFor("cart-total", (s) => s.tasks[0]?.status === "done");
 
     expect(state.tasks[0]).toMatchObject({ status: "done", attempts: 2 });
     const [first] = world.jsonFiles("cart-total", "tasks/T1") as SavedAttempt[];

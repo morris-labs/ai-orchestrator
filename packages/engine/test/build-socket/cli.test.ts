@@ -355,6 +355,16 @@ describe("aio-build", () => {
     expect(builds.plan.mock.calls[1]![0]).not.toHaveProperty("singleVendor");
   });
 
+  it("passes the base that the planning seats read", async () => {
+    const { builds, briefFile, run } = await world();
+    expect((await run(["plan", "cart-total", "analyst", briefFile, "--base", "v1.2.0"])).code).toBe(
+      0,
+    );
+    expect(builds.plan.mock.calls[0]![0]).toMatchObject({ seat: "analyst", base: "v1.2.0" });
+    expect((await run(["meet", "cart-total", briefFile, "--base", "v1.2.0"])).code).toBe(0);
+    expect(builds.meet.mock.calls[0]![0]).toMatchObject({ base: "v1.2.0" });
+  });
+
   it("takes an issue as a link", async () => {
     const { builds, briefFile, run } = await world();
     const link = "https://git.example.com/example/shop/issues/7";

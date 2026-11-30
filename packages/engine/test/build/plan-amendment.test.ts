@@ -1,6 +1,7 @@
 // A mid-build plan amendment (#99): a task that must change a file outside
-// its owned file set reaches its attempt cap, and the Project manager gives
-// it the file with `own` on a retry or a clarification. The build then
+// its owned file set passes every other gate check on its first attempt, so
+// the engine escalates at once instead of after the attempt cap, and the
+// Project manager gives it the file with `own` on a retry or a clarification. The build then
 // finishes release ready with the same build manager, so the amendment
 // never needs an engine restart, as it did in the T2 measurement.
 import type { BuildPlanInput } from "@aio/contracts";
@@ -115,14 +116,21 @@ describe("a mid-build plan amendment of a task's owned files", () => {
       await world.start("cart-price", pricePlan());
       const waiting = await world.settle("cart-price");
 
-      // Each attempt changed src/format.mjs, which the engine put back.
+      // The first attempt passed the tests but changed src/format.mjs, which
+      // the engine put back, and the engine escalated without more attempts.
       expect(waiting).toMatchObject({ step: "tasks", status: "waiting_escalation" });
+      expect(waiting.tasks[0]).toMatchObject({ id: "T1", attempts: 1 });
       expect(waiting.escalations).toEqual([
-        expect.objectContaining({ id: "E1", kind: "attempt_cap", taskId: "T1", status: "open" }),
+        expect.objectContaining({ id: "E1", kind: "unowned_files", taskId: "T1", status: "open" }),
       ]);
-      expect(world.file("cart-price", "escalations/E1.json")).toMatch(
-        /outside the [a-z ]*paths[\s\S]*src\/format\.mjs/,
+      const escalation = JSON.parse(world.file("cart-price", "escalations/E1.json")) as {
+        summary: string;
+        details: string;
+      };
+      expect(escalation.summary).toBe(
+        "Task T1 passed the tests in attempt 1 but changed files it doesn't own: src/format.mjs.",
       );
+      expect(escalation.details).toContain("--own src/format.mjs");
       const before = world.calls().length;
 
       const resolved = await manager.resolve("cart-price", request);
@@ -133,14 +141,14 @@ describe("a mid-build plan amendment of a task's owned files", () => {
       const state = await world.settle("cart-price");
 
       expect(state).toMatchObject({ step: "release_ready", status: "finished" });
-      expect(state.tasks[0]).toMatchObject({ id: "T1", status: "done", attempts: 5 });
+      expect(state.tasks[0]).toMatchObject({ id: "T1", status: "done", attempts: 2 });
       const plan = JSON.parse(world.file("cart-price", "plan.json")) as BuildPlanInput;
       expect(plan.tasks?.[0]?.ownedFiles).toEqual(["src/cart.mjs", "src/format.mjs"]);
       // The retried Developer call may change the file, and its change stays.
       const retried = world
         .calls()
         .slice(before)
-        .find((c) => c.prompt.includes("Task T1") && c.prompt.includes("attempt 5 of"));
+        .find((c) => c.prompt.includes("Task T1") && c.prompt.includes("attempt 2 of"));
       expect(retried?.prompt).toMatch(/## Owned files\n\n[^#]*src\/format\.mjs/);
       // The amendment gives the retry a fresh context pack that names the file.
       const packOf = (prompt = "") => /## Context pack\n[\s\S]*?(?=\n## |$)/.exec(prompt)?.[0];

@@ -38,6 +38,7 @@ import { escalationForCallError, type EscalationDraft } from "../escalations.js"
 import { failureFingerprint, sameFingerprint } from "../fingerprint.js";
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
+import { pathMatcher } from "../paths.js";
 import { lockFiles, readTestLock, relockReformatted, writeTestLock } from "../test-lock.js";
 import { setupNote } from "../test-command.js";
 import type { StepOutcome } from "./types.js";
@@ -471,6 +472,55 @@ function blockerEscalation(task: BuildTask, n: number, blocked: Blocker): Escala
   };
 }
 
+/**
+ * True when a gate failed only its permission check: the tests, the type
+ * check, and the lint passed, the locked tests held, and no earlier task's
+ * test broke.
+ */
+function onlyUnowned(gate: TaskGateResult): boolean {
+  return (
+    !gate.permission.passed &&
+    (gate.lock?.passed ?? true) &&
+    !gate.regressions?.length &&
+    gate.commands.every((c) => c.passed)
+  );
+}
+
+/**
+ * The escalation for attempt `n` of a task that passed every other gate
+ * check but changed `files` outside its owned files, which the engine put
+ * back. It names each file and who owns it, so that the Project manager can
+ * give the task the files on the first such attempt.
+ */
+function unownedEscalation(
+  ctx: BuildContext,
+  task: BuildTask,
+  n: number,
+  files: readonly string[],
+): EscalationDraft {
+  const lines = files.map((file) => {
+    const owner = ctx.plan.tasks.find((t) => t.id !== task.id && pathMatcher(t.ownedFiles)(file));
+    if (!owner) return `- ${file}: no task owns it.`;
+    const status = ctx.task(owner.id).status === "done" ? "done" : "not done";
+    return `- ${file}: task ${owner.id} owns it, and ${owner.id} is ${status}.`;
+  });
+  return {
+    kind: "unowned_files",
+    level: "project_manager",
+    taskId: task.id,
+    summary: `Task ${task.id} passed the tests in attempt ${n} but changed files it doesn't own: ${files.join(", ")}.`,
+    details: [
+      `Attempt ${n} passed the plan's test, type check, and lint commands, but it changed these files outside the task's owned files, so the engine put them back:`,
+      "",
+      ...lines,
+      "",
+      `When the task needs the files, such as a route list or a contract index that the plan left out of the task, give them to it: resolve with retry or clarify and --own ${files.join(",")}. The next attempt can then change them. A file that another task owns and that isn't done can't be given this way: reorder the tasks, or clarify how the task does without it. When the task doesn't need the files, resolve with clarify and a note that says so.`,
+      "",
+      `Attempt file: tasks/${task.id}/attempt-${n}.json`,
+    ].join("\n"),
+  };
+}
+
 /** The diagnosis files of a task's attempts up to `last`, as build-relative paths. */
 async function diagnosisFiles(ctx: BuildContext, taskId: string, last: number): Promise<string[]> {
   const files: string[] = [];
@@ -584,6 +634,12 @@ async function runTask(ctx: BuildContext, task: BuildTask): Promise<StepOutcome>
     }
     progress.lastFailure = gateFailureLine(gated.gate);
     await ctx.persist();
+    // Another attempt can't pass without the files that the plan left out of
+    // the task, so the Project manager decides now instead of at the cap.
+    if (onlyUnowned(gated.gate)) {
+      await ctx.escalate(unownedEscalation(ctx, task, n, gated.gate.permission.outside));
+      return "wait";
+    }
     const oscillating = await oscillation(ctx, task, n, gated.gate);
     if (oscillating) {
       await ctx.escalate(oscillating);
@@ -724,6 +780,7 @@ export async function runTasks(ctx: BuildContext): Promise<StepOutcome> {
 const AFTER_ATTEMPT: ReadonlySet<Escalation["kind"]> = new Set([
   "attempt_cap",
   "oscillation",
+  "unowned_files",
   "missing_secret",
   "missing_service",
 ]);

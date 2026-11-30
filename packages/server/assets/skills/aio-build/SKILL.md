@@ -180,7 +180,11 @@ The team path, in order:
 
 1. Analyst: write the brief in your own words, but paste the owner's
    criteria word for word, then
-   `aio-build plan SLUG analyst BRIEF_FILE [--issue OWNER/NAME#NUMBER]`.
+   `aio-build plan SLUG analyst BRIEF_FILE [--issue OWNER/NAME#NUMBER] [--base REF]`.
+   The seats read the code in a checkout at the build's base. When the
+   build starts from anything other than the project checkout's `HEAD`,
+   such as your box's branch or a tag, pass it as `--base` on this first
+   call; later calls and the start keep it.
    The Analyst copies them into the spec's `ownerCriteria`, and the engine
    refuses a spec whose owner's criteria the brief doesn't hold word for
    word.

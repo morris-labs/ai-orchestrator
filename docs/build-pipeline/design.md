@@ -568,6 +568,15 @@ before any Developer starts:
   plan marks its criterion as one that already holds. Each test's command
   runs with the leading `NAME=value` assignments of the plan's test commands
   in front; see [Per-test commands](task-graph.md#per-test-commands).
+- **Rounds:** the engine sends tests that fail these checks back to the
+  Test engineer, with the problems, for another round. The Test engineer
+  gets three rounds, and one more for every five criteria it tests, up to
+  ten rounds. A round after the third runs only while the round before it
+  left fewer problems than the one before that. When the rounds run out, or
+  a round after the third makes no progress, tests first raises a
+  `tests_first` escalation. The Test engineer's brief tells it to write at
+  least one test for every criterion before it adds more cases to a
+  criterion that already has one.
 - **Coverage check:** in medium and large builds, an agent on a different
   vendor from the Test engineer reads each criterion with its tests, one
   time. It reports each criterion that the tests don't check, and the Test
@@ -620,6 +629,11 @@ them:
 - The gate compares each task's diff with its owned file set.
 - A file that the task creates, or a file that no task owns, joins the task's
   set, and the engine records the change.
+- An attempt that passes the tests, the type check, and the lint, but
+  changes files outside the task's owned file set, raises an
+  `unowned_files` escalation at once, with the files and their owners, so
+  that the Project manager can give the task the files before it spends
+  its other attempts.
 - A change to a file that another task owns fails the gate. The Developer
   sends a file request. When the owning task hasn't started or is finished,
   the engine grants the request and adds a dependency between the two tasks.
