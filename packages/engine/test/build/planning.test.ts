@@ -325,6 +325,39 @@ describe("freezing the build plan", () => {
       message: expect.stringMatching(/cobol-dev/),
     });
   });
+
+  it("refuses a plan with a gap in its ownership and names each gap", async () => {
+    const world = await planningWorld();
+    await plan(world);
+    const draft = JSON.parse(world.file(SLUG, "planning/draft.json")) as BuildPlanInput;
+    const gap = { ...draft, sharedFiles: ["src/routes.mjs"] };
+
+    await expect(world.manager.freeze(freeze({ plan: gap, push: true }))).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(
+        /The build plan has gaps that would fail its tasks[\s\S]*- No task owns the shared file src\/routes\.mjs/,
+      ),
+    });
+    expect(world.jsonFiles(SLUG, "plans")).toEqual([]);
+  });
+
+  it("tells the Architect about the gaps in the draft plan", async () => {
+    const world = await planningWorld();
+    await plan(world);
+    const draft = JSON.parse(world.file(SLUG, "planning/draft.json")) as BuildPlanInput;
+    writeFileSync(
+      join(world.dir(SLUG), "planning/draft.json"),
+      JSON.stringify({ ...draft, sharedFiles: ["src/routes.mjs"] }),
+    );
+
+    await world.manager.plan(seat("architect", { brief: "Close the gaps." }));
+
+    const architect = world.calls().filter((c) => c.prompt.includes("You are the Architect"));
+    expect(architect[0]?.prompt).not.toContain("Gaps in the draft plan");
+    expect(architect[1]?.prompt).toMatch(
+      /## Gaps in the draft plan[\s\S]*No task owns the shared file src\/routes\.mjs/,
+    );
+  });
 });
 
 describe("starting a frozen build", () => {

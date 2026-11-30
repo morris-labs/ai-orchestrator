@@ -616,6 +616,11 @@ them:
 - The gate compares each task's diff with its owned file set.
 - A file that the task creates, or a file that no task owns, joins the task's
   set, and the engine records the change.
+- An attempt that passes the tests, the type check, and the lint, but
+  changes files outside the task's owned file set, raises an
+  `unowned_files` escalation at once, with the files and their owners, so
+  that the Project manager can give the task the files before it spends
+  its other attempts.
 - A change to a file that another task owns fails the gate. The Developer
   sends a file request. When the owning task hasn't started or is finished,
   the engine grants the request and adds a dependency between the two tasks.

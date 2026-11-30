@@ -15,6 +15,7 @@
 //   engine.json               the agent-call ledger, which execution goes on from
 //   STATUS.md                 the status file, until execution rewrites it
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -72,7 +73,7 @@ import { FileCallCache, type BuildServices } from "../context.js";
 import type { BuildLocation } from "../controller.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText, unquotedOwnerCriteria } from "../owner-criteria.js";
-import { checkPlan } from "../plan-check.js";
+import { checkPlan, planGaps, refusePlanGaps } from "../plan-check.js";
 import { PlacementError, SeatPlacements } from "../placements/index.js";
 import { loadRoles } from "../roles/index.js";
 import { seatCallSpec } from "../seat-call.js";
@@ -427,6 +428,32 @@ export class BuildPlanner {
     return checkout;
   }
 
+  /** Where the code the build starts from is: the planning checkout, or the project's repository. */
+  private codeRoot(): string {
+    const { checkout } = this.planning;
+    return checkout && existsSync(checkout) ? checkout : this.planning.repoPath;
+  }
+
+  /**
+   * The gaps that `planGaps()` finds in the draft plan, for the Architect and
+   * the Critic, or `""` without a draft or a gap.
+   */
+  private async draftGapsText(): Promise<string> {
+    const draft = BuildPlanSchema.safeParse(
+      await this.store.readJson<unknown>(this.store.path(BUILD_DRAFT_FILE)).catch(() => null),
+    );
+    if (!draft.success) return "";
+    const gaps = await planGaps(draft.data, this.codeRoot());
+    if (gaps.length === 0) return "";
+    return [
+      "## Gaps in the draft plan",
+      "",
+      "The engine's checks found these gaps in the draft plan's ownership and order. A freeze refuses the plan until each one is closed, so close them in your answer:",
+      "",
+      ...gaps.map((gap) => `- ${gap}`),
+    ].join("\n");
+  }
+
   /** What a seat must know about the code it reads: the checkout and the base commit. */
   private baseContext(): string {
     const { base, baseRef, checkout } = this.planning;
@@ -608,6 +635,8 @@ export class BuildPlanner {
             await this.context(input.omit),
             // The Analyst's usage estimate scales from the measured builds.
             ...(seat === "analyst" ? [await usageTableText(this.location.projectRoot)] : []),
+            // The Architect and the Critic see what a freeze would refuse.
+            ...(seat === "architect" || seat === "critic" ? [await this.draftGapsText()] : []),
             ...input.context,
           ]
             .filter((part) => part !== "")
@@ -994,6 +1023,7 @@ export class BuildPlanner {
       repoRoot: this.planning.repoPath,
       skillDirs: this.services.skillDirs(),
     });
+    await refusePlanGaps(plan, this.codeRoot());
     const hash = planHash(plan);
     const latest = this.planning.frozen.at(-1);
     if (latest?.hash === hash) {

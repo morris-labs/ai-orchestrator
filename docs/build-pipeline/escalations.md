@@ -31,6 +31,7 @@ The file holds the following fields:
 | :--- | :--- | :--- |
 | `attempt_cap` | A task fails its task gate on every attempt. The details list the attempt files and the Debugger's diagnosis files. | Project manager |
 | `oscillation` | A task breaks an earlier task's test again. | Project manager |
+| `unowned_files` | A task's attempt passes the plan's test, type check, and lint commands, but changes files outside the task's owned files, which the engine puts back. The details name each file and the task that owns it, if any. The engine raises it on the first such attempt instead of spending the task's other attempts. | Project manager |
 | `agent_call` | An agent call fails twice, a vendor refuses it, or it needs a decision; or a team chat message can't be delivered. | Project manager |
 | `placement` | A seat can't be placed, such as a placement that breaks the single-vendor setting. | Project manager |
 | `specialty` | A task's specialty pack can't be loaded. | Project manager |
@@ -126,7 +127,8 @@ For details, see [Engine defects](#engine-defects).
 With `retry` or `clarify`, `--own FILES` gives the escalation's task more
 files to change from its next attempt on, separated by commas, such as
 `--own packages/contracts/src/api.ts`. Use it when the task needs a file that
-the build plan left out of its owned files. The engine adds the files to the
+the build plan left out of its owned files, such as after an
+`unowned_files` escalation. The engine adds the files to the
 task's owned files in the build's `plan.json` file and records them in the
 resolution. It refuses a test path, which only the Test engineer changes,
 and a file that another unfinished task owns.

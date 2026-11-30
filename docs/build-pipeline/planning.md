@@ -165,7 +165,26 @@ Replace the following:
   information, see [Flow](design.md#flow).
 
 The engine refuses a freeze without the push answer or the flow choice, and
-names the Analyst's recommendation in the refusal. The frozen version, the
+names the Analyst's recommendation in the refusal.
+
+The engine also refuses a plan with a gap in its ownership or order that
+would fail a task's gate on every attempt, and lists each gap with how to
+close it:
+
+- A shared file that no task owns. After the Contracts step, no task can
+  change it, such as to add an entry to a route list or a contract index.
+- A task that lists a contract file that another task owns, but doesn't
+  depend on that task, so it can start before that task's changes.
+- A task whose test file another task owns.
+- A task's test that exists at the build's base and imports a file that
+  another task owns, without a dependency on that task.
+
+The Architect and the Critic hear the gaps in the draft plan with their
+next call, so ask the Architect to close them, or close them in the draft
+yourself. A test that doesn't exist yet can't show what it needs: when a
+task's attempt passes the tests but changes a file it doesn't own, the
+engine raises an `unowned_files` escalation. See
+[Escalations](escalations.md). The frozen version, the
 build plan's `flow` field, and the `STATUS.md` file record the choice. It writes each plan
 that changed since the last freeze as the next version, in
 `.aio/builds/SLUG/plans/vN.json`, and never changes a frozen version. To

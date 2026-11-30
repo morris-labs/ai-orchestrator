@@ -542,7 +542,9 @@ describe("resolutions", () => {
     });
     await world.start("cart-total", plan);
     const waiting = await world.settle("cart-total");
-    expect(waiting.escalations[0]).toMatchObject({ kind: "attempt_cap", taskId: "T1" });
+    // The first attempt passed the tests but changed a file it doesn't own.
+    expect(waiting.escalations[0]).toMatchObject({ kind: "unowned_files", taskId: "T1" });
+    expect(waiting.tasks[0]).toMatchObject({ attempts: 1 });
 
     const resolved = await world.manager.resolve("cart-total", {
       escalation: "E1",
@@ -557,7 +559,7 @@ describe("resolutions", () => {
     expect(world.git(world.root, "show", "build/cart-total:src/format.mjs")).toBe(FORMAT.trim());
     const saved = JSON.parse(world.file("cart-total", "plan.json")) as BuildPlanInput;
     expect(saved.tasks?.[0]?.ownedFiles).toEqual(["src/cart.mjs", "src/format.mjs"]);
-    const retry = world.calls().find((c) => c.prompt.includes("attempt 5 of 8"));
+    const retry = world.calls().find((c) => c.prompt.includes("attempt 2 of 5"));
     expect(retry?.prompt).toContain("src/format.mjs");
   });
 

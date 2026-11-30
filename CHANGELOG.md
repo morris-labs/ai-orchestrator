@@ -22,6 +22,19 @@ section's heading must have the form `## [X.Y.Z]`.
   without it, planning takes the project checkout's `HEAD` on its first
   request. `aio-build start` defaults to the planning base, refuses a
   `--base` at another commit, and removes the planning checkout.
+- A freeze refuses a plan with a gap in its ownership or order, and lists
+  each gap: a shared file that no task owns, a task that lists a contract
+  file another task owns without depending on it, a task whose test file
+  another task owns, and a task's existing test that imports another
+  task's file without a dependency. The Architect and the Critic hear the
+  draft plan's gaps, and the Architect's rules ask for an owner for every
+  shared file and registry, and for a dependency on every task whose code
+  a task's tests exercise.
+- A task attempt that passes the tests, type check, and lint but changes
+  files the task doesn't own raises an `unowned_files` escalation at once,
+  with each file and its owner, so the Project manager can give the task
+  the files with `--own`. Before, the engine put the files back on every
+  attempt until the attempt cap.
 
 ## [3.7.0] - 2026-11-29
 
