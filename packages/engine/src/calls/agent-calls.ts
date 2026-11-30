@@ -156,14 +156,23 @@ export class AgentCalls {
     return this.cancelRequested;
   }
 
-  /** Vendors this engine has an adapter for: a CLI that answered, or a mock. */
+  /**
+   * Vendors this engine has an adapter for, a CLI that answered or a mock,
+   * that the caller lets its calls use.
+   */
   get availableVendors(): Vendor[] {
     return VENDORS.filter((v) => this.usable(v));
   }
 
-  /** True when this engine has an adapter for `vendor`. */
+  /** True when this engine has an adapter for `vendor` and the caller allows it. */
   usable(vendor: Vendor): boolean {
-    return this.deps.adapters[vendor] !== undefined;
+    return this.deps.adapters[vendor] !== undefined && this.allowed(vendor);
+  }
+
+  /** True unless the caller limits its calls to other vendors, as a single-vendor run does. */
+  allowed(vendor: Vendor): boolean {
+    const only = this.host.vendors?.();
+    return !only || only.includes(vendor);
   }
 
   // -------------------------------------------------------------------------
@@ -676,6 +685,14 @@ export class AgentCalls {
     let malformed = false;
     for (;;) {
       vendor = await this.routeAroundLimits(spec, vendor);
+      if (!this.allowed(vendor)) {
+        const only = (host.vendors?.() ?? []).join(", ");
+        throw new AgentFailed(
+          spec.role,
+          vendor,
+          `The ${spec.role} call names ${vendor}, but this caller calls only ${only}.`,
+        );
+      }
       host.observer?.leasing?.(spec, vendor);
       const lease = await this.acquireLease(
         vendor,

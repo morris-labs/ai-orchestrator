@@ -128,6 +128,20 @@ describe("box review through the broker", () => {
     });
   });
 
+  it("starts a single-vendor run for the vendor option", async () => {
+    const { h, socket } = await setup();
+    const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {
+      boxId: box.id,
+      vendor: "claude",
+    });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({
+      singleVendor: "claude",
+      crossVendor: false,
+      roles: { reviewer: ["claude"], disprover: "claude", confirmer: "claude", fixer: "claude" },
+    });
+  });
+
   it("refuses another branch", async () => {
     const { h, socket } = await setup();
     const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {

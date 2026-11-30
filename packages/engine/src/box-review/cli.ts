@@ -7,6 +7,7 @@ import {
   BUILD_SOCKET_ENV,
   ProfileSchema,
   RunDepthSchema,
+  VendorSchema,
   type BrokerReviewRunResponse,
   type BrokerReviewStartRequest,
   type Finding,
@@ -16,7 +17,8 @@ import { BrokerClient, BrokerError, type BrokerClientErrorCode } from "../secret
 
 export const BOX_REVIEW_USAGE = `Usage:
   aio-box-review start [--base REF] [--branch BRANCH] [--read-only]
-                       [--profile PROFILE] [--depth DEPTH] [--no-wait] [--json]
+                       [--profile PROFILE] [--depth DEPTH] [--vendor VENDOR]
+                       [--no-wait] [--json]
   aio-box-review status RUN_ID [--wait] [--json]
   aio-box-review help
 
@@ -38,6 +40,8 @@ Options:
   --read-only       Review without fixing.
   --profile PROFILE offload (the default), balanced, or fast.
   --depth DEPTH     standard (the default) or thorough.
+  --vendor VENDOR   claude, codex, or copilot: run every agent call of the
+                    run on this one vendor, with the cross-vendor rule off.
   --no-wait         Print the run's ID and return without waiting.
   --json            Print the run and its findings as JSON.
 
@@ -116,6 +120,11 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
       const parsed = RunDepthSchema.safeParse(v);
       if (!parsed.success) throw new Error(`--depth takes standard or thorough, not ${v}.`);
       request.depth = parsed.data;
+    } else if (first === "start" && arg === "--vendor") {
+      const v = value();
+      const parsed = VendorSchema.safeParse(v);
+      if (!parsed.success) throw new Error(`--vendor takes claude, codex, or copilot, not ${v}.`);
+      request.vendor = parsed.data;
     } else if (arg.startsWith("--")) throw new Error(`${first} doesn't take ${arg}.`);
     else positional.push(arg);
   }

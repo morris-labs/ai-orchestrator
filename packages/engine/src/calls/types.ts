@@ -270,6 +270,13 @@ export interface AgentCallHost {
   cache: CallCache;
   routing: CallRouting;
   /**
+   * The only vendors the caller's calls may use, such as the one vendor of a
+   * single-vendor run or build: no fallback, server redirect, or call that
+   * names another vendor reaches one outside the list. Absent, or `null`,
+   * means every vendor with an adapter.
+   */
+  vendors?(): readonly Vendor[] | null;
+  /**
    * The read-only call guard: `ignore` lists paths calls may write, and
    * `restore` returns a way to reset a worktree that holds only the
    * engine's own files.

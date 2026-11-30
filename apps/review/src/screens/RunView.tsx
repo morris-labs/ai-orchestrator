@@ -652,6 +652,12 @@ export function RunView({ runId }: { runId: string }) {
         <p className="muted small">
           A profile applies from the next round. A role applies to calls that haven&apos;t started.
         </p>
+        {run.request.singleVendor ? (
+          <p className="small">
+            Single vendor: every call of this run goes to {run.request.singleVendor}, with the
+            cross-vendor rule off.
+          </p>
+        ) : null}
         <RoleEditor
           run={run}
           disabled={!controls.steer || busy}

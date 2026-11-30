@@ -18,6 +18,7 @@ import {
   type RunTokenSample,
   profileRoles,
   runDepth,
+  singleVendorRoles,
   wantsCopilotReview,
 } from "../src/index.js";
 import {
@@ -458,6 +459,67 @@ describe("the Copilot review option", () => {
     const parsed = ResolvedRunRequestSchema.parse(stored);
     expect(parsed.copilotReview).toBeUndefined();
     expect(wantsCopilotReview(parsed)).toBe(true);
+  });
+});
+
+describe("the single-vendor option", () => {
+  it("gives every role to the vendor and turns off the cross-vendor rule", () => {
+    const parsed = RunRequestSchema.parse({
+      ...runRequest,
+      singleVendor: "claude",
+      copilotReview: true,
+    });
+    expect(parsed.singleVendor).toBe("claude");
+    expect(parsed.roles).toEqual({
+      reviewer: ["claude"],
+      disprover: "claude",
+      confirmer: "claude",
+      fixer: "claude",
+    });
+    expect(parsed.crossVendor).toBe(false);
+    // A Copilot review of a pushed head would bring in another vendor.
+    expect(wantsCopilotReview(parsed)).toBe(false);
+    // Parsing again changes nothing, as the server and the engine both parse.
+    expect(RunRequestSchema.parse(parsed)).toEqual(parsed);
+    expect(singleVendorRoles("codex")).toEqual({
+      reviewer: ["codex"],
+      disprover: "codex",
+      confirmer: "codex",
+      fixer: "codex",
+    });
+  });
+
+  it("keeps a Copilot review when Copilot is the single vendor", () => {
+    const parsed = RunRequestSchema.parse({
+      ...runRequest,
+      singleVendor: "copilot",
+      copilotReview: true,
+    });
+    expect(wantsCopilotReview(parsed)).toBe(true);
+  });
+
+  it("keeps roles that name the vendor and refuses roles that name another", () => {
+    const parsed = EngineRunCreateSchema.parse({
+      ...runRequest,
+      runId: RUN,
+      singleVendor: "claude",
+      roles: { fixer: "claude" },
+    });
+    expect(parsed.roles?.disprover).toBe("claude");
+    const refused = RunRequestSchema.safeParse({
+      ...runRequest,
+      singleVendor: "claude",
+      roles: { reviewer: ["claude", "codex"] },
+    });
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues[0]?.message).toMatch(/single vendor claude.*codex/);
+  });
+
+  it("is absent by default and refuses an unknown vendor", () => {
+    expect(RunRequestSchema.parse(runRequest).singleVendor).toBeUndefined();
+    expect(RunRequestSchema.safeParse({ ...runRequest, singleVendor: "gemini" }).success).toBe(
+      false,
+    );
   });
 });
 

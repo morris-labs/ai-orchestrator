@@ -10,6 +10,7 @@ import {
   PlatformSchema,
   ProfileSchema,
   RunDepthSchema,
+  VendorSchema,
   type BrokerDriveCreateInput,
   type BrokerDriveReviewStartRequest,
   type BrokerReviewRunResponse,
@@ -31,7 +32,7 @@ export const DRIVE_USAGE = `Usage:
   aio-drive stop BOX_ID [--json]
   aio-drive review start PROJECT_ID (--repo PATH | --box BOX_ID) [--base REF]
                 [--tip BRANCH] [--exact-base] [--read-only] [--profile PROFILE]
-                [--depth DEPTH] [--wait] [--json]
+                [--depth DEPTH] [--vendor VENDOR] [--wait] [--json]
   aio-drive review status RUN_ID [--wait] [--json]
   aio-drive help
 
@@ -75,6 +76,9 @@ Options:
   --read-only             Review without fixing.
   --profile PROFILE       offload (the default), balanced, or fast.
   --depth DEPTH           standard (the default) or thorough.
+  --vendor VENDOR         claude, codex, or copilot: run every agent call of
+                          the review run on this one vendor, with the
+                          cross-vendor rule off.
   --wait                  Wait until the run ends.
   --no-wait               Print the job and return without waiting.
   --json                  Print the server's answer as JSON.
@@ -289,6 +293,8 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
             request.profile = choice(name, ProfileSchema, value(), "offload, balanced, or fast");
           else if (name === "--depth")
             request.depth = choice(name, RunDepthSchema, value(), "standard or thorough");
+          else if (name === "--vendor")
+            request.vendor = choice(name, VendorSchema, value(), "claude, codex, or copilot");
           else if (name === "--wait") wait = true;
           else return jsonOnly(name);
           return true;

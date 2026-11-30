@@ -179,6 +179,11 @@ export class RunContext {
       },
       cache,
       routing,
+      // A single-vendor run's calls, fallbacks included, never leave its vendor.
+      vendors: () => {
+        const single = this.state.request.singleVendor;
+        return single ? [single] : null;
+      },
       treeGuard: {
         ignore: [this.store.dir],
         restore: (repoPath) => {

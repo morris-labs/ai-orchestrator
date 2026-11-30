@@ -274,6 +274,7 @@ describe("drive routes through the broker", () => {
       exactBase: true,
       readOnly: true,
       profile: "fast",
+      vendor: "claude",
     });
     expect(res.status).toBe(201);
     expect(created(h.engine)[0]!.input.body).toMatchObject({
@@ -284,6 +285,8 @@ describe("drive routes through the broker", () => {
       exactBase: true,
       readOnly: true,
       profile: "fast",
+      singleVendor: "claude",
+      crossVendor: false,
     });
     expect(created(h.engine)[0]!.input.body).not.toHaveProperty("boxId");
   });
