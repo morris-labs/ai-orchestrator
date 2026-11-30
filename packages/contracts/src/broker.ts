@@ -13,6 +13,7 @@ import {
   EnvVarNameSchema,
   IsoDateTimeSchema,
   PlatformSchema,
+  VendorSchema,
 } from "./common.js";
 import { FindingSchema } from "./findings.js";
 import { ProfileSchema, RunDepthSchema, RunStateSchema } from "./runs.js";
@@ -172,6 +173,8 @@ export const BrokerReviewStartRequestSchema = z
     readOnly: z.boolean().optional(),
     profile: ProfileSchema.optional(),
     depth: RunDepthSchema.optional(),
+    /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
+    vendor: VendorSchema.optional(),
   })
   .strict();
 export type BrokerReviewStartRequest = z.infer<typeof BrokerReviewStartRequestSchema>;
@@ -324,6 +327,8 @@ export const BrokerDriveReviewStartRequestSchema = z
     readOnly: z.boolean().optional(),
     profile: ProfileSchema.optional(),
     depth: RunDepthSchema.optional(),
+    /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
+    vendor: VendorSchema.optional(),
   })
   .strict();
 export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStartRequestSchema>;

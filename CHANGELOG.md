@@ -6,6 +6,88 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review run can make every agent call on one vendor: pass
+  `--vendor VENDOR` to `aio review start`, `aio-box-review start`, or
+  `aio-drive review start`, or set `singleVendor` in a run request. The run
+  gives every role to the vendor, turns off the cross-vendor rule, makes the
+  sweep, triage, and root-cause calls on it, skips the post-push Copilot
+  review unless the vendor is Copilot, and never moves a call to another
+  vendor after a limit, a safety refusal, or a server redirect. The run
+  view and `aio review status` show the vendor. The server lists the
+  `runs.single-vendor.v1` capability, and `aio review start` refuses
+  `--vendor` for a server without it. See `docs/review-pipeline.md`.
+- The `aio-build plan --single-vendor VENDOR` option turns on the
+  single-vendor setting at planning. The planning record keeps it, every
+  planning seat runs on the vendor, the Critic runs as a fresh agent on the
+  Architect's vendor instead of refusing the meeting, and the freeze writes
+  the vendor into the build plan. The `aio-build` skill tells the Project
+  manager to set it when the owner asks for one vendor, such as "Claude
+  only".
+- A failing final gate at release ready goes to a Developer fix call with
+  the gate's report, and the gate runs again after it. After two fix calls
+  that leave it failing, the step raises the `release_ready` escalation,
+  and a retry of that escalation gives the Developer two more fix calls,
+  instead of running the same failing gate again. The engine puts back a
+  fix call's changes outside the build's files and its changes to a locked
+  test beyond the test's formatting.
+- The policy file's `calls.timeoutMinutes` sets how long one agent call can
+  run, by build seat, build call kind (`dispute`, `final-gate-fix`), or
+  review run role. A test dispute call runs for at most 15 minutes by
+  default, and a final gate fix call for 30. See `docs/policy.md`.
+
+### Fixed
+
+- A build whose plan sets `singleVendor` runs its review run on that
+  vendor too, with the cross-vendor rule off. Before, the run's reviewers,
+  disprovers, and confirmers followed the default profile and called
+  Codex and Copilot.
+
+- A review run's gate compares a type check or lint command that already
+  failed at its baseline by every line of its output, not only by lines
+  with a failure word. A fixer commit that left a file unformatted passed
+  the gate, because Prettier names the file on a `[warn]` line; the
+  failure now goes back to the fixer.
+- An agent call that runs past its time limit, or that the vendor stops at
+  the model's output limit, such as Codex's `max_output_tokens`, fails
+  with a reason that names the limit. Its retry, and any later call under
+  the same key, such as after an escalation's retry, asks the model for a
+  short answer instead of repeating the same unbounded turn.
+- A Codex test dispute call no longer writes whitespace until the model's
+  output limit. The dispute schema told the model to leave the `tests`
+  field out, which Codex's strict schema requires, so the model couldn't
+  end its answer. The field takes `null` now, every optional field of a
+  Codex schema says to give `null`, and the Codex prompt says so when its
+  schema has optional fields.
+- Tests first gives the Test engineer more rounds for more criteria: three
+  rounds, and one more for every five criteria it tests, up to ten. A round
+  after the third runs only while the round before it left fewer problems,
+  so a Test engineer that makes no progress still escalates. The Test
+  engineer's brief tells it to write a test for every criterion before it
+  adds cases to a criterion that already has one. Before, 3 rounds were
+  too few for a build with 27 criteria.
+- The planning seats read the code at the build's base. They run in a
+  checkout at the base commit, `.worktrees/plan-SLUG`, and their brief
+  names the commit, so they no longer read the project checkout at another
+  version. `aio-build plan` and `aio-build meet` take `--base REF`;
+  without it, planning takes the project checkout's `HEAD` on its first
+  request. `aio-build start` defaults to the planning base, refuses a
+  `--base` at another commit, and removes the planning checkout.
+- A freeze refuses a plan with a gap in its ownership or order, and lists
+  each gap: a shared file that no task owns, a task that lists a contract
+  file another task owns without depending on it, a task whose test file
+  another task owns, and a task's existing test that imports another
+  task's file without a dependency. The Architect and the Critic hear the
+  draft plan's gaps, and the Architect's rules ask for an owner for every
+  shared file and registry, and for a dependency on every task whose code
+  a task's tests exercise.
+- A task attempt that passes the tests, type check, and lint but changes
+  files the task doesn't own raises an `unowned_files` escalation at once,
+  with each file and its owner, so the Project manager can give the task
+  the files with `--own`. Before, the engine put the files back on every
+  attempt until the attempt cap.
+
 ## [3.7.0] - 2026-11-29
 
 ### Added

@@ -226,6 +226,9 @@ command takes these options:
 - `--base REF` to review against another base, such as `origin/dev`.
 - `--read-only` to review without fixing.
 - `--profile PROFILE` and `--depth DEPTH`, as for `aio review start`.
+- `--vendor VENDOR` to make every agent call of the run on one vendor,
+  `claude`, `codex`, or `copilot`. See
+  [Run on one vendor](review-pipeline.md#run-on-one-vendor).
 - `--no-wait` to print the run's ID and return. To wait for that run later,
   run `aio-box-review status RUN_ID --wait`, where `RUN_ID` is the printed
   ID.

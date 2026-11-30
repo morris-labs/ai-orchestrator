@@ -404,7 +404,7 @@ describe("a tests first escalation", () => {
 
     expect(state.tasks[0]).toMatchObject({ status: "done" });
     expect(world.calls().map((c) => c.cli)).toEqual(["codex", "codex", "codex", "codex", "claude"]);
-    expect(world.calls()[3]?.prompt).toContain("round 4 of 6");
+    expect(world.calls()[3]?.prompt).toContain("round 4 of at most 6");
     const lock = JSON.parse(world.file("cart-total", "test-lock.json")) as SavedLock;
     expect(lock.redCheck).toBe("tests-first/round-4.json");
   });
@@ -458,5 +458,76 @@ describe("the test lock", () => {
     expect(world.git(world.root, "show", "build/cart-total:test/extra.test.mjs")).toBe(
       extra.trim(),
     );
+  });
+});
+
+describe("the tests first round cap", () => {
+  /** Ten criteria that one task covers, so the round cap rises above the base three rounds. */
+  const IDS = Array.from({ length: 10 }, (_, i) => `AC${i + 1}`);
+  /** A red test file that mentions every criterion ID. */
+  const MANY = `${IDS.map((id) => `// ${id}: the cart reports the sum of its item prices.`).join("\n")}\n${RED_TEST}`;
+  const manyPlan = () => {
+    const base = cartPlan();
+    return cartPlan({
+      criteria: IDS.map((id) => ({ id, text: `${id}: the cart reports the sum of its prices.` })),
+      tasks: [{ ...base.tasks[0]!, criteria: IDS }],
+    });
+  };
+  /** A round that lists a test for the first `covered` criteria. */
+  const partial = (round: number, covered: number): MockResponse =>
+    testRound(
+      round,
+      MANY,
+      IDS.slice(0, covered).map((criterion) => ({
+        ...AC1_TEST,
+        name: `${criterion}: the cart reports the sum of its item prices`,
+        criterion,
+      })),
+    );
+
+  it("tells the Test engineer to cover every criterion it gets", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({ codex: [partial(1, 10)], claude: [DEVELOPER] });
+
+    await world.start("cart-total", manyPlan());
+    await world.waitFor("cart-total", (s) => s.step === "review");
+
+    const prompt = world.calls()[0]?.prompt ?? "";
+    expect(prompt).toContain("Write at least one test for each of the 10 criteria");
+    expect(prompt).toContain("before you add more cases");
+  });
+
+  it("gives more rounds to more criteria while each round makes progress", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({
+      codex: [partial(1, 2), partial(2, 4), partial(3, 6), partial(4, 8), partial(5, 10)],
+      claude: [DEVELOPER],
+    });
+
+    await world.start("cart-total", manyPlan());
+    const state = await world.waitFor("cart-total", (s) => s.step === "review");
+
+    expect(state.escalations).toEqual([]);
+    expect(world.calls()[3]?.prompt).toContain("round 4 of at most 5");
+    const lock = JSON.parse(world.file("cart-total", "test-lock.json")) as SavedLock;
+    expect(lock.redCheck).toBe("tests-first/round-5.json");
+  });
+
+  it("escalates after the base rounds once a round makes no progress", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({ codex: [partial(1, 2), partial(2, 4), partial(3, 6), partial(4, 6)] });
+
+    await world.start("cart-total", manyPlan());
+    const state = await world.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "tests_first", status: "waiting_escalation" });
+    expect(world.calls().map((c) => c.cli)).toEqual(["codex", "codex", "codex", "codex"]);
+    const escalation = JSON.parse(world.file("cart-total", "escalations/E1.json")) as {
+      summary: string;
+      details: string;
+    };
+    expect(escalation.summary).toMatch(/round 4 made no progress/);
+    expect(escalation.details).toContain("Criterion AC7 has no test.");
+    expect(escalation.details).toContain("tests-first/round-4.json");
   });
 });

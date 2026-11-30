@@ -30,7 +30,11 @@ import { EngineError } from "../../api/core-interface.js";
 import type { Logger } from "../../api/core-interface.js";
 import type { TeamChannel } from "../../team/index.js";
 
-/** The seats that a rule keeps off the proposer's vendor, so that a second model judges the proposal. */
+/**
+ * The seats that a rule keeps off the proposer's vendor, so that a second
+ * model judges the proposal. With the single-vendor setting, such a seat
+ * runs as a fresh agent on the proposer's vendor instead.
+ */
 const OTHER_VENDOR_SEATS: ReadonlySet<string> = new Set(["critic"]);
 
 /** What a meeting asks of the planner. */

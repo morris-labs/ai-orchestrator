@@ -24,7 +24,6 @@ import {
   type TaskInput,
 } from "@aio/contracts";
 import {
-  DEFAULT_TIMEOUTS,
   systemClock,
   type Clock,
   type CommandRunner,
@@ -35,6 +34,7 @@ import {
 import {
   AgentCalls,
   chooseTierModel,
+  reviewTimeouts,
   type AgentCallHost,
   type AgentCallSpec,
   type AgentOutcome,
@@ -103,7 +103,10 @@ export class RunContext {
   readonly clock: Clock;
   readonly git: Git;
   readonly shell: CommandRunner;
-  readonly timeouts: RoleTimeouts;
+  /** The time limit of each role's calls: the policy's `calls.timeoutMinutes`, then the engine's. */
+  get timeouts(): RoleTimeouts {
+    return reviewTimeouts(this.policy, this.deps.timeouts);
+  }
   /** The shared agent-call core, with this run as its host. */
   readonly agents: AgentCalls;
   /** Engine-only policy settings, such as the comment authors to trust. */
@@ -130,7 +133,6 @@ export class RunContext {
     this.clock = deps.clock ?? systemClock;
     this.git = new Git(deps.runner, state.request.repoPath);
     this.shell = deps.shellRunner ?? new ShellRunner(deps.runner);
-    this.timeouts = { ...DEFAULT_TIMEOUTS, ...deps.timeouts };
     this.verificationCheckout = new EngineCheckout(this.git, baseWorktreePath(state.id));
     this.readOnlyCheckout = new EngineCheckout(this.git, readOnlyCheckoutPath(state.id));
     this.agents = new AgentCalls(this.agentHost(), deps);
@@ -179,6 +181,11 @@ export class RunContext {
       },
       cache,
       routing,
+      // A single-vendor run's calls, fallbacks included, never leave its vendor.
+      vendors: () => {
+        const single = this.state.request.singleVendor;
+        return single ? [single] : null;
+      },
       treeGuard: {
         ignore: [this.store.dir],
         restore: (repoPath) => {

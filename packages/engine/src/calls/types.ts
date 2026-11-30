@@ -150,6 +150,11 @@ export interface FailedCallRecord {
   seat?: string;
   step?: string;
   outcome: "error" | "timeout" | "limited" | "cancelled";
+  /**
+   * The limit the call stopped at: its time limit, or the model's output
+   * limit. The next call under the same key asks for a short answer.
+   */
+  cap?: "time" | "output";
   error: string;
   tokens: { in: number; out: number; fresh?: number; cacheWrite?: number; cacheRead?: number };
   elapsedMs: number;
@@ -164,6 +169,12 @@ export interface CallCache {
    * so the call runs again. Optional: a caller without one keeps no record.
    */
   failed?(record: FailedCallRecord): Promise<void>;
+  /**
+   * The records `failed()` kept for `key`, so a call made again after a
+   * restart or an escalation's retry knows that an earlier one hit a limit.
+   * Optional: without it, only a retry within the same call knows.
+   */
+  failures?(key: string): Promise<FailedCallRecord[]>;
 }
 
 /** How the caller shows a wait for a limit, a ceiling, or a person's pause. */
@@ -269,6 +280,13 @@ export interface AgentCallHost {
   status: PauseStatus;
   cache: CallCache;
   routing: CallRouting;
+  /**
+   * The only vendors the caller's calls may use, such as the one vendor of a
+   * single-vendor run or build: no fallback, server redirect, or call that
+   * names another vendor reaches one outside the list. Absent, or `null`,
+   * means every vendor with an adapter.
+   */
+  vendors?(): readonly Vendor[] | null;
   /**
    * The read-only call guard: `ignore` lists paths calls may write, and
    * `restore` returns a way to reset a worktree that holds only the

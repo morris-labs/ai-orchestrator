@@ -35,7 +35,10 @@ outputs:
             with their reasons.
         sharedFiles:
           type: array
-          description: Files that several tasks read or change, such as shared types, relative to the repository root.
+          description: >-
+            Files that several tasks change, such as route lists, contract
+            indexes, migration lists, and dependency manifests, relative to
+            the repository root. Each one needs a task that owns it.
           items:
             type: string
         milestones:
@@ -127,7 +130,9 @@ rules:
   - Give each task the files it owns, and keep two tasks from owning one file.
   - Don't plan a task whose only job is the shared types, schemas, or interfaces. In a medium or large build, the Contracts step writes every file that a task lists in contracts, with stubs, before tests first. List those files in the contracts of each task that implements or uses them.
   - Give each task test files of its own, so a later task's tests stay apart from an earlier task's.
-  - List in dependsOn every task whose code or contracts a task needs, and never make a dependency cycle.
+  - List in dependsOn every task whose code or contracts a task needs, and never make a dependency cycle. A task that lists a contract file that another task owns depends on that task, and so does a task whose tests exercise code, routes, or behavior that another task builds, such as a CLI test that needs a server route.
+  - Give every registry that a task adds entries to, such as a route list, a contract index, or a migration list, to the task that adds them, and give that task the tests that check the registry's full list too, such as a route catalog test. A task can't change a file it doesn't own, so the task gate puts back such a change on every attempt.
+  - Give every shared file an owning task. After the Contracts step, no task can change a shared file that no task owns.
   - Put each task in exactly one milestone, and make each milestone a working and tested increment.
   - Name only specialties from the list you were given.
   - Keep each criterion ID as the spec numbers it.

@@ -73,6 +73,19 @@ export function startingRoles(
   return { ...roles, ...(roles.reviewer ? { reviewer: [...new Set(roles.reviewer)] } : {}) };
 }
 
+/**
+ * The vendors a run can call: those with an adapter, and with
+ * `singleVendor`, only that one.
+ */
+export function runVendors(
+  deps: Pick<EngineDeps, "adapters">,
+  singleVendor: Vendor | undefined,
+): Vendor[] {
+  return (["claude", "codex", "copilot"] as const).filter(
+    (v) => deps.adapters[v] !== undefined && (!singleVendor || v === singleVendor),
+  );
+}
+
 export interface RunLocation {
   /** The project root; run files go under `<projectRoot>/.aio/runs/<run id>/`. */
   projectRoot: string;
@@ -107,7 +120,7 @@ export class RunController {
     // Only a stored run lacks the field. It keeps each vendor's configured model, or takes
     // the safe fallback where a CLI default could be a blocked model.
     const request = { ...fields, modelTier: fields.modelTier ?? ("auto" as const) };
-    const available = (["claude", "codex", "copilot"] as const).filter((v) => deps.adapters[v]);
+    const available = runVendors(deps, request.singleVendor);
     const manual = startingRoles(request.roles, available);
     const clock = deps.clock ?? systemClock;
     const policy = await loadRunPolicy(location.projectRoot, location.policyPath, request);
@@ -420,8 +433,20 @@ export class RunController {
     const missing = vendors.filter((v) => !this.ctx.deps.adapters[v]);
     if (missing.length > 0)
       throw new InvalidStateError(`No adapter is configured for ${missing.join(", ")}.`);
+    this.refuseOtherVendors(vendors);
     await this.ctx.assignNow(role, vendors);
     return this.state;
+  }
+
+  /** Throws `InvalidStateError` when a single-vendor run would call another vendor. */
+  private refuseOtherVendors(vendors: readonly Vendor[]): void {
+    const single = this.ctx.state.request.singleVendor;
+    if (!single) return;
+    const others = [...new Set(vendors.filter((v) => v !== single))];
+    if (others.length === 0) return;
+    throw new InvalidStateError(
+      `This run calls only ${single}, its single vendor, so it can't call ${others.join(", ")}.`,
+    );
   }
 
   /** Re-resolves the base before the next round. */
@@ -507,6 +532,14 @@ export class RunController {
     this.retrying = true;
     try {
       const finish = options.finishWithClaude === true;
+      if (finish) this.refuseOtherVendors(["claude"]);
+      const named = options.roles;
+      if (named) {
+        this.refuseOtherVendors([
+          ...(named.reviewer ?? []),
+          ...(["disprover", "confirmer", "fixer"] as const).flatMap((r) => named[r] ?? []),
+        ]);
+      }
       if (finish && !ctx.availableVendors.includes("claude")) {
         throw new InvalidStateError("Can't finish with Claude: no Claude adapter is configured.");
       }

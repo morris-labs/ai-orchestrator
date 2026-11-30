@@ -363,6 +363,80 @@ describe("the Critic meeting", () => {
     expect(prompts(world, CRITIC)).toEqual([]);
   });
 
+  it("runs every planning seat on the single vendor, the Critic as a fresh agent", async () => {
+    const world = await buildWorld();
+    mkdirSync(join(world.root, ".aio"), { recursive: true });
+    writeFileSync(
+      join(world.root, ".aio/policy.yaml"),
+      "version: 1\ntests:\n  - command: node test/cart.test.mjs\n",
+    );
+    world.script({
+      claude: [
+        { match: "You are the Analyst", output: SPEC },
+        { match: ARCHITECT, output: DESIGN },
+        { match: CRITIC, output: AGREED },
+      ],
+      codex: [{ output: AGREED }],
+    });
+    const seat = (name: string, extra: Record<string, unknown> = {}) => ({
+      projectId: PROJECT_ID,
+      boxId: "box-1",
+      slug: SLUG,
+      seat: name,
+      brief: "Add a total to the cart.",
+      ...extra,
+    });
+    const first = await world.manager.plan(seat("analyst", { singleVendor: "claude" }));
+    expect(first.planning.singleVendor).toBe("claude");
+    // A later request keeps the setting without naming it, and can't change it.
+    await world.manager.plan(seat("architect"));
+    await expect(
+      world.manager.plan(seat("architect", { singleVendor: "codex" })),
+    ).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(/single vendor claude/),
+    });
+    // A consult of a seat whose role default is Codex.
+    await world.manager.plan(seat("critic"));
+
+    const done = await world.manager.meet(request());
+    expect(done.meeting.status).toBe("agreed");
+    expect(world.calls().map((c) => c.cli)).not.toContain("codex");
+    const critic = world.events.ofType("agent.started").filter((e) => e.seat === "critic");
+    // The consult, then the meeting turn, which a rule keeps off the Architect's vendor.
+    expect(critic.map((e) => e.placement)).toEqual([
+      expect.objectContaining({ vendor: "claude", fresh: false }),
+      expect.objectContaining({ vendor: "claude", fresh: true, note: expect.any(String) }),
+    ]);
+    expect(new Set(world.events.ofType("agent.started").map((e) => e.placement?.vendor))).toEqual(
+      new Set(["claude"]),
+    );
+
+    // The frozen plan carries the setting into the build.
+    const frozen = await world.manager.freeze({
+      projectId: PROJECT_ID,
+      boxId: "box-1",
+      slug: SLUG,
+      push: false,
+      flow: "pipeline",
+    });
+    expect(frozen.plan.singleVendor).toBe("claude");
+    // A plan that names another single vendor doesn't freeze.
+    await expect(
+      world.manager.freeze({
+        projectId: PROJECT_ID,
+        boxId: "box-1",
+        slug: SLUG,
+        push: false,
+        flow: "pipeline",
+        plan: { ...frozen.plan, version: undefined, singleVendor: "codex" },
+      }),
+    ).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(/single vendor claude/),
+    });
+  });
+
   it("records each turn as a team chat message", async () => {
     const world = await meetingWorld([{ match: CRITIC, output: MINOR }]);
     await world.manager.meet(request());

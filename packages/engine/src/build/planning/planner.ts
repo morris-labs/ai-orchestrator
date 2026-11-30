@@ -15,6 +15,7 @@
 //   engine.json               the agent-call ledger, which execution goes on from
 //   STATUS.md                 the status file, until execution rewrites it
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -72,7 +73,7 @@ import { FileCallCache, type BuildServices } from "../context.js";
 import type { BuildLocation } from "../controller.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText, unquotedOwnerCriteria } from "../owner-criteria.js";
-import { checkPlan } from "../plan-check.js";
+import { checkPlan, planGaps, refusePlanGaps } from "../plan-check.js";
 import { PlacementError, SeatPlacements } from "../placements/index.js";
 import { loadRoles } from "../roles/index.js";
 import { seatCallSpec } from "../seat-call.js";
@@ -82,6 +83,11 @@ import { BuildStore } from "../store.js";
 import { usageTableText } from "../usage-history.js";
 import type { TeamChannel } from "../../team/index.js";
 import { Meeting, type MeetingHost } from "./meeting.js";
+import {
+  planningCheckoutPath,
+  preparePlanningCheckout,
+  removePlanningCheckout,
+} from "./checkout.js";
 
 /** The engine's own draft plan, beside the one the Project manager can edit. */
 export const ENGINE_DRAFT_FILE = "planning/draft.engine.json";
@@ -142,7 +148,6 @@ interface CallFile {
 
 export class BuildPlanner {
   readonly calls: AgentCalls;
-  private readonly seats: SeatPlacements;
   /** The seat call under way, if any. Planning makes one call at a time. */
   private current: PlanningCall | null = null;
   /** The meeting under way, if any. It holds planning until it ends. */
@@ -169,7 +174,6 @@ export class BuildPlanner {
     private readonly services: Omit<BuildServices, "tierModels">,
     tierModels: BuildServices["tierModels"],
   ) {
-    this.seats = new SeatPlacements(roles, {});
     const host: AgentCallHost = {
       id: planning.id,
       owner: { runId: null, buildId: planning.id },
@@ -196,6 +200,11 @@ export class BuildPlanner {
         ...(services.call.models ? { models: services.call.models } : {}),
         ...(tierModels ? { tierModels } : {}),
       }),
+      // With the single-vendor setting, no planning call leaves its vendor.
+      vendors: () => {
+        const single = this.planning.singleVendor;
+        return single ? [single] : null;
+      },
       treeGuard: { ignore: [store.dir] },
     };
     this.calls = new AgentCalls(host, services.call);
@@ -268,6 +277,7 @@ export class BuildPlanner {
       container: location.container,
       repoPath: location.projectRoot,
       issue: request.issue ?? null,
+      singleVendor: null,
       calls: [],
       frozen: [],
       meetings: [],
@@ -388,6 +398,111 @@ export class BuildPlanner {
     await this.store.appendEvent(event);
   }
 
+  /**
+   * Sets the commit the planning seats read: `ref` resolved in the project's
+   * repository, or, without `ref`, the base planning has, or `HEAD` for the
+   * first call. Throws `EngineError` `validation` for a ref that isn't a
+   * commit.
+   */
+  private async useBase(ref: string | undefined): Promise<void> {
+    if (ref === undefined && this.planning.base) return;
+    const name = ref ?? "HEAD";
+    const sha = await new Git(this.services.runner, this.planning.repoPath).tryRevParse(name);
+    if (!sha) {
+      throw new EngineError(
+        "validation",
+        `The base ${name} isn't a commit in ${this.planning.repoPath}. Name a branch, tag, or commit of the project's repository.`,
+      );
+    }
+    if (sha === this.planning.base && name === this.planning.baseRef) return;
+    this.planning.base = sha;
+    this.planning.baseRef = name;
+    this.planning.checkout = planningCheckoutPath(this.planning.repoPath, this.planning.slug);
+    await this.persist();
+  }
+
+  /**
+   * Readies the checkout at the planning base for a seat turn and returns
+   * its path, or the project's repository for a record without a base.
+   */
+  private async prepareCheckout(): Promise<string> {
+    const { base, checkout } = this.planning;
+    if (!base || !checkout) return this.planning.repoPath;
+    await preparePlanningCheckout(this.services.runner, this.planning.repoPath, checkout, base);
+    return checkout;
+  }
+
+  /** Where the code the build starts from is: the planning checkout, or the project's repository. */
+  private codeRoot(): string {
+    const { checkout } = this.planning;
+    return checkout && existsSync(checkout) ? checkout : this.planning.repoPath;
+  }
+
+  /**
+   * The gaps that `planGaps()` finds in the draft plan, for the Architect and
+   * the Critic, or `""` without a draft or a gap.
+   */
+  private async draftGapsText(): Promise<string> {
+    const draft = BuildPlanSchema.safeParse(
+      await this.store.readJson<unknown>(this.store.path(BUILD_DRAFT_FILE)).catch(() => null),
+    );
+    if (!draft.success) return "";
+    const gaps = await planGaps(draft.data, this.codeRoot());
+    if (gaps.length === 0) return "";
+    return [
+      "## Gaps in the draft plan",
+      "",
+      "The engine's checks found these gaps in the draft plan's ownership and order. A freeze refuses the plan until each one is closed, so close them in your answer:",
+      "",
+      ...gaps.map((gap) => `- ${gap}`),
+    ].join("\n");
+  }
+
+  /** What a seat must know about the code it reads: the checkout and the base commit. */
+  private baseContext(): string {
+    const { base, baseRef, checkout } = this.planning;
+    if (!base || !checkout) return "";
+    const named = baseRef && baseRef !== base ? ` (${baseRef})` : "";
+    return [
+      "## The code base",
+      "",
+      `Read the code in ${checkout}, a checkout at commit ${base}${named}: the commit the build starts from. The project's own checkout at ${this.planning.repoPath} can be at another commit, so don't read the code there. Don't change any file in the checkout: the engine resets it before each turn.`,
+    ].join("\n");
+  }
+
+  /**
+   * The base a start of the build uses: `requested` when planning has no
+   * base or `requested` resolves to the same commit, and the planning base
+   * when the start names none. Throws `EngineError` `validation` for a
+   * start from another commit than the one the planning seats read.
+   */
+  async startBase(requested: string | undefined): Promise<string | undefined> {
+    const { base } = this.planning;
+    if (!base) return requested;
+    if (requested === undefined) return base;
+    const sha = await new Git(this.services.runner, this.planning.repoPath).tryRevParse(requested);
+    if (sha === base) return requested;
+    throw new EngineError(
+      "validation",
+      `Build ${this.planning.slug}'s planning seats read the code at ${base}${this.planning.baseRef && this.planning.baseRef !== base ? ` (${this.planning.baseRef})` : ""}, but the start names ${requested}. Start without --base to start from that commit, or call the planning seats again with --base ${requested} and freeze the plan again.`,
+    );
+  }
+
+  /** Removes the planning checkout, once the build started and planning is over. */
+  async removeCheckout(): Promise<void> {
+    const { checkout } = this.planning;
+    if (!checkout) return;
+    try {
+      await removePlanningCheckout(this.services.runner, this.planning.repoPath, checkout);
+    } catch (error) {
+      this.services.log.warn("Couldn't remove a build's planning checkout", {
+        build: this.planning.slug,
+        checkout,
+        error: String(error),
+      });
+    }
+  }
+
   /** Throws `EngineError` `conflict` while a seat call or a meeting is under way. */
   private refuseWhileBusy(): void {
     if (this.meeting) {
@@ -422,10 +537,30 @@ export class BuildPlanner {
     return role;
   }
 
+  /**
+   * Turns on the single-vendor setting for every planning call from now on,
+   * and for the build plan that a freeze writes. Throws `EngineError`
+   * `validation` for another vendor once the setting is on.
+   */
+  private setSingleVendor(vendor: Vendor | undefined): void {
+    if (vendor === undefined) return;
+    const current = this.planning.singleVendor;
+    if (current !== null && current !== vendor) {
+      throw new EngineError(
+        "validation",
+        `Build ${this.planning.slug} plans on the single vendor ${current}, so it can't move to ${vendor}. Start a build with another slug for ${vendor}.`,
+      );
+    }
+    this.planning.singleVendor = vendor;
+  }
+
   /** Places an agent in `seat`. Throws `EngineError` `validation` for a placement that breaks a rule. */
   private place(seat: string, otherThan?: Vendor): SeatPlacement {
+    // Planning has no plan or live levels: the role default and the
+    // single-vendor setting place every seat.
+    const seats = new SeatPlacements(this.roles, { singleVendor: this.planning.singleVendor });
     try {
-      return this.seats.place(seat, otherThan === undefined ? {} : { otherThan });
+      return seats.place(seat, otherThan === undefined ? {} : { otherThan });
     } catch (error) {
       if (error instanceof PlacementError) throw new EngineError("validation", error.message);
       throw error;
@@ -442,6 +577,7 @@ export class BuildPlanner {
   async callSeat(request: BuildSeatRequest): Promise<BuildSeatAnswer> {
     this.refuseWhileBusy();
     const role = this.seatRole(request.seat);
+    await this.useBase(request.base);
     if (request.issue) {
       const known = this.planning.issue;
       if (known && known.url !== request.issue.url) {
@@ -452,6 +588,7 @@ export class BuildPlanner {
       }
       this.planning.issue = request.issue;
     }
+    this.setSingleVendor(request.singleVendor);
     const expected = ANSWERS[request.seat];
     const { call, answer } = await this.seatTurn({
       seat: request.seat,
@@ -502,6 +639,7 @@ export class BuildPlanner {
       this.planning.calls.push(call);
       await this.persist();
       await this.saveCallFile(call.file, file);
+      const checkout = await this.prepareCheckout();
       const spec = seatCallSpec(role, input.placement, {
         seat,
         key: call.key,
@@ -510,19 +648,26 @@ export class BuildPlanner {
           id: `${seat}-${n}`,
           title: `Plan build ${this.planning.slug}`,
           description: input.brief,
-          repoPath: this.planning.repoPath,
+          repoPath: checkout,
           branch:
-            (await new Git(this.services.runner, this.planning.repoPath).currentBranch()) ?? "HEAD",
+            this.planning.baseRef ??
+            (await new Git(this.services.runner, this.planning.repoPath).currentBranch()) ??
+            "HEAD",
           ownedFiles: [],
           criteria: (await this.latest("analyst"))?.criteria ?? [],
           context: [
+            this.baseContext(),
             await this.context(input.omit),
             // The Analyst's usage estimate scales from the measured builds.
             ...(seat === "analyst" ? [await usageTableText(this.location.projectRoot)] : []),
+            // The Architect and the Critic see what a freeze would refuse.
+            ...(seat === "architect" || seat === "critic" ? [await this.draftGapsText()] : []),
             ...input.context,
-          ].join("\n\n"),
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n"),
         },
-        repoPath: this.planning.repoPath,
+        repoPath: checkout,
         scratchDir: this.store.scratchDir,
       });
       let answer: Record<string, unknown>;
@@ -594,6 +739,7 @@ export class BuildPlanner {
   async meet(request: BuildMeetingRequest): Promise<BuildMeetingAnswer> {
     this.refuseWhileBusy();
     for (const seat of [request.proposer, ...request.members]) this.seatRole(seat);
+    await this.useBase(request.base);
     const id = `meeting-${this.planning.meetings.length + 1}`;
     const record: BuildMeeting = {
       version: 1,
@@ -887,11 +1033,20 @@ export class BuildPlanner {
           .parse(raw.recommendation ?? null) ?? this.planning.recommendation;
       throw new EngineError("validation", askOwnerFlow(slug, recommendation));
     }
+    const single = this.planning.singleVendor;
+    if (single !== null && raw.singleVendor != null && raw.singleVendor !== single) {
+      throw new EngineError(
+        "validation",
+        `Build ${slug} plans on the single vendor ${single}, but the plan sets singleVendor to ${String(raw.singleVendor)}. Set it to ${single}, or leave it out.`,
+      );
+    }
     const parsed = BuildPlanSchema.safeParse({
       ...raw,
       push,
       flow,
       issue: raw.issue ?? this.planning.issue,
+      // The owner asked for one vendor at planning, so the build runs on it too.
+      ...(single !== null ? { singleVendor: single } : {}),
     });
     if (!parsed.success) {
       throw new EngineError("validation", "The build plan isn't valid.", parsed.error.issues);
@@ -902,6 +1057,7 @@ export class BuildPlanner {
       repoRoot: this.planning.repoPath,
       skillDirs: this.services.skillDirs(),
     });
+    await refusePlanGaps(plan, this.codeRoot());
     const hash = planHash(plan);
     const latest = this.planning.frozen.at(-1);
     if (latest?.hash === hash) {

@@ -58,7 +58,16 @@ export const MockResponseSchema = z.object({
   /** Makes the call fail with an `AdapterError` of this kind. */
   error: z
     .object({
-      kind: z.enum(["limit", "auth", "timeout", "cancelled", "output", "process", "unavailable"]),
+      kind: z.enum([
+        "limit",
+        "auth",
+        "timeout",
+        "output_limit",
+        "cancelled",
+        "output",
+        "process",
+        "unavailable",
+      ]),
       message: z.string().default("Scripted failure."),
       limit: LimitInfoSchema.optional(),
     })

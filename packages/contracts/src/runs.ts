@@ -348,12 +348,34 @@ export const ResolvedRunRequestSchema = z.object({
    */
   copilotReview: z.boolean().optional(),
   /**
+   * The one vendor that every agent call of the run goes to: reviewers,
+   * disprovers, confirmers, the fixer, the sweep, the triage and root-cause
+   * calls, and every fallback after a limit or a safety refusal. It gives
+   * every role to the vendor, turns off the cross-vendor rule, and skips the
+   * post-push Copilot review unless the vendor is Copilot. Absent means any
+   * vendor with an adapter.
+   */
+  singleVendor: VendorSchema.optional(),
+  /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
    */
   build: BuildRunOptionSchema.optional(),
 });
 export type ResolvedRunRequest = z.infer<typeof ResolvedRunRequestSchema>;
+
+/**
+ * The link capability of a server that honours a run request's
+ * `singleVendor`. An older server drops the field, and its engine can still
+ * move a call to another vendor, so a client sends the field only to a
+ * server that lists this.
+ */
+export const RUN_SINGLE_VENDOR_CAPABILITY = "runs.single-vendor.v1";
+
+/** Every role on `vendor`, as a single-vendor run starts with. */
+export function singleVendorRoles(vendor: Vendor): RoleAssignment {
+  return { reviewer: [vendor], disprover: vendor, confirmer: vendor, fixer: vendor };
+}
 
 /** The fields of a run request with the design.md defaults, before `exactBase` is folded in. */
 export const RunRequestFieldsSchema = ResolvedRunRequestSchema.extend({
@@ -388,13 +410,25 @@ function resolveRequest<
     continuationCap?: number | undefined;
     verifyFloor?: Severity | undefined;
     scope?: RunScope | undefined;
+    singleVendor?: Vendor | undefined;
+    roles?: RoleOverrides | undefined;
+    crossVendor: boolean;
+    copilotReview?: boolean | undefined;
   },
 >(r: T): T & { roundCap: number; continuationCap: number } {
   const defaults = DEPTH_DEFAULTS[r.depth];
   const postPush = r.pipeline === "post-push";
   const verifyFloor = r.verifyFloor ?? defaults.verifyFloor;
+  const single = r.singleVendor;
   return {
     ...r,
+    ...(single
+      ? {
+          roles: singleVendorRoles(single),
+          crossVendor: false,
+          ...(single !== "copilot" ? { copilotReview: false } : {}),
+        }
+      : {}),
     ...(r.exactBase || r.scope === "whole" ? { mergeBase: false } : {}),
     roundCap: r.roundCap ?? (postPush ? POST_PUSH_ROUND_CAP : defaults.roundCap),
     continuationCap: r.continuationCap ?? defaults.continuationCap,
@@ -428,10 +462,31 @@ export function isWholePostPush(r: { scope?: RunScope | undefined; pipeline: Pip
   return r.scope === "whole" && r.pipeline === "post-push";
 }
 
-function refuseReadOnlyPostPush(
-  r: { readOnly: boolean; pipeline: Pipeline; scope?: RunScope | undefined },
+function refuseConflictingRequest(
+  r: {
+    readOnly: boolean;
+    pipeline: Pipeline;
+    scope?: RunScope | undefined;
+    singleVendor?: Vendor | undefined;
+    roles?: RoleOverrides | undefined;
+  },
   ctx: z.RefinementCtx,
 ): void {
+  const single = r.singleVendor;
+  if (single && r.roles) {
+    const roles = r.roles;
+    const others = [
+      ...(roles.reviewer ?? []),
+      ...(["disprover", "confirmer", "fixer"] as const).flatMap((role) => roles[role] ?? []),
+    ].filter((v) => v !== single);
+    if (others.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["roles"],
+        message: `The run calls only the single vendor ${single}, but its roles name ${[...new Set(others)].join(", ")}.`,
+      });
+    }
+  }
   if (isWholePostPush(r)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -453,7 +508,7 @@ function refuseReadOnlyPostPush(
  * design.md. A read-only request can't use the post-push pipeline.
  */
 export const RunRequestSchema = RunRequestFieldsSchema.omit({ build: true })
-  .superRefine(refuseReadOnlyPostPush)
+  .superRefine(refuseConflictingRequest)
   .transform(resolveRequest);
 export type RunRequest = z.infer<typeof RunRequestSchema>;
 export type RunRequestInput = z.input<typeof RunRequestSchema>;
@@ -465,7 +520,7 @@ export type RunRequestInput = z.input<typeof RunRequestSchema>;
 export const EngineRunCreateSchema = RunRequestFieldsSchema.extend({
   runId: RunIdSchema,
 })
-  .superRefine(refuseReadOnlyPostPush)
+  .superRefine(refuseConflictingRequest)
   .transform(resolveRequest);
 export type EngineRunCreate = z.infer<typeof EngineRunCreateSchema>;
 
@@ -860,7 +915,7 @@ export type RunTokenSample = z.input<typeof RunTokenSampleSchema>;
 export const EngineRunPreviewSchema = RunRequestFieldsSchema.extend({
   hostTokenSamples: z.array(RunTokenSampleSchema).max(HOST_TOKEN_SAMPLE_LIMIT).optional(),
 })
-  .superRefine(refuseReadOnlyPostPush)
+  .superRefine(refuseConflictingRequest)
   .transform(resolveRequest);
 export type EngineRunPreview = z.infer<typeof EngineRunPreviewSchema>;
 

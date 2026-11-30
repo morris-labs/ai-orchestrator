@@ -300,6 +300,7 @@ export function createBoxDrive(deps: BoxDriveDeps, options: BoxDriveOptions = {}
         ...(request.readOnly !== undefined ? { readOnly: request.readOnly } : {}),
         ...(request.profile !== undefined ? { profile: request.profile } : {}),
         ...(request.depth !== undefined ? { depth: request.depth } : {}),
+        ...(request.vendor !== undefined ? { singleVendor: request.vendor } : {}),
       });
       return startRun(deps, body);
     },

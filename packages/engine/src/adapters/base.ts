@@ -263,7 +263,7 @@ export abstract class CliAdapter implements CliVendorAdapter {
       return new AdapterError(
         this.vendor,
         "timeout",
-        `The ${this.vendor} call ran past ${req.timeoutMs} ms and was stopped.`,
+        `The ${this.vendor} call ran past its time limit of ${timeLimit(req.timeoutMs)}, and the engine stopped it.`,
         {
           raw: result.stdout,
         },
@@ -289,6 +289,15 @@ export abstract class CliAdapter implements CliVendorAdapter {
         sessionId,
       });
     }
+    const capped = OUTPUT_LIMIT_PATTERN.exec(combined);
+    if (capped) {
+      return new AdapterError(
+        this.vendor,
+        "output_limit",
+        `The ${this.vendor} call stopped at the model's output limit (${capped[0]}) before its answer ended.`,
+        { exitCode: result.exitCode, raw: result.stdout, sessionId },
+      );
+    }
     const kind = AUTH_PATTERN.test(combined) ? "auth" : "process";
     return new AdapterError(
       this.vendor,
@@ -312,6 +321,13 @@ export function limitFromError(error: unknown, now: Date = new Date()): CliLimit
 }
 
 /** Text that means the CLI isn't signed in. */
+/**
+ * A CLI's error for an answer that the vendor stopped at the model's output
+ * limit: Codex's `max_output_tokens` reason, or Claude Code's output token
+ * maximum.
+ */
+export const OUTPUT_LIMIT_PATTERN = /\bmax_output_tokens\b|exceeded the \d+ output token maximum/i;
+
 export const AUTH_PATTERN =
   /not logged in|please run \/login|authentication[_ ]failed|unauthorized|\b401\b|not authenticated|no authentication|login required|please (?:sign|log) ?in/i;
 
@@ -395,6 +411,15 @@ function lineAround(text: string, index: number): string {
   const start = text.lastIndexOf("\n", index) + 1;
   const end = text.indexOf("\n", index);
   return text.slice(start, end < 0 ? undefined : end).trim();
+}
+
+/** A call's time limit in words, such as `15 minutes` or `300 ms`. */
+export function timeLimit(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) {
+    const minutes = ms / 60_000;
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+  return ms >= 1000 ? `${Math.round(ms / 1000)} seconds` : `${ms} ms`;
 }
 
 /** The last 500 characters of `text`, trimmed. */

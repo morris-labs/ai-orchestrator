@@ -45,7 +45,7 @@ import { resolveReviewRange } from "../range/review-range.js";
 import { NewerRunStateError } from "../run/state-version.js";
 import { RunNotFoundError, RunStore, listRunIds } from "../run/store.js";
 import { loadTokenHistory } from "../run/token-history.js";
-import { RunController, startingRoles } from "./controller.js";
+import { RunController, runVendors, startingRoles } from "./controller.js";
 import { assignRoles, planReviews } from "./profiles.js";
 import { roleTier, strongestGroupTier } from "../group/tier.js";
 import { chooseCallModel } from "./context.js";
@@ -316,9 +316,7 @@ export class EngineRunManager implements RunManager {
       const depth = runDepth(request);
       const whole = request.scope === "whole";
       const changedLines = groups.reduce((n, g) => n + g.changedLines, 0);
-      const available = (["claude", "codex", "copilot"] as const).filter(
-        (v) => this.deps.adapters[v],
-      );
+      const available = runVendors(this.deps, request.singleVendor);
       // A preview request can leave the profile and the cross-vendor rule out.
       const profile = request.profile ?? "offload";
       const crossVendor = request.crossVendor ?? true;

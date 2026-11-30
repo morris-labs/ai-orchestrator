@@ -13,7 +13,7 @@ import {
   BuildQuestionSchema,
   FlowRecommendationSchema,
 } from "./builds.js";
-import { IsoDateTimeSchema } from "./common.js";
+import { CommitShaSchema, IsoDateTimeSchema, VendorSchema } from "./common.js";
 
 /** Where a build's planning record lives, relative to the build directory. */
 export const BUILD_PLANNING_FILE = "planning.json";
@@ -87,8 +87,17 @@ export const BuildPlanningSchema = z.object({
   /** The box whose Project manager plans the build, or `null`. */
   boxId: z.string().min(1).nullable(),
   container: z.string().min(1),
-  /** The repository the planning seats read. */
+  /** The project's repository. */
   repoPath: z.string().min(1),
+  /**
+   * The commit the planning seats read, which the build starts from unless
+   * its start names another. Absent until the first seat call or meeting.
+   */
+  base: CommitShaSchema.optional(),
+  /** The branch, tag, or commit that `base` resolved from, such as `HEAD` or `v1.2.0`. */
+  baseRef: z.string().min(1).optional(),
+  /** The read-only checkout at `base` that the planning seats run in. */
+  checkout: z.string().min(1).optional(),
   /** The GitHub issue the build starts from, or `null`. */
   issue: BuildIssueSchema.nullable(),
   calls: z.array(PlanningCallSchema),
@@ -106,10 +115,20 @@ export const BuildPlanningSchema = z.object({
    * otherwise.
    */
   pausedBy: z.literal("box").optional(),
+  /**
+   * The one vendor every planning seat runs on, from a planning request's
+   * `singleVendor`, or `null` when the setting is off. A seat that a rule
+   * keeps off the proposer's vendor, such as the Critic, runs as a fresh
+   * agent on it instead. A freeze writes it into the build plan.
+   */
+  singleVendor: VendorSchema.nullable().default(null),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
 export type BuildPlanning = z.infer<typeof BuildPlanningSchema>;
+
+/** A planning request's base: a branch, tag, or commit in the project's repository. */
+export const PlanningBaseSchema = z.string().min(1);
 
 /** Who asks: every planning request names its project and, from a box session, its box. */
 export const PlanningScope = {
@@ -128,6 +147,14 @@ export const BuildSeatRequestSchema = z
     brief: z.string().min(1),
     /** The GitHub issue the build starts from. Only the build's first planning request can set it. */
     issue: BuildIssueSchema.optional(),
+    /**
+     * Runs every planning seat, from this call on, and the build on this one
+     * vendor: the planning record's `singleVendor`. Once set, it can't
+     * change.
+     */
+    singleVendor: VendorSchema.optional(),
+    /** The branch, tag, or commit the build starts from, which the planning seats read. Absent keeps the base planning has, or `HEAD` for the first call. */
+    base: PlanningBaseSchema.optional(),
   })
   .strict();
 export type BuildSeatRequest = z.infer<typeof BuildSeatRequestSchema>;

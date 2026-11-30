@@ -206,6 +206,9 @@ async function fixerSession(
 async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Promise<void> {
   const placement = ctx.seats.place(REVIEW_FIXER_SEAT);
   const session = await fixerSession(ctx, placement);
+  // A single-vendor build's run gives every role to its vendor, with the
+  // cross-vendor rule off, as the fixer's placement already does.
+  const single = ctx.state.placements.singleVendor;
   await runs.start(
     EngineRunCreateSchema.parse({
       runId,
@@ -214,6 +217,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       base: ctx.state.base,
       tip: ctx.state.branch,
       roles: { fixer: placement.vendor },
+      ...(single ? { singleVendor: single } : {}),
       verifyFloor: BUILD_REVIEW_VERIFY_FLOOR,
       build: {
         buildId: ctx.state.id,

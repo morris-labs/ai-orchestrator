@@ -3,8 +3,17 @@
 // says which failures earn it.
 import { AdapterError, type AdapterErrorKind } from "./types.js";
 
-/** Error kinds worth a second attempt. Limits, sign-in, and cancellation are not. */
-export const RETRYABLE_KINDS: readonly AdapterErrorKind[] = ["timeout", "output", "process"];
+/**
+ * Error kinds worth a second attempt. Limits, sign-in, and cancellation are
+ * not. A call that stopped at its time or output limit gets a second attempt
+ * that asks for a short answer (see `calls/limits.ts`).
+ */
+export const RETRYABLE_KINDS: readonly AdapterErrorKind[] = [
+  "timeout",
+  "output_limit",
+  "output",
+  "process",
+];
 
 export function isRetryable(error: unknown): boolean {
   return error instanceof AdapterError && RETRYABLE_KINDS.includes(error.kind);

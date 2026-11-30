@@ -11,6 +11,8 @@ import {
   EffortSchema,
   LOCAL_MACHINE_ID,
   RUN_CONCURRENCY_CAPABILITY,
+  RUN_SINGLE_VENDOR_CAPABILITY,
+  singleVendorRoles,
   PlatformSchema,
   ProfileSchema,
   READ_ONLY_POST_PUSH_MESSAGE,
@@ -405,6 +407,7 @@ function runDetail(r: RunState): string {
     ["Stage", r.stage],
     ["Round", r.round],
     ["Profile", r.profile],
+    ["Single vendor", r.request.singleVendor],
     ["Project", r.projectId],
     ["Box", r.boxId],
     ["Repository", r.request.repoPath],
@@ -1312,6 +1315,12 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     )
     .option("--exclude <glob...>", "Never group or review the files that match these globs.")
     .option("--no-cross-vendor", "Let the same vendor disprove and confirm its own work.")
+    .addOption(
+      new Option(
+        "--vendor <vendor>",
+        "Run every agent call on this one vendor: every role, the sweep, and every fallback. It turns off the cross-vendor rule, and skips the post-push Copilot review unless the vendor is copilot.",
+      ).choices(VendorSchema.options),
+    )
     .option(
       "--root-causes",
       "End the run with one cheap call that groups confirmed findings by root cause and suggests a fix order.",
@@ -1331,7 +1340,22 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (isWholePostPush({ scope, pipeline: o.pipeline })) {
         throw new UsageError(WHOLE_POST_PUSH_MESSAGE);
       }
-      const roles = rolesOf(o.role);
+      const single = o.vendor as Vendor | undefined;
+      const named = rolesOf(o.role);
+      if (single && named) {
+        const others = [
+          ...(named.reviewer ?? []),
+          ...(["disprover", "confirmer", "fixer"] as const).flatMap((r) => named[r] ?? []),
+        ].filter((v) => v !== single);
+        if (others.length > 0) {
+          throw new UsageError(
+            `--vendor ${single} gives every role to ${single}, but --role names ${[...new Set(others)].join(", ")}.`,
+          );
+        }
+      }
+      // The request names the roles and the cross-vendor choice that the
+      // single vendor implies, so the run view shows them as sent.
+      const roles = single ? singleVendorRoles(single) : named;
       const c = client();
       const remote = await target();
       let projectId: string | undefined = o.project;
@@ -1377,23 +1401,28 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (!projectId || !repoPath) {
         throw new UsageError("Give --box, or both --project and --repo.");
       }
-      // An older server drops `concurrency` and runs at its defaults, so
+      // An older server drops `concurrency` and runs at its defaults, and
+      // drops `singleVendor` and can move a call to another vendor, so
       // refuse the flag rather than start a run that ignores it. This
       // covers this machine's own server too, which might predate the CLI.
-      if (o.concurrency !== undefined) {
+      const needs: [string, string][] = [];
+      if (o.concurrency !== undefined) needs.push(["--concurrency", RUN_CONCURRENCY_CAPABILITY]);
+      if (single) needs.push(["--vendor", RUN_SINGLE_VENDOR_CAPABILITY]);
+      let capabilities: string[] | undefined;
+      for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
         // nothing has reached it, so say so rather than call its server old.
         if (remote && remote.status !== "online") {
           throw new UsageError(
-            `${remote.name} is ${remote.status}, so aio can't check that its server can set --concurrency. Try again when ${remote.name} is online.`,
+            `${remote.name} is ${remote.status}, so aio can't check that its server can set ${flag}. Try again when ${remote.name} is online.`,
           );
         }
-        const capabilities = remote ? remote.capabilities : await localCapabilities();
-        if (!capabilities.includes(RUN_CONCURRENCY_CAPABILITY)) {
+        capabilities ??= remote ? remote.capabilities : await localCapabilities();
+        if (!capabilities.includes(capability)) {
           throw new UsageError(
             remote
-              ? `The server on ${remote.name} is too old to set --concurrency. Leave out --concurrency, or update that machine's server.`
-              : "This machine's server is too old to set --concurrency. Leave out --concurrency, or restart the aio-server unit to load the updated server.",
+              ? `The server on ${remote.name} is too old to set ${flag}. Leave out ${flag}, or update that machine's server.`
+              : `This machine's server is too old to set ${flag}. Leave out ${flag}, or restart the aio-server unit to load the updated server.`,
           );
         }
       }
@@ -1417,7 +1446,8 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           verifyFloor: o.verifyFloor === "all" ? "nit" : o.verifyFloor,
           pipeline: o.pipeline,
           prNumber: o.pr,
-          crossVendor: o.crossVendor,
+          crossVendor: single ? false : o.crossVendor,
+          ...(single ? { singleVendor: single } : {}),
           roundCap: o.roundCap,
           continuationCap: o.continuationCap,
           scope,

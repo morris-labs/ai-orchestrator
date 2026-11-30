@@ -252,6 +252,45 @@ vendor for any role but `reviewer`. Switching the profile of the running
 run drops the starting roles and every assigned role, and the run takes the
 new profile's roles from the next round.
 
+### Run on one vendor
+
+To make every agent call of a run on one vendor, such as to measure
+Claude on its own, pass `--vendor VENDOR` to the start command, where
+`VENDOR` is `claude`, `codex`, or `copilot`:
+
+```bash
+aio review start --box BOX_ID --vendor claude
+
+```
+
+Replace `BOX_ID` with the box whose branch you want to review. From a box
+session, pass the same option to `aio-box-review start` or
+`aio-drive review start` (see [Drive other projects](box-drive.md)). In a
+run request, set the `singleVendor` field.
+
+A single-vendor run does the following:
+
+- It gives every role, `reviewer`, `disprover`, `confirmer`, and `fixer`, to
+  the vendor, and turns off the cross-vendor rule, so a fresh agent on the
+  same vendor checks each finding and each fix. A profile switch keeps the
+  roles on the vendor.
+- It makes the pattern sweep, the P3 triage, and the root-cause call on the
+  vendor.
+- It never moves a call to another vendor: not after a limit, not after a
+  safety refusal, and not when the server redirects a call off a usage
+  ceiling. A limit pauses the run until the vendor resets, or stops it with
+  a `ceiling` decision.
+- It skips the post-push Copilot review unless the vendor is `copilot`.
+
+The engine refuses a role, an assignment, or a retry with
+**Finish with Claude** that names another vendor, and a vendor with no
+adapter in the container. The `aio review status RUN_ID` command and the
+run view show the vendor. The `aio review start` command refuses
+`--vendor` for a server that predates the option, which would drop it.
+
+A build sets the option on its review run when its plan sets
+`singleVendor`. See [Planning](build-pipeline/planning.md).
+
 ## Model tiers
 
 A tier sets how strong a model each call uses. The profile picks the vendors;
@@ -674,9 +713,14 @@ of them.
      sit at `P1`.
 1. **Fix**: Claude fixes the confirmed findings on the tip branch and commits
    each batch.
-1. **Gate**: reruns tests and lint in your checkout, where the dependencies
-   are. A regression against the baseline sends the round back to the fix
-   stage. The gate never deletes files: untracked files that appear while
+1. **Gate**: reruns tests, type checks, and lint in your checkout, where the
+   dependencies are. A regression against the baseline sends the round back
+   to the fix stage with the failing output. A type check or lint command
+   that already failed at the baseline regresses when it prints an output
+   line the baseline didn't have, such as another file that Prettier
+   reports, so a fix commit that leaves a file unformatted goes back to the
+   fixer. In a build's review run, the gate runs the build plan's commands.
+   The gate never deletes files: untracked files that appear while
    it runs, such as build output, stay, and the engine log lists them. Add
    build output to `.gitignore`, or the next run refuses the dirty tree.
 1. **Confirm**: a reviewer from a vendor other than the fixer checks the fix

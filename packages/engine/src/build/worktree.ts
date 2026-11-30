@@ -49,7 +49,7 @@ function nul(text: string): string[] {
  * Adds `pattern` to the repository's `info/exclude`, which every worktree
  * shares, unless a line there already names it.
  */
-async function excludeInRepo(git: Git, pattern: string): Promise<void> {
+export async function excludeInRepo(git: Git, pattern: string): Promise<void> {
   const commonDir = resolve(git.cwd, (await git.run(["rev-parse", "--git-common-dir"])).trim());
   const file = join(commonDir, "info", "exclude");
   let text = "";

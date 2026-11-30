@@ -194,6 +194,8 @@ export const BuildMeetingRequestSchema = z
     brief: z.string().min(1),
     /** The round cap. Without it, the build size sets the cap (see `meetingRoundCap`). */
     rounds: z.number().int().min(1).max(MEETING_ROUND_MAX).optional(),
+    /** The branch, tag, or commit the build starts from, which the seats read. Absent keeps the base planning has. */
+    base: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((request, ctx) => {

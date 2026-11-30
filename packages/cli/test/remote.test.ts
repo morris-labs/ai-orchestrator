@@ -201,6 +201,36 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).toMatchObject({ concurrency: 2 });
   });
 
+  it("sends --vendor as a single-vendor run to a server that honours it", async () => {
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.single-vendor.v1"] }] },
+    });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["--project", PROJECT_ID, "--repo", "/srv/site", "--vendor", "claude"];
+    expect(await cli(["review", "start", ...args])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      singleVendor: "claude",
+      roles: { reviewer: ["claude"], disprover: "claude", confirmer: "claude", fixer: "claude" },
+      crossVendor: false,
+    });
+  });
+
+  it("refuses --vendor with a role on another vendor, and an old server", async () => {
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.single-vendor.v1"] }] },
+    });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const base = ["--project", PROJECT_ID, "--repo", "/srv/site", "--vendor", "claude"];
+    expect(await cli(["review", "start", ...base, "--role", "disprover=codex"])).toBe(2);
+    expect(err).toContain("--vendor claude");
+    expect(await cli(["review", "start", ...base, "--vendor", "gemini"])).not.toBe(0);
+    expect(calls()).toEqual([]);
+    server.on("GET /api/v1/machines", { body: { machines: [MACHINES[0]] } });
+    expect(await cli(["review", "start", ...base])).toBe(2);
+    expect(err).toContain("too old to set --vendor");
+    expect(calls()).toEqual([]);
+  });
+
   it("takes the machine of a review's MACHINE/BOX argument", async () => {
     server.on(`GET ${PROXY}/boxes/${BOX_ID}`, { body: remoteBox() });
     server.on(`POST ${PROXY}/runs`, { status: 201, body: runState });

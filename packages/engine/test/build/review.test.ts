@@ -242,6 +242,35 @@ describe("the review step", () => {
     expect(codexIn).toBe(finished.length * 8000 + failedIn);
   });
 
+  it("runs its review on the plan's single vendor, with the cross-vendor rule off", async () => {
+    const world = await buildWorld({ review: true });
+    const fix: MockResponse = {
+      output: { fixed: ["F-0001"], notFixed: [], summary: "Counted the quantity." },
+      writeFiles: { "src/cart.mjs": CART_FIXED },
+      commit: "fix(cart): count item quantity (F-1)",
+    };
+    world.script({ claude: reviewers(fix), codex: reviewers(fix) });
+
+    await world.start("cart-total", cartPlan({ singleVendor: "claude" }));
+    const state = await world.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "release_ready", status: "paused" });
+    const { runId } = JSON.parse(world.file("cart-total", "review/run.json")) as ReviewFile;
+    const run = await world.runs.get(runId);
+    expect(run).toMatchObject({ status: "finished", stopReason: "clean" });
+    expect(run?.request).toMatchObject({ singleVendor: "claude", crossVendor: false });
+    expect(run?.roles).toEqual({
+      reviewer: ["claude"],
+      disprover: "claude",
+      confirmer: "claude",
+      fixer: "claude",
+    });
+    const started = world.events.ofType("agent.started");
+    expect(started.filter((e) => e.runId === runId).length).toBeGreaterThan(2);
+    // No call of the build, its review run included, went to another vendor.
+    expect(new Set(started.map((e) => e.vendor))).toEqual(new Set(["claude"]));
+  });
+
   it("starts its review run without a box, so no box gets a hold-edits message", async () => {
     const world = await buildWorld({ review: true });
     world.script({

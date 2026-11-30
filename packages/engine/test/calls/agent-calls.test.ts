@@ -2,10 +2,25 @@
 import { describe, expect, it } from "vitest";
 import type { LeaseRequest } from "@aio/contracts";
 import { GrantingBroker, type EventDraft } from "../../src/core.js";
-import { CallHeld, RunCancelled, basicRouting } from "../../src/calls/index.js";
+import { AdapterError } from "../../src/adapters/types.js";
+import {
+  CallHeld,
+  RunCancelled,
+  SHORT_ANSWER_NOTE_START,
+  basicRouting,
+  type FailedCallRecord,
+} from "../../src/calls/index.js";
 import { buildSampleRepo } from "../state/scenario.js";
 import { uniqueRunId } from "../state/run-ids.js";
-import { answering, hanging, limited, makeCaller, spec, type Answer } from "./caller.js";
+import {
+  MemoryCache,
+  answering,
+  hanging,
+  limited,
+  makeCaller,
+  spec,
+  type Answer,
+} from "./caller.js";
 
 describe("AgentCalls for a caller that isn't a review run", () => {
   it("makes a leased call and reports its events under the caller's id", async () => {
@@ -206,6 +221,75 @@ describe("AgentCalls for a caller that isn't a review run", () => {
     expect(again.broker.requests).toHaveLength(0);
   });
 
+  it("retries a call that stopped at its output or time limit with a note that asks for a short answer", async () => {
+    for (const kind of ["output_limit", "timeout"] as const) {
+      const repo = buildSampleRepo();
+      const prompts: string[] = [];
+      const ok = answering("codex") as unknown as { fix: () => Promise<unknown> };
+      const capped = {
+        vendor: "codex",
+        fix: (request: { prompt: string }) => {
+          prompts.push(request.prompt);
+          if (prompts.length > 1) return ok.fix();
+          return Promise.reject(new AdapterError("codex", kind, `The codex call hit its ${kind}.`));
+        },
+        detectLimit: () => null,
+      } as unknown as Parameters<typeof makeCaller>[0]["codex"];
+      const failures: FailedCallRecord[] = [];
+      const cache = Object.assign(new MemoryCache(), {
+        failed: (record: FailedCallRecord) => {
+          failures.push(record);
+          return Promise.resolve();
+        },
+      });
+      const { calls } = makeCaller({ codex: capped }, cache);
+
+      await calls.call<Answer>(spec(repo));
+
+      expect(prompts[0]).toBe("Write the code.");
+      expect(prompts[1]).toContain("Write the code.");
+      expect(prompts[1]).toContain(SHORT_ANSWER_NOTE_START);
+      expect(failures).toEqual([
+        expect.objectContaining({ cap: kind === "timeout" ? "time" : "output" }),
+      ]);
+    }
+  });
+
+  it("adds the short-answer note to a call whose key failed at a limit before, such as after an escalation's retry", async () => {
+    const repo = buildSampleRepo();
+    const prompts: string[] = [];
+    const ok = answering("codex") as unknown as { fix: () => Promise<unknown> };
+    const codex = {
+      vendor: "codex",
+      fix: (request: { prompt: string }) => {
+        prompts.push(request.prompt);
+        return ok.fix();
+      },
+      detectLimit: () => null,
+    } as unknown as Parameters<typeof makeCaller>[0]["codex"];
+    const earlier: FailedCallRecord = {
+      key: "task-1",
+      agentId: "A1",
+      vendor: "codex",
+      model: "codex-model",
+      outcome: "error",
+      cap: "output",
+      error: "stopped at the model's output limit",
+      tokens: { in: 1, out: 128_000 },
+      elapsedMs: 1,
+    };
+    const cache = Object.assign(new MemoryCache(), {
+      failures: (key: string) => Promise.resolve(key === "task-1" ? [earlier] : []),
+    });
+    const { calls } = makeCaller({ codex }, cache);
+
+    await calls.call<Answer>(spec(repo));
+    await calls.call<Answer>(spec(repo, { key: "task-2" }));
+
+    expect(prompts[0]).toContain(SHORT_ANSWER_NOTE_START);
+    expect(prompts[1]).toBe("Write the code.");
+  });
+
   it("moves a call to the next vendor when one reports a limit", async () => {
     const repo = buildSampleRepo();
     const { calls } = makeCaller({ codex: limited("codex"), claude: answering("claude") });
@@ -223,6 +307,33 @@ describe("AgentCalls for a caller that isn't a review run", () => {
     await expect(calls.call<Answer>(spec(repo, { allowFallback: false }))).rejects.toThrow(
       /no reset time/,
     );
+  });
+
+  it("calls only the caller's single vendor, through a limit and a server redirect", async () => {
+    const repo = buildSampleRepo();
+    const codex = answering("codex");
+    const { calls, broker } = makeCaller(
+      { claude: limited("claude"), codex, copilot: answering("copilot") },
+      undefined,
+      undefined,
+      { vendors: () => ["claude"] },
+    );
+
+    expect(calls.availableVendors).toEqual(["claude"]);
+    expect(calls.usable("codex")).toBe(false);
+    // The limit has no reset time, and no other vendor may take the call.
+    await expect(calls.call<Answer>(spec(repo, { vendor: "claude" }))).rejects.toThrow(
+      /no reset time/,
+    );
+    // The server may not move the call to another vendor either.
+    expect(broker.requests[0]?.exclude).toEqual(["codex", "copilot"]);
+    // A call that names another vendor never reaches it.
+    const other = makeCaller({ claude: answering("claude"), codex }, undefined, undefined, {
+      vendors: () => ["claude"],
+    });
+    await expect(other.calls.call<Answer>(spec(repo))).rejects.toThrow(/only claude/);
+    expect(codex.calls).toBe(0);
+    expect(other.broker.requests).toEqual([]);
   });
 
   it("stops a call under way when the caller cancels", async () => {

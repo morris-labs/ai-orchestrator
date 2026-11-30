@@ -171,12 +171,14 @@ describe("a read-only call that changes the checkout", () => {
         (error: unknown) => error,
       );
     // Something else changes the checkout while each call runs, as another
-    // box's package install did in a measured build.
+    // box's package install did in a measured build. The planning seats run
+    // in the planning checkout at the build's base.
+    const checkout = join(world.root, ".worktrees", "plan-cart-stray");
     for (let n = 1; n <= 2; n += 1) {
       const end = Date.now() + 20_000;
       while (world.calls().length < n && Date.now() < end)
         await new Promise((r) => setTimeout(r, 25));
-      writeFileSync(join(world.root, `stray-${n}.txt`), "left behind\n");
+      writeFileSync(join(checkout, `stray-${n}.txt`), "left behind\n");
     }
     expect(String(await settled)).toMatch(/changed the worktree/);
 

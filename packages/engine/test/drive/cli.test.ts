@@ -221,6 +221,8 @@ describe("parseDriveArgs", () => {
         "fast",
         "--depth",
         "thorough",
+        "--vendor",
+        "claude",
         "--wait",
       ]),
     ).toEqual({
@@ -234,6 +236,7 @@ describe("parseDriveArgs", () => {
         readOnly: true,
         profile: "fast",
         depth: "thorough",
+        vendor: "claude",
       },
       wait: true,
       json: false,
@@ -281,6 +284,7 @@ describe("parseDriveArgs", () => {
     [["stop"], "needs a box ID"],
     [["review", "start", GRANTED], "needs --repo or --box"],
     [["review", "start", GRANTED, "--profile", "slow", "--repo", "/r"], "--profile takes"],
+    [["review", "start", GRANTED, "--vendor", "gemini", "--repo", "/r"], "--vendor takes"],
     [["review", "status"], "needs a run ID"],
     [["review", "push"], "start or status"],
   ])("refuses %j", (argv, message) => {
