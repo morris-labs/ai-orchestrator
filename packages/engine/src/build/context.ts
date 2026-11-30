@@ -263,6 +263,11 @@ export class BuildContext {
         ...(services.call.models ? { models: services.call.models } : {}),
         ...(services.tierModels ? { tierModels: services.tierModels } : {}),
       }),
+      // A single-vendor build's calls never leave its vendor.
+      vendors: () => {
+        const single = this.state.placements.singleVendor;
+        return single ? [single] : null;
+      },
       treeGuard: { ignore: [store.dir] },
       commits: {
         head: () => worktree.head(),

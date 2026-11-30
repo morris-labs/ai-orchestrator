@@ -13,7 +13,7 @@ import {
   BuildQuestionSchema,
   FlowRecommendationSchema,
 } from "./builds.js";
-import { IsoDateTimeSchema } from "./common.js";
+import { IsoDateTimeSchema, VendorSchema } from "./common.js";
 
 /** Where a build's planning record lives, relative to the build directory. */
 export const BUILD_PLANNING_FILE = "planning.json";
@@ -106,6 +106,13 @@ export const BuildPlanningSchema = z.object({
    * otherwise.
    */
   pausedBy: z.literal("box").optional(),
+  /**
+   * The one vendor every planning seat runs on, from a planning request's
+   * `singleVendor`, or `null` when the setting is off. A seat that a rule
+   * keeps off the proposer's vendor, such as the Critic, runs as a fresh
+   * agent on it instead. A freeze writes it into the build plan.
+   */
+  singleVendor: VendorSchema.nullable().default(null),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
@@ -128,6 +135,12 @@ export const BuildSeatRequestSchema = z
     brief: z.string().min(1),
     /** The GitHub issue the build starts from. Only the build's first planning request can set it. */
     issue: BuildIssueSchema.optional(),
+    /**
+     * Runs every planning seat, from this call on, and the build on this one
+     * vendor: the planning record's `singleVendor`. Once set, it can't
+     * change.
+     */
+    singleVendor: VendorSchema.optional(),
   })
   .strict();
 export type BuildSeatRequest = z.infer<typeof BuildSeatRequestSchema>;

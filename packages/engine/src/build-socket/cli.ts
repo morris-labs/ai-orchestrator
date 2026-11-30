@@ -13,6 +13,7 @@ import {
   MEETING_ROUND_MAX,
   MeetingIdSchema,
   RoleNameSchema,
+  VendorSchema,
   engineDefectNote,
   escalationState,
   type BuildDecision,
@@ -27,6 +28,7 @@ import {
   type BuildState,
   type Message,
   type PmInbox,
+  type Vendor,
 } from "@aio/contracts";
 import { BuildSocketClient, BuildSocketError, buildSocketPath } from "./client.js";
 
@@ -37,7 +39,8 @@ export const PLANNING_TIMEOUT_MS = 3 * 60 * 60_000;
 export const MEETING_TIMEOUT_MS = 8 * 60 * 60_000;
 
 export const BUILD_USAGE = `Usage:
-  aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--json]
+  aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR]
+                 [--json]
   aio-build meet SLUG BRIEF_FILE [--members SEAT,...] [--proposer SEAT] [--rounds N] [--json]
   aio-build meeting-post SLUG MEETING POST_FILE [--json]
   aio-build meeting-end SLUG MEETING [--json]
@@ -67,7 +70,9 @@ Requests:
             starts the build's planning record. The request waits until the
             seat answers, which can take many minutes. Once the Analyst and
             the Architect have answered, the engine drafts the build plan in
-            .aio/builds/SLUG/planning/draft.json.
+            .aio/builds/SLUG/planning/draft.json. With --single-vendor,
+            this call, every later planning call, and the build run on one
+            vendor.
   meet      Open a meeting of build SLUG on the proposer's latest answer,
             with the brief in BRIEF_FILE ("-" reads standard input), and
             print its outcome. Each member replies once per round with a
@@ -158,9 +163,18 @@ cart-total.
 Options:
   --issue ISSUE  The GitHub issue the build starts from, as OWNER/NAME#NUMBER
                  or as the issue's link. The build plan links back to it.
+  --single-vendor VENDOR
+                 claude, codex, or copilot: run every planning seat, the
+                 build's seats, and its review run on this one vendor, for
+                 a build the owner wants on one vendor, such as Claude only.
+                 A seat that a rule keeps off another seat's vendor, such as
+                 the Critic, runs as a fresh agent on it instead. The freeze
+                 writes it into the build plan's singleVendor. Once set, it
+                 can't change.
   --members SEAT,...
                  The seats that reply in a meeting. Default: critic. The
-                 Critic runs on a vendor other than the proposer's.
+                 Critic runs on a vendor other than the proposer's, or with
+                 the single-vendor setting, as a fresh agent on it.
   --proposer SEAT
                  The seat whose proposal a meeting discusses. Default:
                  architect.
@@ -238,6 +252,7 @@ export type BuildCommand =
       seat: string;
       briefFile: string;
       issue: BuildIssueInput | null;
+      singleVendor: Vendor | null;
       json: boolean;
     }
   | {
@@ -307,7 +322,7 @@ const KINDS = new Set([
 
 /** The options each request takes, beyond `--json`. */
 const OPTIONS: Record<string, readonly string[]> = {
-  plan: ["--issue"],
+  plan: ["--issue", "--single-vendor"],
   meet: ["--members", "--proposer", "--rounds"],
   freeze: ["--push", "--flow"],
   start: ["--base"],
@@ -329,6 +344,7 @@ const OPTIONS: Record<string, readonly string[]> = {
 const VALUE_OPTIONS = [
   "--base",
   "--issue",
+  "--single-vendor",
   "--push",
   "--flow",
   "--members",
@@ -472,12 +488,17 @@ export function parseBuildArgs(argv: readonly string[]): BuildCommand {
       throw new Error(`${seat} isn't a seat: name a role such as analyst or architect.`);
     }
     const issue = values.get("--issue");
+    const single = values.get("--single-vendor");
+    if (single !== undefined && !VendorSchema.safeParse(single).success) {
+      throw new Error(`--single-vendor takes claude, codex, or copilot, not ${single}.`);
+    }
     return {
       kind,
       slug,
       seat,
       briefFile: positional[2] as string,
       issue: issue === undefined ? null : parseIssue(issue),
+      singleVendor: single === undefined ? null : (single as Vendor),
       json,
     };
   }
@@ -846,6 +867,7 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       seat: command.seat,
       brief: input,
       ...(command.issue ? { issue: command.issue } : {}),
+      ...(command.singleVendor ? { singleVendor: command.singleVendor } : {}),
     };
   } else if (command.kind === "meet") {
     body = {

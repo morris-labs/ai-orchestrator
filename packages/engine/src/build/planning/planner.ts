@@ -142,7 +142,6 @@ interface CallFile {
 
 export class BuildPlanner {
   readonly calls: AgentCalls;
-  private readonly seats: SeatPlacements;
   /** The seat call under way, if any. Planning makes one call at a time. */
   private current: PlanningCall | null = null;
   /** The meeting under way, if any. It holds planning until it ends. */
@@ -169,7 +168,6 @@ export class BuildPlanner {
     private readonly services: Omit<BuildServices, "tierModels">,
     tierModels: BuildServices["tierModels"],
   ) {
-    this.seats = new SeatPlacements(roles, {});
     const host: AgentCallHost = {
       id: planning.id,
       owner: { runId: null, buildId: planning.id },
@@ -196,6 +194,11 @@ export class BuildPlanner {
         ...(services.call.models ? { models: services.call.models } : {}),
         ...(tierModels ? { tierModels } : {}),
       }),
+      // With the single-vendor setting, no planning call leaves its vendor.
+      vendors: () => {
+        const single = this.planning.singleVendor;
+        return single ? [single] : null;
+      },
       treeGuard: { ignore: [store.dir] },
     };
     this.calls = new AgentCalls(host, services.call);
@@ -268,6 +271,7 @@ export class BuildPlanner {
       container: location.container,
       repoPath: location.projectRoot,
       issue: request.issue ?? null,
+      singleVendor: null,
       calls: [],
       frozen: [],
       meetings: [],
@@ -422,10 +426,30 @@ export class BuildPlanner {
     return role;
   }
 
+  /**
+   * Turns on the single-vendor setting for every planning call from now on,
+   * and for the build plan that a freeze writes. Throws `EngineError`
+   * `validation` for another vendor once the setting is on.
+   */
+  private setSingleVendor(vendor: Vendor | undefined): void {
+    if (vendor === undefined) return;
+    const current = this.planning.singleVendor;
+    if (current !== null && current !== vendor) {
+      throw new EngineError(
+        "validation",
+        `Build ${this.planning.slug} plans on the single vendor ${current}, so it can't move to ${vendor}. Start a build with another slug for ${vendor}.`,
+      );
+    }
+    this.planning.singleVendor = vendor;
+  }
+
   /** Places an agent in `seat`. Throws `EngineError` `validation` for a placement that breaks a rule. */
   private place(seat: string, otherThan?: Vendor): SeatPlacement {
+    // Planning has no plan or live levels: the role default and the
+    // single-vendor setting place every seat.
+    const seats = new SeatPlacements(this.roles, { singleVendor: this.planning.singleVendor });
     try {
-      return this.seats.place(seat, otherThan === undefined ? {} : { otherThan });
+      return seats.place(seat, otherThan === undefined ? {} : { otherThan });
     } catch (error) {
       if (error instanceof PlacementError) throw new EngineError("validation", error.message);
       throw error;
@@ -452,6 +476,7 @@ export class BuildPlanner {
       }
       this.planning.issue = request.issue;
     }
+    this.setSingleVendor(request.singleVendor);
     const expected = ANSWERS[request.seat];
     const { call, answer } = await this.seatTurn({
       seat: request.seat,
@@ -887,11 +912,20 @@ export class BuildPlanner {
           .parse(raw.recommendation ?? null) ?? this.planning.recommendation;
       throw new EngineError("validation", askOwnerFlow(slug, recommendation));
     }
+    const single = this.planning.singleVendor;
+    if (single !== null && raw.singleVendor != null && raw.singleVendor !== single) {
+      throw new EngineError(
+        "validation",
+        `Build ${slug} plans on the single vendor ${single}, but the plan sets singleVendor to ${String(raw.singleVendor)}. Set it to ${single}, or leave it out.`,
+      );
+    }
     const parsed = BuildPlanSchema.safeParse({
       ...raw,
       push,
       flow,
       issue: raw.issue ?? this.planning.issue,
+      // The owner asked for one vendor at planning, so the build runs on it too.
+      ...(single !== null ? { singleVendor: single } : {}),
     });
     if (!parsed.success) {
       throw new EngineError("validation", "The build plan isn't valid.", parsed.error.issues);

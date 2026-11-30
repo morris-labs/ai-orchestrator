@@ -343,6 +343,18 @@ describe("aio-build", () => {
     expect(out.stdout).toContain('"size": "small"');
   });
 
+  it("passes a single vendor to a planning seat call", async () => {
+    const { builds, briefFile, run } = await world();
+    const args = ["plan", "cart-total", "analyst", briefFile, "--single-vendor", "claude"];
+    expect((await run(args)).code).toBe(0);
+    expect(builds.plan.mock.calls[0]![0]).toMatchObject({
+      seat: "analyst",
+      singleVendor: "claude",
+    });
+    expect((await run(["plan", "cart-total", "analyst", briefFile])).code).toBe(0);
+    expect(builds.plan.mock.calls[1]![0]).not.toHaveProperty("singleVendor");
+  });
+
   it("takes an issue as a link", async () => {
     const { builds, briefFile, run } = await world();
     const link = "https://git.example.com/example/shop/issues/7";
@@ -541,6 +553,8 @@ describe("aio-build", () => {
     [["plan", "cart-total", "analyst"]],
     [["plan", "cart-total", "Analyst", "brief.md"]],
     [["plan", "cart-total", "analyst", "brief.md", "--issue", "shop#1"]],
+    [["plan", "cart-total", "analyst", "brief.md", "--single-vendor", "gemini"]],
+    [["meet", "cart-total", "brief.md", "--single-vendor", "claude"]],
     [["freeze", "cart-total", "--push", "maybe"]],
     [["freeze", "cart-total", "--flow", "solo"]],
     [["start", "cart-total", "--flow", "pipeline"]],
@@ -579,6 +593,7 @@ describe("aio-build", () => {
     for (const fact of [
       "BRIEF_FILE",
       "--issue",
+      "--single-vendor",
       "--push",
       "ask the owner",
       "ESCALATION",
