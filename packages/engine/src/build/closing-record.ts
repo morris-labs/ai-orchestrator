@@ -100,7 +100,7 @@ async function scribeAccount(ctx: BuildContext, known: string, key: string): Pro
           repoPath: ctx.worktree.path,
           toolPolicy: "read-only",
           scratchDir: ctx.store.scratchDir,
-          timeoutMs: ctx.role(SCRIBE).turnTimeoutMinutes * 60_000,
+          timeoutMs: ctx.timeoutMinutes(ctx.role(SCRIBE)) * 60_000,
           output: { schema: ClosingAnswerSchema, json: CLOSING_JSON_SCHEMA },
         },
         groupId: null,

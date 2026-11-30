@@ -46,6 +46,31 @@ export const BuildSessionSettingsSchema = z
   .strict();
 export type BuildSessionSettings = z.infer<typeof BuildSessionSettingsSchema>;
 
+/**
+ * Limits on each agent call. `timeoutMinutes` sets how long one call can run
+ * before the engine stops it, keyed by a build seat (`developer`), a build
+ * call kind (`dispute`, `final-gate-fix`), or a review run role
+ * (`reviewer`, `disprover`, `confirmer`, `fixer`, `sweeper`). For a build
+ * call, the entry for its kind wins over the entry for its seat.
+ */
+export const CallLimitsSchema = z
+  .object({
+    timeoutMinutes: z
+      .record(
+        z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/, {
+          message: "use a seat, call kind, or role name in lowercase letters, digits, and hyphens",
+        }),
+        z
+          .number()
+          .int()
+          .positive()
+          .max(24 * 60),
+      )
+      .default({}),
+  })
+  .strict();
+export type CallLimits = z.infer<typeof CallLimitsSchema>;
+
 export const PolicyFileSchema = z
   .object({
     version: z.literal(1),
@@ -80,6 +105,8 @@ export const PolicyFileSchema = z
     tierPaths: z.array(TierPathRuleSchema).optional(),
     /** When a build resumes an agent's session and when it starts a fresh one. */
     sessions: BuildSessionSettingsSchema.optional(),
+    /** How long each agent call can run before the engine stops it. */
+    calls: CallLimitsSchema.optional(),
   })
   .strict();
 export type PolicyFile = z.infer<typeof PolicyFileSchema>;

@@ -147,9 +147,19 @@ function normalizeTuples(node: unknown): unknown {
 }
 
 /**
+ * What the strict schema says about each property it made nullable. A model
+ * whose prompt says to leave a property out, while the strict schema
+ * requires it, can't end its answer: Codex has written whitespace until its
+ * output limit.
+ */
+export const NULL_FOR_ABSENT =
+  "This field is required: give null where you would leave it out, then end the object.";
+
+/**
  * Rewrites a JSON Schema into the strict form that OpenAI structured outputs
  * require: every object lists all its properties as required, forbids extra
- * properties, and an optional property becomes nullable.
+ * properties, and an optional property becomes nullable, with
+ * `NULL_FOR_ABSENT` added to its description.
  */
 export function toStrictJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
   return strictNode(schema) as Record<string, unknown>;
@@ -168,7 +178,17 @@ function strictNode(node: unknown): unknown {
     const props = out.properties as Record<string, unknown>;
     const required = new Set(Array.isArray(input.required) ? (input.required as string[]) : []);
     for (const key of Object.keys(props)) {
-      if (!required.has(key)) props[key] = { anyOf: [props[key], { type: "null" }] };
+      if (required.has(key)) continue;
+      const prop = props[key];
+      const isObject = typeof prop === "object" && prop !== null && !Array.isArray(prop);
+      const { description, ...inner } = isObject ? (prop as Record<string, unknown>) : {};
+      props[key] = {
+        anyOf: [isObject ? inner : prop, { type: "null" }],
+        description:
+          typeof description === "string" && description.trim() !== ""
+            ? `${description.trim()} ${NULL_FOR_ABSENT}`
+            : NULL_FOR_ABSENT,
+      };
     }
     out.required = Object.keys(props);
     out.additionalProperties = false;

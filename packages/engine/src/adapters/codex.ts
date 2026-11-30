@@ -22,7 +22,7 @@ import {
   type CallContext,
   type CliAdapterOptions,
 } from "./base.js";
-import { parseStructuredText, toStrictJsonSchema } from "./output.js";
+import { NULL_FOR_ABSENT, parseStructuredText, toStrictJsonSchema } from "./output.js";
 import { runProcess } from "./process.js";
 import {
   AdapterError,
@@ -51,6 +51,13 @@ export interface CodexAdapterOptions extends CliAdapterOptions {
    */
   codexHome?: string;
 }
+
+/**
+ * The note a Codex prompt gets when its answer's schema has optional
+ * fields: Codex's strict schema requires every field.
+ */
+export const STRICT_ANSWER_NOTE =
+  "Your answer's JSON schema requires every field. Where these instructions say to leave a field out, give it as null, and end the JSON object right after its last field.";
 
 export interface CodexStreamSummary {
   threadId: string | null;
@@ -152,13 +159,20 @@ export class CodexAdapter extends CliAdapter {
     const dir = mkdtempSync(join(tmpdir(), "aio-codex-"));
     try {
       const schemaFile = join(dir, "schema.json");
-      writeFileSync(schemaFile, JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req))));
+      const strict = JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req)));
+      writeFileSync(schemaFile, strict);
       // A resumed call's `turn.completed` reports the whole thread's total, so
       // the parser needs the total from before this call to isolate the turn.
       const beforeRollout = req.sessionId ? this.readRollout(req.sessionId, req) : null;
       const before = beforeRollout ? codexRolloutTotals(beforeRollout) : undefined;
       const parser = new CodexStreamParser(before);
-      const prompt = req.systemPrompt ? `${req.systemPrompt}\n\n${req.prompt}` : req.prompt;
+      // The prompt's own schema can say to leave a field out, which the
+      // strict schema forbids; a model caught between the two has written
+      // whitespace until its output limit.
+      const asked = strict.includes(NULL_FOR_ABSENT)
+        ? `${req.prompt}\n\n${STRICT_ANSWER_NOTE}`
+        : req.prompt;
+      const prompt = req.systemPrompt ? `${req.systemPrompt}\n\n${asked}` : asked;
       const startedMs = Date.now();
       const result = await runProcess({
         command: this.command,

@@ -131,7 +131,10 @@ export function disputeFile(taskId: string, id: number): string {
 const VERDICT_JSON = {
   type: "object",
   additionalProperties: false,
-  required: ["verdict", "reason", "changesCriterion"],
+  // Every field is required, and `tests` takes null: a strict schema, such
+  // as Codex's, requires every field, and a prompt that said to leave one
+  // out kept the model from ending its answer until its output limit.
+  required: ["verdict", "reason", "changesCriterion", "tests"],
   properties: {
     verdict: {
       type: "string",
@@ -148,20 +151,25 @@ const VERDICT_JSON = {
         "True when your fix changes what an acceptance criterion means, not only how the test checks it.",
     },
     tests: {
-      type: "array",
       description:
-        "With amend: every test in the disputed file after your fix. Leave it out when the names and commands didn't change.",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["file", "name", "criterion", "command"],
-        properties: {
-          file: { type: "string" },
-          name: { type: "string" },
-          criterion: { type: "string" },
-          command: { type: "string" },
+        "With amend: every test in the disputed file after your fix. null with reject, or when the tests' names and commands didn't change.",
+      anyOf: [
+        {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["file", "name", "criterion", "command"],
+            properties: {
+              file: { type: "string" },
+              name: { type: "string" },
+              criterion: { type: "string" },
+              command: { type: "string" },
+            },
+          },
         },
-      },
+        { type: "null" },
+      ],
     },
   },
 } as const;
@@ -387,6 +395,7 @@ async function callTestEngineer(
         key,
         step: "tasks",
         task: brief,
+        kind: "dispute",
         prompt: rolePrompt(
           {
             ...role,

@@ -23,6 +23,15 @@ The following table lists each question and its answer:
 | How long does the Codex prompt cache last? | At least 45 minutes, the longest delay measured. |
 | Does a line typed through tmux start a Claude Code turn? | Yes when the session is idle. When it's busy, the line runs as the next turn. When it shows a dialog, the text is lost and `Enter` answers the dialog. |
 
+A later check of Codex CLI 0.172.0, on 2026-11-30, found no `codex exec`
+flag and no configuration key that sets the model's output token limit:
+`max_output_tokens` appears only as the reason Codex gives when the model
+stops at its own limit, about 128,000 tokens out. A call that reaches it
+exits with `Incomplete response returned, reason: max_output_tokens`, which
+the engine reports as the call's output limit. The engine bounds a Codex
+call with its time limit instead (see
+[Call limits](../policy.md#call-limits)).
+
 The team chat bus doesn't need a stdio shim. The HTTP endpoint that the
 design describes works for Codex, provided that each Codex call carries the
 approval setting.

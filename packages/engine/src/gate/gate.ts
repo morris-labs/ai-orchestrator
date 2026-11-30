@@ -226,18 +226,22 @@ export async function untrackedFiles(
 }
 
 /**
- * Runs every test, type check, and lint command of the policy, in order. When
+ * Runs every test, type check, and lint command of the policy, in order, with
+ * the diagnostic lines of each type check and lint command. When
  * `options.git` is set, lists the untracked files that appeared meanwhile
  * in `leftovers`, without deleting any.
  */
 export async function runGate(policy: PolicyFile, options: GateOptions): Promise<GateRun> {
   const before = options.git ? await untrackedFiles(options.git, options.repoPath) : null;
   const commands: GateCommandResult[] = [];
+  // A type check or lint names its problems on lines without a failure word,
+  // such as Prettier's `[warn] FILE`, so the gate keeps all of their lines.
+  const checks = { ...options, diagnostics: true };
   for (const cmd of policy.tests) commands.push(await runGateCommand("test", cmd, options));
   for (const cmd of policy.typecheck ?? []) {
-    commands.push(await runGateCommand("typecheck", cmd, options));
+    commands.push(await runGateCommand("typecheck", cmd, checks));
   }
-  for (const cmd of policy.lint) commands.push(await runGateCommand("lint", cmd, options));
+  for (const cmd of policy.lint) commands.push(await runGateCommand("lint", cmd, checks));
   const run: GateRun = { passed: commands.every((c) => c.passed), commands };
   if (options.git && before) {
     const after = await untrackedFiles(options.git, options.repoPath);
@@ -258,9 +262,30 @@ export interface ExcusedFailures {
 }
 
 /**
+ * The lines of a failing command that its failing baseline run didn't have.
+ * A type check or lint compares its diagnostic lines when both runs have
+ * them: its failure lines can miss a problem, such as a file that Prettier
+ * reports on a `[warn]` line. Any other command compares its failure lines,
+ * less the `allowed` ones.
+ */
+function newLines(
+  before: GateCommandResult,
+  current: GateCommandResult,
+  allowed: ReadonlySet<string> | undefined,
+): string[] {
+  if (current.kind !== "test" && before.diagnostics && current.diagnostics) {
+    const known = new Set(before.diagnostics);
+    return current.diagnostics.filter((line) => !known.has(line));
+  }
+  const known = new Set([...before.failures, ...(allowed ?? [])]);
+  return current.failures.filter((f) => !known.has(f));
+}
+
+/**
  * Compares a gate run with the baseline. A command that passed and now
  * fails is a regression; so is a command that failed at the baseline and
- * now fails with new failure lines. Failures the baseline already had are not,
+ * now fails with new failure lines, or, for a type check or lint, new
+ * diagnostic lines. Failures the baseline already had are not,
  * nor are the `excused` failure lines of a test command. A test command that
  * fails only on excused lines isn't a regression, unless it timed out or
  * names no failing test.
@@ -294,8 +319,7 @@ export function compareGate(
       });
       continue;
     }
-    const known = new Set([...b.failures, ...(allowed ?? [])]);
-    const fresh = c.failures.filter((f) => !known.has(f));
+    const fresh = newLines(b, c, allowed);
     if (fresh.length > 0 || (c.timedOut && !b.timedOut)) {
       regressions.push({
         command: c.command,

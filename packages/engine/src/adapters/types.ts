@@ -139,6 +139,8 @@ export type AdapterErrorKind =
   | "limit"
   | "auth"
   | "timeout"
+  /** The vendor stopped the answer at the model's output limit, such as Codex's `max_output_tokens`. */
+  | "output_limit"
   | "cancelled"
   | "output"
   | "process"

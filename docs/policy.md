@@ -96,6 +96,7 @@ names the field that holds it.
 | `tierModels` | Map | Absent | Models per vendor and tier, such as `claude: { small: claude-haiku-5-5 }`, over the built-in mappings. The engine refuses a model that [review runs must not use](review-pipeline.md#blocked-models). |
 | `tierPaths` | List of rules | Absent | Model tiers for paths. Each rule has a `paths` list of globs and a `tier` of `small`, `medium`, or `large`. The first rule that matches a file wins. A `small` rule gives a file that holds code the `medium` tier. |
 | `sessions` | Map | Absent | When a build resumes an agent's session for a team chat message, and when it starts a fresh agent instead. `freshAboveTokens` (default `100000`) is the session size above which a cold session gets a fresh agent. `cacheWindowMinutes` sets how long each vendor's prompt cache lasts after a turn: `claude` (default `60`), `codex` (default `30`), and `copilot` (default `5`). For details, see [Session resume](build-pipeline/sessions.md). |
+| `calls` | Map | Absent | Limits on each agent call. `timeoutMinutes` maps a build seat, such as `developer`; a build call kind, `dispute` or `final-gate-fix`; or a review run role, `reviewer`, `disprover`, `confirmer`, `fixer`, or `sweeper`, to the whole minutes, from 1 to 1,440, that one call can run before the engine stops it. For a build call, the entry for its kind wins over the entry for its seat. Without an entry, a `dispute` call gets 15 minutes, a `final-gate-fix` call 30, another build call its role's `turnTimeoutMinutes`, and a review role the engine's default. For details, see [Call limits](#call-limits). |
 
 ## How the pipeline uses the policy
 
@@ -110,7 +111,9 @@ names the field that holds it.
   the container before the first round to record a baseline, and again
   after each fix. A command that passed at the baseline and fails after a
   fix sends the round back to the fix stage. A command that already failed
-  at the baseline doesn't block the run. The commands run in your checkout, and
+  at the baseline doesn't block the run unless it fails in a new way: a test
+  command with a new failure line, or a type check or lint command with a new
+  output line, such as another file that Prettier reports. The commands run in your checkout, and
   the engine never deletes files there: untracked files that appear while
   they run stay, and the engine log lists them.
 
@@ -141,3 +144,41 @@ When the plan has no setup commands, preflight runs none. When the
 worktree's root holds a lockfile, such as `package-lock.json`, preflight
 warns the Project manager and names the lockfile. The engine never guesses a
 package manager.
+
+## Call limits
+
+Each agent call has a time limit. When a call runs past it, the engine stops
+the call, and the call fails with a reason that names the limit. A vendor
+can also stop a call at the model's output limit, such as Codex's
+`max_output_tokens`, and the call fails the same way. The engine retries a
+failed call once. The retry, and any later call under the same call key,
+such as the call after a retry of the build's `agent_call` escalation, gets
+a note that asks the model for a short answer, so it doesn't repeat the same
+unbounded turn.
+
+The engine's default limits are these:
+
+| Calls | Default time limit |
+| :--- | :--- |
+| A build's test dispute call (`dispute`) | 15 minutes |
+| A build's fix call after a failed final gate (`final-gate-fix`) | 30 minutes |
+| Any other build call | The seat's role file, `turnTimeoutMinutes` |
+| A review run's `reviewer` | 20 minutes |
+| A review run's `fixer` | 30 minutes |
+| A review run's `disprover`, `confirmer`, and `sweeper` | 10 minutes each |
+
+To change a limit, set it in whole minutes under `calls.timeoutMinutes`.
+For example, this policy gives a dispute call 10 minutes, every other Test
+engineer call 45 minutes, and each reviewer 30 minutes:
+
+```yaml
+calls:
+  timeoutMinutes:
+    dispute: 10
+    test-engineer: 45
+    reviewer: 30
+```
+
+The Codex CLI has no setting for the model's output limit, so the engine
+can't lower it; the time limit bounds a Codex call instead. For the CLI
+facts, see [Vendor CLI facts](build-pipeline/vendor-cli-facts.md).

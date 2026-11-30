@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUILD_PIPELINE } from "../../src/build/index.js";
+import { SHORT_ANSWER_NOTE_START } from "../../src/calls/index.js";
 import { BuildWorktree } from "../../src/build/worktree.js";
 import { CART_DONE, REPORT, buildWorld, cartPlan, type MockResponse } from "./harness.js";
 
@@ -154,6 +155,43 @@ describe("a test dispute", () => {
     expect(world.git(world.root, "show", `${lock.commit}:${TEST_FILE}`)).toBe(RIGHT_TEST.trim());
     expect(world.git(world.root, "show", `build/cart-total:${TEST_FILE}`)).toBe(RIGHT_TEST.trim());
     expect(world.git(world.root, "show", "build/cart-total:src/cart.mjs")).toBe(CART_DONE.trim());
+  });
+
+  it("asks for a verdict that names every field, and retries a call that hit its output limit with a short-answer note", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({
+      codex: [
+        testsFirst(WRONG_TEST),
+        {
+          match: "test dispute",
+          times: 1,
+          error: "crash",
+          errorMessage: "Incomplete response returned, reason: max_output_tokens",
+        },
+        verdict({ verdict: "amend", reason: "The test wanted double the sum." }, RIGHT_TEST),
+      ],
+      claude: [finishing("test dispute 1 .*amended"), disputing("attempt 1 of")],
+    });
+
+    await world.start("cart-total");
+    const state = await world.settle("cart-total");
+
+    expect(state.escalations).toEqual([]);
+    expect(dispute(world, 1)).toMatchObject({ outcome: "amended" });
+    const asked = world.calls().filter((c) => c.prompt.includes("This is a test dispute"));
+    expect(asked).toHaveLength(2);
+    // A schema that tells the model to leave a field out, which Codex's strict
+    // schema requires, kept the model from ending its answer.
+    expect(asked[0]?.prompt).not.toMatch(/leave it out/i);
+    expect(asked[0]?.prompt).not.toContain(SHORT_ANSWER_NOTE_START);
+    expect(asked[1]?.prompt).toContain(SHORT_ANSWER_NOTE_START);
+    const failed = world.jsonFiles("cart-total", "calls/failed") as {
+      key: string;
+      error: string;
+      cap?: string;
+    }[];
+    expect(failed).toEqual([expect.objectContaining({ key: "T1-dispute-1", cap: "output" })]);
+    expect(failed[0]?.error).toMatch(/output limit/);
   });
 });
 

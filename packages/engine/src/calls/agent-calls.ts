@@ -35,6 +35,7 @@ import {
   ceilingDecision,
   describeError,
 } from "./errors.js";
+import { callCap, shortAnswerNote, type CallCap } from "./limits.js";
 import type {
   AgentCallHost,
   AgentCallSpec,
@@ -683,6 +684,10 @@ export class AgentCalls {
     let vendor = spec.vendor;
     let failures = 0;
     let malformed = false;
+    // The limit an earlier call under this key stopped at, such as before an
+    // escalation's retry, or this call's last attempt: the next one asks for
+    // a short answer instead of repeating the same unbounded turn.
+    let capped: CallCap | null = await this.earlierCap(spec.key);
     for (;;) {
       vendor = await this.routeAroundLimits(spec, vendor);
       if (!this.allowed(vendor)) {
@@ -780,7 +785,7 @@ export class AgentCalls {
         // such as the read-only guard's, can still fail the call.
         let produced: AdapterResult<T> | undefined;
         const invoke = async (): Promise<AdapterResult<T>> => {
-          produced = await this.invoke<T>(adapter, spec, timeoutMs, requestModel, effort);
+          produced = await this.invoke<T>(adapter, spec, timeoutMs, requestModel, effort, capped);
           return produced;
         };
         try {
@@ -832,6 +837,7 @@ export class AgentCalls {
             costEstimate: spent.costEstimate,
           });
           await settleLease(spent);
+          const cap = stopped ? null : callCap(error);
           await this.recordFailed({
             key: spec.key,
             agentId,
@@ -840,6 +846,7 @@ export class AgentCalls {
             ...(spec.seat !== undefined ? { seat: spec.seat } : {}),
             ...(spec.step !== undefined ? { step: spec.step } : {}),
             outcome,
+            ...(cap ? { cap } : {}),
             error: describeError(error),
             tokens: spent.tokens,
             elapsedMs,
@@ -871,6 +878,7 @@ export class AgentCalls {
           }
           failures += 1;
           malformed = isMalformedOutput(error);
+          if (cap) capped = cap;
           // One retry per call, unless the adapter knows a retry fails the same way.
           if (failures >= 2 || adapter.isRetryable?.(error) === false) {
             const reason = (error as Error).message ?? String(error);
@@ -952,6 +960,21 @@ export class AgentCalls {
     }
   }
 
+  /** The limit the last earlier call under `key` stopped at, or `null` when none did. */
+  private async earlierCap(key: string): Promise<CallCap | null> {
+    try {
+      const records = (await this.host.cache.failures?.(key)) ?? [];
+      return [...records].reverse().find((r) => r.cap !== undefined)?.cap ?? null;
+    } catch (error) {
+      this.deps.log?.warn("Could not read a call's failed records", {
+        runId: this.host.id,
+        key,
+        error: describeError(error),
+      });
+      return null;
+    }
+  }
+
   /** Saves the record of a call that didn't finish, with what it spent. */
   private async recordFailed(record: FailedCallRecord): Promise<void> {
     try {
@@ -990,6 +1013,7 @@ export class AgentCalls {
     timeoutMs: number,
     model: string | undefined,
     effort: Effort | undefined,
+    capped: CallCap | null = null,
   ): Promise<AdapterResult<T>> {
     const controller = new AbortController();
     let rejectAborted: (error: Error) => void = () => undefined;
@@ -1042,6 +1066,8 @@ export class AgentCalls {
     const { sessionId, timeoutMs: _t, effort: _e, ...rest } = spec.request;
     const request = {
       ...rest,
+      // A call after one that stopped at a limit asks for a short answer.
+      ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),
       ...(effort ? { effort } : {}),
       timeoutMs,
       model,

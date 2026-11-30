@@ -5,6 +5,7 @@
 import type {
   BuildDecision,
   BuildSessionSettings,
+  CallLimits,
   DecisionAnswer,
   EngineRunCreate,
   RunRetry,
@@ -28,6 +29,7 @@ import { VendorSchema, dependentsOf } from "@aio/contracts";
 import {
   AgentCalls,
   basicRouting,
+  seatTimeoutMinutes,
   type AgentCallHost,
   type AgentCallSpec,
   type AgentOutcome,
@@ -104,6 +106,8 @@ export interface BuildServices {
   secretNames?: () => Promise<string[]>;
   /** When a message resumes a session and when it gets a fresh agent. Default: the schema's defaults. */
   sessions?: BuildSessionSettings;
+  /** The policy's limits on each agent call. Default: the engine's and the roles' time limits. */
+  callLimits?: CallLimits;
 }
 
 /** What a step asks a seat to do. */
@@ -113,6 +117,11 @@ export interface SeatCall {
   key: string;
   step: BuildStep;
   task: RoleTask;
+  /**
+   * The call's kind, such as `final-gate-fix`, when its time limit differs
+   * from its seat's: see `seatTimeoutMinutes()`.
+   */
+  kind?: string;
   /** The task's specialty packs, from `specialties()`. */
   specialties?: readonly SpecialtyPack[];
   placement?: PlaceOptions;
@@ -157,6 +166,8 @@ export interface TurnCall {
   key: string;
   step: BuildStep;
   task: RoleTask;
+  /** The call's kind, such as `dispute`: see `SeatCall.kind`. */
+  kind?: string;
   prompt: string;
   placement: SeatPlacement;
   specialties: readonly SpecialtyPack[];
@@ -189,6 +200,15 @@ export class FileCallCache implements CallCache {
 
   failed(record: FailedCallRecord): Promise<void> {
     return this.store.writeJson(this.store.failedCallPath(record.key, record.agentId), record);
+  }
+
+  async failures(key: string): Promise<FailedCallRecord[]> {
+    const records: FailedCallRecord[] = [];
+    for (const path of await this.store.failedCallPaths(key)) {
+      const record = await this.store.readJson<FailedCallRecord>(path);
+      if (record?.key === key) records.push(record);
+    }
+    return records;
   }
 }
 
@@ -722,6 +742,7 @@ export class BuildContext {
             repoPath: this.worktree.path,
             scratchDir: this.store.scratchDir,
             specialties: packs,
+            timeoutMinutes: this.timeoutMinutes(role, input.kind),
             ...(session?.sessionId
               ? {
                   sessionId: session.sessionId,
@@ -771,7 +792,8 @@ export class BuildContext {
    * `sessions.run()`.
    */
   callTurn(input: TurnCall): Promise<AgentOutcome<Record<string, unknown>>> {
-    const spec = seatCallSpec(this.role(input.seat), input.placement, {
+    const role = this.role(input.seat);
+    const spec = seatCallSpec(role, input.placement, {
       seat: input.seat,
       key: input.key,
       step: input.step,
@@ -779,6 +801,7 @@ export class BuildContext {
       repoPath: this.worktree.path,
       scratchDir: this.store.scratchDir,
       specialties: input.specialties,
+      timeoutMinutes: this.timeoutMinutes(role, input.kind),
       prompt: input.prompt,
       output: input.output,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
@@ -786,6 +809,11 @@ export class BuildContext {
     });
     if (input.background) spec.background = true;
     return this.runTurn(spec, input.seat, input.taskId);
+  }
+
+  /** How long one call of `role`'s seat, of `kind`, can run, from the policy and the engine's defaults. */
+  timeoutMinutes(role: RoleDefinition, kind?: string): number {
+    return seatTimeoutMinutes(this.services.callLimits, role, kind);
   }
 
   /** Makes a seat's call; the agent reaches the team chat with a token of its own, which ends with the call. */

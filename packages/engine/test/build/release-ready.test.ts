@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BuildPlanInput } from "@aio/contracts";
 import { BUILD_PIPELINE } from "../../src/build/index.js";
+import { FINAL_GATE_FIXES } from "../../src/build/steps/release-ready.js";
 import { BuildWorktree } from "../../src/build/worktree.js";
 import type {
   CheckRun,
@@ -109,6 +110,19 @@ const FIXER: MockResponse = {
   output: { fixed: ["F-0001"], notFixed: [], summary: "Counted the quantity." },
   writeFiles: { "src/cart.mjs": CART_FIXED },
   commit: "fix(cart): count item quantity",
+};
+
+/** The Developer's fix of a final gate failure, which changes the Scribe's changelog entry. */
+const FINAL_GATE_FIX: MockResponse = {
+  match: "Task final-gate",
+  output: { summary: "Reworded the changelog entry.", criteria: [] },
+  writeFiles: { "CHANGELOG.md": "# Changelog\n\n- Record the cart total.\n" },
+};
+
+/** A Developer fix of a final gate failure that changes nothing. */
+const FINAL_GATE_NO_FIX: MockResponse = {
+  match: "Task final-gate",
+  output: { summary: "Found nothing to change.", criteria: [] },
 };
 
 /** Every answer of a build that runs from tests first to the push and CI loop. */
@@ -645,7 +659,11 @@ describe("the release ready step", () => {
       github: gh,
     });
     releaseProject(world, origin);
-    fullScript(world);
+    // The Developer's fixes of the final gate leave the changelog in place.
+    world.script({
+      codex: [TEST_ENGINEER, SCRIBE, DISPROVER, CLEAN_REVIEW],
+      claude: [FINAL_GATE_NO_FIX, FIXER, DEVELOPER, DISPROVER, CLEAN_REVIEW],
+    });
     // A lint check that the Scribe's changelog entry breaks: every earlier gate passes it.
     const plan = releasePlan(true);
     plan.commands.lint = [...(plan.commands.lint ?? []), { command: "test ! -f CHANGELOG.md" }];
@@ -662,8 +680,55 @@ describe("the release ready step", () => {
       details: string;
     };
     expect(file.details).toContain("test ! -f CHANGELOG.md");
+    expect(file.details).toMatch(/Developer tried to fix it 2 times/);
+    // Each fix call got the failing output, and the cap stopped the third.
+    const fixes = world.calls().filter((c) => c.prompt.includes("Task final-gate"));
+    expect(fixes).toHaveLength(FINAL_GATE_FIXES);
+    expect(fixes[0]?.prompt).toContain("test ! -f CHANGELOG.md");
     expect(gh.created).toEqual([]);
     expect(git(origin, "branch", "--list", "build/*")).toBe("");
+
+    // A retry gives the Developer a new round of fix calls, not only the same gate.
+    await world.manager.resolve("cart-total", { escalation: "E1", action: "retry" });
+    const again = await world.settle("cart-total");
+    expect(again.escalations.filter((e) => e.status === "open")).toEqual([
+      expect.objectContaining({ id: "E2", kind: "release_ready" }),
+    ]);
+    expect(world.calls().filter((c) => c.prompt.includes("Task final-gate"))).toHaveLength(
+      2 * FINAL_GATE_FIXES,
+    );
+  });
+
+  it("sends a final gate failure to a Developer fix call and goes on once the gate passes", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    world.script({
+      codex: [TEST_ENGINEER, SCRIBE, CLEAN_REVIEW],
+      claude: [FINAL_GATE_FIX, DEVELOPER, CLEAN_REVIEW],
+    });
+    // A lint check that the Scribe's changelog entry breaks, and the Developer fixes.
+    const plan = cartPlan({ push: false });
+    plan.commands.lint = [
+      ...(plan.commands.lint ?? []),
+      { command: "! grep -q 'Add the cart total' CHANGELOG.md" },
+    ];
+
+    await world.start("cart-total", plan);
+    const state = await world.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "release_ready", status: "finished" });
+    expect(state.escalations).toEqual([]);
+    const fixes = world.calls().filter((c) => c.prompt.includes("Task final-gate"));
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]?.prompt).toContain("grep -q 'Add the cart total' CHANGELOG.md");
+    expect(git(world.root, "show", "build/cart-total:CHANGELOG.md")).toContain(
+      "Record the cart total.",
+    );
+    expect(git(world.root, "log", "-1", "--format=%s", "build/cart-total")).toBe(
+      "fix: make the final gate pass",
+    );
+    expect(JSON.parse(world.file("cart-total", "release/gate.json"))).toMatchObject({
+      passed: true,
+    });
   });
 
   it("leaves a known failing test that the build fixed out of the pull request's known failing list", async () => {

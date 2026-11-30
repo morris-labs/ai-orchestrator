@@ -137,6 +137,19 @@ export class BuildStore {
     return this.path("calls", "failed", `${fileKey(key)}.${fileKey(agentId)}.json`);
   }
 
+  /** The files in `calls/failed/` that can hold a record of a call under `key`. */
+  async failedCallPaths(key: string): Promise<string[]> {
+    const prefix = `${fileKey(key)}.`;
+    try {
+      return (await readdir(this.path("calls", "failed")))
+        .filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
+        .sort()
+        .map((name) => this.path("calls", "failed", name));
+    } catch {
+      return [];
+    }
+  }
+
   attemptPath(taskId: string, attempt: number): string {
     return this.path("tasks", fileKey(taskId), `attempt-${attempt}.json`);
   }

@@ -51,8 +51,15 @@ this object:
 - **`reason`:** why, which the Developer reads.
 - **`changesCriterion`:** `true` when the fix changes what a criterion
   means.
-- **`tests`:** optional. With `amend`, every test in the file, when the
-  names or commands changed.
+- **`tests`:** with `amend`, every test in the file, when the names or
+  commands changed; otherwise `null`. The field is required, as every field
+  of a Codex answer's strict schema is. When the dispute prompt said to
+  leave it out, Codex wrote whitespace after the last field until the
+  model's output limit stopped the call.
+
+A dispute call can run for 15 minutes by default, less than the Test
+engineer's other turns. To change that, set `dispute` under
+`calls.timeoutMinutes` in the [policy file](../policy.md#call-limits).
 
 Before the turn, the engine puts back any change that the Developer made to
 a locked test and commits the task's work. After the turn, it puts back any

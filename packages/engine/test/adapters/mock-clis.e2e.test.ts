@@ -7,7 +7,7 @@ import { UsageSampleSchema, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ClaudeAdapter } from "../../src/adapters/claude.js";
-import { CodexAdapter } from "../../src/adapters/codex.js";
+import { CodexAdapter, STRICT_ANSWER_NOTE } from "../../src/adapters/codex.js";
 import { CopilotAdapter } from "../../src/adapters/copilot.js";
 import { VendorFindingsOutputSchema } from "../../src/adapters/output.js";
 import { isRetryable } from "../../src/adapters/retry.js";
@@ -241,6 +241,46 @@ describe("codex resume usage", () => {
     // The mock reports the thread's total (6200 and 380) on `turn.completed`,
     // as Codex does, so the adapter must subtract the earlier turns.
     expect(more.tokens).toMatchObject({ input: 1200, output: 80, fresh: 1200, cacheRead: 0 });
+  });
+});
+
+describe("codex strict answers", () => {
+  it("tells the model to give null for an optional field, which its strict schema requires", async () => {
+    const { dir, adapters, calls } = setup();
+    const optional = z.object({ findings: z.array(z.string()), note: z.string().optional() });
+    await adapters.codex.review({ ...request(dir, "MORE please"), outputSchema: optional });
+    await adapters.codex.review({
+      ...request(dir, "MORE please"),
+      outputSchema: z.object({ findings: z.array(z.unknown()) }),
+    });
+    const [withOptional, without] = calls();
+    expect(withOptional?.prompt).toContain(STRICT_ANSWER_NOTE);
+    expect(without?.prompt).not.toContain(STRICT_ANSWER_NOTE);
+  });
+
+  it("names a call that the vendor stopped at the model's output limit, and retries it", async () => {
+    const { dir, adapters } = setup();
+    const file = join(dir, "scenario.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        codex: {
+          responses: [
+            {
+              match: "LONG",
+              error: "crash",
+              errorMessage: "Incomplete response returned, reason: max_output_tokens",
+            },
+          ],
+        },
+      }),
+    );
+    const err = (await adapters.codex
+      .review(request(dir, "LONG answer"))
+      .catch((e: unknown) => e)) as AdapterError;
+    expect(err.kind).toBe("output_limit");
+    expect(err.message).toMatch(/output limit \(max_output_tokens\)/);
+    expect(isRetryable(err)).toBe(true);
   });
 });
 
