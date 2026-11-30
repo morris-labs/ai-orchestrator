@@ -31,14 +31,14 @@ The file holds the following fields:
 | :--- | :--- | :--- |
 | `attempt_cap` | A task fails its task gate on every attempt. The details list the attempt files and the Debugger's diagnosis files. | Project manager |
 | `oscillation` | A task breaks an earlier task's test again. | Project manager |
-| `agent_call` | An agent call fails twice, a vendor refuses it, or it needs a decision; or a team chat message can't be delivered. | Project manager |
+| `agent_call` | An agent call fails twice, a vendor refuses it, or it needs a decision; or a team chat message can't be delivered. A call that stops at its time limit or at the model's output limit says so in its reason. | Project manager |
 | `placement` | A seat can't be placed, such as a placement that breaks the single-vendor setting. | Project manager |
 | `specialty` | A task's specialty pack can't be loaded. | Project manager |
 | `preflight` | A setup command of the plan fails, or a test, type check, or lint command of the plan can't run. The details hold each command's output tail. | Project manager |
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round or in the revision after the coverage check, or the plan lists no test paths. | Project manager |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
-| `release_ready` | A criterion has no passing locked test, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
+| `release_ready` | A criterion has no passing locked test, the final gate still fails after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
@@ -48,6 +48,22 @@ The file holds the following fields:
 A single-session build runs no Contracts step, no tests first, and no
 criteria trace, so it raises no `contracts` or `tests_first` escalation and
 no `release_ready` escalation for a criterion without a passing locked test.
+
+When the final gate before release fails, the engine first sends the gate's
+report to a Developer call, which can change any file the plan's tasks own
+or the build changed, and runs the gate again. After two fix calls that
+leave the gate failing, the step escalates, and the details say how many
+fix calls ran. A retry of that escalation gives the Developer two more fix
+calls before the gate escalates again. The engine puts back a fix call's
+changes outside those files and its changes to a locked test beyond the
+test's formatting.
+
+An agent call that runs past its time limit, or that the vendor stops at
+the model's output limit, such as Codex's `max_output_tokens`, fails with a
+reason that names the limit. Its retry, and any later call under the same
+call key, such as the one after a retry of the `agent_call` escalation,
+gets a note that asks for a short answer. To set the time limits, see the
+`calls` field in [Policy file](../policy.md#fields).
 
 A build's review run moves a role off a vendor whose quota has no reset
 time, without an escalation. When no other vendor can take the role, the

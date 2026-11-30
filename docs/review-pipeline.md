@@ -674,9 +674,14 @@ of them.
      sit at `P1`.
 1. **Fix**: Claude fixes the confirmed findings on the tip branch and commits
    each batch.
-1. **Gate**: reruns tests and lint in your checkout, where the dependencies
-   are. A regression against the baseline sends the round back to the fix
-   stage. The gate never deletes files: untracked files that appear while
+1. **Gate**: reruns tests, type checks, and lint in your checkout, where the
+   dependencies are. A regression against the baseline sends the round back
+   to the fix stage with the failing output. A type check or lint command
+   that already failed at the baseline regresses when it prints an output
+   line the baseline didn't have, such as another file that Prettier
+   reports, so a fix commit that leaves a file unformatted goes back to the
+   fixer. In a build's review run, the gate runs the build plan's commands.
+   The gate never deletes files: untracked files that appear while
    it runs, such as build output, stay, and the engine log lists them. Add
    build output to `.gitignore`, or the next run refuses the dirty tree.
 1. **Confirm**: a reviewer from a vendor other than the fixer checks the fix

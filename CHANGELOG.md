@@ -6,6 +6,39 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A failing final gate at release ready goes to a Developer fix call with
+  the gate's report, and the gate runs again after it. After two fix calls
+  that leave it failing, the step raises the `release_ready` escalation,
+  and a retry of that escalation gives the Developer two more fix calls,
+  instead of running the same failing gate again. The engine puts back a
+  fix call's changes outside the build's files and its changes to a locked
+  test beyond the test's formatting.
+- The policy file's `calls.timeoutMinutes` sets how long one agent call can
+  run, by build seat, build call kind (`dispute`, `final-gate-fix`), or
+  review run role. A test dispute call runs for at most 15 minutes by
+  default, and a final gate fix call for 30. See `docs/policy.md`.
+
+### Fixed
+
+- A review run's gate compares a type check or lint command that already
+  failed at its baseline by every line of its output, not only by lines
+  with a failure word. A fixer commit that left a file unformatted passed
+  the gate, because Prettier names the file on a `[warn]` line; the
+  failure now goes back to the fixer.
+- An agent call that runs past its time limit, or that the vendor stops at
+  the model's output limit, such as Codex's `max_output_tokens`, fails
+  with a reason that names the limit. Its retry, and any later call under
+  the same key, such as after an escalation's retry, asks the model for a
+  short answer instead of repeating the same unbounded turn.
+- A Codex test dispute call no longer writes whitespace until the model's
+  output limit. The dispute schema told the model to leave the `tests`
+  field out, which Codex's strict schema requires, so the model couldn't
+  end its answer. The field takes `null` now, every optional field of a
+  Codex schema says to give `null`, and the Codex prompt says so when its
+  schema has optional fields.
+
 ## [3.7.0] - 2026-11-29
 
 ### Added
