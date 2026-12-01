@@ -149,6 +149,36 @@ task's owned files in the build's `plan.json` file and records them in the
 resolution. It refuses a test path, which only the Test engineer changes,
 and a file that another unfinished task owns.
 
+`--own` also gives files to a build step without a task, through its own
+escalation:
+
+- `contracts`: the Contracts step may change the files from its next
+  attempt on, test paths included, such as an existing route catalog test
+  that needs a case for each new route. The engine refuses a test path
+  that doesn't exist yet, because tests first writes new tests.
+- `tests_first`: the Test engineer may change the files from the next
+  round on, such as a test helper outside the test paths. The test lock
+  covers the files the Test engineer changes.
+- `release_ready`: the final gate's Developer fix calls may change the
+  files.
+
+The engine refuses a locked test for any step. It records the files in the
+resolution, in the build's `state.json` file, and the step adds the files
+of every resolved escalation of its kind to the paths its seat may change.
+The engine refuses `--own` for any other escalation without a task.
+
+The Contracts step escalates as `contracts` after the first attempt that
+fails only on existing files it can't change, or that passes but changed
+such files, instead of after its last attempt. The escalation's summary
+and details name the files and the `--own` option that gives them. For
+example, for a route catalog test that needs a case for a new route, run
+the following command:
+
+```bash
+aio-build resolve SLUG ESCALATION retry --own packages/server/test/api/routes.test.ts
+
+```
+
 Only the box that started the build can resolve its escalations. The
 engine records the resolution in the escalation file and the build state,
 and resumes the paused tasks. It refuses a resolution that doesn't

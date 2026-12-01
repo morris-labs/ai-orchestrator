@@ -5,25 +5,34 @@
 // tasks list no contract files, skip the step.
 //
 // The Developer may change the contract files and the tasks' owned files,
-// for the stubs, but no test path: tests first writes the tests. The task
-// gate checks each attempt: the plan's test, type check, and lint commands
-// must pass, or fail only the way the preflight baseline records. Once an
-// attempt passes, the engine commits the contracts, so tests first starts
-// from them.
+// for the stubs, but no test path: tests first writes the tests. Two
+// exceptions let the step keep an existing test passing, such as a catalog
+// test that needs a case for every route: a test that a task lists in its
+// contracts, and a file that a resolution of the step's escalation gave it
+// (see `step-files.ts`). The task gate checks each attempt: the plan's test,
+// type check, and lint commands must pass, or fail only the way the
+// preflight baseline records. Once an attempt passes, the engine commits the
+// contracts, so tests first starts from them.
+//
+// An attempt that fails only on existing files that the step can't change,
+// or that passes but changed such files, escalates at once: another attempt
+// can't pass without them, so the Project manager gives the step the files
+// or clarifies, instead of the step spending every attempt.
 //
 // Every attempt saves `contracts/attempt-N.json` as it goes: its start
 // before the agent call, the answer after it, and the gate result last. A
 // restarted build continues from the last finished part.
-import type { BuildPlan, Escalation } from "@aio/contracts";
+import type { BuildPlan } from "@aio/contracts";
 import { RunCancelled } from "../../calls/index.js";
 import { untrusted } from "../../prompts/templates.js";
 import { loadBaseline, quarantine } from "../baseline.js";
 import type { BuildContext } from "../context.js";
-import { escalationForCallError } from "../escalations.js";
+import { escalationForCallError, type EscalationDraft } from "../escalations.js";
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
 import { pathMatcher } from "../paths.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
 import { landedWhileWaiting, seatWaits } from "../seat-wait.js";
+import { stepGrants } from "../step-files.js";
 import { setupNote } from "../test-command.js";
 import { ATTEMPT_CAP } from "./tasks.js";
 import type { StepOutcome } from "./types.js";
@@ -75,13 +84,37 @@ function testPaths(ctx: BuildContext): string[] {
 }
 
 /**
- * The paths the Developer may change: the contract files, and the tasks'
- * owned files for the stubs, without the paths that the tasks list as tests.
+ * The test paths that the step may change all the same: the tests that a
+ * task lists in its contracts, and the files that resolutions of the step's
+ * escalations gave it.
+ */
+function allowedTests(ctx: BuildContext): string[] {
+  return unique([...contractFiles(ctx.plan), ...stepGrants(ctx.state.escalations, "contracts")]);
+}
+
+/**
+ * The paths the Developer may change: the contract files, the tasks' owned
+ * files for the stubs, and the files that resolutions gave the step,
+ * without the paths that the tasks list as tests unless `allowedTests()`
+ * names them.
  */
 function stepFiles(ctx: BuildContext): string[] {
   const tests = new Set(testPaths(ctx));
+  const allowed = new Set(allowedTests(ctx));
   const owned = ctx.plan.tasks.flatMap((task) => task.ownedFiles);
-  return unique([...contractFiles(ctx.plan), ...owned]).filter((path) => !tests.has(path));
+  return unique([
+    ...contractFiles(ctx.plan),
+    ...owned,
+    ...stepGrants(ctx.state.escalations, "contracts"),
+  ]).filter((path) => !tests.has(path) || allowed.has(path));
+}
+
+/** True for a path that the step may change, test paths included. */
+function changeable(ctx: BuildContext, task: RoleTask): (path: string) => boolean {
+  const writable = pathMatcher(writablePaths(ctx.role(CONTRACTS_SEAT), task));
+  const isTest = pathMatcher(testPaths(ctx));
+  const allowed = new Set(allowedTests(ctx));
+  return (path) => writable(path) && (!isTest(path) || allowed.has(path));
 }
 
 /** The Project manager's clarifications for the step, from its resolved escalations. */
@@ -106,6 +139,7 @@ function roleTask(ctx: BuildContext, context: string): RoleTask {
       "Where a task's code doesn't exist yet, add a stub with the real signature in that task's owned files, such as a function, a method, a route, or a command, so the tests compile and import against it.",
       "Make each stub return a value of its declared type that doesn't meet the criteria, such as an empty list or the input unchanged, so a test of it fails on an assertion, not on an error.",
       "Don't implement the behavior, and don't write or change tests: the Test engineer writes them next, against your contracts.",
+      "The one exception is an existing test that the files you may change list, such as a catalog test that needs a case for each route: change it only so that it keeps passing with your contracts.",
       "Existing code and tests must keep working, so the plan's test, type check, and lint commands must pass as they did before.",
       `The contract files, with the tasks that implement each: ${files.map((f) => `${f} (${users(f).join(", ")})`).join("; ")}.`,
       setupNote(ctx.plan.commands),
@@ -165,8 +199,9 @@ async function gate(
     signal: ctx.signal,
   });
   const isTest = pathMatcher(testPaths(ctx));
+  const allowed = new Set(allowedTests(ctx));
   const tests = (await ctx.worktree.changedSince(base)).filter(
-    (p) => isTest(p) && !others.includes(p),
+    (p) => isTest(p) && !allowed.has(p) && !others.includes(p),
   );
   if (tests.length === 0) return result;
   return {
@@ -194,6 +229,98 @@ async function othersCommits(ctx: BuildContext, last: number): Promise<string[]>
     if (record) attempts.push(record);
   }
   return landedWhileWaiting(ctx.worktree, seatWaits(attempts));
+}
+
+/** A runner's per-test failure line, such as Vitest's or Jest's `FAIL` line. */
+const FAIL_LINE = /\b(?:FAIL|FAILED)\b/;
+
+/** A relative path with a directory and an extension, such as `test/api/routes.test.ts`. */
+const PATH_TOKEN = /(?:[\w.@[\]-]+\/)+[\w.@[\]-]*\.[A-Za-z]\w*/g;
+
+/** The prefix of a line from a recursive workspace run, such as `packages/server test: `. */
+const PACKAGE_PREFIX = /^([\w.@-]+(?:\/[\w.@-]+)*) [\w:.-]+: /;
+
+/**
+ * The repository paths that `text` can name: each path-like token, and the
+ * token under the package directory of a recursive run's line prefix.
+ */
+function namedPaths(text: string, root: string): string[] {
+  const plain = text.split(`${root}/`).join("");
+  const dir = PACKAGE_PREFIX.exec(plain)?.[1];
+  return unique(
+    [...plain.matchAll(PATH_TOKEN)].flatMap(([token]) => {
+      const path = token.replace(/^(?:\.\/)+/, "");
+      return dir && !path.startsWith(`${dir}/`) ? [path, `${dir}/${path}`] : [path];
+    }),
+  );
+}
+
+/**
+ * The existing files that keep an attempt's `gate` from passing although
+ * the step can't change them, or an empty list when the gate failed for any
+ * other reason too:
+ *
+ * - The changed files outside the step's paths, other than new test files,
+ *   which tests first writes.
+ * - The files that existed when the step started at `base`, that the step
+ *   can't change, and that every failing test command's failures name:
+ *   each of its `FAIL` lines, or the command itself when it has none.
+ *
+ * The type check and lint commands must pass.
+ */
+async function blockedFiles(
+  ctx: BuildContext,
+  gate: TaskGateResult,
+  base: string,
+  task: RoleTask,
+): Promise<string[]> {
+  if (gate.passed || gate.commands.some((c) => c.kind !== "test" && !c.passed)) return [];
+  if (gate.lock && !gate.lock.passed) return [];
+  const canChange = changeable(ctx, task);
+  const isTest = pathMatcher(testPaths(ctx));
+  const failed = gate.commands.filter((c) => c.kind === "test" && !c.passed);
+  const sources = failed.map((c) => {
+    const lines = c.failures.filter((line) => FAIL_LINE.test(line));
+    return (lines.length > 0 ? lines : [c.command]).map((line) =>
+      namedPaths(line, ctx.worktree.path),
+    );
+  });
+  const candidates = unique([...gate.permission.outside, ...sources.flat(2)]);
+  const existing = new Set(await ctx.worktree.existingAt(base, candidates));
+  const files = gate.permission.outside.filter((p) => !isTest(p) || existing.has(p));
+  for (const lines of sources) {
+    for (const named of lines) {
+      const blocked = named.filter((p) => existing.has(p) && !canChange(p));
+      if (blocked.length === 0) return [];
+      files.push(...blocked);
+    }
+  }
+  return unique(files).sort();
+}
+
+/** The escalation for attempt `n`, which only `files` kept from passing. */
+function blockedEscalation(
+  n: number,
+  files: readonly string[],
+  gate: TaskGateResult,
+): EscalationDraft {
+  return {
+    kind: "contracts",
+    level: "project_manager",
+    taskId: null,
+    summary: `The Contracts step's attempt ${n} needs files it can't change: ${files.join(", ")}.`,
+    details: [
+      `Attempt ${n} passed the plan's type check and lint commands, but it failed only on these existing files, or changed them, and the step can't change them, so another attempt can't pass:`,
+      "",
+      ...files.map((file) => `- ${file}`),
+      "",
+      `When the contracts need the files, such as a catalog test that needs a case for each new route, give them to the step: resolve with retry or clarify and --own ${files.join(",")}. The next attempt can then change them. When the contracts don't need them, resolve with clarify and a note that says how the step does without them.`,
+      "",
+      gateReport(gate),
+      "",
+      `Attempt file: ${contractsAttemptFile(n)}`,
+    ].join("\n"),
+  };
 }
 
 /** Runs attempt `n`, or returns its saved result when it already finished. */
@@ -273,7 +400,7 @@ export async function runContracts(ctx: BuildContext): Promise<StepOutcome> {
     (await ctx.store.readJson<ContractsAttempt>(ctx.store.path(contractsAttemptFile(1))))?.start ??
     (await ctx.worktree.head());
   const cap = progress.attemptCap ?? ATTEMPT_CAP;
-  for (let n = Math.max(progress.attempts, 1); n <= cap; n += 1) {
+  for (let n = Math.max(progress.attempts, progress.resumeAt ?? 1, 1); n <= cap; n += 1) {
     await ctx.calls.checkpoint();
     let record: GatedAttempt;
     try {
@@ -301,6 +428,15 @@ export async function runContracts(ctx: BuildContext): Promise<StepOutcome> {
     }
     progress.lastFailure = gateFailureLine(record.gate);
     await ctx.persist();
+    // Another attempt can't pass without the files, so the Project manager
+    // decides now instead of at the cap.
+    const blocked = await blockedFiles(ctx, record.gate, await base(), roleTask(ctx, ""));
+    if (blocked.length > 0) {
+      progress.status = "failed";
+      await ctx.persist();
+      await ctx.escalate(blockedEscalation(n, blocked, record.gate));
+      return "wait";
+    }
   }
   progress.status = "failed";
   await ctx.persist();
@@ -329,10 +465,11 @@ export async function runContracts(ctx: BuildContext): Promise<StepOutcome> {
  * resolved: the step goes on with the next attempt and gets `ATTEMPT_CAP`
  * more.
  */
-export async function reopenContracts(ctx: BuildContext, _escalation: Escalation): Promise<void> {
+export async function reopenContracts(ctx: BuildContext): Promise<void> {
   const progress = ctx.state.contracts;
   if (!progress || progress.status !== "failed") return;
   progress.status = "running";
   progress.attemptCap = progress.attempts + ATTEMPT_CAP;
+  progress.resumeAt = progress.attempts + 1;
   await ctx.persist();
 }

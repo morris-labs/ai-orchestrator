@@ -35,6 +35,7 @@ import { pathMatcher } from "../paths.js";
 import { runGateCommand } from "../../gate/gate.js";
 import { runRedCheck, type ListedTest, type RedCheck } from "../red-check.js";
 import { landedWhileWaiting, seatWaits } from "../seat-wait.js";
+import { stepGrants } from "../step-files.js";
 import { setupNote, testEnvironmentNote } from "../test-command.js";
 import type { RoleTask } from "../roles/index.js";
 import { lockFiles, readTestLock, writeTestLock } from "../test-lock.js";
@@ -112,7 +113,10 @@ export interface Scope {
   base: string;
   /** The criteria that an automated test verifies. */
   criteria: BuildCriterion[];
-  /** The test paths and globs that the plan's tasks list, which the Test engineer may change. */
+  /**
+   * The test paths and globs that the plan's tasks list, and the files that
+   * resolutions gave tests first, which the Test engineer may change.
+   */
   paths: string[];
 }
 
@@ -481,7 +485,13 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
     return "wait";
   }
   const first = await ctx.store.readJson<RoundRecord>(ctx.store.path(roundFile(1)));
-  const scope: Scope = { base: first?.start ?? (await ctx.worktree.head()), criteria, paths };
+  // The files that resolutions of tests first escalations gave the Test engineer count as test paths.
+  const granted = unique([...paths, ...stepGrants(ctx.state.escalations, "tests_first")]);
+  const scope: Scope = {
+    base: first?.start ?? (await ctx.worktree.head()),
+    criteria,
+    paths: granted,
+  };
   const from = (await ctx.store.readJson<RetryRecord>(ctx.store.path(RETRY_FILE)))?.from ?? 1;
   const last = from + testsFirstRoundCap(criteria.length) - 1;
   const base = from + TESTS_FIRST_ROUND_CAP - 1;

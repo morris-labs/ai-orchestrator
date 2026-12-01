@@ -539,12 +539,19 @@ not on assertions. The step works as follows:
   signature for each function, route, or command that the tests call. A
   stub returns a value of its type that doesn't meet the criteria, so a
   test fails on an assertion. The Developer may change the contract files
-  and the tasks' owned files, but no test path.
+  and the tasks' owned files, but no test path, with two exceptions for an
+  existing test that a contract change breaks, such as a route catalog
+  test with a case for every route: a test that a task lists in its
+  `contracts`, and a file that a resolution of the step's escalation gives
+  it with `--own`.
 - **Gate:** the task gate runs the plan's test, type check, and lint
   commands. Each must pass, or fail only the way the preflight baseline
   records, so the existing suite stays green. A failed attempt goes back
   with the gate report, up to the attempt cap of a task, and then escalates
-  as `contracts`.
+  as `contracts`. An attempt that fails only on existing files that the
+  step can't change, or that passes but changed such files, escalates as
+  `contracts` at once and names the files, because another attempt can't
+  pass without them.
 - **Commit:** the engine commits the contracts and stubs before tests
   first, and the tasks start from that commit.
 
@@ -633,7 +640,8 @@ them:
   changes files outside the task's owned file set, raises an
   `unowned_files` escalation at once, with the files and their owners, so
   that the Project manager can give the task the files before it spends
-  its other attempts.
+  its other attempts. The Contracts step does the same with a `contracts`
+  escalation, and a resolution with `--own` gives the step the files.
 - A change to a file that another task owns fails the gate. The Developer
   sends a file request. When the owning task hasn't started or is finished,
   the engine grants the request and adds a dependency between the two tasks.

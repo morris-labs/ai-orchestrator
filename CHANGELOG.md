@@ -6,6 +6,28 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A build whose contract change breaks an existing test, such as a route
+  catalog test with a case for every route, no longer gets stuck at the
+  Contracts step. `aio-build resolve SLUG ESCALATION retry --own FILES` on a
+  `contracts` escalation gives the step the files from its next attempt on,
+  test paths included, and the engine records them in the resolution. The
+  same option gives files to the Test engineer through a `tests_first`
+  escalation and to the final gate's fix calls through a `release_ready`
+  escalation. The engine refuses a locked test, and for the Contracts step
+  a test path that doesn't exist yet.
+- The Contracts step escalates after the first attempt that fails only on
+  existing files it can't change, or that passes but changed such files,
+  and names the files, instead of spending every attempt. A build that an
+  older engine paused at such an escalation raises the new escalation as
+  soon as it resumes, without another attempt.
+- A plan freeze in a medium or large build refuses a plan with an existing
+  test that enumerates a contract file's export, such as
+  `Object.entries(serverRoutes)` in a route catalog test, unless a task lists
+  the test in its `contracts`. The Contracts step can change such a test,
+  and the Architect's rules say to list it.
+
 ## [3.8.0] - 2026-11-30
 
 ### Added

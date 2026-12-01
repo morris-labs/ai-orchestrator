@@ -688,15 +688,22 @@ describe("the release ready step", () => {
     expect(gh.created).toEqual([]);
     expect(git(origin, "branch", "--list", "build/*")).toBe("");
 
-    // A retry gives the Developer a new round of fix calls, not only the same gate.
-    await world.manager.resolve("cart-total", { escalation: "E1", action: "retry" });
+    expect(fixes[0]?.prompt).not.toMatch(/Change only these files: [^\n]*README\.md/);
+
+    // A retry gives the Developer a new round of fix calls, not only the same
+    // gate, and the files that the resolution gives it.
+    await world.manager.resolve("cart-total", {
+      escalation: "E1",
+      action: "retry",
+      own: ["README.md"],
+    });
     const again = await world.settle("cart-total");
     expect(again.escalations.filter((e) => e.status === "open")).toEqual([
       expect.objectContaining({ id: "E2", kind: "release_ready" }),
     ]);
-    expect(world.calls().filter((c) => c.prompt.includes("Task final-gate"))).toHaveLength(
-      2 * FINAL_GATE_FIXES,
-    );
+    const all = world.calls().filter((c) => c.prompt.includes("Task final-gate"));
+    expect(all).toHaveLength(2 * FINAL_GATE_FIXES);
+    expect(all.at(-1)?.prompt).toMatch(/Change only these files: [^\n]*README\.md/);
   });
 
   it("sends a final gate failure to a Developer fix call and goes on once the gate passes", async () => {

@@ -733,6 +733,8 @@ export const BuildContractsProgressSchema = z.object({
   lastFailure: z.string().optional(),
   /** The last attempt the step gets; absent means `ATTEMPT_CAP` in the engine. */
   attemptCap: z.number().int().positive().optional(),
+  /** The attempt the step goes on with after a resolved escalation. */
+  resumeAt: z.number().int().positive().optional(),
 });
 export type BuildContractsProgress = z.infer<typeof BuildContractsProgressSchema>;
 
@@ -861,7 +863,10 @@ const resolutionFields = {
   /**
    * With `retry` or `clarify` for an escalation with a task: files or globs
    * that the task may change from now on, added to its owned files in the
-   * build plan, such as a file that the plan left out of every task.
+   * build plan, such as a file that the plan left out of every task. For a
+   * `contracts`, `tests_first`, or `release_ready` escalation: files that
+   * the step's seat may change from its next run on, such as an existing
+   * catalog test that a contract change breaks.
    */
   own: z.array(RepoPathSchema).min(1).optional(),
   /**
