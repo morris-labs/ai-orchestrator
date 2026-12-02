@@ -23,3 +23,27 @@ export function pathMatcher(entries: readonly string[]): (path: string) => boole
     .map((glob) => globToRegExp(glob, { classes: false }));
   return (path) => exact.has(path) || patterns.some((re) => re.test(path));
 }
+
+/** A relative path with a directory and an extension, such as `test/api/routes.test.ts`. */
+const PATH_TOKEN = /(?:[\w.@[\]-]+\/)+[\w.@[\]-]*\.[A-Za-z]\w*/g;
+
+/** The prefix of a line from a recursive workspace run, such as `packages/server test: `. */
+const PACKAGE_PREFIX = /^([\w.@-]+(?:\/[\w.@-]+)*) [\w:.-]+: /;
+
+/**
+ * The repository paths that a line of command output can name, with the
+ * worktree at `root`: each path-like token, and the token under the package
+ * directory of a recursive run's line prefix.
+ */
+export function namedPaths(text: string, root: string): string[] {
+  const plain = text.split(`${root}/`).join("");
+  const dir = PACKAGE_PREFIX.exec(plain)?.[1];
+  return [
+    ...new Set(
+      [...plain.matchAll(PATH_TOKEN)].flatMap(([token]) => {
+        const path = token.replace(/^(?:\.\/)+/, "");
+        return dir && !path.startsWith(`${dir}/`) ? [path, `${dir}/${path}`] : [path];
+      }),
+    ),
+  ];
+}

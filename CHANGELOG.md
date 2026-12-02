@@ -8,6 +8,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
+- A build no longer reports release ready while CI would fail on a failure
+  that the base branch already had, such as a formatter check on a file the
+  build never touched. The final gate before release runs the plan's full
+  commands with no base comparison: only a flaky test is excused. The final
+  gate's fix calls get the files that such an inherited failure names, and
+  a failure that remains raises a `release_ready` escalation that says the
+  base had it. Only the owner can accept an inherited failure, with
+  `--changes scope`; the pull request then lists it as known failing.
 - A `review` escalation takes `--own FILES` with `retry` or `clarify`, as
   the `contracts`, `tests_first`, and `release_ready` escalations do. The
   fixer of the next review run that the step starts gets the files in its

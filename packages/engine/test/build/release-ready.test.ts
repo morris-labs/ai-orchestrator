@@ -2,7 +2,7 @@
 // the Scribe, the push answer, and the push and CI loop over a local bare
 // remote and a fake GitHub client.
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BuildPlanInput } from "@aio/contracts";
@@ -125,11 +125,18 @@ const FINAL_GATE_NO_FIX: MockResponse = {
   output: { summary: "Found nothing to change.", criteria: [] },
 };
 
+/** The Developer's fix of the legacy test that failed on the base, which the final gate doesn't excuse. */
+const FINAL_GATE_LEGACY_FIX: MockResponse = {
+  match: "Task final-gate",
+  output: { summary: "Fixed the legacy discount rounding test.", criteria: [] },
+  writeFiles: { "test/legacy.test.mjs": 'console.log("ok - legacy discount rounding");\n' },
+};
+
 /** Every answer of a build that runs from tests first to the push and CI loop. */
 function fullScript(world: BuildWorld): void {
   world.script({
     codex: [TEST_ENGINEER, SCRIBE, DISPROVER, CLEAN_REVIEW],
-    claude: [FIXER, DEVELOPER, DISPROVER, CLEAN_REVIEW],
+    claude: [FINAL_GATE_LEGACY_FIX, FIXER, DEVELOPER, DISPROVER, CLEAN_REVIEW],
   });
 }
 
@@ -421,7 +428,7 @@ describe("the release ready step", () => {
     expect(state.escalations[0]?.summary).toContain("AC1");
   });
 
-  it("stops before the push without a push answer, with the owner checks and the known failing and flaky tests in the pull request description", async () => {
+  it("stops before the push without a push answer, with the owner checks, the fixed and flaky tests in the pull request description", async () => {
     const origin = originPath();
     const gh = new FakeGitHub(origin);
     const world = await buildWorld({
@@ -461,9 +468,17 @@ describe("the release ready step", () => {
       "# Sum item prices in the cart",
     );
     expect(world.git(world.root, "show", "build/cart-total:src/cart.mjs")).toBe(CART_DONE.trim());
-    expect(world.git(world.root, "log", "-1", "--format=%s", "build/cart-total")).toBe(
-      "docs: record Add a total to the cart",
+    // The Scribe's record, then the final gate fix of the legacy test.
+    expect(world.git(world.root, "log", "-2", "--format=%s", "build/cart-total")).toBe(
+      "fix: make the final gate pass\ndocs: record Add a total to the cart",
     );
+    expect(world.git(world.root, "show", "build/cart-total:test/legacy.test.mjs")).toContain(
+      "ok - legacy discount rounding",
+    );
+    const fixes = world.calls().filter((c) => c.prompt.includes("Task final-gate"));
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]?.prompt).toContain("were on the base branch before the build started");
+    expect(fixes[0]?.prompt).toMatch(/Change only these files: [^\n]*test\/legacy\.test\.mjs/);
     expect(world.events.ofType("agent.started")).toContainEqual(
       expect.objectContaining({ seat: "scribe", step: "release_ready", vendor: "codex" }),
     );
@@ -471,8 +486,10 @@ describe("the release ready step", () => {
     const body = world.file("cart-total", "release/pull-request.md");
     expect(body).toContain("Adds `total()` to the cart");
     expect(body).toMatch(/## Owner checks\n\n- \[ \] AC2: The checkout page shows the total\./);
+    // The final gate doesn't excuse the legacy test that failed on the base,
+    // so a fix call fixed it, and the pull request lists it as fixed.
     expect(body).toMatch(
-      /## Known failing tests\n[\s\S]*`node test\/legacy\.test\.mjs`: not ok - legacy discount rounding/,
+      /## Fixed tests\n[\s\S]*`node test\/legacy\.test\.mjs`: not ok - legacy discount rounding/,
     );
     expect(body).toMatch(
       /## Flaky tests\n[\s\S]*`node test\/stock\.test\.mjs`: not ok - stock sync/,
@@ -773,13 +790,116 @@ describe("the release ready step", () => {
       body.indexOf("## Known failing tests"),
       body.indexOf("## Flaky tests"),
     );
-    expect(known).toContain("not ok - legacy discount rounding");
+    expect(known).not.toContain("legacy discount rounding");
     expect(known).not.toContain("legacy cart sum");
     expect(body).toMatch(
       /## Fixed tests\n[\s\S]*`node test\/legacy-sum\.test\.mjs`: not ok - legacy cart sum/,
     );
     expect(world.file("cart-total", "digests/release-ready.md")).toContain(
-      "Known failing tests: 1.",
+      "Known failing tests: 0.",
+    );
+  });
+
+  it("fails the final gate on a lint failure that the base already had, and gives a fix call the file it names", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    // A lint that fails on a file the build never touches, from the base on:
+    // every earlier gate compares against the base and lets it pass, but CI
+    // fails on it.
+    commit(world, {
+      "legacy-lint.mjs": [
+        'import { readFileSync } from "node:fs";',
+        'if (readFileSync("src/legacy.mjs", "utf8").includes("var ")) {',
+        '  console.error("[warn] src/legacy.mjs");',
+        "  process.exit(1);",
+        "}",
+        "",
+      ].join("\n"),
+      "src/legacy.mjs": "var rate = 1;\nexport { rate };\n",
+    });
+    world.script({
+      codex: [TEST_ENGINEER, SCRIBE, CLEAN_REVIEW],
+      claude: [
+        {
+          match: "Task final-gate",
+          output: { summary: "Fixed the legacy file's lint.", criteria: [] },
+          writeFiles: { "src/legacy.mjs": "const rate = 1;\nexport { rate };\n" },
+        },
+        DEVELOPER,
+        CLEAN_REVIEW,
+      ],
+    });
+    const plan = cartPlan({ push: false });
+    plan.commands.lint = [...(plan.commands.lint ?? []), { command: "node legacy-lint.mjs" }];
+
+    await world.start("cart-total", plan);
+    const state = await world.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "release_ready", status: "finished" });
+    expect(state.escalations).toEqual([]);
+    const fixes = world.calls().filter((c) => c.prompt.includes("Task final-gate"));
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]?.prompt).toContain("were on the base branch before the build started");
+    expect(fixes[0]?.prompt).toContain("[warn] src/legacy.mjs");
+    expect(fixes[0]?.prompt).toMatch(/Change only these files: [^\n]*src\/legacy\.mjs/);
+    expect(git(world.root, "show", "build/cart-total:src/legacy.mjs")).toBe(
+      "const rate = 1;\nexport { rate };",
+    );
+    expect(JSON.parse(world.file("cart-total", "release/gate.json"))).toMatchObject({
+      passed: true,
+    });
+  });
+
+  it("escalates a failure that the base already had, and excuses it once the owner accepts it", async () => {
+    const origin = originPath();
+    const world = await buildWorld({
+      steps: BUILD_PIPELINE,
+      review: true,
+      release: true,
+      github: new FakeGitHub(origin),
+    });
+    releaseProject(world, origin);
+    world.script({
+      codex: [TEST_ENGINEER, SCRIBE, DISPROVER, CLEAN_REVIEW],
+      claude: [FINAL_GATE_NO_FIX, FIXER, DEVELOPER, DISPROVER, CLEAN_REVIEW],
+    });
+
+    await world.start("cart-total", releasePlan(false));
+    const state = await world.settle("cart-total");
+
+    // The build isn't release ready while CI would fail on the legacy test.
+    expect(state).toMatchObject({ step: "release_ready", status: "waiting_escalation" });
+    expect(state.escalations).toEqual([
+      expect.objectContaining({ id: "E1", kind: "release_ready", level: "project_manager" }),
+    ]);
+    expect(state.escalations[0]?.summary).toMatch(/base branch already had/);
+    const file = JSON.parse(world.file("cart-total", "escalations/E1.json")) as {
+      details: string;
+    };
+    expect(file.details).toContain("not ok - legacy discount rounding");
+    expect(file.details).toContain("retry --owner --changes scope");
+    expect(existsSync(join(world.dir("cart-total"), "release/gate.json"))).toBe(false);
+    expect(existsSync(join(world.dir("cart-total"), "release/pull-request.md"))).toBe(false);
+
+    // Accepting the failure changes the scope, which only the owner decides.
+    const handed = await world.manager.resolve("cart-total", {
+      escalation: "E1",
+      action: "retry",
+      changes: ["scope"],
+    });
+    expect(handed.escalations[0]).toMatchObject({ level: "owner", status: "open" });
+    await world.manager.resolve("cart-total", {
+      escalation: "E1",
+      action: "retry",
+      by: "owner",
+      changes: ["scope"],
+      note: "The legacy test fails on the base too; fix it separately.",
+    });
+    const done = await world.settle("cart-total");
+
+    expect(done).toMatchObject({ step: "release_ready", status: "finished" });
+    const body = world.file("cart-total", "release/pull-request.md");
+    expect(body).toMatch(
+      /## Known failing tests\n[\s\S]*`node test\/legacy\.test\.mjs`: not ok - legacy discount rounding/,
     );
   });
 
@@ -825,7 +945,7 @@ describe("the release ready step", () => {
     };
     world.script({
       codex: [TEST_ENGINEER, SCRIBE, nit, finder, CLEAN_REVIEW],
-      claude: [DEVELOPER, nit, finder, CLEAN_REVIEW],
+      claude: [FINAL_GATE_LEGACY_FIX, DEVELOPER, nit, finder, CLEAN_REVIEW],
     });
 
     await world.start("cart-total", releasePlan(false));
@@ -873,7 +993,7 @@ describe("the release ready step", () => {
     };
     world.script({
       codex: [TEST_ENGINEER, SCRIBE, refused, finder, CLEAN_REVIEW],
-      claude: [DEVELOPER, refused, finder, CLEAN_REVIEW],
+      claude: [FINAL_GATE_LEGACY_FIX, DEVELOPER, refused, finder, CLEAN_REVIEW],
     });
 
     await world.start("cart-total", releasePlan(false));

@@ -75,6 +75,30 @@ calls before the gate escalates again. The engine puts back a fix call's
 changes outside those files and its changes to a locked test beyond the
 test's formatting.
 
+The final gate runs the plan's full commands as CI does, with no base to
+compare against: a known failing test or a type check or lint failure that
+the base already had at preflight fails it, though the task gates let it
+pass. The fix calls also get the existing files that such an inherited
+failure names, such as a file that the formatter check reports, and their
+report lists the inherited failures. When an inherited failure remains
+after the fix calls, the escalation's summary says that the base branch
+already had it, and its details list it. Resolve the escalation in one of
+these ways:
+
+- To give the Developer more fix calls, retry, with `--own FILES` for files
+  that the failure needs and that no fix call may change.
+- When the build can't fix the failure, such as a test that fails only in
+  the box, hand the escalation to the owner. The owner accepts the
+  inherited failures with a decision that changes the scope:
+
+  ```bash
+  aio-build resolve SLUG ESCALATION retry --owner --changes scope --note "THE OWNER'S ANSWER"
+
+  ```
+
+  The final gate then excuses the baseline's failures, as the task gates
+  do, and the pull request lists them as known failing tests.
+
 An agent call that runs past its time limit, or that the vendor stops at
 the model's output limit, such as Codex's `max_output_tokens`, fails with a
 reason that names the limit. Its retry, and any later call under the same
