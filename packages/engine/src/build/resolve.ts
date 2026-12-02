@@ -28,7 +28,7 @@ import { EngineError } from "../api/core-interface.js";
 import type { BuildContext } from "./context.js";
 import { pathMatcher } from "./paths.js";
 import { reopenContracts } from "./steps/contracts.js";
-import { reopenReleaseReady } from "./steps/release-ready.js";
+import { RELEASE_FILES, reopenReleaseReady } from "./steps/release-ready.js";
 import { reopenReview } from "./steps/review.js";
 import { reopenTask } from "./steps/tasks.js";
 import { reopenTestsFirst } from "./steps/tests-first.js";
@@ -288,7 +288,15 @@ export async function resolveEscalation(
     return "owner";
   }
   checkRequest(ctx, escalation, request);
-  if (request.push === undefined && escalation.kind === "release_ready" && ctx.plan.push === null) {
+  // Only the push answer's escalation, raised once the pull request
+  // description is written, needs the answer; an earlier one, such as a
+  // UI check's, retries without it.
+  if (
+    request.push === undefined &&
+    escalation.kind === "release_ready" &&
+    ctx.plan.push === null &&
+    existsSync(ctx.store.path(RELEASE_FILES.pullRequest))
+  ) {
     refuse("The build plan has no push answer. Record the owner's answer to resolve this.");
   }
   await REOPEN[escalation.kind]?.(ctx, escalation, request);

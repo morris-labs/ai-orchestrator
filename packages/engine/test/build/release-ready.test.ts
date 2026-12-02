@@ -887,3 +887,158 @@ describe("the release ready step", () => {
     expect(body).toMatch(/## Review follow-ups[\s\S]*cybersecurity/);
   });
 });
+
+/** A browser-style check for AC3 that passes once the cart total exists. */
+const UI_TEST = [
+  "// AC3: the checkout page shows the cart total.",
+  'import assert from "node:assert/strict";',
+  'import { total } from "../src/cart.mjs";',
+  'assert.equal(`Total: ${total([{ price: 2 }, { price: 3 }])}`, "Total: 5");',
+  'console.log("ok - AC3 the checkout page shows the cart total");',
+  "",
+].join("\n");
+
+/**
+ * The cart plan with AC3, a UI check criterion of the one task, which owns
+ * a browser test file outside its test paths.
+ */
+function uiPlan(): BuildPlanInput {
+  const plan = cartPlan({ push: null });
+  plan.criteria = [
+    ...plan.criteria,
+    { id: "AC3", text: "The checkout page shows the cart total.", verification: "ui" },
+  ];
+  plan.tasks = plan.tasks.map((t) => ({
+    ...t,
+    criteria: ["AC1", "AC3"],
+    ownedFiles: [...t.ownedFiles, "e2e/checkout.spec.mjs"],
+  }));
+  return plan;
+}
+
+/** The Developer of `uiPlan()`, which meets both criteria. */
+const UI_DEVELOPER: MockResponse = {
+  ...DEVELOPER,
+  output: { ...REPORT, criteria: [...REPORT.criteria, { id: "AC3", met: true }] },
+};
+
+/** The Test engineer's UI check answer that lists the browser test for AC3 in `file`. */
+function uiCheck(file: string, writeFiles?: Record<string, string>): MockResponse {
+  return {
+    match: "Task ui-check",
+    output: {
+      summary: "Listed the UI check.",
+      tests: [
+        {
+          file,
+          name: "AC3 the checkout page shows the cart total",
+          criterion: "AC3",
+          command: `node ${file}`,
+        },
+      ],
+    },
+    ...(writeFiles ? { writeFiles } : {}),
+  };
+}
+
+describe("the release ready step's UI check", () => {
+  it("locks a passing test that names a UI check criterion, which tests first doesn't cover", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    world.script({
+      codex: [TEST_ENGINEER, uiCheck("e2e/checkout.spec.mjs"), SCRIBE, CLEAN_REVIEW],
+      // The Developer writes the browser test, as a build's Developers do.
+      claude: [
+        {
+          ...UI_DEVELOPER,
+          writeFiles: { ...DEVELOPER.writeFiles, "e2e/checkout.spec.mjs": UI_TEST },
+        },
+        CLEAN_REVIEW,
+      ],
+    });
+
+    await world.start("cart-total", uiPlan());
+    const state = await world.settle("cart-total");
+
+    // Tests first covers AC1 only; the UI check covers AC3, and the trace passes.
+    expect(state.escalations).toEqual([
+      expect.objectContaining({ kind: "release_ready", level: "owner" }),
+    ]);
+    expect(state.escalations[0]?.summary).toMatch(/push answer/);
+    const trace = JSON.parse(world.file("cart-total", "release/trace.json")) as unknown;
+    expect(trace).toEqual({
+      passed: true,
+      criteria: [
+        expect.objectContaining({ id: "AC1", passed: true }),
+        expect.objectContaining({ id: "AC3", verification: "ui", passed: true }),
+      ],
+    });
+    const lock = JSON.parse(world.file("cart-total", "test-lock.json")) as {
+      files: { path: string }[];
+      tests: { criterion: string; file: string }[];
+    };
+    expect(lock.tests.map((t) => [t.criterion, t.file])).toEqual([
+      ["AC1", "test/cart.test.mjs"],
+      ["AC3", "e2e/checkout.spec.mjs"],
+    ]);
+    expect(lock.files.map((f) => f.path)).toContain("e2e/checkout.spec.mjs");
+    const prompt = world.calls().find((c) => c.prompt.includes("Task ui-check"))?.prompt ?? "";
+    expect(prompt).toContain("AC3");
+    // The engine names the build's files that mention the criterion.
+    expect(prompt).toContain("e2e/checkout.spec.mjs");
+    expect(world.file("cart-total", "release/pull-request.md")).toContain(
+      'AC3: The checkout page shows the cart total. Verified by `e2e/checkout.spec.mjs` "AC3 the checkout page shows the cart total".',
+    );
+  });
+
+  it("escalates a UI check criterion with no passing test, and a retry with --own lets the Test engineer write one", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    world.script({
+      codex: [
+        TEST_ENGINEER,
+        // Round 1 lists a test that doesn't exist; round 2 lists none.
+        { ...uiCheck("e2e/missing.spec.mjs"), times: 1 },
+        { match: "Task ui-check", times: 1, output: { summary: "No test.", tests: [] } },
+        uiCheck("test/checkout.ui.test.mjs", { "test/checkout.ui.test.mjs": UI_TEST }),
+        SCRIBE,
+        CLEAN_REVIEW,
+      ],
+      claude: [UI_DEVELOPER, CLEAN_REVIEW],
+    });
+
+    await world.start("cart-total", uiPlan());
+    const waiting = await world.settle("cart-total");
+
+    expect(waiting).toMatchObject({ step: "release_ready", status: "waiting_escalation" });
+    const [escalation] = waiting.escalations;
+    expect(escalation).toMatchObject({ kind: "release_ready", level: "project_manager" });
+    expect(escalation?.summary).toContain("AC3");
+    const file = JSON.parse(world.file("cart-total", `escalations/${escalation!.id}.json`)) as {
+      details: string;
+    };
+    expect(file.details).toContain("Criterion AC3 has no passing test.");
+    expect(file.details).toContain("--own");
+    // Round 2 gets round 1's problems.
+    const prompts = world.calls().filter((c) => c.prompt.includes("Task ui-check"));
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]?.prompt).toContain("e2e/missing.spec.mjs");
+    expect(world.jsonFiles("cart-total", "release/ui-check")).toHaveLength(2);
+
+    await world.manager.resolve("cart-total", {
+      escalation: escalation!.id,
+      action: "retry",
+      own: ["test/checkout.ui.test.mjs"],
+    });
+    const state = await world.settle("cart-total");
+
+    expect(state.escalations.at(-1)?.summary).toMatch(/push answer/);
+    const lock = JSON.parse(world.file("cart-total", "test-lock.json")) as {
+      tests: { criterion: string; file: string }[];
+    };
+    expect(lock.tests).toContainEqual(
+      expect.objectContaining({ criterion: "AC3", file: "test/checkout.ui.test.mjs" }),
+    );
+    expect(world.git(world.root, "show", "build/cart-total:test/checkout.ui.test.mjs")).toContain(
+      "AC3",
+    );
+  });
+});

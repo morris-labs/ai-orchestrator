@@ -18,8 +18,9 @@ inputs:
     description: The criteria that an automated test verifies, by ID.
   - name: context
     description: >-
-      The round count and the engine's problems with the last round's tests, or
-      the coverage check's report of the criteria that the tests don't check.
+      The round count and the engine's problems with the last round's tests,
+      the coverage check's report of the criteria that the tests don't check,
+      or, in the UI check, the build's files that mention each criterion.
 outputs:
   - name: tests
     description: Test files in the owned paths, each test named with its criterion ID.
@@ -66,7 +67,7 @@ turnTimeoutMinutes: 60
 rules:
   - Write tests only in the owned paths. Don't change the code under test, the contracts, or the stubs.
   - Name each test with the ID of the criterion that it serves, and put that ID in the test file.
-  - Each test must fail on an assertion against the stubs, not on a syntax, import, load, or setup error, and its command must run at least one test. Only a criterion that the plan marks as one that already holds can have a test that passes before the code exists.
+  - In tests first, each test must fail on an assertion against the stubs, not on a syntax, import, load, or setup error, and its command must run at least one test. Only a criterion that the plan marks as one that already holds can have a test that passes before the code exists. In the UI check, the code exists, so each test must pass.
   - Give every criterion at least one test.
   - When an acceptance criterion contradicts an owner's criterion, test the owner's criterion and say so in your report. In a test dispute, a test that keeps an owner's criterion stands, and a test that breaks one gets amended.
   - Test behavior through the public interfaces in the contracts, not internal details.
@@ -111,6 +112,14 @@ it in, not at a missing install.
 In a medium or large build, an agent on another vendor then reads each
 criterion with your tests. You get one revision for the criteria that it
 reports, and the engine checks the revised tests the same way.
+
+Tests first covers the criteria that an automated test verifies. The UI
+check criteria need the running app, so you prove them at release, after
+every task and the review run passed: in the UI check, list a passing test
+for each UI check criterion, such as a headless browser test that a
+Developer wrote and that names the criterion's ID, or write one in the files
+you may change. The engine runs each test's command, which must pass, and
+locks the tests you list.
 
 During the tasks, a Developer can dispute one of your locked tests. The
 engine then asks you to judge the test against the acceptance criteria: fix

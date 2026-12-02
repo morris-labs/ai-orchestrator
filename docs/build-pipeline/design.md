@@ -738,7 +738,9 @@ owner approves the methods with the spec:
 
 - **Test:** an automated test.
 - **UI check:** the Test engineer runs the app in the box with a headless
-  browser and asserts on the page state. It attaches screenshots for the
+  browser and asserts on the page state. Tests first covers only the test
+  criteria, because the app doesn't exist before the code. The UI check
+  criteria get their tests at release ready; see [UI check](#ui-check). It attaches screenshots for the
   owner. A model judges a screenshot against the UI designer's spec only when
   the build plan opts in.
 - **Owner check:** a manual item on the pull request's checklist.
@@ -747,15 +749,39 @@ owner approves the methods with the spec:
 
 A milestone or build is release ready when all of the following hold:
 
-- Every test and UI check criterion has at least one passing check, which the
-  engine verifies by tracing criteria IDs to tests. Each of those tests
-  passed the red check.
+- Every test and UI check criterion has at least one passing locked test,
+  which the engine verifies by tracing criteria IDs to tests. Each test
+  criterion's tests passed the red check in tests first, and each UI check
+  criterion's tests passed the UI check.
 - The full test suite, type checks, and lint pass, apart from known failures.
 - The review pipeline reports the diff clean.
 - CI passes after push. A Copilot pull request review runs only when the
   build opts in, and it never blocks.
 - The docs, the changelog entry, the version bump, and the pull request
   description are written, with owner checks listed.
+
+### UI check
+
+Before the criteria trace, the release ready step runs the UI check for each
+UI check criterion that no locked test names. The Test engineer lists a
+passing test for each one, such as a headless browser test that a Developer
+wrote and that names the criterion's ID, or writes one in the plan's test
+paths. The engine gives it the build's changed files that mention each
+criterion, and then checks each round:
+
+- Each listed test names a UI check criterion in scope, and its file exists
+  and mentions that ID.
+- Each test's command passes and runs at least one test. The code exists, so
+  there is no red check.
+- Each criterion in scope has a passing test, and the plan's type check and
+  lint commands pass with the tests in place.
+
+A round that passes commits the Test engineer's files and adds its tests to
+the test lock, so the criteria trace runs them and no later fix changes
+them. After two rounds that fail, the step raises a `release_ready`
+escalation that names each criterion without a passing test. A retry gives
+the Test engineer two more rounds, and `--own FILES` gives it files outside
+the test paths, such as a browser test folder.
 
 A single-session build has no locked tests and no Scribe, so it skips the
 criteria trace and the written record. Its pull request lists the criteria

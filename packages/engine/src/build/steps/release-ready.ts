@@ -4,8 +4,11 @@
 // a restarted engine continues from the last finished part:
 //
 // 1. The criteria trace (`release/trace.json`): every test and UI check
-//    criterion needs a locked test, which passed the red check, that passes
-//    in the worktree.
+//    criterion needs a locked test that passes in the worktree. A test
+//    criterion's locked test passed the red check in tests first. Tests
+//    first doesn't cover the UI check criteria, so first the UI check (see
+//    `ui-check.ts`) locks a passing test for each one that no locked test
+//    names.
 // 2. The Scribe (`release/scribe.json`): the decision records, the glossary
 //    entries, and the changelog entry, committed on the build branch, and the
 //    pull request's title and description.
@@ -81,6 +84,7 @@ import { reportProjectManagerUsage, type TranscriptUsage } from "../pm-usage.js"
 import { seatStepTable, usageBySeatAndStep, type SeatStepUsage } from "../usage-history.js";
 import { CLEAN_REVIEW, REVIEW_FIXER_SEAT, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
 import type { StepOutcome } from "./types.js";
+import { reopenUiCheck, runUiCheck, uncheckedUiCriteria } from "./ui-check.js";
 
 /** The seat that writes the record. */
 export const SCRIBE = "scribe";
@@ -837,6 +841,8 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
     await ctx.store.writeJson(ctx.store.path(RELEASE_FILES.trace), trace);
   }
   if (!trace) {
+    const unchecked = await uncheckedUiCriteria(ctx);
+    if (unchecked.length > 0 && (await runUiCheck(ctx, unchecked)) === "wait") return "wait";
     trace = await traceCriteria(ctx);
     if (ctx.signal.aborted) throw new RunCancelled();
     if (!trace.passed) {
@@ -943,6 +949,10 @@ export async function reopenReleaseReady(
 ): Promise<void> {
   // A final gate that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
+  // A UI check that escalated gets new rounds.
+  if (!(await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace)))) {
+    await reopenUiCheck(ctx);
+  }
   // A run that ended or was cancelled after its push can't push again, so
   // the step starts a new one. A clean run that couldn't push tries again.
   return reopenRun(ctx, escalation, request, (run) =>
