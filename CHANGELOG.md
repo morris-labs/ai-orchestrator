@@ -17,6 +17,12 @@ section's heading must have the form `## [X.Y.Z]`.
   `calls.timeoutMinutes` entry for the seat, as other build calls do.
   Before, they always ran with the role's `turnTimeoutMinutes`, and the
   policy entry had no effect on them.
+- A planning seat's answer with a plan ID that holds another character,
+  such as an Analyst criterion ID `#3-AC1` from an issue number, no longer
+  fails the call. The engine normalizes each criterion, owner's criterion,
+  task, and milestone ID, and every field that names one, to plan ID form,
+  such as `3-AC1`, and lists the changes in the call file's `renamedIds`.
+  The Analyst's schema also states the allowed form.
 
 ## [3.8.2] - 2026-12-02
 

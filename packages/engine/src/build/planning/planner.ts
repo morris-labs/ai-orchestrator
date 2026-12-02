@@ -84,6 +84,7 @@ import { BuildStore } from "../store.js";
 import { usageTableText } from "../usage-history.js";
 import type { TeamChannel } from "../../team/index.js";
 import { Meeting, type MeetingHost } from "./meeting.js";
+import { normalizeAnswerIds } from "./plan-ids.js";
 import {
   planningCheckoutPath,
   preparePlanningCheckout,
@@ -144,6 +145,8 @@ interface CallFile {
   vendor?: string;
   model?: string;
   answer?: Record<string, unknown>;
+  /** The plan IDs in the seat's answer that the engine normalized, from the raw ID. */
+  renamedIds?: Record<string, string>;
   error?: string;
 }
 
@@ -680,10 +683,12 @@ export class BuildPlanner {
         const outcome = await this.calls.call<Record<string, unknown>>(
           input.signal ? { ...spec, signal: input.signal } : spec,
         );
-        answer = outcome.output;
+        const normalized = normalizeAnswerIds(seat, outcome.output);
+        answer = normalized.answer;
         file.vendor = outcome.vendor;
         file.model = outcome.model;
         file.answer = answer;
+        if (Object.keys(normalized.renamed).length > 0) file.renamedIds = normalized.renamed;
       } catch (error) {
         throw await this.fail(
           call,

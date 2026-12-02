@@ -235,6 +235,60 @@ describe("planning a build", () => {
     expect(record.calls).toEqual([expect.objectContaining({ seat: "analyst", status: "failed" })]);
   });
 
+  it("normalizes plan IDs that hold other characters, such as #, in each seat's answer", async () => {
+    const world = await planningWorld();
+    const owner = "The owner wants it on the cart page.";
+    world.script({
+      claude: [
+        {
+          match: "You are the Analyst",
+          output: {
+            ...SPEC,
+            ownerCriteria: [{ id: "#2-1", text: owner }],
+            criteria: [{ ...SPEC.criteria[0], id: "#2-AC1" }],
+            questions: [
+              {
+                question: "Does the total show on the checkout page too?",
+                recommendedAnswer: null,
+                changesCriterion: true,
+                conflictsWith: "#2-1",
+              },
+            ],
+          },
+        },
+        {
+          match: "You are the Architect",
+          output: {
+            ...DESIGN,
+            milestones: [{ ...DESIGN.milestones[0], id: "M #1", tasks: ["#2 T1"] }],
+            tasks: [{ ...DESIGN.tasks[0], id: "#2 T1", criteria: ["#2-AC1"] }],
+          },
+        },
+      ],
+    });
+
+    const { analyst, architect } = await plan(world);
+
+    // One call each: the engine never refuses an answer for its ID form.
+    expect(analyst.call).toMatchObject({ seat: "analyst", n: 1, status: "done" });
+    expect(analyst.answer).toMatchObject({
+      ownerCriteria: [{ id: "2-1", text: owner }],
+      criteria: [{ id: "2-AC1" }],
+      questions: [{ conflictsWith: "2-1" }],
+    });
+    expect(architect.call).toMatchObject({ seat: "architect", n: 1, status: "done" });
+    const draft = BuildPlanSchema.parse(JSON.parse(world.file(SLUG, "planning/draft.json")));
+    expect(draft.ownerCriteria).toEqual([{ id: "2-1", text: owner }]);
+    expect(draft.criteria.map((c) => c.id)).toEqual(["2-AC1"]);
+    expect(draft.milestones).toMatchObject([{ id: "M-1", tasks: ["2-T1"] }]);
+    expect(draft.tasks).toMatchObject([{ id: "2-T1", criteria: ["2-AC1"] }]);
+    // The call file says which IDs the engine changed.
+    const file = JSON.parse(world.file(SLUG, "planning/analyst-1.json")) as {
+      renamedIds?: Record<string, string>;
+    };
+    expect(file.renamedIds).toEqual({ "#2-1": "2-1", "#2-AC1": "2-AC1" });
+  });
+
   it("links a plan that starts from an issue back to it", async () => {
     const world = await planningWorld();
     await plan(world, { issue: { repository: "example/shop", number: 42 } });

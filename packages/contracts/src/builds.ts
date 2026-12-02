@@ -32,10 +32,30 @@ import { PolicyCommandSchema } from "./policy.js";
 import { TaskSpecialtiesSchema } from "./specialties.js";
 import { cycleMessage, dependencyCycle } from "./task-graph.js";
 
+const PLAN_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+
 /** An ID in the build plan, such as `AC2` or `T1`. */
-export const PlanIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/, {
+export const PlanIdSchema = z.string().regex(PLAN_ID, {
   message: "use letters, digits, `_`, `.`, and `-`, at most 32 characters",
 });
+
+/**
+ * `raw` as a plan ID. An ID that `PlanIdSchema` accepts stays as it is. In
+ * any other, each run of other characters, such as `#` or a space, becomes
+ * `-`, the characters before the first letter or digit go, and the ID is cut
+ * to 32 characters without a trailing `_`, `.`, or `-`: `#3-AC1` becomes
+ * `3-AC1`. Returns `raw` when nothing usable is left, so the schema still
+ * refuses it.
+ */
+export function normalizePlanId(raw: string): string {
+  if (PLAN_ID.test(raw)) return raw;
+  const id = raw
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 32)
+    .replace(/[_.-]+$/, "");
+  return id === "" ? raw : id;
+}
 
 /** How a criterion gets proven: an automated test, a UI check, or a manual owner check. */
 export const VerificationMethodSchema = z.enum(["test", "ui", "owner"]);

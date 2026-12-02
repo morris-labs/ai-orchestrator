@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BuildCreateSchema, BuildPlanSchema, BuildStateSchema, BUILDS_DIR } from "../src/index.js";
+import {
+  BuildCreateSchema,
+  BuildPlanSchema,
+  BuildStateSchema,
+  BUILDS_DIR,
+  PlanIdSchema,
+  normalizePlanId,
+} from "../src/index.js";
 import { roundTrip } from "./helpers.js";
 
 const plan = {
@@ -130,5 +137,27 @@ describe("BuildStateSchema", () => {
 
   it("keeps build files beside the run files", () => {
     expect(BUILDS_DIR).toBe(".aio/builds");
+  });
+});
+
+describe("normalizePlanId", () => {
+  it("keeps an ID that the schema accepts", () => {
+    for (const id of ["AC2", "T1", "3", "US-101", "a_b.c-d"]) expect(normalizePlanId(id)).toBe(id);
+  });
+
+  it("turns other characters into a hyphen and drops leading and trailing separators", () => {
+    expect(normalizePlanId("#3-AC1")).toBe("3-AC1");
+    expect(normalizePlanId("#2-1")).toBe("2-1");
+    expect(normalizePlanId("Issue #3 AC1")).toBe("Issue-3-AC1");
+    expect(normalizePlanId("AC1 (UI)")).toBe("AC1-UI");
+    expect(normalizePlanId(`#${"x".repeat(40)}`)).toBe("x".repeat(32));
+  });
+
+  it("gives an ID the schema accepts, or the raw text when nothing is left", () => {
+    for (const raw of ["#3-AC1", "Issue #3 AC1", "-AC1", "é1", `AC${"-".repeat(40)}1`]) {
+      expect(PlanIdSchema.safeParse(normalizePlanId(raw)).success).toBe(true);
+    }
+    expect(normalizePlanId("##")).toBe("##");
+    expect(normalizePlanId("")).toBe("");
   });
 });

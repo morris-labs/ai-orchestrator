@@ -75,7 +75,11 @@ outputs:
                 type: string
                 description: >-
                   The owner's own number or label for the criterion, such as
-                  3. Number unlabeled criteria O1, O2, and so on.
+                  3. Number unlabeled criteria O1, O2, and so on. Use
+                  letters, digits, `_`, `.`, and `-`, starting with a letter
+                  or digit, at most 32 characters: write issue #3's first
+                  criterion as 3-1, not #3-1. The engine replaces any other
+                  character with `-`.
               text:
                 type: string
                 description: >-
@@ -92,7 +96,10 @@ outputs:
             properties:
               id:
                 type: string
-                description: AC1, AC2, and so on, in order.
+                description: >-
+                  AC1, AC2, and so on, in order. An ID uses letters, digits,
+                  `_`, `.`, and `-`, starts with a letter or digit, and has at
+                  most 32 characters.
               text:
                 type: string
                 description: One observable behavior, in one sentence.
