@@ -3,13 +3,14 @@
 // vendor CLIs answer for the Architect (Claude) and the Critic (Codex).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BuildMeetingSchema,
   BuildPlanningSchema,
   type BuildMeeting,
   type BuildMeetingRequestInput,
 } from "@aio/contracts";
+import { AgentCalls, type AgentCallSpec } from "../../src/calls/index.js";
 import { PROJECT_ID, buildWorld, type BuildWorld, type MockResponse } from "./harness.js";
 
 const SLUG = "cart-total";
@@ -95,12 +96,13 @@ function request(extra: Partial<BuildMeetingRequestInput> = {}): BuildMeetingReq
 async function meetingWorld(
   critic: MockResponse[],
   size: "small" | "medium" | "large" = "large",
+  policyExtra = "",
 ): Promise<BuildWorld> {
   const world = await buildWorld();
   mkdirSync(join(world.root, ".aio"), { recursive: true });
   writeFileSync(
     join(world.root, ".aio/policy.yaml"),
-    "version: 1\ntests:\n  - command: node test/cart.test.mjs\n",
+    `version: 1\ntests:\n  - command: node test/cart.test.mjs\n${policyExtra}`,
   );
   world.script({
     claude: [
@@ -621,3 +623,37 @@ async function waitFor(done: () => boolean, ms = 10_000): Promise<void> {
   }
   throw new Error("The condition never held.");
 }
+
+describe("planning call time limits", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("gives each planning and meeting call its seat's limit from the policy's calls.timeoutMinutes", async () => {
+    const specs: AgentCallSpec[] = [];
+    const call = AgentCalls.prototype.call;
+    vi.spyOn(AgentCalls.prototype, "call").mockImplementation(function (
+      this: AgentCalls,
+      spec: AgentCallSpec,
+    ) {
+      specs.push(spec);
+      return call.call(this, spec);
+    } as typeof call);
+    const world = await meetingWorld(
+      [
+        { match: CRITIC, times: 1, output: OBJECTION },
+        { match: CRITIC, output: AGREED },
+      ],
+      "large",
+      "calls:\n  timeoutMinutes:\n    critic: 45\n    architect: 50\n",
+    );
+
+    await world.manager.meet(request());
+
+    const minutes = (seat: string) =>
+      specs.filter((s) => s.seat === seat).map((s) => (s.request.timeoutMs ?? 0) / 60_000);
+    // The Analyst has no entry, so it keeps its role's turnTimeoutMinutes.
+    expect(minutes("analyst")).toEqual([30]);
+    // The Architect's first design, then its revision in the meeting.
+    expect(minutes("architect")).toEqual([50, 50]);
+    expect(minutes("critic")).toEqual([45, 45]);
+  });
+});

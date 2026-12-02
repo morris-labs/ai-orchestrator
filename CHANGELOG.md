@@ -19,6 +19,28 @@ section's heading must have the form `## [X.Y.Z]`.
 - The `aio-agent` image installs the agent CLIs with the system Node.js into
   `/usr/lib/node_modules`. Before, `/usr/bin/npm` ran on the nvm node and
   put them into the box user's nvm directory, owned by root.
+- The Developer's report schema requires its `dispute` and `blocked`
+  fields, and each takes `null` when the Developer has nothing to report.
+  The schema still told the model to leave them out, which contradicts the
+  strict schema that a Codex call requires since 3.8.0.
+- Planning seat calls and planning meeting turns, such as the Critic
+  meeting's, take their time limit from the policy file's
+  `calls.timeoutMinutes` entry for the seat, as other build calls do.
+  Before, they always ran with the role's `turnTimeoutMinutes`, and the
+  policy entry had no effect on them.
+- A planning seat's answer with a plan ID that holds another character,
+  such as an Analyst criterion ID `#3-AC1` from an issue number, no longer
+  fails the call. The engine normalizes each criterion, owner's criterion,
+  task, and milestone ID, and every field that names one, to plan ID form,
+  such as `3-AC1`, and lists the changes in the call file's `renamedIds`.
+  The Analyst's schema also states the allowed form.
+- The draft build plan carries the project's gate commands from the
+  Architect. The Architect states the setup, test, type check, and lint
+  commands, with a format check in `lint`, in its design's `commands`, and
+  the draft takes each list that the policy file leaves empty from there.
+  Before, the design had no such field, so a build in a repository whose
+  policy listed no commands drafted a plan without them, and the Project
+  manager copied them in from the Architect's prose by hand.
 
 ## [3.8.2] - 2026-12-02
 

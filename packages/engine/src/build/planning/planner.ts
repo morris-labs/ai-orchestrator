@@ -37,6 +37,7 @@ import {
   taskLimitText,
   VendorSchema,
   meetingRoundCap,
+  type BuildCommands,
   type BuildFreezeAnswer,
   buildFlowText,
   type BuildFreezeRequest,
@@ -53,6 +54,7 @@ import {
   type FlowRecommendation,
   type FrozenPlan,
   type PlanningCall,
+  type PolicyFile,
   type RoleDefinition,
   type SeatPlacement,
   type Vendor,
@@ -66,6 +68,7 @@ import {
   type AgentCallHost,
   type CallLedger,
 } from "../../calls/index.js";
+import { seatTimeoutMinutes } from "../../calls/limits.js";
 import type { EventDraft } from "../../core.js";
 import { loadPolicy } from "../../policy/load.js";
 import { Git } from "../../range/git.js";
@@ -83,6 +86,7 @@ import { BuildStore } from "../store.js";
 import { usageTableText } from "../usage-history.js";
 import type { TeamChannel } from "../../team/index.js";
 import { Meeting, type MeetingHost } from "./meeting.js";
+import { normalizeAnswerIds } from "./plan-ids.js";
 import {
   planningCheckoutPath,
   preparePlanningCheckout,
@@ -143,6 +147,8 @@ interface CallFile {
   vendor?: string;
   model?: string;
   answer?: Record<string, unknown>;
+  /** The plan IDs in the seat's answer that the engine normalized, from the raw ID. */
+  renamedIds?: Record<string, string>;
   error?: string;
 }
 
@@ -640,6 +646,9 @@ export class BuildPlanner {
       await this.persist();
       await this.saveCallFile(call.file, file);
       const checkout = await this.prepareCheckout();
+      // Planning and meeting calls take the same limit as a build seat's
+      // calls: the policy's entry for the seat, then the role's own.
+      const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
       const spec = seatCallSpec(role, input.placement, {
         seat,
         key: call.key,
@@ -662,6 +671,8 @@ export class BuildPlanner {
             ...(seat === "analyst" ? [await usageTableText(this.location.projectRoot)] : []),
             // The Architect and the Critic see what a freeze would refuse.
             ...(seat === "architect" || seat === "critic" ? [await this.draftGapsText()] : []),
+            // The Architect states the gate commands that the policy leaves out.
+            ...(seat === "architect" ? [policyCommandsText(policy)] : []),
             ...input.context,
           ]
             .filter((part) => part !== "")
@@ -669,16 +680,19 @@ export class BuildPlanner {
         },
         repoPath: checkout,
         scratchDir: this.store.scratchDir,
+        timeoutMinutes: seatTimeoutMinutes(policy.calls, role),
       });
       let answer: Record<string, unknown>;
       try {
         const outcome = await this.calls.call<Record<string, unknown>>(
           input.signal ? { ...spec, signal: input.signal } : spec,
         );
-        answer = outcome.output;
+        const normalized = normalizeAnswerIds(seat, outcome.output);
+        answer = normalized.answer;
         file.vendor = outcome.vendor;
         file.model = outcome.model;
         file.answer = answer;
+        if (Object.keys(normalized.renamed).length > 0) file.renamedIds = normalized.renamed;
       } catch (error) {
         throw await this.fail(
           call,
@@ -973,12 +987,7 @@ export class BuildPlanner {
     if (!spec || !design) return;
     const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
     const draft = draftBuildPlan(spec, design, {
-      commands: {
-        setup: policy.setup ?? [],
-        test: policy.tests,
-        typecheck: policy.typecheck ?? [],
-        lint: policy.lint,
-      },
+      commands: policyCommands(policy),
       issue: this.planning.issue,
     });
     const draftPath = this.store.path(BUILD_DRAFT_FILE);
@@ -1142,6 +1151,36 @@ export class BuildPlanner {
     this.meetingChannel?.close();
     await this.writeChain;
   }
+}
+
+/** The policy file's gate commands, by plan command list. */
+function policyCommands(policy: PolicyFile): BuildCommands {
+  return {
+    setup: policy.setup ?? [],
+    test: policy.tests,
+    typecheck: policy.typecheck ?? [],
+    lint: policy.lint,
+  };
+}
+
+/**
+ * The gate commands that the policy file sets, as the Architect hears them:
+ * the draft plan takes these lists from the policy and the rest from the
+ * Architect's `commands`.
+ */
+function policyCommandsText(policy: PolicyFile): string {
+  const commands = policyCommands(policy);
+  const lists = (Object.keys(commands) as (keyof BuildCommands)[]).map((list) => {
+    const set = commands[list].map((c) => `\`${c.command}\`${c.cwd ? ` in ${c.cwd}` : ""}`);
+    return `- ${list}: ${set.length > 0 ? set.join(", ") : "none, so the draft takes yours"}`;
+  });
+  return [
+    "## Gate commands",
+    "",
+    "The project's policy file sets these gate commands. The draft plan uses each list that the policy sets, and takes each list it leaves empty from your commands:",
+    "",
+    ...lists,
+  ].join("\n");
 }
 
 /**

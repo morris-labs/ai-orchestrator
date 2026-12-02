@@ -1096,8 +1096,9 @@ Tasks, the task gate, and the review run all use that worktree,
 and the Project manager's own checkout stays untouched. A worktree for each
 task arrives with parallel Developers.
 
-The build plan holds its own setup, test, type check, and lint commands,
-which the Project manager seeds from the policy file.
+The build plan holds its own setup, test, type check, and lint commands.
+The draft plan takes each list from the policy file when the policy sets
+it, and from the Architect's design otherwise.
 
 ### Review pipeline
 

@@ -25,8 +25,43 @@ outputs:
     schema:
       type: object
       additionalProperties: false
-      required: [architecture, sharedFiles, milestones, tasks]
+      required: [architecture, sharedFiles, milestones, tasks, commands]
       properties:
+        commands:
+          type: object
+          description: >-
+            The project's gate commands, as shell command lines run from the
+            repository root. Preflight runs the setup commands before the
+            first task, and the task gate runs the others after each task.
+            The draft plan takes each list that the policy file leaves empty
+            from here. Give an empty list where the project has no such
+            command.
+          additionalProperties: false
+          required: [setup, test, typecheck, lint]
+          properties:
+            setup:
+              type: array
+              description: >-
+                The commands that make a fresh worktree ready, such as the
+                dependency install. They also run before the first task,
+                when the build's own files might not exist yet.
+              items:
+                type: string
+            test:
+              type: array
+              description: The commands that run the tests.
+              items:
+                type: string
+            typecheck:
+              type: array
+              description: The type check commands.
+              items:
+                type: string
+            lint:
+              type: array
+              description: The lint commands, with the format check, such as prettier --check.
+              items:
+                type: string
         architecture:
           type: string
           description: >-
@@ -136,6 +171,7 @@ rules:
   - Put each task in exactly one milestone, and make each milestone a working and tested increment.
   - Name only specialties from the list you were given.
   - Keep each criterion ID as the spec numbers it.
+  - State the project's gate commands in commands, not only in the architecture. The engine reads that field, not your prose.
 ---
 
 You design a build before any code for it exists. The Developers each see

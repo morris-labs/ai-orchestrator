@@ -235,6 +235,96 @@ describe("planning a build", () => {
     expect(record.calls).toEqual([expect.objectContaining({ seat: "analyst", status: "failed" })]);
   });
 
+  it("carries the Architect's gate commands into the draft for each list the policy leaves empty", async () => {
+    const world = await planningWorld();
+    // The policy sets only the test command, as for a repository with no code yet.
+    writeFileSync(
+      join(world.root, ".aio/policy.yaml"),
+      "version: 1\ntests:\n  - command: node test/cart.test.mjs\n",
+    );
+    const commands = {
+      setup: ["corepack enable", "pnpm install --frozen-lockfile"],
+      test: ["pnpm test"],
+      typecheck: ["pnpm typecheck"],
+      lint: ["pnpm lint", "pnpm format:check"],
+    };
+    world.script({
+      claude: [
+        { match: "You are the Analyst", output: SPEC },
+        { match: "You are the Architect", output: { ...DESIGN, commands } },
+      ],
+    });
+
+    await plan(world);
+
+    const draft = BuildPlanSchema.parse(JSON.parse(world.file(SLUG, "planning/draft.json")));
+    expect(draft.commands).toEqual({
+      setup: [{ command: "corepack enable" }, { command: "pnpm install --frozen-lockfile" }],
+      test: [{ command: "node test/cart.test.mjs" }],
+      typecheck: [{ command: "pnpm typecheck" }],
+      lint: [{ command: "pnpm lint" }, { command: "pnpm format:check" }],
+    });
+    // The Architect hears which lists the policy sets.
+    const architectPrompt = world.calls().find((c) => c.prompt.includes("You are the Architect"));
+    expect(architectPrompt?.prompt).toContain("node test/cart.test.mjs");
+    const { plan: frozen } = await world.manager.freeze(freeze({ push: false }));
+    expect(frozen.commands.lint).toEqual(draft.commands.lint);
+  });
+
+  it("normalizes plan IDs that hold other characters, such as #, in each seat's answer", async () => {
+    const world = await planningWorld();
+    const owner = "The owner wants it on the cart page.";
+    world.script({
+      claude: [
+        {
+          match: "You are the Analyst",
+          output: {
+            ...SPEC,
+            ownerCriteria: [{ id: "#2-1", text: owner }],
+            criteria: [{ ...SPEC.criteria[0], id: "#2-AC1" }],
+            questions: [
+              {
+                question: "Does the total show on the checkout page too?",
+                recommendedAnswer: null,
+                changesCriterion: true,
+                conflictsWith: "#2-1",
+              },
+            ],
+          },
+        },
+        {
+          match: "You are the Architect",
+          output: {
+            ...DESIGN,
+            milestones: [{ ...DESIGN.milestones[0], id: "M #1", tasks: ["#2 T1"] }],
+            tasks: [{ ...DESIGN.tasks[0], id: "#2 T1", criteria: ["#2-AC1"] }],
+          },
+        },
+      ],
+    });
+
+    const { analyst, architect } = await plan(world);
+
+    // One call each: the engine never refuses an answer for its ID form.
+    expect(analyst.call).toMatchObject({ seat: "analyst", n: 1, status: "done" });
+    expect(analyst.answer).toMatchObject({
+      ownerCriteria: [{ id: "2-1", text: owner }],
+      criteria: [{ id: "2-AC1" }],
+      questions: [{ conflictsWith: "2-1" }],
+    });
+    expect(architect.call).toMatchObject({ seat: "architect", n: 1, status: "done" });
+    const draft = BuildPlanSchema.parse(JSON.parse(world.file(SLUG, "planning/draft.json")));
+    expect(draft.ownerCriteria).toEqual([{ id: "2-1", text: owner }]);
+    expect(draft.criteria.map((c) => c.id)).toEqual(["2-AC1"]);
+    expect(draft.milestones).toMatchObject([{ id: "M-1", tasks: ["2-T1"] }]);
+    expect(draft.tasks).toMatchObject([{ id: "2-T1", criteria: ["2-AC1"] }]);
+    // The call file says which IDs the engine changed.
+    const file = JSON.parse(world.file(SLUG, "planning/analyst-1.json")) as {
+      renamedIds?: Record<string, string>;
+    };
+    expect(file.renamedIds).toEqual({ "#2-1": "2-1", "#2-AC1": "2-AC1" });
+  });
+
   it("links a plan that starts from an issue back to it", async () => {
     const world = await planningWorld();
     await plan(world, { issue: { repository: "example/shop", number: 42 } });

@@ -68,13 +68,27 @@ The seats answer as follows:
   in a medium or large build, the Contracts step writes them, with stubs,
   before tests first; see [Contracts](design.md#contracts).
 
+A plan ID, such as a criterion, task, or milestone ID, uses letters,
+digits, `_`, `.`, and `-`, starts with a letter or digit, and has at most
+32 characters. When a seat's answer holds an ID with another character,
+such as `#3-AC1` from an issue number, the engine normalizes it before it
+checks the answer, instead of refusing the answer: each run of other
+characters becomes `-`, and leading and trailing separators go, so
+`#3-AC1` becomes `3-AC1`. The engine changes every field that names the ID
+the same way, and lists each changed ID in the `renamedIds` field of the
+seat's call file, `planning/SEAT-N.json`.
+
 Each seat hears the issue, the owner's criteria with their precedence, the
 defaulted answers, the spec and the design so far, and the specialties a
 task can name. To let the engine check the owner's criteria, paste them
 into the Analyst's brief word for word. After both the Analyst and the Architect
 answer, the engine drafts the full build plan in
-`.aio/builds/SLUG/planning/draft.json`, with the setup, test, type check,
-and lint commands from the project's policy file. The engine rewrites the draft
+`.aio/builds/SLUG/planning/draft.json`. The Architect states the project's
+setup, test, type check, and lint commands in its design's `commands`, with
+a format check in `lint`. The draft takes each of those lists from the
+project's policy file when the policy sets it, and from the Architect's
+`commands` when the policy leaves it empty, such as for a repository with
+no code yet. The engine rewrites the draft
 after each answer, unless you edited it: then it keeps your edits and writes
 its own draft from the latest answers to `planning/draft.engine.json`.
 
