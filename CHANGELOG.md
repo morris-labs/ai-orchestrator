@@ -8,6 +8,16 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
+- A Developer's dispute of a contract now reaches the Contracts step. Before,
+  a Developer could only ask the Architect, whose seat is read-only, so
+  nothing changed the contract or recorded a refusal. A Developer puts a
+  contract dispute in its report's `contractDispute` field, with the file
+  and its reason. The Contracts step's Developer seat amends the contract,
+  which the engine commits once the plan's type check and lint commands
+  pass, or refuses it with a reason that the dispute file records. The
+  dispute doesn't count as an attempt. A second dispute about one contract,
+  or a third in one task, raises a `contract_dispute` escalation for the
+  Project manager.
 - The Project manager can tell whether a new engine runs after the owner
   installs an engine fix. `aio-build status SLUG` prints an `Engine:` line
   with the running engine's version and content hash, and `--json` gives it

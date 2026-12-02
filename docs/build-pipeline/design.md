@@ -353,7 +353,9 @@ When a message names no addressee, the engine routes it by type:
 
 - **Test dispute:** to the Test engineer.
 - **File request:** to the Developer of the task that owns the file.
-- **Contract question:** to the Architect.
+- **Contract question:** to the Architect. The Architect's seat is
+  read-only, so a Developer that needs a contract changed sends a contract
+  dispute in its report instead.
 - **Any other type:** to the Project manager.
 
 An agent can send five questions per task, a cap that the build plan can
@@ -613,6 +615,11 @@ ways:
   task, goes to the Project manager.
 - **Escalated:** an amendment that changes what a criterion means is a change
   to the acceptance criteria, so it goes to the owner.
+
+A Developer that believes a contract file is wrong sends a contract dispute
+the same way. It goes to the Contracts step's Developer seat, which owns the
+contracts, and it doesn't count as a gate attempt either. For details, see
+[Contract disputes](test-disputes.md#contract-disputes).
 
 ### Tasks
 

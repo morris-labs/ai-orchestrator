@@ -787,6 +787,12 @@ export const EscalationKindSchema = z.enum([
    */
   "test_dispute",
   /**
+   * A contract dispute that the Contracts step doesn't settle: a second
+   * dispute about one contract file or a third in one task, which the
+   * Project manager rules on.
+   */
+  "contract_dispute",
+  /**
    * The work that a waiting task set aside no longer applies on top of the
    * tasks that ran since. The patch stays in the task's directory.
    */

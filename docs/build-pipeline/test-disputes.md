@@ -131,9 +131,55 @@ aio-build resolve BUILD ESCALATION retry --owner --changes criteria --note "AC1 
 
 ```
 
+## Contract disputes
+
+A Developer that believes a contract file is wrong, such as a signature
+that its task's criteria can't fit, sends a contract dispute. The Contracts
+step wrote the contracts, so the dispute goes to that step's Developer seat
+as a fresh agent, not to the Architect, whose seat is read-only. Like a
+test dispute, it doesn't count as a gate attempt, and the attempt runs again
+once the dispute is settled. The Developer leaves the contract as it is and
+puts the dispute in the `contractDispute` field of its report:
+
+```json
+{
+  "summary": "Implemented the discount.",
+  "criteria": [{ "id": "AC2", "met": false }],
+  "contractDispute": {
+    "file": "src/discount.ts",
+    "reason": "AC2 needs the rate as a parameter, and the contract has no place for it."
+  }
+}
+```
+
+The dispute ends in one of these ways:
+
+| Outcome | When | What happens |
+| :--- | :--- | :--- |
+| Amended | The Contracts step's seat changes the contract and answers `amend`, and the plan's checks pass. | The engine commits the change, and the Developer implements the amended contract. |
+| Rejected | The seat answers `reject`, its change fails the checks, the file isn't a contract file, or the build ran no Contracts step. | The contract stands, and the Developer gets the reason. |
+| Ruled on | A second contract dispute about one file, or a third in one task. | The engine raises a `contract_dispute` escalation for the Project manager, and the task waits. |
+
+The seat may change the contract files, the files that resolutions of the
+Contracts step's escalations gave it, and the owned files of the tasks that
+haven't started, for their stubs, but no test path. The engine puts back
+any other change. Before the engine commits an amendment, the plan's type
+check and lint commands must pass with it, or fail only as they did at
+preflight, or only on lines that name the disputing task's own files other
+than the contract files: that task's Developer adapts its code next.
+
+To rule on a `contract_dispute` escalation, resolve with `clarify` and the
+ruling: the Contracts step's seat applies it to the contract, and the
+Developer's next try reads the outcome. Resolve with `retry` to keep the
+contract as it is. A contract change that the architecture doesn't already
+imply needs a planning meeting first.
+
 ## Files
 
 Each dispute saves `tasks/TASK/dispute-N.json` in the build directory as it
-goes: the claim, the Test engineer's answer, the red check, and the outcome.
-A restarted build continues from the last finished part. An escalated fix
-waits in `tasks/TASK/dispute-N.patch`.
+goes: the claim, the Test engineer's or the Contracts step seat's answer,
+the red check, and the outcome. A contract dispute's file has
+`"kind": "contract"`, and its `test` field names the contract file. Test
+and contract disputes of a task share one numbering. A restarted build
+continues from the last finished part. An escalated fix waits in
+`tasks/TASK/dispute-N.patch`.

@@ -44,6 +44,7 @@ The file holds the following fields:
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
 | `test_dispute` | A second test dispute about one test, or a third in one task, which the Project manager rules on; or a Test engineer's fix that changes what a criterion means, which the owner decides. For details, see [Test disputes](test-disputes.md). | Project manager; owner for a criterion change |
+| `contract_dispute` | A second contract dispute about one contract file, or a third in one task, which the Project manager rules on. For details, see [Contract disputes](test-disputes.md#contract-disputes). | Project manager |
 | `set_aside` | A paused task's saved work no longer applies on top of the tasks that ran since. The patch stays in the task's directory. | Project manager |
 
 A single-session build runs no Contracts step, no tests first, and no

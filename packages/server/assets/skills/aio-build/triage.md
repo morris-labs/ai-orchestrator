@@ -20,6 +20,7 @@ Resolve anything the frozen plan already covers, with
 | A task needs work from a task that hasn't run yet | `reorder --order T2,T1` |
 | The agents misread something the plan implies, a `question_cap` whose answer the plan holds, or a test dispute you rule on | `clarify --note "THE ANSWER"` |
 | A test dispute where the locked test stays as it is | `retry` |
+| A `contract_dispute` you rule on | `clarify --note "THE RULING"`: the Contracts step's Developer applies it to the contract. `retry` keeps the contract. A change that the architecture doesn't already imply needs a planning meeting first |
 | A task needs a file that the plan left out of its owned files, such as an `unowned_files` escalation, or a gate that put back its changes to a file no unfinished task owns | `retry --own FILE,FILE` or `clarify --note "WHY" --own FILE` |
 | A `contracts` escalation that names existing files the Contracts step can't change, such as a route catalog test that needs a case for a new route | `retry --own FILE,FILE`; the step may change them, test paths included, from its next attempt on |
 | A `release_ready` final gate escalation whose summary says that the base branch already had a failure | CI fails on it too, so the build isn't release ready: `retry`, with `--own FILE` for a file the fix calls can't change. When the build can't fix it, such as a test that fails only in the box, hand it to the owner, who accepts it with `retry --owner --changes scope` |
