@@ -151,9 +151,9 @@ Requests:
             resolving it. With retry or clarify, --own gives the
             escalation's task more files to change, such as a file that
             the build plan left out of every task. For a contracts,
-            tests_first, or release_ready escalation, --own gives the
-            step's seat the files, such as an existing catalog test that
-            the Contracts step must change. An escalation for the owner, such as a missing
+            tests_first, review, or release_ready escalation, --own gives
+            the step's seat the files, such as an existing catalog test
+            that the Contracts step must change. An escalation for the owner, such as a missing
             secret, takes only the owner's decision: ask the owner, then
             pass --owner. For a release ready escalation, ask the owner
             whether the build can push its branch and open its pull

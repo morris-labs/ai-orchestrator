@@ -6,6 +6,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `review` escalation takes `--own FILES` with `retry` or `clarify`, as
+  the `contracts`, `tests_first`, and `release_ready` escalations do. The
+  fixer of the next review run that the step starts gets the files in its
+  task context, so a fix that needs a file outside the tasks' owned files
+  no longer stalls the build.
+
 ## [3.8.2] - 2026-12-02
 
 ### Fixed

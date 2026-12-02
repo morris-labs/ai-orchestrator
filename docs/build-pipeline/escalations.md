@@ -177,6 +177,12 @@ escalation:
   covers the files the Test engineer changes.
 - `release_ready`: the UI check's Test engineer and the final gate's
   Developer fix calls may change the files.
+- `review`: the fixer of the next review run that the step starts may
+  change the files, such as a helper that a confirmed finding's fix needs
+  and that no task owns. The fixer's task context lists them. A retry of a
+  run that failed continues that run, whose fixer keeps its first context,
+  so the files reach the fixer only when the step starts a new run, after
+  a run that ended or was cancelled.
 
 The engine refuses a locked test for any step. It records the files in the
 resolution, in the build's `state.json` file, and the step adds the files

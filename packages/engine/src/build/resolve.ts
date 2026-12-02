@@ -5,9 +5,9 @@
 // The Project manager resolves what the build plan already covers: retries,
 // task order, and clarifications, and can give an escalation's task more
 // files to change, such as a file that the plan left out of every task.
-// The Contracts step, tests first, and the final gate fix can get files the
-// same way through their own escalations (see `step-files.ts`). A
-// decision that changes the acceptance
+// The Contracts step, tests first, the review run's fixer, and the final
+// gate fix can get files the same way through their own escalations (see
+// `step-files.ts`). A decision that changes the acceptance
 // criteria, the scope, or the milestones belongs to the owner, so the engine
 // marks such an escalation for the owner instead of resolving it, and an
 // escalation for the owner takes only a decision that names the owner.
@@ -171,7 +171,7 @@ async function checkOwn(
   const own = request.own;
   if (!own) return;
   const kinds =
-    "an escalation with a task, or of a contracts, tests first, or release ready escalation";
+    "an escalation with a task, or of a contracts, tests first, review, or release ready escalation";
   if (request.action !== "retry" && request.action !== "clarify") {
     refuse(`Only a retry or clarify of ${kinds}, can give files to change.`);
   }
