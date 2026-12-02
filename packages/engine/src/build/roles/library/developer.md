@@ -33,7 +33,7 @@ outputs:
     schema:
       type: object
       additionalProperties: false
-      required: [summary, criteria]
+      required: [summary, criteria, dispute, blocked]
       properties:
         summary:
           type: string
@@ -54,37 +54,40 @@ outputs:
                 type: string
                 description: For a criterion that isn't met, what stands in the way.
         dispute:
-          type: object
           description: >-
             A test dispute, when you believe a locked test is wrong. The
             engine sends it to the Test engineer and runs your attempt again,
-            without counting it, once the dispute is settled. Leave it out
-            otherwise.
-          additionalProperties: false
-          required: [test, reason]
-          properties:
-            test:
-              type: string
-              description: The path of the locked test.
-            reason:
-              type: string
+            without counting it, once the dispute is settled. null otherwise.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [test, reason]
+              properties:
+                test:
+                  type: string
+                  description: The path of the locked test.
+                reason:
+                  type: string
+            - type: "null"
         blocked:
-          type: object
           description: >-
             A secret or an external service that the task needs and that you
-            can't reach. Leave it out otherwise.
-          additionalProperties: false
-          required: [kind, name, reason]
-          properties:
-            kind:
-              type: string
-              enum: [secret, service]
-            name:
-              type: string
-              description: The secret's name, as aio-secret lists it, or the service's name.
-            reason:
-              type: string
-              description: What you tried and what failed.
+            can't reach. null otherwise.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [kind, name, reason]
+              properties:
+                kind:
+                  type: string
+                  enum: [secret, service]
+                name:
+                  type: string
+                  description: The secret's name, as aio-secret lists it, or the service's name.
+                reason:
+                  type: string
+                  description: What you tried and what failed.
+            - type: "null"
 permission:
   access: write
   paths: ["{owned}"]

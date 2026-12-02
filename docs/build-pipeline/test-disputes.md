@@ -18,9 +18,13 @@ The Developer leaves the locked test as it is and puts the dispute in the
   "dispute": {
     "test": "test/cart.test.mjs",
     "reason": "AC1 asks for the sum of the prices, but the test wants double."
-  }
+  },
+  "blocked": null
 }
 ```
+
+The report requires both the `dispute` and `blocked` fields. Each takes
+`null` when the Developer has nothing to report in it.
 
 For an answer with a dispute, the engine skips the task gate and keeps the
 task's attempt count. Once the dispute is settled, the same attempt runs

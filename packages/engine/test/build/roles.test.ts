@@ -7,6 +7,7 @@ import {
   loadRole,
   loadRoles,
   parseRole,
+  roleAnswerSchema,
   rolePrompt,
   writablePaths,
   type RoleTask,
@@ -210,5 +211,44 @@ describe("the Developer role", () => {
     expect(prompt).toContain("Don't change, create, or delete any file.");
     expect(prompt).not.toContain("## Contracts");
     expect(prompt).not.toContain("## Tests that must pass");
+  });
+});
+
+describe("the shipped library's answer schemas", () => {
+  /** Every description in `schema`, by its path. */
+  function descriptions(node: unknown, path = ""): Array<[string, string]> {
+    if (Array.isArray(node)) return node.flatMap((n, i) => descriptions(n, `${path}[${i}]`));
+    if (node === null || typeof node !== "object") return [];
+    return Object.entries(node).flatMap(([key, value]) =>
+      key === "description" && typeof value === "string"
+        ? [[path, value] as [string, string]]
+        : descriptions(value, `${path}.${key}`),
+    );
+  }
+
+  it("never tells the model to leave a field out, which a strict schema requires", async () => {
+    // Codex's strict schema requires every field, and a model told to leave
+    // one out couldn't end its answer. A field the answer can go without
+    // takes null instead.
+    const roles = await loadRoles(tempDir("aio-roles-repo-"));
+    const stale = [...roles.values()].flatMap((role) =>
+      descriptions(roleAnswerSchema(role))
+        .filter(([, text]) => /leave (it|them) out|omit (it|them)/i.test(text))
+        .map(([path]) => `${role.name}${path}`),
+    );
+    expect(stale).toEqual([]);
+  });
+
+  it("requires the Developer's dispute and blocked fields and lets each take null", async () => {
+    const role = await loadRole("developer", tempDir("aio-roles-repo-"));
+    // The report is the role's only structured output, so it is the whole answer.
+    const report = roleAnswerSchema(role) as {
+      required: string[];
+      properties: Record<string, { anyOf?: unknown[] }>;
+    };
+    expect(report.required).toEqual(expect.arrayContaining(["dispute", "blocked"]));
+    for (const field of ["dispute", "blocked"]) {
+      expect(report.properties[field]?.anyOf).toContainEqual({ type: "null" });
+    }
   });
 });

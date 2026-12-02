@@ -6,6 +6,13 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Developer's report schema requires its `dispute` and `blocked`
+  fields, and each takes `null` when the Developer has nothing to report.
+  The schema still told the model to leave them out, which contradicts the
+  strict schema that a Codex call requires since 3.8.0.
+
 ## [3.8.2] - 2026-12-02
 
 ### Fixed
