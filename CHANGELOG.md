@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-02
+
 ### Fixed
 
 - The `aio-agent` image installs corepack, pinned as `COREPACK_VERSION` in
