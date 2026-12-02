@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-02
+
 ### Fixed
 
 - A build with UI check criteria no longer stops at release ready on every
