@@ -23,6 +23,13 @@ section's heading must have the form `## [X.Y.Z]`.
   task, and milestone ID, and every field that names one, to plan ID form,
   such as `3-AC1`, and lists the changes in the call file's `renamedIds`.
   The Analyst's schema also states the allowed form.
+- The draft build plan carries the project's gate commands from the
+  Architect. The Architect states the setup, test, type check, and lint
+  commands, with a format check in `lint`, in its design's `commands`, and
+  the draft takes each list that the policy file leaves empty from there.
+  Before, the design had no such field, so a build in a repository whose
+  policy listed no commands drafted a plan without them, and the Project
+  manager copied them in from the Architect's prose by hand.
 
 ## [3.8.2] - 2026-12-02
 

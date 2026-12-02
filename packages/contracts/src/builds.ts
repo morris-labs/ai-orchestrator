@@ -237,8 +237,8 @@ export const BuildTaskSchema = z
 export type BuildTask = z.infer<typeof BuildTaskSchema>;
 
 /**
- * The commands the task gate runs, which the Project manager seeds from the
- * policy file. Preflight runs the `setup` commands once, before every other
+ * The commands the task gate runs, which the draft plan takes from the
+ * policy file and the Architect's design. Preflight runs the `setup` commands once, before every other
  * command, to make the fresh build worktree ready: to install its
  * dependencies, for example.
  */
@@ -251,6 +251,30 @@ export const BuildCommandsSchema = z
   })
   .strict();
 export type BuildCommands = z.infer<typeof BuildCommandsSchema>;
+
+/** A gate command as the Architect states it: the command line, or a command with its folder. */
+const DesignCommandSchema = z.union([
+  z
+    .string()
+    .min(1)
+    .transform((command) => ({ command })),
+  PolicyCommandSchema,
+]);
+
+/**
+ * The project's gate commands as the Architect states them, by list. The
+ * draft plan takes each list that the policy file leaves empty from here.
+ * A format check, such as `prettier --check .`, goes in `lint`.
+ */
+export const DesignCommandsSchema = z
+  .object({
+    setup: z.array(DesignCommandSchema).default([]),
+    test: z.array(DesignCommandSchema).default([]),
+    typecheck: z.array(DesignCommandSchema).default([]),
+    lint: z.array(DesignCommandSchema).default([]),
+  })
+  .strict();
+export type DesignCommands = z.infer<typeof DesignCommandsSchema>;
 
 /** The GitHub issue a build plan starts from. `url` links back to it. */
 export const BuildIssueSchema = z
@@ -459,6 +483,11 @@ export const BuildDesignSchema = z
     sharedFiles: z.array(RepoPathSchema).default([]),
     milestones: z.array(BuildMilestoneSchema).min(1),
     tasks: z.array(BuildTaskSchema).min(1),
+    /**
+     * The project's gate commands: setup, test, type check, and lint.
+     * Absent in a design saved before the Architect stated them.
+     */
+    commands: DesignCommandsSchema.nullish(),
   })
   .strict()
   .superRefine((design, ctx) => {
@@ -581,7 +610,12 @@ export type BuildPlanInput = z.input<typeof BuildPlanSchema>;
 
 /** What a draft plan takes beyond the planning seats' answers. */
 export interface BuildPlanExtras {
-  commands: z.input<typeof BuildCommandsSchema>;
+  /**
+   * The policy file's commands. Each list that holds a command wins over
+   * the Architect's list; the draft takes each empty or absent one from
+   * the design.
+   */
+  commands: Partial<z.input<typeof BuildCommandsSchema>>;
   issue?: BuildIssueInput | null;
   push?: boolean | null;
 }
@@ -613,10 +647,27 @@ export function draftBuildPlan(
     sharedFiles: design.sharedFiles,
     milestones: design.milestones,
     tasks: design.tasks,
-    commands: extras.commands,
+    commands: draftCommands(extras.commands, design.commands),
     push: extras.push ?? null,
     // Absent rather than empty, so that a plan without questions keeps its hash.
     ...(defaulted.length > 0 ? { defaultedAnswers: defaulted } : {}),
+  };
+}
+
+/** Each command list of the policy that holds a command, and the Architect's for the rest. */
+function draftCommands(
+  policy: BuildPlanExtras["commands"],
+  design: DesignCommands | null | undefined,
+): z.input<typeof BuildCommandsSchema> {
+  const pick = (list: keyof DesignCommands) => {
+    const own = policy[list] ?? [];
+    return own.length > 0 ? own : (design?.[list] ?? []);
+  };
+  return {
+    setup: pick("setup"),
+    test: pick("test"),
+    typecheck: pick("typecheck"),
+    lint: pick("lint"),
   };
 }
 

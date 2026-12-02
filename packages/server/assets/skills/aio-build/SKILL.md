@@ -209,7 +209,11 @@ The team path, in order:
 4. The engine drafts the plan in `planning/draft.json` and rewrites it after
    every seat answer, unless you edited it: then it keeps your edits and
    writes its own draft to `planning/draft.engine.json`. To change the plan
-   by hand, edit the draft or a copy of it, and freeze that file.
+   by hand, edit the draft or a copy of it, and freeze that file. The
+   draft's `commands` take each list that the policy file sets from the
+   policy, and each list it leaves empty from the Architect's `commands`,
+   so you don't copy the gate commands in by hand. Check that `setup`
+   installs the dependencies.
 
 ### Ask only what changes a criterion
 

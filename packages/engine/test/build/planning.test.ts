@@ -235,6 +235,42 @@ describe("planning a build", () => {
     expect(record.calls).toEqual([expect.objectContaining({ seat: "analyst", status: "failed" })]);
   });
 
+  it("carries the Architect's gate commands into the draft for each list the policy leaves empty", async () => {
+    const world = await planningWorld();
+    // The policy sets only the test command, as for a repository with no code yet.
+    writeFileSync(
+      join(world.root, ".aio/policy.yaml"),
+      "version: 1\ntests:\n  - command: node test/cart.test.mjs\n",
+    );
+    const commands = {
+      setup: ["corepack enable", "pnpm install --frozen-lockfile"],
+      test: ["pnpm test"],
+      typecheck: ["pnpm typecheck"],
+      lint: ["pnpm lint", "pnpm format:check"],
+    };
+    world.script({
+      claude: [
+        { match: "You are the Analyst", output: SPEC },
+        { match: "You are the Architect", output: { ...DESIGN, commands } },
+      ],
+    });
+
+    await plan(world);
+
+    const draft = BuildPlanSchema.parse(JSON.parse(world.file(SLUG, "planning/draft.json")));
+    expect(draft.commands).toEqual({
+      setup: [{ command: "corepack enable" }, { command: "pnpm install --frozen-lockfile" }],
+      test: [{ command: "node test/cart.test.mjs" }],
+      typecheck: [{ command: "pnpm typecheck" }],
+      lint: [{ command: "pnpm lint" }, { command: "pnpm format:check" }],
+    });
+    // The Architect hears which lists the policy sets.
+    const architectPrompt = world.calls().find((c) => c.prompt.includes("You are the Architect"));
+    expect(architectPrompt?.prompt).toContain("node test/cart.test.mjs");
+    const { plan: frozen } = await world.manager.freeze(freeze({ push: false }));
+    expect(frozen.commands.lint).toEqual(draft.commands.lint);
+  });
+
   it("normalizes plan IDs that hold other characters, such as #, in each seat's answer", async () => {
     const world = await planningWorld();
     const owner = "The owner wants it on the cart page.";
