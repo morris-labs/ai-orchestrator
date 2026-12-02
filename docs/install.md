@@ -473,8 +473,8 @@ The `scripts/` directory holds the following release tools:
 - `scripts/set-version.sh VERSION`: sets `VERSION` in every workspace
   `package.json` file and in the `AIO_ENGINE_VERSION` pin. CI runs
   `scripts/set-version.sh --check` and fails when they disagree.
-- `scripts/bump-versions.sh`: refreshes the Claude Code, Codex, Copilot, and
-  nvm pins in `image/versions.env`. With `--base`, it also moves the base
+- `scripts/bump-versions.sh`: refreshes the Claude Code, Codex, Copilot,
+  corepack, and nvm pins in `image/versions.env`. With `--base`, it also moves the base
   image digest in `image/Dockerfile`.
 - `scripts/build-image.sh --update-cli`: resolves the latest CLI versions from
   npm, writes them to `image/versions.env`, and builds the image with them.

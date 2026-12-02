@@ -331,7 +331,10 @@ class ImageTest(unittest.TestCase):
         pins = read_versions()
         self.assertEqual(
             set(pins),
-            {"AIO_ENGINE_VERSION", "CLAUDE_CODE_VERSION", "CODEX_VERSION", "COPILOT_VERSION", "NVM_VERSION"},
+            {
+                "AIO_ENGINE_VERSION", "CLAUDE_CODE_VERSION", "CODEX_VERSION", "COPILOT_VERSION",
+                "COREPACK_VERSION", "NVM_VERSION",
+            },
         )
         for key, value in pins.items():
             self.assertIn(key, args)
@@ -352,6 +355,37 @@ class ImageTest(unittest.TestCase):
         # The CLI layer comes after the package layer, and the engine after both.
         order = [text.index(s) for s in ("ARG CACHEBUST_PACKAGES", "ARG CACHEBUST=", "COPY dist/")]
         self.assertEqual(order, sorted(order))
+
+    def test_nvm_node_has_corepack_and_pnpm(self):
+        # Node.js 25 and later ship no corepack. Without one in the nvm node
+        # that PATH finds first, `corepack enable` falls through to
+        # /usr/bin/corepack, which the box user can't use to write /usr/bin,
+        # and `pnpm` isn't found. The image installs the pinned corepack into
+        # the nvm node as the box user and links its shims there.
+        text = DOCKERFILE.read_text()
+        path_line = text.index("ENV PATH=${NVM_DIR}/current/bin:")
+        step = text[text.index("ARG COREPACK_VERSION"):text.index("USER root", path_line)]
+        self.assertGreater(text.index("ARG COREPACK_VERSION"), path_line)
+        self.assertIn('"${bin}/npm" install -g --no-audit --no-fund "corepack@${COREPACK_VERSION}"', step)
+        self.assertIn('"${bin}/corepack" enable', step)
+        self.assertIn("for tool in corepack pnpm pnpx yarn yarnpkg", step)
+        self.assertIn("ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0", step)
+        self.assertNotRegex(step, r"(?m)^USER ")
+        # The system Node.js has its pnpm shim too, for commands that put
+        # /usr/bin first on PATH.
+        system = text[text.index("setup_22.x"):text.index("ARG NVM_VERSION")]
+        self.assertIn("/usr/bin/corepack enable", system)
+        self.assertLess(system.index("/usr/bin/corepack enable"), system.index("USER ${USER_NAME}"))
+
+    def test_cli_install_uses_the_system_node(self):
+        # /usr/bin/npm runs on whatever `node` PATH finds. With the nvm node
+        # first, it installs the CLIs into the box user's nvm directory as
+        # root, so the CLI step resets PATH before it runs npm.
+        text = DOCKERFILE.read_text()
+        step = text[text.index("ARG CACHEBUST="):text.index("COPY dist/")]
+        reset = step.index("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        self.assertLess(reset, step.index("/usr/bin/npm install -g"))
+        self.assertIn('test "${root}" = /usr/lib/node_modules', step)
 
     def test_no_passwordless_sudo(self):
         # Container root is host root on the bind mounts, so the image must

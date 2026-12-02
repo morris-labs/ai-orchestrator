@@ -6,6 +6,20 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `aio-agent` image installs corepack, pinned as `COREPACK_VERSION` in
+  `image/versions.env`, into the nvm Node.js that `PATH` finds first, and
+  links its `pnpm` and `yarn` shims there. The current Node.js LTS ships no
+  corepack, so `corepack enable` fell through to the system one, failed to
+  write `/usr/bin`, and left `pnpm` missing in builds, also after a
+  container restart. The system Node.js 22 gets its `pnpm` shim at build
+  too, and `COREPACK_ENABLE_DOWNLOAD_PROMPT=0` stops `pnpm` from waiting for
+  a download prompt.
+- The `aio-agent` image installs the agent CLIs with the system Node.js into
+  `/usr/lib/node_modules`. Before, `/usr/bin/npm` ran on the nvm node and
+  put them into the box user's nvm directory, owned by root.
+
 ## [3.8.2] - 2026-12-02
 
 ### Fixed

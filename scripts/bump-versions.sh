@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Refreshes the pins in image/versions.env: the three agent CLIs from npm
-# and the nvm installer from GitHub. With --base, also moves the base image
+# Refreshes the pins in image/versions.env: the three agent CLIs and
+# corepack from npm, and the nvm installer from GitHub. With --base, also
+# moves the base image
 # digest in image/Dockerfile to the digest ubuntu:26.04 has today.
 #
 # The script changes only the pinned values and the "Recorded" date. Review
@@ -21,7 +22,7 @@ usage() {
   cat <<USAGE
 Usage: $(basename "$0") [--base]
 
-Refreshes the CLI and nvm pins in image/versions.env.
+Refreshes the CLI, corepack, and nvm pins in image/versions.env.
 
 Options:
   --base      Also refresh the ubuntu:$BASE_TAG digest in image/Dockerfile.
@@ -54,6 +55,7 @@ pin_npm_latest() {
 pin_npm_latest CLAUDE_CODE_VERSION @anthropic-ai/claude-code
 pin_npm_latest CODEX_VERSION @openai/codex
 pin_npm_latest COPILOT_VERSION @github/copilot
+pin_npm_latest COREPACK_VERSION corepack
 
 nvm_tag="$(curl -fsSL https://api.github.com/repos/nvm-sh/nvm/releases/latest |
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).tag_name))')" ||
