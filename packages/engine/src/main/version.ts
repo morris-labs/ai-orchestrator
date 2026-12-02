@@ -31,3 +31,16 @@ export function readPackageVersion(): string {
   }
   return engineIdentity(pkg.version, hash);
 }
+
+let running: string | null = null;
+
+/**
+ * The identity of the engine that runs in this process: `readPackageVersion()`
+ * as the first call read it. A package install that replaces the engine's
+ * files on disk doesn't change it, so it names the code that runs, not the
+ * code that a restart would run.
+ */
+export function runningEngineVersion(): string {
+  running ??= readPackageVersion();
+  return running;
+}

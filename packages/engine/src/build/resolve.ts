@@ -25,6 +25,7 @@ import {
   type EscalationResolve,
 } from "@aio/contracts";
 import { EngineError } from "../api/core-interface.js";
+import { runningEngineVersion } from "../main/version.js";
 import type { BuildContext } from "./context.js";
 import { pathMatcher } from "./paths.js";
 import { reopenContracts } from "./steps/contracts.js";
@@ -219,6 +220,7 @@ async function writeDefectNote(
   );
   const details = typeof saved?.details === "string" ? saved.details.trim() : "";
   const { slug } = ctx.state;
+  const engine = runningEngineVersion();
   const lines = [
     `# Engine defect: build ${slug}, escalation ${escalation.id}`,
     "",
@@ -228,6 +230,10 @@ async function writeDefectNote(
     `the owner resumes the build with \`aio-build resume ${slug}\`, and the`,
     `resolution (${request.action}) runs.`,
     "",
+    `The engine that ran the build was version ${engine}. To tell whether a`,
+    `new engine runs, compare it with the \`Engine:\` line of \`aio-build status ${slug}\`:`,
+    "a different version means the engine was reinstalled and restarted.",
+    "",
     "## The defect",
     "",
     request.note ?? "",
@@ -236,6 +242,7 @@ async function writeDefectNote(
     "",
     `- ID: ${escalation.id}`,
     `- Kind: ${escalation.kind}`,
+    `- Engine: ${engine}`,
     `- Task: ${escalation.taskId ?? "none, a build step"}`,
     `- Step: ${ctx.state.step}`,
     `- File: \`${escalation.file}\``,

@@ -146,12 +146,20 @@ export const BuildSocketResponseSchema = z.object({ build: BuildStateSchema });
 export type BuildSocketResponse = z.infer<typeof BuildSocketResponseSchema>;
 
 /**
+ * The version of the engine that answered, as `aio-engine --version` prints
+ * it, with its content hash. It names the engine that runs, which a package
+ * install replaces only when the engine restarts. Absent from an engine
+ * older than the field.
+ */
+const EngineVersionField = { engine: z.string().min(1).optional() };
+
+/**
  * The answer to a status request: the build's state, or, for a build that is
- * still in planning, its planning record.
+ * still in planning, its planning record, with the engine's version.
  */
 export const BuildSocketStatusSchema = z.union([
-  BuildSocketResponseSchema,
-  z.object({ planning: BuildPlanningSchema }),
+  BuildSocketResponseSchema.extend(EngineVersionField),
+  z.object({ planning: BuildPlanningSchema, ...EngineVersionField }),
 ]);
 export type BuildSocketStatus = z.infer<typeof BuildSocketStatusSchema>;
 

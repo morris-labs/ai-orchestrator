@@ -268,6 +268,13 @@ The engine then does the following:
 3. Pauses the build, with `pausedBy` set to `engine_defect`, and names the
    note in the build's `STATUS.md` file.
 
+The note also records the version of the engine that ran the build, on
+its `- Engine:` line. `aio-build status SLUG` prints the version of the
+engine that runs on its `Engine:` line, and `--json` gives it as the
+`engine` field. The engine reads its version when it starts, so after a
+package install the line changes once the engine restarted. When the two
+versions differ, a new engine runs.
+
 No agent runs while the build waits. A box start doesn't resume the
 build: only the owner's resume does, once the engine fix is installed. The
 resolution's action then runs, and the build continues as after any other

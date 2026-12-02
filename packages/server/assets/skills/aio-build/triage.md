@@ -55,7 +55,9 @@ The engine writes the engine defect note to `engine-defects/EN.md` in the
 build directory, names it in `STATUS.md`, and pauses the build. Tell the
 owner the note's full path and that a separate session must fix the
 engine. Resume with `aio-build resume SLUG` only when the owner says the
-fix is installed; the resolution then runs, and the build continues.
+fix is installed, or when the `Engine:` line of `aio-build status SLUG`
+differs from the note's `- Engine:` line (see "Tell which engine runs" in
+the `SKILL.md` file); the resolution then runs, and the build continues.
 
 ### Level `owner`: the owner decides
 

@@ -8,6 +8,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
+- The Project manager can tell whether a new engine runs after the owner
+  installs an engine fix. `aio-build status SLUG` prints an `Engine:` line
+  with the running engine's version and content hash, and `--json` gives it
+  as `engine`. Each engine defect note records the version that ran when
+  the defect was found. The `aio-build` skill tells the Project manager to
+  compare the two, and never to judge an install from the engine's files
+  on disk: after a reinstall, a Project manager read the compiled code,
+  concluded that the fix was missing, and kept a fixed build paused.
 - A build no longer reports release ready while CI would fail on a failure
   that the base branch already had, such as a formatter check on a file the
   build never touched. The final gate before release runs the plan's full
