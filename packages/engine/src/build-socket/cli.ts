@@ -111,8 +111,11 @@ Requests:
             the base the planning seats read, or HEAD without one. A base
             other than the planning base is refused.
   status    Print the state of build SLUG: its status, step, tasks, and
-            escalations. For a build in planning, print its planning
-            record: the seat calls, the meetings, and the frozen plan.
+            escalations, and the version of the engine that runs it. For
+            a build in planning, print its planning record: the seat
+            calls, the meetings, and the frozen plan. The engine line
+            names the engine that runs, so after an install it changes
+            only once the engine restarted.
   pause     Pause build SLUG. The engine finishes the agent call or
             gate in progress first; once nothing runs, status shows the
             build as paused (idle), and the worktree holds still.
@@ -151,9 +154,9 @@ Requests:
             resolving it. With retry or clarify, --own gives the
             escalation's task more files to change, such as a file that
             the build plan left out of every task. For a contracts,
-            tests_first, or release_ready escalation, --own gives the
-            step's seat the files, such as an existing catalog test that
-            the Contracts step must change. An escalation for the owner, such as a missing
+            tests_first, review, or release_ready escalation, --own gives
+            the step's seat the files, such as an existing catalog test
+            that the Contracts step must change. An escalation for the owner, such as a missing
             secret, takes only the owner's decision: ask the owner, then
             pass --owner. For a release ready escalation, ask the owner
             whether the build can push its branch and open its pull
@@ -612,14 +615,18 @@ function pausedByText(build: BuildState): string {
   return `an engine defect${note ? `, see ${note}` : ""}; the owner resumes the build once a separate session fixes the engine`;
 }
 
-/** The build's state as text for a person to read. */
-export function formatBuild(build: BuildState): string {
+/**
+ * The build's state as text for a person to read. With `engine`, the
+ * version of the engine that answered, which a status request names.
+ */
+export function formatBuild(build: BuildState, engine?: string): string {
   const lines = [
     `Build ${build.slug}: ${build.status}${build.idle ? " (idle)" : ""}, step ${build.step}`,
     `Title: ${build.title}`,
     `Branch: ${build.branch}`,
     `Worktree: ${build.worktree}`,
   ];
+  if (engine) lines.push(`Engine: ${engine}`);
   if (build.boxId) lines.push(`Box: ${build.boxId}`);
   if (build.pausedBy) lines.push(`Paused by: ${pausedByText(build)}`);
   if (build.pausedUntil) lines.push(`Paused until: ${build.pausedUntil}`);
@@ -948,10 +955,19 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       io.stdout(command.json ? json(decisions) : formatDecisions(command.slug, decisions));
     } else if (command.kind === "status") {
       const answer = await client.send("status", body);
+      const engine = answer.engine ? { engine: answer.engine } : {};
       if ("planning" in answer) {
-        io.stdout(command.json ? json(answer.planning) : formatPlanning(answer.planning));
+        io.stdout(
+          command.json
+            ? json({ ...answer.planning, ...engine })
+            : `${formatPlanning(answer.planning)}${answer.engine ? `Engine: ${answer.engine}\n` : ""}`,
+        );
       } else {
-        io.stdout(command.json ? json(answer.build) : formatBuild(answer.build));
+        io.stdout(
+          command.json
+            ? json({ ...answer.build, ...engine })
+            : formatBuild(answer.build, answer.engine),
+        );
       }
     } else {
       const { build } = await client.send(command.kind, body);

@@ -405,6 +405,44 @@ describe("the review step", () => {
     expect(state.escalations.map((e) => e.status)).toEqual(["resolved", "resolved"]);
   });
 
+  it("gives the fixer of the next review run the files that a retry with --own names", async () => {
+    const world = await buildWorld({ review: true });
+    const fix: MockResponse = {
+      output: { fixed: ["F-0001"], notFixed: [], summary: "Counted the quantity." },
+      writeFiles: { "src/cart.mjs": CART_WRONG },
+      commit: "fix(cart): count item quantity (F-1)",
+    };
+    world.script({ claude: reviewers(fix), codex: reviewers(fix) });
+    await world.start("cart-total");
+    await world.settle("cart-total");
+    await world.manager.resolve("cart-total", {
+      escalation: "E1",
+      action: "decide",
+      decision: { option: "cancel" },
+    });
+    await world.waitFor("cart-total", (s) => s.escalations.length === 2);
+
+    // The fix needs a file that no task owns, so the Project manager gives it.
+    await world.manager.resolve("cart-total", {
+      escalation: "E2",
+      action: "retry",
+      own: ["src/rounding.mjs"],
+      note: "The fixer may change the rounding helper.",
+    });
+    const state = await world.waitFor("cart-total", (s) => s.step === "release_ready");
+
+    expect(state.escalations[1]).toMatchObject({
+      kind: "review",
+      status: "resolved",
+      resolution: { action: "retry", own: ["src/rounding.mjs"] },
+    });
+    const { runId } = JSON.parse(world.file("cart-total", "review/run.json")) as ReviewFile;
+    const run = await world.runs.get(runId);
+    expect(run?.request.build?.fixer.context).toContain(
+      "The Project manager gave the fixer these files to change beyond the tasks' owned files: src/rounding.mjs.",
+    );
+  });
+
   it("gates with the plan's commands over the policy file's, and keeps the policy file's rules", async () => {
     const world = await buildWorld({ review: true });
     mkdirSync(join(world.root, ".aio"), { recursive: true });

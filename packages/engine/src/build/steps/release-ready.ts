@@ -14,11 +14,17 @@
 //    pull request's title and description.
 // 3. The final gate (`release/gate.json`, saved only when it passes): the
 //    plan's full test, type check, and lint commands, on the build branch
-//    with the Scribe's record. Known failing and flaky tests from the
-//    baseline don't fail it. A failure goes to a Developer call with the
+//    with the Scribe's record. CI runs the same commands with no base to
+//    compare against, so the final gate doesn't excuse a failure that the
+//    base already had, as the earlier gates do: only a flaky test from the
+//    baseline doesn't fail it. A failure goes to a Developer call with the
 //    gate's report, at most `FINAL_GATE_FIXES` times
 //    (`release/gate-fixes.json`), and the gate runs again after each one.
-//    A failure past that escalates.
+//    The call may also change the files that an inherited failure names. A
+//    failure past that escalates, and the escalation names the inherited
+//    failures. Only the owner can accept them, with a resolution that
+//    changes the scope; the gate then excuses the baseline's failures, and
+//    the pull request lists them as known failing tests.
 // 4. The pull request description (`release/pull-request.md`): the Scribe's
 //    text, with the criteria, the owner checks, the known failing tests that
 //    still fail, the known failing tests that the build fixed, and the flaky
@@ -60,6 +66,7 @@ import {
   type BaselineTests,
   type TestBaseline,
 } from "../baseline.js";
+import { namedPaths } from "../paths.js";
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import {
@@ -502,6 +509,85 @@ function stillFailing(result: TaskGateResult): BaselineTests[] {
     .filter((e) => e.failures.length > 0);
 }
 
+/**
+ * True when the owner accepted the failures that the base already had: a
+ * resolved release ready escalation whose owner's decision changes the scope.
+ */
+function inheritedAccepted(ctx: BuildContext): boolean {
+  return ctx.state.escalations.some(
+    (e) =>
+      e.kind === "release_ready" &&
+      e.status === "resolved" &&
+      e.resolution?.by === "owner" &&
+      e.resolution.changes.includes("scope"),
+  );
+}
+
+/**
+ * The baseline that the final gate compares against. CI runs the plan's
+ * commands with no base to compare against, so the final gate excuses only
+ * the flaky tests: a known failing test or a type check or lint failure that
+ * the base already had fails it. Once the owner accepted those failures, the
+ * whole baseline applies, as in the earlier gates.
+ */
+async function finalGateBaseline(ctx: BuildContext): Promise<TestBaseline> {
+  const baseline = await loadBaseline(ctx.store);
+  if (inheritedAccepted(ctx)) return baseline;
+  return { ...baseline, knownFailing: [], checks: [] };
+}
+
+/** A failing command's lines that the base already had, as preflight recorded them. */
+interface InheritedFailure {
+  command: string;
+  lines: string[];
+}
+
+/**
+ * The failures of the final gate that preflight recorded on the base: the
+ * known failing tests of each failing test command, and the diagnostic lines
+ * of each failing type check or lint command that it printed at preflight.
+ */
+function inheritedFailures(result: TaskGateResult, baseline: TestBaseline): InheritedFailure[] {
+  return result.commands
+    .filter((c) => !c.passed)
+    .flatMap((c) => {
+      const known =
+        c.kind === "test"
+          ? baseline.knownFailing
+              .filter((e) => commandKey(e) === commandKey(c))
+              .flatMap((e) => e.failures)
+          : (baseline.checks ?? [])
+              .filter((e) => e.kind === c.kind && commandKey(e) === commandKey(c))
+              .flatMap((e) => e.lines);
+      const seen = c.kind === "test" ? testFailures(c) : (c.diagnostics ?? []);
+      const lines = seen.filter((line) => known.includes(line));
+      return lines.length > 0 ? [{ command: c.command, lines }] : [];
+    });
+}
+
+/**
+ * The existing files that the inherited failures name, in their commands or
+ * their lines, which a fix call may change.
+ */
+async function inheritedFiles(
+  ctx: BuildContext,
+  inherited: readonly InheritedFailure[],
+): Promise<string[]> {
+  const named = [
+    ...new Set(
+      inherited.flatMap((f) =>
+        [f.command, ...f.lines].flatMap((line) => namedPaths(line, ctx.worktree.path)),
+      ),
+    ),
+  ];
+  return ctx.worktree.existingAt(await ctx.worktree.head(), named);
+}
+
+/** The inherited failures as lines for a prompt or an escalation. */
+function inheritedLines(inherited: readonly InheritedFailure[]): string[] {
+  return inherited.flatMap((f) => [`- \`${f.command}\`:`, ...f.lines.map((l) => `  ${l}`)]);
+}
+
 /** Runs the plan's full test, type check, and lint commands once on the build branch. */
 async function runFinalGate(ctx: BuildContext): Promise<TaskGateResult> {
   const result = await runTaskGate({
@@ -511,7 +597,7 @@ async function runFinalGate(ctx: BuildContext): Promise<TaskGateResult> {
     writable: ["**"],
     commands: ctx.plan.commands,
     shell: ctx.services.shell,
-    baseline: await loadBaseline(ctx.store),
+    baseline: await finalGateBaseline(ctx),
     // The build exists to make its tasks' tests pass, so the baseline never excuses them.
     protect: ctx.plan.tasks.flatMap((t) => t.tests),
     signal: ctx.signal,
@@ -531,14 +617,17 @@ async function gateFixTask(
   n: number,
   locked: boolean,
 ): Promise<RoleTask> {
+  const inherited = inheritedFailures(result, await loadBaseline(ctx.store));
   // Every file the plan's tasks own, every file the build changed, such as
-  // the review fixer's and the Scribe's, and every file that a resolution of
-  // a release ready escalation gave the step.
+  // the review fixer's and the Scribe's, every file that a resolution of a
+  // release ready escalation gave the step, and every file that a failure
+  // the base already had names.
   const owned = [
     ...new Set([
       ...ctx.plan.tasks.flatMap((t) => t.ownedFiles),
       ...(await ctx.worktree.changedSince(ctx.state.base)),
       ...stepGrants(ctx.state.escalations, "release_ready"),
+      ...(await inheritedFiles(ctx, inherited)),
     ]),
   ].sort();
   return {
@@ -552,6 +641,13 @@ async function gateFixTask(
     criteria: ctx.plan.criteria.map((c) => ({ id: c.id, text: c.text })),
     context: [
       `This is fix ${n} of at most ${FINAL_GATE_FIXES}. After it, the engine runs the final gate again; a gate that still fails after the last fix goes to the Project manager.`,
+      ...(inherited.length > 0
+        ? [
+            "",
+            "Some of these failures were on the base branch before the build started, so the earlier gates let them pass. CI runs the same commands with no base to compare against, so fix them too. You may change the files they name. The failures from the base:",
+            ...inheritedLines(inherited),
+          ]
+        : []),
       ...(locked ? ["", LOCKED_FORMAT_NOTE] : []),
       "",
       "The final gate's report:",
@@ -632,15 +728,25 @@ async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
     const fixes = (await ctx.store.readJson<GateFixes>(fixesPath)) ?? { round: 0, attempts: 0 };
     if (fixes.attempts >= FINAL_GATE_FIXES) {
       const failed = result.commands.filter((c) => !c.passed);
+      const inherited = inheritedFailures(result, await loadBaseline(ctx.store));
       await ctx.escalate({
         kind: "release_ready",
         level: "project_manager",
         taskId: null,
-        summary: `The final gate before release failed: ${failed.map((c) => `${c.kind} \`${c.command}\``).join(", ")}.`,
+        summary: `The final gate before release failed: ${failed.map((c) => `${c.kind} \`${c.command}\``).join(", ")}.${inherited.length > 0 ? " The base branch already had some of these failures, and CI fails on them too." : ""}`,
         details: [
           gateReport(result),
           "",
-          `The Developer tried to fix it ${fixes.attempts} times, and the gate still fails. A retry gives the Developer ${FINAL_GATE_FIXES} more fix calls.`,
+          `The Developer tried to fix it ${fixes.attempts} times, and the gate still fails. A retry gives the Developer ${FINAL_GATE_FIXES} more fix calls, and --own FILES gives the fix calls files outside their paths.`,
+          ...(inherited.length > 0
+            ? [
+                "",
+                "These failures were on the base branch before the build started. The earlier gates compared against the base and let them pass, but CI runs the same commands with no base to compare against, so the pull request would fail its checks:",
+                ...inheritedLines(inherited),
+                "",
+                "The fix calls may change the files that these failures name. When the build can't fix them, such as a test that fails only in the box, hand the escalation to the owner. The owner accepts them with retry --owner --changes scope; the final gate then excuses them, and the pull request lists them as known failing tests.",
+              ]
+            : []),
         ].join("\n"),
       });
       return null;

@@ -19,7 +19,7 @@ section's heading must have the form `## [X.Y.Z]`.
 - The `aio-agent` image installs the agent CLIs with the system Node.js into
   `/usr/lib/node_modules`. Before, `/usr/bin/npm` ran on the nvm node and
   put them into the box user's nvm directory, owned by root.
-- The Developer's report schema requires its `dispute` and `blocked`
+- The Developer's report schema requires its `dispute`, `contractDispute`, and `blocked`
   fields, and each takes `null` when the Developer has nothing to report.
   The schema still told the model to leave them out, which contradicts the
   strict schema that a Codex call requires since 3.8.0.
@@ -41,6 +41,37 @@ section's heading must have the form `## [X.Y.Z]`.
   Before, the design had no such field, so a build in a repository whose
   policy listed no commands drafted a plan without them, and the Project
   manager copied them in from the Architect's prose by hand.
+- A Developer's dispute of a contract now reaches the Contracts step. Before,
+  a Developer could only ask the Architect, whose seat is read-only, so
+  nothing changed the contract or recorded a refusal. A Developer puts a
+  contract dispute in its report's `contractDispute` field, with the file
+  and its reason. The Contracts step's Developer seat amends the contract,
+  which the engine commits once the plan's type check and lint commands
+  pass, or refuses it with a reason that the dispute file records. The
+  dispute doesn't count as an attempt. A second dispute about one contract,
+  or a third in one task, raises a `contract_dispute` escalation for the
+  Project manager.
+- The Project manager can tell whether a new engine runs after the owner
+  installs an engine fix. `aio-build status SLUG` prints an `Engine:` line
+  with the running engine's version and content hash, and `--json` gives it
+  as `engine`. Each engine defect note records the version that ran when
+  the defect was found. The `aio-build` skill tells the Project manager to
+  compare the two, and never to judge an install from the engine's files
+  on disk: after a reinstall, a Project manager read the compiled code,
+  concluded that the fix was missing, and kept a fixed build paused.
+- A build no longer reports release ready while CI would fail on a failure
+  that the base branch already had, such as a formatter check on a file the
+  build never touched. The final gate before release runs the plan's full
+  commands with no base comparison: only a flaky test is excused. The final
+  gate's fix calls get the files that such an inherited failure names, and
+  a failure that remains raises a `release_ready` escalation that says the
+  base had it. Only the owner can accept an inherited failure, with
+  `--changes scope`; the pull request then lists it as known failing.
+- A `review` escalation takes `--own FILES` with `retry` or `clarify`, as
+  the `contracts`, `tests_first`, and `release_ready` escalations do. The
+  fixer of the next review run that the step starts gets the files in its
+  task context, so a fix that needs a file outside the tasks' owned files
+  no longer stalls the build.
 
 ## [3.8.2] - 2026-12-02
 

@@ -44,6 +44,7 @@ The file holds the following fields:
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
 | `test_dispute` | A second test dispute about one test, or a third in one task, which the Project manager rules on; or a Test engineer's fix that changes what a criterion means, which the owner decides. For details, see [Test disputes](test-disputes.md). | Project manager; owner for a criterion change |
+| `contract_dispute` | A second contract dispute about one contract file, or a third in one task, which the Project manager rules on. For details, see [Contract disputes](test-disputes.md#contract-disputes). | Project manager |
 | `set_aside` | A paused task's saved work no longer applies on top of the tasks that ran since. The patch stays in the task's directory. | Project manager |
 
 A single-session build runs no Contracts step, no tests first, and no
@@ -74,6 +75,30 @@ fix calls ran. A retry of that escalation gives the Developer two more fix
 calls before the gate escalates again. The engine puts back a fix call's
 changes outside those files and its changes to a locked test beyond the
 test's formatting.
+
+The final gate runs the plan's full commands as CI does, with no base to
+compare against: a known failing test or a type check or lint failure that
+the base already had at preflight fails it, though the task gates let it
+pass. The fix calls also get the existing files that such an inherited
+failure names, such as a file that the formatter check reports, and their
+report lists the inherited failures. When an inherited failure remains
+after the fix calls, the escalation's summary says that the base branch
+already had it, and its details list it. Resolve the escalation in one of
+these ways:
+
+- To give the Developer more fix calls, retry, with `--own FILES` for files
+  that the failure needs and that no fix call may change.
+- When the build can't fix the failure, such as a test that fails only in
+  the box, hand the escalation to the owner. The owner accepts the
+  inherited failures with a decision that changes the scope:
+
+  ```bash
+  aio-build resolve SLUG ESCALATION retry --owner --changes scope --note "THE OWNER'S ANSWER"
+
+  ```
+
+  The final gate then excuses the baseline's failures, as the task gates
+  do, and the pull request lists them as known failing tests.
 
 An agent call that runs past its time limit, or that the vendor stops at
 the model's output limit, such as Codex's `max_output_tokens`, fails with a
@@ -177,6 +202,12 @@ escalation:
   covers the files the Test engineer changes.
 - `release_ready`: the UI check's Test engineer and the final gate's
   Developer fix calls may change the files.
+- `review`: the fixer of the next review run that the step starts may
+  change the files, such as a helper that a confirmed finding's fix needs
+  and that no task owns. The fixer's task context lists them. A retry of a
+  run that failed continues that run, whose fixer keeps its first context,
+  so the files reach the fixer only when the step starts a new run, after
+  a run that ended or was cancelled.
 
 The engine refuses a locked test for any step. It records the files in the
 resolution, in the build's `state.json` file, and the step adds the files
@@ -237,6 +268,13 @@ The engine then does the following:
    file.
 3. Pauses the build, with `pausedBy` set to `engine_defect`, and names the
    note in the build's `STATUS.md` file.
+
+The note also records the version of the engine that ran the build, on
+its `- Engine:` line. `aio-build status SLUG` prints the version of the
+engine that runs on its `Engine:` line, and `--json` gives it as the
+`engine` field. The engine reads its version when it starts, so after a
+package install the line changes once the engine restarted. When the two
+versions differ, a new engine runs.
 
 No agent runs while the build waits. A box start doesn't resume the
 build: only the owner's resume does, once the engine fix is installed. The

@@ -45,7 +45,7 @@ import {
 } from "./adapters.js";
 import { LOG_LEVELS, createLogger, isLogLevel } from "./logger.js";
 import { loadEngineToken } from "./token.js";
-import { readPackageVersion } from "./version.js";
+import { readPackageVersion, runningEngineVersion } from "./version.js";
 
 export const LOG_LEVEL_ENV = "AIO_LOG_LEVEL";
 
@@ -176,7 +176,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
   const container = env[ENGINE_ENV.container];
   const projectRoot = env[ENGINE_ENV.projectRoot];
   const port = env[ENGINE_ENV.port];
-  const engineVersion = readPackageVersion();
+  const engineVersion = runningEngineVersion();
   const expectedVersion = env[ENGINE_ENV.engineVersion];
   if (!engineContentMatches(engineVersion, expectedVersion)) {
     log.warn("The engine version differs from the one the server expects", {
@@ -276,6 +276,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
         builds,
         projectId: env[ENGINE_ENV.projectId] ?? null,
         log,
+        engineVersion,
       });
     } catch (err) {
       log.warn("The engine runs without its build socket", {

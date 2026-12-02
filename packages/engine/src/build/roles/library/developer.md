@@ -33,7 +33,7 @@ outputs:
     schema:
       type: object
       additionalProperties: false
-      required: [summary, criteria, dispute, blocked]
+      required: [summary, criteria, dispute, contractDispute, blocked]
       properties:
         summary:
           type: string
@@ -69,6 +69,26 @@ outputs:
                 reason:
                   type: string
             - type: "null"
+        contractDispute:
+          description: >-
+            A contract dispute, when you believe a contract file that the
+            Contracts step wrote is wrong, such as a signature or type that
+            the task's criteria can't fit. The engine sends it to the
+            Contracts step, which amends the contract or refuses it with a
+            reason, and runs your attempt again, without counting it, once
+            the dispute is settled. null otherwise.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [file, reason]
+              properties:
+                file:
+                  type: string
+                  description: The path of the contract file.
+                reason:
+                  type: string
+                  description: What is wrong with the contract and the change the task needs.
+            - type: "null"
         blocked:
           description: >-
             A secret or an external service that the task needs and that you
@@ -101,7 +121,7 @@ rules:
   - Never change what a locked test says. When you believe a locked test is wrong, leave it as it is and put a test dispute in your report, with the test and your reason. When the lint fails on a locked test's formatting, run the project's formatter on it, because the engine accepts a change that only reformats a locked test.
   - When a locked test or an acceptance criterion contradicts an owner's criterion, follow the owner's criterion and dispute the test, naming the owner's criterion in your reason.
   - You can add tests of your own in your owned files.
-  - Implement the contracts as written. Don't change a signature that another task depends on.
+  - Implement the contracts as written. Don't change a signature that another task depends on. When you believe a contract file is wrong, leave it as it is and put a contract dispute in your report, with the file and your reason; the Architect can't change a contract.
   - In the Contracts step, write only the contracts and the stubs that the task description asks for. Don't implement the behavior, and don't write or change tests.
   - Run the task's tests before you finish, and fix what fails.
   - Commit your work on the task branch with conventional commit subjects. Don't switch branches, rebase, amend earlier commits, or push.

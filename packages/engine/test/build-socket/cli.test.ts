@@ -21,7 +21,13 @@ async function world(projectId = "proj-1") {
   const dir = tempDir("aio-bcli-");
   const socket = join(dir, "build.sock");
   const builds = fakeBuildManager();
-  server = await serveBuildSocket({ path: socket, builds, projectId, log: silentLogger });
+  server = await serveBuildSocket({
+    path: socket,
+    builds,
+    projectId,
+    log: silentLogger,
+    engineVersion: "3.9.0+0123abcd",
+  });
   const planFile = join(dir, "plan.json");
   writeFileSync(planFile, JSON.stringify(PLAN));
   const briefFile = join(dir, "brief.md");
@@ -102,6 +108,15 @@ describe("aio-build", () => {
     expect(builds.pause).toHaveBeenCalledWith("cart-total", "owner");
     expect((await run(["resume", "cart-total"])).code).toBe(0);
     expect(builds.resume).toHaveBeenCalledWith("cart-total", "owner");
+  });
+
+  it("prints the version of the engine that serves the build, so a reinstall shows", async () => {
+    const { run } = await world();
+    const text = await run(["status", "cart-total"]);
+    expect(text.stdout).toContain("Engine: 3.9.0+0123abcd\n");
+    const json = await run(["status", "cart-total", "--json"]);
+    expect(JSON.parse(json.stdout)).toMatchObject({ slug: "cart-total", engine: "3.9.0+0123abcd" });
+    expect((await run(["status", "in-planning"])).stdout).toContain("Engine: 3.9.0+0123abcd\n");
   });
 
   it("prints the planning record of a build that is still in planning", async () => {

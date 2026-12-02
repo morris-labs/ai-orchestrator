@@ -39,6 +39,7 @@ import { ZodError } from "zod";
 import { EngineError, type Logger } from "../api/core-interface.js";
 import { statusFor } from "../api/errors.js";
 import type { BuildManager } from "../build/manager.js";
+import { runningEngineVersion } from "../main/version.js";
 
 export interface BuildSocketOptions {
   /** The socket path. The engine makes its folder, mode 0700, when it's missing. */
@@ -66,6 +67,8 @@ export interface BuildSocketOptions {
   /** The engine's project, or `null` when the server didn't name one. */
   projectId: string | null;
   log: Logger;
+  /** The running engine's version, which a status answer names. Default: `runningEngineVersion()`. */
+  engineVersion?: string;
 }
 
 export interface BuildSocketServer {
@@ -138,6 +141,7 @@ function answers(path: string): Promise<boolean> {
  */
 export async function serveBuildSocket(options: BuildSocketOptions): Promise<BuildSocketServer> {
   const { path, builds, projectId, log } = options;
+  const engine = options.engineVersion ?? runningEngineVersion();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let existing: ReturnType<typeof lstatSync> | null;
   try {
@@ -252,10 +256,10 @@ export async function serveBuildSocket(options: BuildSocketOptions): Promise<Bui
     if (kind === "status" && !(await builds.get(request.slug))) {
       // A build in planning has no state yet; its planning record answers.
       const planning = await builds.planning(request.slug);
-      if (planning && planning.projectId === request.projectId) return { planning };
+      if (planning && planning.projectId === request.projectId) return { planning, engine };
     }
     const build = await ownBuild(request.projectId, request.slug);
-    if (kind === "status") return { build };
+    if (kind === "status") return { build, engine };
     if (kind === "decisions") return { decisions: await builds.decisions(request.slug) };
     ownBox(build, request.boxId, kind);
     if (kind === "pause") return { build: await builds.pause(request.slug, "owner") };

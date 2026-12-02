@@ -34,6 +34,11 @@ import {
   settleDispute,
   type DisputeRecord,
 } from "../disputes.js";
+import {
+  contractDisputeContext,
+  contractDisputeOf,
+  settleContractDispute,
+} from "../contract-disputes.js";
 import { escalationForCallError, type EscalationDraft } from "../escalations.js";
 import { failureFingerprint, sameFingerprint } from "../fingerprint.js";
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
@@ -216,14 +221,19 @@ async function settledDispute(
   if (id === undefined) return undefined;
   const record = await ctx.store.readJson<DisputeRecord>(ctx.store.path(disputeFile(task.id, id)));
   if (!record) return undefined;
-  return disputeContext(
-    record,
-    ctx.state.escalations.find((e) => e.id === record.escalation),
-  );
+  const escalation = ctx.state.escalations.find((e) => e.id === record.escalation);
+  return record.kind === "contract"
+    ? contractDisputeContext(record, escalation)
+    : disputeContext(record, escalation);
+}
+
+/** The test dispute in a Developer's report, or else its contract dispute, or `null`. */
+function claimOf(output: Record<string, unknown>) {
+  return disputeOf(output) ?? contractDisputeOf(output);
 }
 
 /**
- * Settles the test dispute that attempt `n` raised, then starts the attempt
+ * Settles the test or contract dispute that attempt `n` raised, then starts the attempt
  * again with a call of its own. The attempt count stays as it is. Returns
  * `"wait"` when the dispute escalated.
  */
@@ -236,9 +246,14 @@ async function afterDispute(
   // A dispute file that a stop kept from being saved is saved from the answer.
   const path = ctx.store.attemptPath(task.id, n);
   const saved = await ctx.store.readJson<AttemptRecord>(path);
-  const claim = saved?.answer ? disputeOf(saved.answer.output) : null;
+  const claim = saved?.answer ? claimOf(saved.answer.output) : null;
   if (claim) await openDispute(ctx, task, id, n, claim);
-  if ((await settleDispute(ctx, task, id)) === "wait") return "wait";
+  const record = await ctx.store.readJson<DisputeRecord>(ctx.store.path(disputeFile(task.id, id)));
+  const settled =
+    record?.kind === "contract"
+      ? await settleContractDispute(ctx, task, record)
+      : await settleDispute(ctx, task, id);
+  if (settled === "wait") return "wait";
   await ctx.store.writeJson(path, {
     attempt: n,
     start: await ctx.worktree.head(),
@@ -324,9 +339,9 @@ async function attempt(
     await ctx.store.writeJson(path, finished);
     return finished;
   }
-  // A test dispute doesn't count as an attempt: the gate doesn't run, and
-  // the attempt runs again once the dispute is settled.
-  const claim = disputeOf(outcome.output);
+  // A test or contract dispute doesn't count as an attempt: the gate doesn't
+  // run, and the attempt runs again once the dispute is settled.
+  const claim = claimOf(outcome.output);
   if (claim) {
     const finished = { ...record, dispute: await nextDisputeId(ctx, task.id) };
     await ctx.store.writeJson(path, finished);

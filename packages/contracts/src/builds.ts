@@ -858,6 +858,12 @@ export const EscalationKindSchema = z.enum([
    */
   "test_dispute",
   /**
+   * A contract dispute that the Contracts step doesn't settle: a second
+   * dispute about one contract file or a third in one task, which the
+   * Project manager rules on.
+   */
+  "contract_dispute",
+  /**
    * The work that a waiting task set aside no longer applies on top of the
    * tasks that ran since. The patch stays in the task's directory.
    */
@@ -935,9 +941,9 @@ const resolutionFields = {
    * With `retry` or `clarify` for an escalation with a task: files or globs
    * that the task may change from now on, added to its owned files in the
    * build plan, such as a file that the plan left out of every task. For a
-   * `contracts`, `tests_first`, or `release_ready` escalation: files that
-   * the step's seat may change from its next run on, such as an existing
-   * catalog test that a contract change breaks.
+   * `contracts`, `tests_first`, `review`, or `release_ready` escalation:
+   * files that the step's seat may change from its next run on, such as an
+   * existing catalog test that a contract change breaks.
    */
   own: z.array(RepoPathSchema).min(1).optional(),
   /**

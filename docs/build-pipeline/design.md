@@ -353,7 +353,9 @@ When a message names no addressee, the engine routes it by type:
 
 - **Test dispute:** to the Test engineer.
 - **File request:** to the Developer of the task that owns the file.
-- **Contract question:** to the Architect.
+- **Contract question:** to the Architect. The Architect's seat is
+  read-only, so a Developer that needs a contract changed sends a contract
+  dispute in its report instead.
 - **Any other type:** to the Project manager.
 
 An agent can send five questions per task, a cap that the build plan can
@@ -455,15 +457,17 @@ The engine then checks that the test, type check, and lint commands that
 the build plan names all run, and records a baseline from three runs of the
 repository's tests:
 
-- **Known failing:** a test that fails in every run. It doesn't block the
-  build or count as a regression.
+- **Known failing:** a test that fails in every run. It doesn't block a
+  task or count as a regression. The final gate before release doesn't
+  excuse it: see [Release ready](#release-ready).
 - **Flaky:** a test whose result differs between runs. The engine quarantines
   it. Its result doesn't block the build, count as a regression, or feed a
   failure fingerprint.
 - **Known check failures:** the lines that a failing type check or lint
   command prints at preflight, with line and column numbers left out. A
   later run of that command that prints only those lines doesn't fail the
-  task gate; a new line does.
+  task gate; a new line does. The final gate before release doesn't
+  excuse them.
 
 The Scribe lists both kinds of test in the pull request.
 
@@ -612,6 +616,11 @@ ways:
 - **Escalated:** an amendment that changes what a criterion means is a change
   to the acceptance criteria, so it goes to the owner.
 
+A Developer that believes a contract file is wrong sends a contract dispute
+the same way. It goes to the Contracts step's Developer seat, which owns the
+contracts, and it doesn't count as a gate attempt either. For details, see
+[Contract disputes](test-disputes.md#contract-disputes).
+
 ### Tasks
 
 A task is the smallest unit of work in the task graph. Each task has the
@@ -753,7 +762,14 @@ A milestone or build is release ready when all of the following hold:
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
   criterion's tests passed the UI check.
-- The full test suite, type checks, and lint pass, apart from known failures.
+- The full test suite, type checks, and lint pass, apart from flaky tests.
+  CI runs the same commands with no base to compare against, so the final
+  gate doesn't excuse a known failing test or a known check failure from
+  the preflight baseline, as the task gates do. A Developer fix call gets
+  the files that such an inherited failure names, and a failure that
+  remains escalates. Only the owner can accept an inherited failure: the
+  final gate then excuses the baseline's failures, and the pull request
+  lists them as known failing tests.
 - The review pipeline reports the diff clean.
 - CI passes after push. A Copilot pull request review runs only when the
   build opts in, and it never blocks.

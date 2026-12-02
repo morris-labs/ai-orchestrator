@@ -5,9 +5,9 @@
 // The Project manager resolves what the build plan already covers: retries,
 // task order, and clarifications, and can give an escalation's task more
 // files to change, such as a file that the plan left out of every task.
-// The Contracts step, tests first, and the final gate fix can get files the
-// same way through their own escalations (see `step-files.ts`). A
-// decision that changes the acceptance
+// The Contracts step, tests first, the review run's fixer, and the final
+// gate fix can get files the same way through their own escalations (see
+// `step-files.ts`). A decision that changes the acceptance
 // criteria, the scope, or the milestones belongs to the owner, so the engine
 // marks such an escalation for the owner instead of resolving it, and an
 // escalation for the owner takes only a decision that names the owner.
@@ -25,6 +25,7 @@ import {
   type EscalationResolve,
 } from "@aio/contracts";
 import { EngineError } from "../api/core-interface.js";
+import { runningEngineVersion } from "../main/version.js";
 import type { BuildContext } from "./context.js";
 import { pathMatcher } from "./paths.js";
 import { reopenContracts } from "./steps/contracts.js";
@@ -171,7 +172,7 @@ async function checkOwn(
   const own = request.own;
   if (!own) return;
   const kinds =
-    "an escalation with a task, or of a contracts, tests first, or release ready escalation";
+    "an escalation with a task, or of a contracts, tests first, review, or release ready escalation";
   if (request.action !== "retry" && request.action !== "clarify") {
     refuse(`Only a retry or clarify of ${kinds}, can give files to change.`);
   }
@@ -219,6 +220,7 @@ async function writeDefectNote(
   );
   const details = typeof saved?.details === "string" ? saved.details.trim() : "";
   const { slug } = ctx.state;
+  const engine = runningEngineVersion();
   const lines = [
     `# Engine defect: build ${slug}, escalation ${escalation.id}`,
     "",
@@ -228,6 +230,10 @@ async function writeDefectNote(
     `the owner resumes the build with \`aio-build resume ${slug}\`, and the`,
     `resolution (${request.action}) runs.`,
     "",
+    `The engine that ran the build was version ${engine}. To tell whether a`,
+    `new engine runs, compare it with the \`Engine:\` line of \`aio-build status ${slug}\`:`,
+    "a different version means the engine was reinstalled and restarted.",
+    "",
     "## The defect",
     "",
     request.note ?? "",
@@ -236,6 +242,7 @@ async function writeDefectNote(
     "",
     `- ID: ${escalation.id}`,
     `- Kind: ${escalation.kind}`,
+    `- Engine: ${engine}`,
     `- Task: ${escalation.taskId ?? "none, a build step"}`,
     `- Step: ${ctx.state.step}`,
     `- File: \`${escalation.file}\``,
