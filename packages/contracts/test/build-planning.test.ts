@@ -173,6 +173,44 @@ describe("the full build plan", () => {
     expect(plan.tasks[0]?.specialties).toEqual(["node-dev"]);
   });
 
+  it("takes the Architect's gate commands for each list the policy leaves empty", () => {
+    const design = BuildDesignSchema.parse({
+      ...architectAnswer,
+      commands: {
+        setup: ["corepack enable", "pnpm install --frozen-lockfile"],
+        test: ["pnpm test"],
+        typecheck: [{ command: "pnpm typecheck", cwd: "app" }],
+        lint: ["pnpm lint", "pnpm format:check"],
+      },
+    });
+    const spec = BuildSpecSchema.parse(analystAnswer);
+
+    const fromArchitect = BuildPlanSchema.parse(draftBuildPlan(spec, design, { commands: {} }));
+    expect(fromArchitect.commands).toEqual({
+      setup: [{ command: "corepack enable" }, { command: "pnpm install --frozen-lockfile" }],
+      test: [{ command: "pnpm test" }],
+      typecheck: [{ command: "pnpm typecheck", cwd: "app" }],
+      lint: [{ command: "pnpm lint" }, { command: "pnpm format:check" }],
+    });
+
+    // A list that the policy fills wins over the Architect's.
+    const mixed = BuildPlanSchema.parse(draftBuildPlan(spec, design, { commands }));
+    expect(mixed.commands.test).toEqual(commands.test);
+    expect(mixed.commands.lint).toEqual([
+      { command: "pnpm lint" },
+      { command: "pnpm format:check" },
+    ]);
+  });
+
+  it("reads a saved design from before the Architect stated gate commands", () => {
+    const design = BuildDesignSchema.parse(architectAnswer);
+    expect(design.commands).toBeUndefined();
+    const plan = BuildPlanSchema.parse(
+      draftBuildPlan(BuildSpecSchema.parse(analystAnswer), design, { commands }),
+    );
+    expect(plan.commands).toEqual({ setup: [], test: commands.test, typecheck: [], lint: [] });
+  });
+
   it("drafts a multi-task plan that keeps the Architect's dependencies", () => {
     const [task] = architectAnswer.tasks;
     const design = {

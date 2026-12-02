@@ -29,7 +29,7 @@ import { loadBaseline, quarantine } from "../baseline.js";
 import type { BuildContext } from "../context.js";
 import { escalationForCallError, type EscalationDraft } from "../escalations.js";
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
-import { pathMatcher } from "../paths.js";
+import { namedPaths, pathMatcher } from "../paths.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
 import { landedWhileWaiting, seatWaits } from "../seat-wait.js";
 import { stepGrants } from "../step-files.js";
@@ -233,27 +233,6 @@ async function othersCommits(ctx: BuildContext, last: number): Promise<string[]>
 
 /** A runner's per-test failure line, such as Vitest's or Jest's `FAIL` line. */
 const FAIL_LINE = /\b(?:FAIL|FAILED)\b/;
-
-/** A relative path with a directory and an extension, such as `test/api/routes.test.ts`. */
-const PATH_TOKEN = /(?:[\w.@[\]-]+\/)+[\w.@[\]-]*\.[A-Za-z]\w*/g;
-
-/** The prefix of a line from a recursive workspace run, such as `packages/server test: `. */
-const PACKAGE_PREFIX = /^([\w.@-]+(?:\/[\w.@-]+)*) [\w:.-]+: /;
-
-/**
- * The repository paths that `text` can name: each path-like token, and the
- * token under the package directory of a recursive run's line prefix.
- */
-function namedPaths(text: string, root: string): string[] {
-  const plain = text.split(`${root}/`).join("");
-  const dir = PACKAGE_PREFIX.exec(plain)?.[1];
-  return unique(
-    [...plain.matchAll(PATH_TOKEN)].flatMap(([token]) => {
-      const path = token.replace(/^(?:\.\/)+/, "");
-      return dir && !path.startsWith(`${dir}/`) ? [path, `${dir}/${path}`] : [path];
-    }),
-  );
-}
 
 /**
  * The existing files that keep an attempt's `gate` from passing although

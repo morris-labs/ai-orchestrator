@@ -6,6 +6,73 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `aio-agent` image installs corepack, pinned as `COREPACK_VERSION` in
+  `image/versions.env`, into the nvm Node.js that `PATH` finds first, and
+  links its `pnpm` and `yarn` shims there. The current Node.js LTS ships no
+  corepack, so `corepack enable` fell through to the system one, failed to
+  write `/usr/bin`, and left `pnpm` missing in builds, also after a
+  container restart. The system Node.js 22 gets its `pnpm` shim at build
+  too, and `COREPACK_ENABLE_DOWNLOAD_PROMPT=0` stops `pnpm` from waiting for
+  a download prompt.
+- The `aio-agent` image installs the agent CLIs with the system Node.js into
+  `/usr/lib/node_modules`. Before, `/usr/bin/npm` ran on the nvm node and
+  put them into the box user's nvm directory, owned by root.
+- The Developer's report schema requires its `dispute`, `contractDispute`, and `blocked`
+  fields, and each takes `null` when the Developer has nothing to report.
+  The schema still told the model to leave them out, which contradicts the
+  strict schema that a Codex call requires since 3.8.0.
+- Planning seat calls and planning meeting turns, such as the Critic
+  meeting's, take their time limit from the policy file's
+  `calls.timeoutMinutes` entry for the seat, as other build calls do.
+  Before, they always ran with the role's `turnTimeoutMinutes`, and the
+  policy entry had no effect on them.
+- A planning seat's answer with a plan ID that holds another character,
+  such as an Analyst criterion ID `#3-AC1` from an issue number, no longer
+  fails the call. The engine normalizes each criterion, owner's criterion,
+  task, and milestone ID, and every field that names one, to plan ID form,
+  such as `3-AC1`, and lists the changes in the call file's `renamedIds`.
+  The Analyst's schema also states the allowed form.
+- The draft build plan carries the project's gate commands from the
+  Architect. The Architect states the setup, test, type check, and lint
+  commands, with a format check in `lint`, in its design's `commands`, and
+  the draft takes each list that the policy file leaves empty from there.
+  Before, the design had no such field, so a build in a repository whose
+  policy listed no commands drafted a plan without them, and the Project
+  manager copied them in from the Architect's prose by hand.
+- A Developer's dispute of a contract now reaches the Contracts step. Before,
+  a Developer could only ask the Architect, whose seat is read-only, so
+  nothing changed the contract or recorded a refusal. A Developer puts a
+  contract dispute in its report's `contractDispute` field, with the file
+  and its reason. The Contracts step's Developer seat amends the contract,
+  which the engine commits once the plan's type check and lint commands
+  pass, or refuses it with a reason that the dispute file records. The
+  dispute doesn't count as an attempt. A second dispute about one contract,
+  or a third in one task, raises a `contract_dispute` escalation for the
+  Project manager.
+- The Project manager can tell whether a new engine runs after the owner
+  installs an engine fix. `aio-build status SLUG` prints an `Engine:` line
+  with the running engine's version and content hash, and `--json` gives it
+  as `engine`. Each engine defect note records the version that ran when
+  the defect was found. The `aio-build` skill tells the Project manager to
+  compare the two, and never to judge an install from the engine's files
+  on disk: after a reinstall, a Project manager read the compiled code,
+  concluded that the fix was missing, and kept a fixed build paused.
+- A build no longer reports release ready while CI would fail on a failure
+  that the base branch already had, such as a formatter check on a file the
+  build never touched. The final gate before release runs the plan's full
+  commands with no base comparison: only a flaky test is excused. The final
+  gate's fix calls get the files that such an inherited failure names, and
+  a failure that remains raises a `release_ready` escalation that says the
+  base had it. Only the owner can accept an inherited failure, with
+  `--changes scope`; the pull request then lists it as known failing.
+- A `review` escalation takes `--own FILES` with `retry` or `clarify`, as
+  the `contracts`, `tests_first`, and `release_ready` escalations do. The
+  fixer of the next review run that the step starts gets the files in its
+  task context, so a fix that needs a file outside the tasks' owned files
+  no longer stalls the build.
+
 ## [3.8.2] - 2026-12-02
 
 ### Fixed

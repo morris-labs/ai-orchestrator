@@ -92,16 +92,22 @@ RUN rm -f /etc/sudoers.d/aio && \
     usermod -p '!' "${USER_NAME}"
 
 # System Node.js 22 from NodeSource: it runs the agent CLIs and the engine.
-# Ubuntu's own nodejs package lags behind.
+# Ubuntu's own nodejs package lags behind. `corepack enable` links pnpm and
+# yarn into /usr/bin, so a command that puts /usr/bin first on PATH still
+# finds them: the box user can't write /usr/bin to link them later.
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
     apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* && \
+    /usr/bin/corepack enable && \
+    { test -x /usr/bin/pnpm || { echo "corepack enable linked no /usr/bin/pnpm" >&2; exit 1; }; }
 
 USER ${USER_NAME}
 
 # nvm and Node.js LTS for project work inside the container. The nvm
 # installer is pinned (NVM_VERSION); the LTS release is whatever is current
-# at build time. A "current" symlink gives PATH a fixed directory.
+# at build time, on purpose, so project code runs on a supported Node.js.
+# Node.js 25 and later ship no corepack, so the corepack step after the PATH
+# lines installs it. A "current" symlink gives PATH a fixed directory.
 ARG NVM_VERSION
 RUN test -n "${NVM_VERSION}" || { echo "NVM_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
     curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" | bash && \
@@ -123,11 +129,35 @@ ENV NVM_DIR=/home/${USER_NAME}/.nvm
 ENV SDKMAN_DIR=/home/${USER_NAME}/.sdkman
 ENV PATH=${NVM_DIR}/current/bin:${SDKMAN_DIR}/candidates/gradle/current/bin:${PATH}
 
+# corepack, pinned (COREPACK_VERSION), in the nvm Node.js that PATH finds
+# first, with its pnpm and yarn shims. Without it, `corepack` falls through
+# to /usr/bin/corepack, whose `corepack enable` can't write /usr/bin as the
+# box user, and `pnpm` isn't found. The shims live in the image, so they
+# survive a container restart, and the box user owns the nvm directory, so a
+# project's own `corepack enable` works without root.
+# COREPACK_ENABLE_DOWNLOAD_PROMPT=0 stops a plain `pnpm` in a terminal from
+# waiting for a yes before corepack downloads the project's package manager.
+ARG COREPACK_VERSION
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN test -n "${COREPACK_VERSION}" || { echo "COREPACK_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
+    bin="${NVM_DIR}/current/bin" && \
+    "${bin}/npm" install -g --no-audit --no-fund "corepack@${COREPACK_VERSION}" && \
+    "${bin}/corepack" enable && \
+    for tool in corepack pnpm pnpx yarn yarnpkg; do \
+      test "$(command -v "${tool}")" = "${bin}/${tool}" || \
+        { echo "${tool} doesn't resolve to ${bin}/${tool}" >&2; exit 1; }; \
+    done && \
+    { test "$(corepack --version)" = "${COREPACK_VERSION}" || \
+      { echo "the corepack in ${bin} isn't ${COREPACK_VERSION}" >&2; exit 1; }; }
+
 # The agent CLIs, pinned in image/versions.env. They sit after the toolchain
 # so a version bump, or --build-arg CACHEBUST=$(date +%s), rebuilds only
 # this layer and the ones after it. /usr/bin/npm is the system npm, not the
-# nvm one that PATH finds first. Each CLI's version goes in its own
-# /etc/*-version file, which the server reads for the image status. A
+# nvm one that PATH finds first, but it starts with `#!/usr/bin/env node`, so
+# the step resets PATH to system directories: with the nvm node first, npm
+# installs into the box user's nvm directory, as root. Each CLI's version
+# goes in its own /etc/*-version file, which the server reads for the image
+# status. A
 # package upgrade passes the CLI versions the current image carries and no
 # CACHEBUST, so Docker's cache serves this layer and every one above it, and
 # only the engine layer rebuilds. Keep every ARG that changes with the release,
@@ -138,6 +168,7 @@ ARG CLAUDE_CODE_VERSION
 ARG CODEX_VERSION
 ARG COPILOT_VERSION
 RUN echo "agent CLI cache key: ${CACHEBUST}" && \
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin && \
     for v in CLAUDE_CODE_VERSION CODEX_VERSION COPILOT_VERSION; do \
       test -n "${!v}" || { echo "$v is not set; build with scripts/build-image.sh" >&2; exit 1; }; \
     done && \
@@ -146,6 +177,8 @@ RUN echo "agent CLI cache key: ${CACHEBUST}" && \
       "@openai/codex@${CODEX_VERSION}" \
       "@github/copilot@${COPILOT_VERSION}" && \
     root="$(/usr/bin/npm root -g)" && \
+    { test "${root}" = /usr/lib/node_modules || \
+      { echo "npm installed the CLIs into ${root}, not /usr/lib/node_modules" >&2; exit 1; }; } && \
     for pair in /etc/claude-code-version:@anthropic-ai/claude-code:CLAUDE_CODE_VERSION \
                 /etc/codex-version:@openai/codex:CODEX_VERSION \
                 /etc/copilot-version:@github/copilot:COPILOT_VERSION; do \

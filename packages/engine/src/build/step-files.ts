@@ -1,18 +1,19 @@
 // The files that resolutions give a build step without a task. A retry or
-// clarify of a `contracts`, `tests_first`, or `release_ready` escalation can
-// name files with `own`, such as an existing catalog test that a contract
-// change breaks. The resolution records them in the build state, and the
-// step's next run adds them to the paths its seat may change.
+// clarify of a `contracts`, `tests_first`, `review`, or `release_ready`
+// escalation can name files with `own`, such as an existing catalog test
+// that a contract change breaks. The resolution records them in the build
+// state, and the step's next run adds them to the paths its seat may change.
 import type { Escalation, EscalationKind } from "@aio/contracts";
 
 /**
  * The escalation kinds of the build steps whose seat changes files: the
- * Contracts step, tests first, and the release ready step's UI check and
- * final gate fix.
+ * Contracts step, tests first, the review run's fixer, and the release
+ * ready step's UI check and final gate fix.
  */
 export const STEP_OWN_KINDS: ReadonlySet<EscalationKind> = new Set<EscalationKind>([
   "contracts",
   "tests_first",
+  "review",
   "release_ready",
 ]);
 

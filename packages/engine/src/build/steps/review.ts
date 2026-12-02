@@ -30,6 +30,7 @@ import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText } from "../owner-criteria.js";
+import { stepGrants } from "../step-files.js";
 import {
   amendLock,
   checkLock,
@@ -109,6 +110,15 @@ export function reviewTaskContext(ctx: BuildContext, lock: TestLock | null = nul
       "",
       "Locked tests, which tests first wrote against the acceptance criteria:",
       ...lock.files.map((f) => `- ${f.path}`),
+    );
+  }
+  // A resolution of a review escalation can give the fixer files that no
+  // task owns, such as a helper that a confirmed finding's fix needs.
+  const granted = stepGrants(ctx.state.escalations, "review");
+  if (granted.length > 0) {
+    lines.push(
+      "",
+      `The Project manager gave the fixer these files to change beyond the tasks' owned files: ${granted.join(", ")}.`,
     );
   }
   lines.push("", LOCKED_TEST_RULE);

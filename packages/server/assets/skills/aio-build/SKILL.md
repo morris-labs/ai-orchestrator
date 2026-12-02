@@ -105,7 +105,10 @@ To resume, follow these steps:
    wait a minute and run it again: the container's engine restarts on its
    own.
 1. When the status shows the build paused, and the owner didn't pause it,
-   run `aio-build resume SLUG`.
+   run `aio-build resume SLUG`. A build that an engine defect paused
+   (`Paused by: an engine defect`) waits for a new engine: check it as the
+   "Tell which engine runs" section says, and resume only when a new engine
+   runs.
 1. During planning, the restart fails the seat call or meeting that was
    under way: the planning record shows it as `failed`. Run that `plan` or
    `meet` request again with the same brief, in the background.
@@ -113,6 +116,26 @@ To resume, follow these steps:
 
 The resume is done when `aio-build status SLUG` answers and shows the build
 running or planning again, or waiting for the owner.
+
+### Tell which engine runs
+
+`aio-build status SLUG` prints an `Engine:` line, such as
+`Engine: 3.9.0+0123abcd`: the version of the engine that runs the build,
+with its content hash. Each engine defect note records the version that ran
+when the defect was found, on its `- Engine:` line. To tell whether the
+owner installed a new engine, compare the two:
+
+- A different version: a new engine runs. Resume the build. When the same
+  defect comes back, resolve it as an engine defect again, and say in the
+  note that the version on the `Engine:` line didn't fix it.
+- The same version: the fix isn't installed yet. Leave the build paused,
+  and tell the owner the version that still runs.
+
+Never judge an install from the engine's files on disk, such as the
+compiled code under `/usr/local/lib/ai-orchestrator`, and never from
+`aio-engine --version`, which reads those files. The files can change
+before the engine restarts, and reading compiled code to find a fix is
+how a Project manager once kept a fixed build paused.
 
 ## Reading rules
 
@@ -209,7 +232,11 @@ The team path, in order:
 4. The engine drafts the plan in `planning/draft.json` and rewrites it after
    every seat answer, unless you edited it: then it keeps your edits and
    writes its own draft to `planning/draft.engine.json`. To change the plan
-   by hand, edit the draft or a copy of it, and freeze that file.
+   by hand, edit the draft or a copy of it, and freeze that file. The
+   draft's `commands` take each list that the policy file sets from the
+   policy, and each list it leaves empty from the Architect's `commands`,
+   so you don't copy the gate commands in by hand. Check that `setup`
+   installs the dependencies.
 
 ### Ask only what changes a criterion
 

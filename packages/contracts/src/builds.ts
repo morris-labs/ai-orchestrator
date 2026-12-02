@@ -32,10 +32,30 @@ import { PolicyCommandSchema } from "./policy.js";
 import { TaskSpecialtiesSchema } from "./specialties.js";
 import { cycleMessage, dependencyCycle } from "./task-graph.js";
 
+const PLAN_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+
 /** An ID in the build plan, such as `AC2` or `T1`. */
-export const PlanIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/, {
+export const PlanIdSchema = z.string().regex(PLAN_ID, {
   message: "use letters, digits, `_`, `.`, and `-`, at most 32 characters",
 });
+
+/**
+ * `raw` as a plan ID. An ID that `PlanIdSchema` accepts stays as it is. In
+ * any other, each run of other characters, such as `#` or a space, becomes
+ * `-`, the characters before the first letter or digit go, and the ID is cut
+ * to 32 characters without a trailing `_`, `.`, or `-`: `#3-AC1` becomes
+ * `3-AC1`. Returns `raw` when nothing usable is left, so the schema still
+ * refuses it.
+ */
+export function normalizePlanId(raw: string): string {
+  if (PLAN_ID.test(raw)) return raw;
+  const id = raw
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 32)
+    .replace(/[_.-]+$/, "");
+  return id === "" ? raw : id;
+}
 
 /** How a criterion gets proven: an automated test, a UI check, or a manual owner check. */
 export const VerificationMethodSchema = z.enum(["test", "ui", "owner"]);
@@ -217,8 +237,8 @@ export const BuildTaskSchema = z
 export type BuildTask = z.infer<typeof BuildTaskSchema>;
 
 /**
- * The commands the task gate runs, which the Project manager seeds from the
- * policy file. Preflight runs the `setup` commands once, before every other
+ * The commands the task gate runs, which the draft plan takes from the
+ * policy file and the Architect's design. Preflight runs the `setup` commands once, before every other
  * command, to make the fresh build worktree ready: to install its
  * dependencies, for example.
  */
@@ -231,6 +251,30 @@ export const BuildCommandsSchema = z
   })
   .strict();
 export type BuildCommands = z.infer<typeof BuildCommandsSchema>;
+
+/** A gate command as the Architect states it: the command line, or a command with its folder. */
+const DesignCommandSchema = z.union([
+  z
+    .string()
+    .min(1)
+    .transform((command) => ({ command })),
+  PolicyCommandSchema,
+]);
+
+/**
+ * The project's gate commands as the Architect states them, by list. The
+ * draft plan takes each list that the policy file leaves empty from here.
+ * A format check, such as `prettier --check .`, goes in `lint`.
+ */
+export const DesignCommandsSchema = z
+  .object({
+    setup: z.array(DesignCommandSchema).default([]),
+    test: z.array(DesignCommandSchema).default([]),
+    typecheck: z.array(DesignCommandSchema).default([]),
+    lint: z.array(DesignCommandSchema).default([]),
+  })
+  .strict();
+export type DesignCommands = z.infer<typeof DesignCommandsSchema>;
 
 /** The GitHub issue a build plan starts from. `url` links back to it. */
 export const BuildIssueSchema = z
@@ -439,6 +483,11 @@ export const BuildDesignSchema = z
     sharedFiles: z.array(RepoPathSchema).default([]),
     milestones: z.array(BuildMilestoneSchema).min(1),
     tasks: z.array(BuildTaskSchema).min(1),
+    /**
+     * The project's gate commands: setup, test, type check, and lint.
+     * Absent in a design saved before the Architect stated them.
+     */
+    commands: DesignCommandsSchema.nullish(),
   })
   .strict()
   .superRefine((design, ctx) => {
@@ -561,7 +610,12 @@ export type BuildPlanInput = z.input<typeof BuildPlanSchema>;
 
 /** What a draft plan takes beyond the planning seats' answers. */
 export interface BuildPlanExtras {
-  commands: z.input<typeof BuildCommandsSchema>;
+  /**
+   * The policy file's commands. Each list that holds a command wins over
+   * the Architect's list; the draft takes each empty or absent one from
+   * the design.
+   */
+  commands: Partial<z.input<typeof BuildCommandsSchema>>;
   issue?: BuildIssueInput | null;
   push?: boolean | null;
 }
@@ -593,10 +647,27 @@ export function draftBuildPlan(
     sharedFiles: design.sharedFiles,
     milestones: design.milestones,
     tasks: design.tasks,
-    commands: extras.commands,
+    commands: draftCommands(extras.commands, design.commands),
     push: extras.push ?? null,
     // Absent rather than empty, so that a plan without questions keeps its hash.
     ...(defaulted.length > 0 ? { defaultedAnswers: defaulted } : {}),
+  };
+}
+
+/** Each command list of the policy that holds a command, and the Architect's for the rest. */
+function draftCommands(
+  policy: BuildPlanExtras["commands"],
+  design: DesignCommands | null | undefined,
+): z.input<typeof BuildCommandsSchema> {
+  const pick = (list: keyof DesignCommands) => {
+    const own = policy[list] ?? [];
+    return own.length > 0 ? own : (design?.[list] ?? []);
+  };
+  return {
+    setup: pick("setup"),
+    test: pick("test"),
+    typecheck: pick("typecheck"),
+    lint: pick("lint"),
   };
 }
 
@@ -787,6 +858,12 @@ export const EscalationKindSchema = z.enum([
    */
   "test_dispute",
   /**
+   * A contract dispute that the Contracts step doesn't settle: a second
+   * dispute about one contract file or a third in one task, which the
+   * Project manager rules on.
+   */
+  "contract_dispute",
+  /**
    * The work that a waiting task set aside no longer applies on top of the
    * tasks that ran since. The patch stays in the task's directory.
    */
@@ -864,9 +941,9 @@ const resolutionFields = {
    * With `retry` or `clarify` for an escalation with a task: files or globs
    * that the task may change from now on, added to its owned files in the
    * build plan, such as a file that the plan left out of every task. For a
-   * `contracts`, `tests_first`, or `release_ready` escalation: files that
-   * the step's seat may change from its next run on, such as an existing
-   * catalog test that a contract change breaks.
+   * `contracts`, `tests_first`, `review`, or `release_ready` escalation:
+   * files that the step's seat may change from its next run on, such as an
+   * existing catalog test that a contract change breaks.
    */
   own: z.array(RepoPathSchema).min(1).optional(),
   /**

@@ -25,6 +25,10 @@
 // The report field is the only way in: the team chat refuses a
 // `test_dispute` message from an agent, so a dispute never reaches the Test
 // engineer as an ordinary turn that the engine doesn't settle.
+//
+// A contract dispute, about a contract file instead of a locked test, shares
+// the dispute files and numbering, with `kind: "contract"`; the Contracts
+// step's seat settles it (see `contract-disputes.ts`).
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -64,8 +68,11 @@ export function checkDisputeMessage(message: Message): void {
 /** How a test dispute ended. */
 export type DisputeOutcome = "amended" | "rejected" | "ruled" | "escalated";
 
-/** A Developer's test dispute, as its report gives it. */
+/** A Developer's test or contract dispute, as its report gives it. */
 export interface DisputeClaim {
+  /** `contract` for a contract dispute; absent for a test dispute. */
+  kind?: "contract";
+  /** The disputed file: a locked test, or a contract file. */
   test: string;
   reason: string;
 }
@@ -77,7 +84,9 @@ export interface DisputeRecord {
   taskId: string;
   /** The attempt whose answer raised the dispute. */
   attempt: number;
-  /** The disputed test file, relative to the repository root. */
+  /** `contract` for a contract dispute; absent for a test dispute. */
+  kind?: "contract";
+  /** The disputed file, relative to the repository root: a locked test, or a contract file. */
   test: string;
   /** The Developer's reason. */
   reason: string;
@@ -185,8 +194,8 @@ function now(ctx: BuildContext): string {
   return new Date(ctx.services.clock.now()).toISOString();
 }
 
-/** Every dispute of the build, in task order. */
-async function allDisputes(ctx: BuildContext): Promise<DisputeRecord[]> {
+/** Every dispute of the build, test and contract disputes, in task order. */
+export async function allDisputes(ctx: BuildContext): Promise<DisputeRecord[]> {
   const records: DisputeRecord[] = [];
   for (const task of ctx.plan.tasks) {
     const dir = ctx.store.path("tasks", task.id);
@@ -223,6 +232,7 @@ export async function openDispute(
     id,
     taskId: task.id,
     attempt,
+    ...(claim.kind ? { kind: claim.kind } : {}),
     test: claim.test,
     reason: claim.reason,
     openedAt: now(ctx),
@@ -231,11 +241,15 @@ export async function openDispute(
   return record;
 }
 
-async function save(ctx: BuildContext, record: DisputeRecord): Promise<void> {
+/** Saves a dispute's file. */
+export async function saveDispute(ctx: BuildContext, record: DisputeRecord): Promise<void> {
   await ctx.store.writeJson(ctx.store.path(disputeFile(record.taskId, record.id)), record);
 }
 
-async function settle(
+const save = saveDispute;
+
+/** Ends a dispute with `outcome`, and `note` for the Developer's next try. */
+export async function settleWith(
   ctx: BuildContext,
   record: DisputeRecord,
   outcome: DisputeOutcome,
@@ -246,6 +260,8 @@ async function settle(
   record.settledAt = now(ctx);
   await save(ctx, record);
 }
+
+const settle = settleWith;
 
 /** The dispute's history for an escalation: every dispute about the test or in the task. */
 function history(record: DisputeRecord, earlier: readonly DisputeRecord[]): string {
@@ -259,8 +275,9 @@ function history(record: DisputeRecord, earlier: readonly DisputeRecord[]): stri
 
 /** The escalation for a dispute that the Project manager rules on, or `null` when the Test engineer takes it. */
 async function ruling(ctx: BuildContext, record: DisputeRecord): Promise<EscalationDraft | null> {
+  // Contract disputes have caps of their own.
   const others = (await allDisputes(ctx)).filter(
-    (d) => !(d.taskId === record.taskId && d.id === record.id),
+    (d) => d.kind !== "contract" && !(d.taskId === record.taskId && d.id === record.id),
   );
   const sameTest = others.filter((d) => d.test === record.test);
   const sameTask = others.filter((d) => d.taskId === record.taskId);

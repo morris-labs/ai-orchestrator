@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type { BuildPlanInput, Escalation } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { BuildContext } from "../../src/build/context.js";
+import { runningEngineVersion } from "../../src/main/version.js";
 import {
   CART_DONE,
   CART_WRONG,
@@ -905,6 +906,10 @@ describe("an engine defect", () => {
     expect(note).toContain(DEFECT);
     expect(note).toContain("E1");
     expect(note).toContain("attempt_cap");
+    // The note names the engine that found the defect, which the Project
+    // manager compares with the `Engine:` line of `aio-build status`.
+    expect(note).toContain(`- Engine: ${runningEngineVersion()}`);
+    expect(note).toContain("Engine:` line of `aio-build status cart-total`");
     expect(world.file("cart-total", "STATUS.md")).toMatch(
       /Paused for an engine defect.*engine-defects\/E1\.md/,
     );

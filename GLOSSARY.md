@@ -372,6 +372,12 @@ A message from a Developer that says a locked test is wrong, with the reason.
 It goes to the Test engineer.
 _Avoid_: Test escalation, appeal
 
+**Contract dispute**:
+A field of a Developer's report that says a contract file is wrong, with the
+reason. It goes to the Contracts step's Developer seat, which amends the
+contract or refuses with a reason.
+_Avoid_: Contract question, which asks the Architect and changes nothing
+
 **Setup command**:
 A build plan command that makes the fresh build worktree ready, such as a
 dependency install. Preflight runs each one once, before every other

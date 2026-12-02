@@ -108,7 +108,7 @@ describe("the Contracts step", () => {
         action: "retry",
         own: ["docs-answer.md"],
       }),
-    ).rejects.toThrow(/contracts, tests first, or release ready escalation/);
+    ).rejects.toThrow(/contracts, tests first, review, or release ready escalation/);
     await world.manager.resolve("discount", { escalation: escalation!.id, action: "retry" });
     const state = await world.waitFor("discount", (s) => s.status === "finished");
 

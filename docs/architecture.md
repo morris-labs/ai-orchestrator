@@ -302,6 +302,13 @@ The image, `aio-agent` by default, is built on the host from
 
 - Ubuntu 26.04, pinned by digest, with the C, C++, Java, Python, and
   Node.js toolchains.
+- Two Node.js installs. The system Node.js 22 in `/usr/bin` installs the
+  agent CLIs into `/usr/lib/node_modules` and runs the engine. The current Node.js LTS from nvm, first on
+  `PATH` through `~/.nvm/current/bin`, runs project code. Each has its own
+  corepack with `pnpm` and `yarn` shims; the nvm one is the corepack release
+  pinned in `image/versions.env`, because Node.js 25 and later ship none.
+  The box user owns the nvm directory, so a project's `corepack enable`
+  works without root.
 - The Claude Code, Codex, and GitHub Copilot CLIs at the versions pinned in
   `image/versions.env`, with their versions in `/etc/claude-code-version`,
   `/etc/codex-version`, and `/etc/copilot-version`.

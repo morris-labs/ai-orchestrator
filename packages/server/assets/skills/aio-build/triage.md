@@ -20,9 +20,11 @@ Resolve anything the frozen plan already covers, with
 | A task needs work from a task that hasn't run yet | `reorder --order T2,T1` |
 | The agents misread something the plan implies, a `question_cap` whose answer the plan holds, or a test dispute you rule on | `clarify --note "THE ANSWER"` |
 | A test dispute where the locked test stays as it is | `retry` |
+| A `contract_dispute` you rule on | `clarify --note "THE RULING"`: the Contracts step's Developer applies it to the contract. `retry` keeps the contract. A change that the architecture doesn't already imply needs a planning meeting first |
 | A task needs a file that the plan left out of its owned files, such as an `unowned_files` escalation, or a gate that put back its changes to a file no unfinished task owns | `retry --own FILE,FILE` or `clarify --note "WHY" --own FILE` |
 | A `contracts` escalation that names existing files the Contracts step can't change, such as a route catalog test that needs a case for a new route | `retry --own FILE,FILE`; the step may change them, test paths included, from its next attempt on |
-| A `tests_first` or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
+| A `release_ready` final gate escalation whose summary says that the base branch already had a failure | CI fails on it too, so the build isn't release ready: `retry`, with `--own FILE` for a file the fix calls can't change. When the build can't fix it, such as a test that fails only in the box, hand it to the owner, who accepts it with `retry --owner --changes scope` |
+| A `tests_first`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
 | An `unowned_files` escalation for files that the task doesn't need | `clarify --note "WHY"` |
 | The build's review run waits for a decision (`review`) | `decide --decision resume`, `resume_waive --waive F-1,F-2`, or `cancel` |
 | The answer changes the acceptance criteria, the scope, or the milestones | ask the owner first; then `retry --owner --changes criteria,scope` with their answer |
@@ -54,7 +56,9 @@ The engine writes the engine defect note to `engine-defects/EN.md` in the
 build directory, names it in `STATUS.md`, and pauses the build. Tell the
 owner the note's full path and that a separate session must fix the
 engine. Resume with `aio-build resume SLUG` only when the owner says the
-fix is installed; the resolution then runs, and the build continues.
+fix is installed, or when the `Engine:` line of `aio-build status SLUG`
+differs from the note's `- Engine:` line (see "Tell which engine runs" in
+the `SKILL.md` file); the resolution then runs, and the build continues.
 
 ### Level `owner`: the owner decides
 
