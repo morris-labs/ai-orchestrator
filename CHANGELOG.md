@@ -12,6 +12,11 @@ section's heading must have the form `## [X.Y.Z]`.
   fields, and each takes `null` when the Developer has nothing to report.
   The schema still told the model to leave them out, which contradicts the
   strict schema that a Codex call requires since 3.8.0.
+- Planning seat calls and planning meeting turns, such as the Critic
+  meeting's, take their time limit from the policy file's
+  `calls.timeoutMinutes` entry for the seat, as other build calls do.
+  Before, they always ran with the role's `turnTimeoutMinutes`, and the
+  policy entry had no effect on them.
 
 ## [3.8.2] - 2026-12-02
 

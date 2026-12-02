@@ -162,14 +162,16 @@ The engine's default limits are these:
 | :--- | :--- |
 | A build's test dispute call (`dispute`) | 15 minutes |
 | A build's fix call after a failed final gate (`final-gate-fix`) | 30 minutes |
-| Any other build call | The seat's role file, `turnTimeoutMinutes` |
+| Any other build call, planning seat calls and meeting turns included | The seat's role file, `turnTimeoutMinutes` |
 | A review run's `reviewer` | 20 minutes |
 | A review run's `fixer` | 30 minutes |
 | A review run's `disprover`, `confirmer`, and `sweeper` | 10 minutes each |
 
 To change a limit, set it in whole minutes under `calls.timeoutMinutes`.
-For example, this policy gives a dispute call 10 minutes, every other Test
-engineer call 45 minutes, and each reviewer 30 minutes:
+A seat's entry covers its planning calls and its turns in a planning
+meeting too, such as a `critic` entry for the Critic meeting. For example,
+this policy gives a dispute call 10 minutes, every other Test engineer call
+45 minutes, and each reviewer 30 minutes:
 
 ```yaml
 calls:

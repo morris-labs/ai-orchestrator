@@ -66,6 +66,7 @@ import {
   type AgentCallHost,
   type CallLedger,
 } from "../../calls/index.js";
+import { seatTimeoutMinutes } from "../../calls/limits.js";
 import type { EventDraft } from "../../core.js";
 import { loadPolicy } from "../../policy/load.js";
 import { Git } from "../../range/git.js";
@@ -640,6 +641,9 @@ export class BuildPlanner {
       await this.persist();
       await this.saveCallFile(call.file, file);
       const checkout = await this.prepareCheckout();
+      // Planning and meeting calls take the same limit as a build seat's
+      // calls: the policy's entry for the seat, then the role's own.
+      const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
       const spec = seatCallSpec(role, input.placement, {
         seat,
         key: call.key,
@@ -669,6 +673,7 @@ export class BuildPlanner {
         },
         repoPath: checkout,
         scratchDir: this.store.scratchDir,
+        timeoutMinutes: seatTimeoutMinutes(policy.calls, role),
       });
       let answer: Record<string, unknown>;
       try {
