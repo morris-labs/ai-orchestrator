@@ -39,7 +39,7 @@ The file holds the following fields:
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
-| `release_ready` | A criterion has no passing locked test, the final gate still fails after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
+| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the final gate still fails after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
@@ -49,6 +49,22 @@ The file holds the following fields:
 A single-session build runs no Contracts step, no tests first, and no
 criteria trace, so it raises no `contracts` or `tests_first` escalation and
 no `release_ready` escalation for a criterion without a passing locked test.
+
+When the UI check escalates, the details list each criterion without a
+passing test and the output of each test that failed. A retry gives the
+Test engineer two more rounds. When a criterion's test belongs outside the
+plan's test paths, such as an `e2e` folder, give the files with `--own`; for
+example, run the following command:
+
+```bash
+aio-build resolve SLUG ESCALATION retry --own tests/e2e/checkout.spec.ts
+
+```
+
+Replace `SLUG` with the build's slug, `ESCALATION` with the escalation's ID,
+and `tests/e2e/checkout.spec.ts` with the files, separated by commas. A
+release ready escalation raised before the pull request description exists,
+such as the UI check's, retries without the owner's push answer.
 
 When the final gate before release fails, the engine first sends the gate's
 report to a Developer call, which can change any file the plan's tasks own
@@ -159,8 +175,8 @@ escalation:
 - `tests_first`: the Test engineer may change the files from the next
   round on, such as a test helper outside the test paths. The test lock
   covers the files the Test engineer changes.
-- `release_ready`: the final gate's Developer fix calls may change the
-  files.
+- `release_ready`: the UI check's Test engineer and the final gate's
+  Developer fix calls may change the files.
 
 The engine refuses a locked test for any step. It records the files in the
 resolution, in the build's `state.json` file, and the step adds the files

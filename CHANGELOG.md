@@ -6,6 +6,22 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A build with UI check criteria no longer stops at release ready on every
+  retry. Tests first locks tests for the test criteria only, and the
+  criteria trace needed a locked test for every UI check criterion too, so
+  no build with one could pass. Before the trace, the release ready step
+  runs a UI check: the Test engineer lists a passing test for each UI check
+  criterion that no locked test names, such as a browser test that names its
+  ID, or writes one, and the engine runs and locks those tests. After two
+  rounds without a passing test for a criterion, the step raises a
+  `release_ready` escalation that names it. A retry gives the Test engineer
+  two more rounds, and `--own FILES` gives it files outside the test paths.
+- A `release_ready` escalation raised before the pull request description
+  exists, such as a criteria trace or final gate escalation, retries without
+  the owner's push answer when the build plan has none.
+
 ## [3.8.1] - 2026-12-01
 
 ### Fixed
