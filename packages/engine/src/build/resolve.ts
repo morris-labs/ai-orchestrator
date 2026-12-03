@@ -127,13 +127,23 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
   if (request.push !== undefined && request.by !== "owner") {
     refuse("The push answer is the owner's. Record it with the owner's decision.");
   }
-  if (
-    request.setup !== undefined &&
-    (escalation.kind !== "preflight" ||
-      (request.action !== "retry" && request.action !== "clarify"))
-  ) {
+}
+
+/**
+ * Refuses a setup command on a resolution that doesn't run the preflight
+ * again: only a retry or clarify of a preflight escalation records one. It
+ * runs before the escalate action hands the escalation to the owner, which
+ * would drop the command without a word.
+ */
+function checkSetup(escalation: Escalation, request: EscalationResolve): void {
+  if (request.setup === undefined) return;
+  const usage = "Only a retry or clarify of a preflight escalation takes a setup command.";
+  if (escalation.kind !== "preflight") {
+    refuse(`${usage} Escalation ${escalation.id} is a ${escalation.kind} escalation.`);
+  }
+  if (request.action !== "retry" && request.action !== "clarify") {
     refuse(
-      `Only a retry or clarify of a preflight escalation takes a setup command. Escalation ${escalation.id} is a ${escalation.kind} escalation.`,
+      `${usage} The ${request.action} action doesn't run the setup again, so it would drop the command. Resolve escalation ${escalation.id} with retry --setup "COMMAND".`,
     );
   }
 }
@@ -307,6 +317,7 @@ export async function resolveEscalation(
   if (request.action === "escalate" && request.by === "owner") {
     refuse(`Escalation ${escalation.id} is with the owner already.`);
   }
+  checkSetup(escalation, request);
   await checkOwn(ctx, escalation, request);
   if (request.by !== "owner" && (request.action === "escalate" || ownerChanges.length > 0)) {
     escalation.level = "owner";

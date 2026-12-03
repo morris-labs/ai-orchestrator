@@ -25,7 +25,10 @@ section's heading must have the form `## [X.Y.Z]`.
 - `aio-build resolve SLUG ESCALATION retry --setup "COMMAND"` records a hand
   repair of a `preflight` escalation, such as a link that a setup command
   needs. The engine adds the command to the plan's setup commands, before
-  the plan's own, so the setup after a container restart replays it.
+  the plan's own, so the setup after a container restart replays it. A
+  resolution that passes `--setup` with an action that doesn't run the
+  setup again, such as `escalate`, or for another escalation kind, gets a
+  usage error instead of dropping the command.
 - A build's release ready step starts with a fresh-clone check. The engine
   clones the build branch into an empty temporary folder and runs the
   plan's setup commands, then its start commands, then its build, test,

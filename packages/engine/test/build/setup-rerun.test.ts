@@ -254,6 +254,42 @@ describe("the setup after a container restart", () => {
     expect((await w.manager.get("cart-total"))?.escalations).toHaveLength(1);
   });
 
+  it("refuses setup with an action that doesn't retry, and keeps the escalation open", async () => {
+    const c = container();
+    const w = await world(c);
+    w.script({ claude: [T1, T2_SLOW, T2] });
+    await w.start("cart-total", plan(c));
+    await waitForCall(w, "Task T2");
+    restartContainer(c, "boot-1/200");
+    await w.restart();
+    const stopped = await w.settle("cart-total");
+    expect(stopped.escalations[0]).toMatchObject({ id: "E1", kind: "preflight" });
+
+    // The escalate action hands the escalation to the owner, which used to drop the command.
+    await expect(
+      w.manager.resolve("cart-total", {
+        escalation: "E1",
+        action: "escalate",
+        note: "Recreated the link that the setup command needs.",
+        setup: repairCommand(c),
+      }),
+    ).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(
+        /Only a retry or clarify .* takes a setup command\. The escalate action doesn't run the setup again/,
+      ),
+    });
+    const after = await w.manager.get("cart-total");
+    expect(after?.escalations[0]).toMatchObject({
+      status: "open",
+      level: "project_manager",
+    });
+    const saved = JSON.parse(w.file("cart-total", "plan.json")) as BuildPlanInput;
+    expect(saved.commands.setup?.map((s) => s.command)).toEqual([
+      `node setup.mjs ${c.env} ${c.link} ${c.runs}`,
+    ]);
+  });
+
   it("refuses setup on a resolution of an escalation other than preflight", async () => {
     const c = container();
     const w = await world(c);
