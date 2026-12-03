@@ -43,6 +43,7 @@ import type { FindingFilter, Logger, PushOptions } from "../api/core-interface.j
 import { UnknownRoleError, type RoleTask } from "./roles/index.js";
 import { SeatPlacements, type PlaceOptions } from "./placements/index.js";
 import { seatCallSpec } from "./seat-call.js";
+import { callPatchStart, recordCallPatch, type CallPatchStart } from "./call-patch.js";
 import { loadSpecialties, type SpecialtyPack, type SpecialtySources } from "./specialties/index.js";
 import type { TeamBus, TeamChannel } from "../team/index.js";
 import { SessionDesk } from "./sessions/index.js";
@@ -108,6 +109,8 @@ export interface BuildServices {
   sessions?: BuildSessionSettings;
   /** The policy's limits on each agent call. Default: the engine's and the roles' time limits. */
   callLimits?: CallLimits;
+  /** The cap on each recorded call patch, compressed. Default: `CALL_PATCH_CAP_BYTES`. */
+  callPatchCapBytes?: number;
 }
 
 /** What a step asks a seat to do. */
@@ -824,10 +827,52 @@ export class BuildContext {
   ): Promise<AgentOutcome<Record<string, unknown>>> {
     const pass = this.team?.admit({ seat, taskId });
     if (pass) spec.request.team = pass.attachment;
+    const start = await this.patchStart(spec);
+    let outcome: AgentOutcome<Record<string, unknown>>;
     try {
-      return await this.calls.call<Record<string, unknown>>(spec);
+      outcome = await this.calls.call<Record<string, unknown>>(spec);
     } finally {
       pass?.revoke();
+    }
+    if (start) await this.recordPatch(spec.key, start);
+    return outcome;
+  }
+
+  /**
+   * The worktree before a call that can write and that the call cache
+   * doesn't answer, for the recorder (`call-patch.ts`); `null` for any other
+   * call, or when the snapshot fails. The recorder never stops a call.
+   */
+  private async patchStart(spec: AgentCallSpec): Promise<CallPatchStart | null> {
+    if (spec.request.toolPolicy !== "write") return null;
+    if (await this.store.readJson(this.store.callPath(spec.key))) return null;
+    try {
+      return await callPatchStart(this.worktree.git);
+    } catch (error) {
+      this.services.log.warn("Couldn't snapshot the worktree before a call", {
+        build: this.state.slug,
+        key: spec.key,
+        error: String(error),
+      });
+      return null;
+    }
+  }
+
+  /** Saves what call `key` changed, as its recorded patch. A failure only logs. */
+  private async recordPatch(key: string, start: CallPatchStart): Promise<void> {
+    try {
+      await recordCallPatch(this.worktree.git, this.store, key, start, {
+        now: () => new Date(this.services.clock.now()),
+        ...(this.services.callPatchCapBytes !== undefined
+          ? { capBytes: this.services.callPatchCapBytes }
+          : {}),
+      });
+    } catch (error) {
+      this.services.log.warn("Couldn't record a call's patch", {
+        build: this.state.slug,
+        key,
+        error: String(error),
+      });
     }
   }
 }

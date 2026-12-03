@@ -6,6 +6,16 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Builds record what each seat call that can write changed, for replay.
+  After each such call, the engine saves the change as a compressed patch,
+  `calls/patches/KEY.patch.gz`, with a record, `calls/patches/KEY.json`,
+  that names the worktree snapshots the patch goes from and to. A patch over
+  8 MiB compressed isn't stored, and its record says so. Recording changes
+  nothing in the worktree, so the engine handles every call as before. See
+  "Call patches" in the `docs/build-pipeline/design.md` file.
+
 ## [3.9.0] - 2026-12-03
 
 ### Added

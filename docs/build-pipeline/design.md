@@ -902,6 +902,34 @@ which Git ignores. A memory sink interface copies each record to the owner's
 memory archive. The Librarian reads the archive through its tools. The sink lets the archive live inside
 AI Orchestrator or stay a local add-on without a design change.
 
+### Call patches
+
+Every build records what each of its seat calls changed, so a replay harness
+can later run the build through the engine with no model call. After each
+seat call that can write, the engine saves two files in the build's
+`calls/patches/` directory, next to the call's `calls/KEY.json` record:
+
+- `KEY.patch.gz`: the change from the worktree at the call's start to the
+  worktree at its end, as `git diff --binary`, compressed with gzip. It
+  covers commits, uncommitted changes, and untracked files that Git doesn't
+  ignore, and leaves out the `.aio/` folder.
+- `KEY.json`: the patch's record. `start` and `end` name commits whose trees
+  are the worktree before and after the call, and `startHead` and `endHead`
+  name the branch head at each point. The record also gives the number of
+  changed files and the patch's size before and after compression.
+
+The patch applies to the `start` tree and gives the `end` tree. The engine
+builds each snapshot in a temporary index, so recording changes nothing in
+the worktree, its index, or the build branch, and the engine handles the call
+as it would without the recorder.
+
+A patch whose compressed size is over 8 MiB isn't stored. Its record then
+has no `patch` file and a `note` that says why, as does the record of a call
+that changed no file. A call that the call cache answers after a restart
+makes no call and leaves no new patch. A read-only seat call, a failed call,
+and the calls of the build's review run leave no patch; the review run keeps
+its own records under `.aio/runs/`.
+
 ## Usage watcher
 
 Builds have no quota budgets. Instead, an account-wide watcher in AI
