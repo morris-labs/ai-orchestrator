@@ -248,7 +248,7 @@ const CLAUDE: MockResponse[] = [
 const CODEX: MockResponse[] = [
   { match: "You are the Critic", output: CRITIC_REPLY },
   {
-    match: "round 1 of",
+    match: "round 1 of at most",
     output: {
       summary: "Wrote the tests first.",
       tests: CRITERIA.map((c, i) => {

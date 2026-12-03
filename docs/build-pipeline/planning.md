@@ -230,6 +230,11 @@ When planning has the single-vendor setting, the freeze writes its vendor
 into the plan's `singleVendor` field, and refuses a plan that names
 another vendor there. A plan for a small build sets the field itself.
 
+The build size sets how deeply the build's review run reads the diff. To
+change it, such as to keep a large build's review cheaper, add a `review`
+field to the plan file before the freeze. For the settings and their
+defaults, see [Build review](design.md#build-review).
+
 ## Start the build
 
 To start the build from its latest frozen plan, run the following command:

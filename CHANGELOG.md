@@ -8,6 +8,17 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Added
 
+- A build's review run reads deeper as the build grows. A medium build's run
+  uses the `balanced` profile and the `thorough` depth with a round cap of
+  5. A large build's run also uses large-tier models for every call and
+  adds one flow reviewer per milestone, which reads every file of the
+  milestone's tasks with the milestone's goal, criteria, and contracts, and
+  looks for behavior that breaks when two features meet. A small build's
+  run keeps the stand-alone defaults. A build on one vendor keeps every call
+  on that vendor. To change the settings for one build, add a `review` field
+  to the plan before the freeze. See "Build review" in the
+  `docs/build-pipeline/design.md` file.
+
 - Builds record what each seat call that can write changed, for replay.
   After each such call, the engine saves the change as a compressed patch,
   `calls/patches/KEY.patch.gz`, with a record, `calls/patches/KEY.json`,

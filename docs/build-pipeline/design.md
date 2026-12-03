@@ -720,6 +720,59 @@ When the gate fails twice in a row on the same failure fingerprint, the
 engine seats the Debugger, and the Developer applies its diagnosis. After four
 attempts, the task escalates.
 
+### Build review
+
+The build size sets how deeply the build's review run reads the diff, as
+the following table shows. A small build's run uses the defaults of a
+stand-alone run. In one measured large build, a run at those defaults read
+192 files and 24,590 changed lines in 56 seconds and raised no finding, so
+larger builds read deeper:
+
+| Setting | Small | Medium | Large |
+|---|---|---|---|
+| Profile | `offload` | `balanced` | `balanced` |
+| Depth | `standard` | `thorough` | `thorough` |
+| Model tier | `auto` | `auto` | `large` |
+| Round cap | 2, the depth's own | 5 | 5 |
+| Flow reviewers | None | None | One for each milestone |
+
+For what each setting does, see [Depth](../review-pipeline.md#depth),
+[Profiles](../review-pipeline.md#profiles), and
+[Model tiers](../review-pipeline.md#model-tiers). The run's verification
+floor is always `nit`. A build on one vendor keeps every call of the run on
+that vendor at any size, and the profile then has no effect.
+
+A flow reviewer reads by feature flow instead of by file group. It gets
+every file of its milestone's tasks: the owned files, the tests, and the
+contracts. Its brief holds the milestone's goal, its tasks, their acceptance
+criteria, and the contracts, and asks it to find behavior that breaks when
+two features meet. It reviews the changed lines of those files in the run's
+first round, beside the file group reviewers, and its findings go through
+verification like any other. The run's task list names it `Review flow M1`,
+for milestone `M1`. A milestone whose files the build didn't change gets
+no flow reviewer. Lockfiles and generated, vendored, and minified files stay
+out of a flow; the file group reviewers read them. When a flow's diff is too
+large for one prompt, the flow reviewer reads it with `git diff` instead.
+
+To change these settings for one build, add a `review` field to the build
+plan before the freeze. Each setting it names replaces the size's, and each
+one it leaves out keeps the size's value:
+
+```json
+{
+  "review": {
+    "depth": "standard",
+    "modelTier": "auto",
+    "flowReviews": false
+  }
+}
+
+```
+
+The field takes `profile`, `depth`, `modelTier`, `roundCap` (1 to 25), and
+`flowReviews`. A plan that lowers the depth to `standard` without a
+`roundCap` gets the depth's own cap of 2.
+
 ### Review findings
 
 Inside a build, the review pipeline's stages run unchanged. The fixer runs

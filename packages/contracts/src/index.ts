@@ -18,6 +18,7 @@ export * from "./machine-routing.js";
 export * from "./machines.js";
 export * from "./tiers.js";
 export * from "./build-roles.js";
+export * from "./build-review.js";
 export * from "./builds.js";
 export * from "./task-graph.js";
 export * from "./build-planning.js";
