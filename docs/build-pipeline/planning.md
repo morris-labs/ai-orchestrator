@@ -233,9 +233,13 @@ problem starts with the name of its rule:
   command, test path, or test file that a task owns can hold a browser
   test, such as a Playwright command, a `tests/e2e/**` path, or a component
   test in a `.tsx` file.
-- `command-without-proof` and `command-without-setup`: a `command`
-  criterion has no proof, or the plan has no setup commands for the fresh
-  clone that runs it.
+- `command-without-proof`: a `command` criterion has no proof.
+- `proof-without-command`, `proof-bad-output`, and `proof-ready-and-exit`:
+  a criterion of another method has a proof, a proof's output pattern isn't
+  a valid regular expression, or a proof has both a ready probe and an exit
+  status or output pattern.
+- `command-without-setup`: the plan has no setup commands for the fresh
+  clone that runs a `command` criterion's proof.
 - `empty-writable-set`: a step that writes gets no file from the plan, such
   as tests first in a plan whose tasks list no test path.
 - `unsupported-feature`: the plan uses a feature that a step lists as not

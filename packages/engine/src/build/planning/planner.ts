@@ -1166,8 +1166,11 @@ export class BuildPlanner {
   }
 }
 
+/** The plan command lists that the policy file can set. */
+type PolicyLists = Pick<BuildCommands, "setup" | "test" | "typecheck" | "lint">;
+
 /** The policy file's gate commands, by plan command list. */
-function policyCommands(policy: PolicyFile): BuildCommands {
+function policyCommands(policy: PolicyFile): PolicyLists {
   return {
     setup: policy.setup ?? [],
     test: policy.tests,
@@ -1183,7 +1186,7 @@ function policyCommands(policy: PolicyFile): BuildCommands {
  */
 function policyCommandsText(policy: PolicyFile): string {
   const commands = policyCommands(policy);
-  const lists = (Object.keys(commands) as (keyof BuildCommands)[]).map((list) => {
+  const lists = (Object.keys(commands) as (keyof PolicyLists)[]).map((list) => {
     const set = commands[list].map((c) => `\`${c.command}\`${c.cwd ? ` in ${c.cwd}` : ""}`);
     return `- ${list}: ${set.length > 0 ? set.join(", ") : "none, so the draft takes yours"}`;
   });
@@ -1193,6 +1196,8 @@ function policyCommandsText(policy: PolicyFile): string {
     "The project's policy file sets these gate commands. The draft plan uses each list that the policy sets, and takes each list it leaves empty from your commands:",
     "",
     ...lists,
+    "",
+    "The policy file has no build or start commands, so the draft plan takes yours. The fresh-clone check at release ready runs the start commands right after setup, before the build, as the owner runs them in a fresh clone.",
   ].join("\n");
 }
 

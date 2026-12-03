@@ -104,10 +104,54 @@ outputs:
                 type: string
                 description: One observable behavior, in one sentence.
               verification:
-                enum: [test, ui, owner]
+                enum: [test, ui, owner, command]
                 description: >-
                   test for an automated test, ui for a check in a headless
-                  browser, or owner for a manual check by the owner.
+                  browser, owner for a manual check by the owner, or command
+                  for a command that the owner runs, which the engine runs
+                  in a fresh clone of the build branch with the proof.
+              proof:
+                type: object
+                additionalProperties: false
+                required: [command, expect]
+                description: >-
+                  Only for a command criterion: the command line, run from
+                  the repository root after the install, and what it must do.
+                  Give null for every other method.
+                properties:
+                  command:
+                    type: string
+                  cwd:
+                    type: string
+                    description: The folder to run the command in, relative to the repository root.
+                  expect:
+                    type: object
+                    additionalProperties: false
+                    description: >-
+                      Give exitCode, with output when the command must print
+                      something, or ready for a command that starts a process
+                      and keeps running, such as a server.
+                    properties:
+                      exitCode:
+                        type: integer
+                        description: The exit status the command must end with. Default 0.
+                      output:
+                        type: string
+                        description: A regular expression that the command's output must match.
+                      ready:
+                        type: object
+                        additionalProperties: false
+                        description: Give either url or port, not both.
+                        properties:
+                          url:
+                            type: string
+                            description: A URL that answers with a status below 500 once the process is ready.
+                          port:
+                            type: integer
+                            description: A local port that accepts a connection once the process is ready.
+                          timeoutSeconds:
+                            type: integer
+                            description: How long to wait for the probe, at most 600. Default 60.
               alreadyHolds:
                 type: boolean
                 description: True only for a behavior that holds before the build and that the build must keep.
@@ -226,6 +270,13 @@ turnTimeoutMinutes: 30
 rules:
   - Write criteria that state behavior a person or a test can observe, not how the code does it.
   - Give each criterion exactly one verification method. Prefer test; use ui only for what a page shows, and owner only for what no program can check.
+  - >-
+    Give a criterion whose text names a command that the owner runs, such as
+    an install, a start, or a build, the command method and a proof: the
+    command as the owner runs it, and its exit status or, for a command that
+    keeps running, a ready probe, such as the port the brief names. Don't use
+    the command method for behavior that needs a test, such as what a page
+    or an API returns.
   - Number the criteria AC1, AC2, and so on, and keep each number when you revise the spec, so that later steps can trace them.
   - Keep the scope to the request. List a gap or an open question in questions instead of adding scope.
   - >-

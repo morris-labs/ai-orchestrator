@@ -6,8 +6,9 @@
 // A freeze also checks the plan for gaps in its ownership and order, which
 // would fail a task's gate, or the Contracts step's, on every attempt (see
 // `planGaps()`). The freeze and the start run the plan-approval check: every
-// criterion needs a step that can prove it, and every step that writes needs
-// files (see `provableProblems()`).
+// criterion needs a step that can prove it, every `command` criterion needs
+// a proof that the fresh-clone check can run, and every step that writes
+// needs files (see `provableProblems()`).
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import {
@@ -17,6 +18,7 @@ import {
   type BuildPlan,
   type BuildTask,
   type RoleDefinition,
+  type VerificationMethod,
 } from "@aio/contracts";
 import { EngineError } from "../api/core-interface.js";
 import { isPathGlob, pathMatcher } from "./paths.js";
@@ -26,7 +28,7 @@ import {
   type SpecialtySources,
 } from "./specialties/index.js";
 import { stepsForFlow } from "./steps/index.js";
-import type { EngineSteps, ProvedMethod } from "./steps/types.js";
+import type { EngineSteps } from "./steps/types.js";
 
 /**
  * Throws `EngineError` `validation` when `plan` has more tasks than its
@@ -36,7 +38,8 @@ import type { EngineSteps, ProvedMethod } from "./steps/types.js";
  * the task limit froze, it skips the task limit.
  */
 export async function checkPlan(
-  plan: Pick<BuildPlan, "tasks"> & Partial<Pick<BuildPlan, "size" | "singleVendor" | "placements">>,
+  plan: Pick<BuildPlan, "tasks"> &
+    Partial<Pick<BuildPlan, "size" | "singleVendor" | "placements" | "criteria">>,
   roles: ReadonlyMap<string, RoleDefinition>,
   sources: SpecialtySources,
   { taskLimit = true }: { taskLimit?: boolean } = {},
@@ -72,6 +75,50 @@ export async function checkPlan(
     if (error instanceof SpecialtyPlanError) throw new EngineError("validation", error.message);
     throw error;
   }
+}
+
+/**
+ * The problems that keep the fresh-clone check from proving `criteria`, each
+ * as a sentence that starts with the rule's name and says how to fix the
+ * plan:
+ *
+ * - `command-without-proof`: a `command` criterion has no proof.
+ * - `proof-without-command`: a criterion of another method has a proof.
+ * - `proof-bad-output`: a proof's output pattern isn't a valid regular
+ *   expression.
+ * - `proof-ready-and-exit`: a proof has a ready probe and an exit status or
+ *   an output pattern.
+ */
+export function proofProblems(criteria: readonly BuildCriterion[]): string[] {
+  const problems: string[] = [];
+  for (const c of criteria) {
+    if (c.verification === "command" && !c.proof) {
+      problems.push(
+        `command-without-proof: Criterion ${c.id} takes the command method but has no proof, so the fresh-clone check can't prove it. Give it a proof with the command the owner runs and what it must do, such as { "command": "pnpm start", "expect": { "ready": { "port": 3000 } } }, or give it another verification method.`,
+      );
+    }
+    if (c.verification !== "command" && c.proof) {
+      problems.push(
+        `proof-without-command: Criterion ${c.id} has a proof, but its verification method is ${c.verification}. Only a command criterion has a proof: change its method to command, or remove the proof.`,
+      );
+    }
+    const pattern = c.proof?.expect.output;
+    if (pattern) {
+      try {
+        new RegExp(pattern, "m");
+      } catch {
+        problems.push(
+          `proof-bad-output: The proof of criterion ${c.id} has the output pattern ${JSON.stringify(pattern)}, which isn't a valid regular expression.`,
+        );
+      }
+    }
+    if (c.proof?.expect.ready && (c.proof.expect.exitCode != null || c.proof.expect.output)) {
+      problems.push(
+        `proof-ready-and-exit: The proof of criterion ${c.id} has a ready probe and an exit status or output pattern. A proof with a ready probe passes when the probe succeeds while the command runs, so remove exitCode and output.`,
+      );
+    }
+  }
+  return problems;
 }
 
 /** The IDs of the tasks that each task depends on, directly or through other tasks. */
@@ -404,9 +451,11 @@ const BROWSER_TEST =
  *   test criterion lists a test path for tests first to write in.
  * - `ui-without-browser-test`: no test command, test path, or owned test
  *   file can hold a browser test for a UI check criterion.
- * - `command-without-proof` and `command-without-setup`: a `command`
- *   criterion has no proof, or the plan has no setup commands for the fresh
- *   clone that runs it.
+ * - `command-without-proof` and the other proof rules of
+ *   `proofProblems()`: a `command` criterion has no proof, or a proof that
+ *   the fresh-clone check can't run.
+ * - `command-without-setup`: the plan has no setup commands for the fresh
+ *   clone that runs a `command` criterion's proof.
  * - `empty-writable-set`: a step that writes gets no file from the plan.
  * - `unsupported-feature`: the plan uses a feature that a step lists as
  *   unsupported.
@@ -418,10 +467,10 @@ export function provableProblems(plan: BuildPlan, engine: EngineSteps): string[]
     can: engine.capabilities[step] ?? {},
   }));
   const proven = new Set(steps.flatMap(({ can }) => can.proves?.[flow] ?? []));
-  const method = (c: BuildCriterion) => c.verification as ProvedMethod;
+  const method = (c: BuildCriterion): VerificationMethod => c.verification;
   const problems: string[] = [];
 
-  const byMethod = new Map<ProvedMethod, string[]>();
+  const byMethod = new Map<VerificationMethod, string[]>();
   for (const criterion of plan.criteria.filter((c) => !proven.has(method(c)))) {
     byMethod.set(method(criterion), [...(byMethod.get(method(criterion)) ?? []), criterion.id]);
   }
@@ -465,14 +514,8 @@ export function provableProblems(plan: BuildPlan, engine: EngineSteps): string[]
     );
   }
 
+  problems.push(...proofProblems(plan.criteria));
   const commands = plan.criteria.filter((c) => method(c) === "command");
-  const unproofed = commands.filter((c) => (c as { proof?: unknown }).proof == null);
-  if (unproofed.length > 0) {
-    const ids = unproofed.map((c) => c.id);
-    problems.push(
-      `command-without-proof: ${criteriaTake(ids)} the command method, but no proof. Give each a proof: the command, and the exit status that it expects.`,
-    );
-  }
   if (commands.length > 0 && plan.commands.setup.length === 0) {
     const ids = commands.map((c) => c.id);
     problems.push(

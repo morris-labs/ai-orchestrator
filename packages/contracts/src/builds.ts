@@ -57,9 +57,59 @@ export function normalizePlanId(raw: string): string {
   return id === "" ? raw : id;
 }
 
-/** How a criterion gets proven: an automated test, a UI check, or a manual owner check. */
-export const VerificationMethodSchema = z.enum(["test", "ui", "owner"]);
+/**
+ * How a criterion gets proven: an automated test, a UI check, a manual owner
+ * check, or a command that the engine runs in a fresh clone of the build
+ * branch at release ready (`command`, with the criterion's `proof`).
+ */
+export const VerificationMethodSchema = z.enum(["test", "ui", "owner", "command"]);
 export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
+
+/** The most seconds a ready probe waits. */
+export const READY_PROBE_MAX_SECONDS = 600;
+
+/**
+ * How the engine tells that a started process is ready: an HTTP response
+ * below status 500 from `url`, or a TCP connection to `port` on the local
+ * host, within `timeoutSeconds` (default 60).
+ */
+export const ReadyProbeSchema = z
+  .object({
+    url: z.string().url().nullish(),
+    port: z.number().int().min(1).max(65535).nullish(),
+    timeoutSeconds: z.number().int().min(1).max(READY_PROBE_MAX_SECONDS).nullish(),
+  })
+  .strict()
+  .refine((probe) => (probe.url == null) !== (probe.port == null), {
+    message: "a ready probe needs a url or a port, and not both",
+  });
+export type ReadyProbe = z.infer<typeof ReadyProbeSchema>;
+
+/**
+ * What a `command` criterion's proof expects: an exit status (default 0),
+ * with an optional regular expression that the output must match, or a
+ * ready probe for a command that starts a process and keeps running, such
+ * as a server. With `ready`, the exit status doesn't count: the proof
+ * passes when the probe succeeds while the command runs.
+ */
+export const CommandExpectSchema = z
+  .object({
+    exitCode: z.number().int().min(0).max(255).nullish(),
+    output: z.string().min(1).nullish(),
+    ready: ReadyProbeSchema.nullish(),
+  })
+  .strict();
+export type CommandExpect = z.infer<typeof CommandExpectSchema>;
+
+/** The proof of a `command` criterion: the command line, its folder, and what it must do. */
+export const CommandProofSchema = z
+  .object({
+    command: z.string().min(1),
+    cwd: z.string().min(1).nullish(),
+    expect: CommandExpectSchema.default({}),
+  })
+  .strict();
+export type CommandProof = z.infer<typeof CommandProofSchema>;
 
 export const BuildCriterionSchema = z
   .object({
@@ -71,6 +121,12 @@ export const BuildCriterionSchema = z
      * that the change must keep. Its tests can pass the red check.
      */
     alreadyHolds: z.boolean().default(false),
+    /**
+     * The command that proves a `command` criterion. A plan check refuses a
+     * `command` criterion without one. Absent, not `null`, in a parsed plan,
+     * so a plan from before proofs keeps its hash.
+     */
+    proof: CommandProofSchema.nullish().transform((proof) => proof ?? undefined),
   })
   .strict();
 export type BuildCriterion = z.infer<typeof BuildCriterionSchema>;
@@ -236,6 +292,10 @@ export const BuildTaskSchema = z
   .strict();
 export type BuildTask = z.infer<typeof BuildTaskSchema>;
 
+/** A command that starts the product and keeps running, with the probe that tells when it is ready. */
+export const StartCommandSchema = PolicyCommandSchema.extend({ ready: ReadyProbeSchema }).strict();
+export type StartCommand = z.infer<typeof StartCommandSchema>;
+
 /**
  * The commands the task gate runs, which the draft plan takes from the
  * policy file and the Architect's design. Preflight runs the `setup` commands once, before every other
@@ -248,6 +308,18 @@ export const BuildCommandsSchema = z
     test: z.array(PolicyCommandSchema).min(1, "the plan needs at least one test command"),
     typecheck: z.array(PolicyCommandSchema).default([]),
     lint: z.array(PolicyCommandSchema).default([]),
+    /**
+     * The commands that build the product, which the fresh-clone check runs
+     * after the start commands. Optional, without a default, so a plan from
+     * before them keeps its hash.
+     */
+    build: z.array(PolicyCommandSchema).optional(),
+    /**
+     * The commands that start the product right after setup, as the owner
+     * runs them in a fresh clone, each with its ready probe. The fresh-clone
+     * check starts each one, waits for its probe, and stops it.
+     */
+    start: z.array(StartCommandSchema).optional(),
   })
   .strict();
 export type BuildCommands = z.infer<typeof BuildCommandsSchema>;
@@ -272,6 +344,10 @@ export const DesignCommandsSchema = z
     test: z.array(DesignCommandSchema).default([]),
     typecheck: z.array(DesignCommandSchema).default([]),
     lint: z.array(DesignCommandSchema).default([]),
+    /** The build commands. Absent in a design from before them. */
+    build: z.array(DesignCommandSchema).nullish(),
+    /** The start commands with their ready probes. Absent in a design from before them. */
+    start: z.array(StartCommandSchema).nullish(),
   })
   .strict();
 export type DesignCommands = z.infer<typeof DesignCommandsSchema>;
@@ -663,11 +739,17 @@ function draftCommands(
     const own = policy[list] ?? [];
     return own.length > 0 ? own : (design?.[list] ?? []);
   };
+  // The policy file has no build or start commands. A plan without them
+  // leaves them out, so it keeps the shape of a plan from before them.
+  const build = design?.build ?? [];
+  const start = design?.start ?? [];
   return {
     setup: pick("setup"),
     test: pick("test"),
     typecheck: pick("typecheck"),
     lint: pick("lint"),
+    ...(build.length > 0 ? { build } : {}),
+    ...(start.length > 0 ? { start } : {}),
   };
 }
 

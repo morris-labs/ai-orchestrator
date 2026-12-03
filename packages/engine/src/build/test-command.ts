@@ -3,8 +3,10 @@
 // `NAME=value` assignments that set up the environment the tests need, such
 // as `PATH=/usr/bin:$PATH` for a Node.js that matches the native modules. A
 // per-test command runs in that same environment: the engine puts the plan's
-// assignments in front of it, and runs it in the plan's test directory when
-// every test command sets the same one. A per-test command that passes
+// assignments in front of it, or in an `export` before a command that isn't
+// one simple command, such as an `if` or an `&&` list, and runs it in the
+// plan's test directory when every test command sets the same one. A
+// per-test command that passes
 // without running a test fails. Every place that runs a per-test command goes
 // through `runListedTest()`. The plan's setup commands get the same
 // assignments, so dependencies install for the Node.js that the tests use.
@@ -13,6 +15,8 @@ import { runGateCommand, type GateCommandResult, type GateOptions } from "../gat
 import { ranNoTests } from "./red-check.js";
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** The start of a compound command or a negation, which can't take assignments in front. */
+const COMPOUND_RE = /^(?:(?:if|for|while|until|case|function)\s|[({!]|\[\[)/;
 /** Characters that end a word and start a shell operator. */
 const OPERATORS = new Set([";", "&", "|", "<", ">", "(", ")"]);
 
@@ -101,7 +105,33 @@ export function testDirectory(commands: Pick<BuildCommands, "test">): string | n
 export function inTestEnvironment(command: string, commands: Pick<BuildCommands, "test">): string {
   const own = new Set(leadingAssignments(command).map(nameOf));
   const prefix = testAssignments(commands).filter((a) => !own.has(nameOf(a)));
-  return prefix.length > 0 ? `${prefix.join(" ")} ${command.trimStart()}` : command;
+  if (prefix.length === 0) return command;
+  const body = command.trimStart();
+  // An assignment in front of a compound command, such as `A=1 if ...`, is
+  // a shell syntax error, and in front of a list, such as `A=1 x && y`, it
+  // reaches only the first command. Such a command gets the assignments in
+  // an `export` before it.
+  return simpleCommand(body)
+    ? `${prefix.join(" ")} ${body}`
+    : `export ${prefix.join(" ")}; ${body}`;
+}
+
+/** True when `text` is one simple command: plain words on one line, with no shell operator. */
+function simpleCommand(text: string): boolean {
+  if (COMPOUND_RE.test(text)) return false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === "\n") return false;
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    const end = wordEnd(text, i);
+    if (end === null) return false;
+    i = end;
+  }
+  return true;
 }
 
 /**

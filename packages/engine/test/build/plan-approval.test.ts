@@ -183,10 +183,12 @@ describe("provableProblems", () => {
   });
 
   it("refuses a command criterion without a proof, or in a plan without setup commands", () => {
-    // The `command` method isn't in this plan schema yet: the check reads it as data.
-    const withCommand = (proof: unknown, setup: { command: string }[]): BuildPlan => {
+    const withCommand = (
+      proof: BuildPlan["criteria"][number]["proof"],
+      setup: { command: string }[],
+    ): BuildPlan => {
       const base = plan({ commands: { setup, test: [{ command: "npm test" }] } });
-      const criteria = [
+      const criteria: BuildPlan["criteria"] = [
         ...base.criteria,
         {
           id: "AC2",
@@ -195,10 +197,10 @@ describe("provableProblems", () => {
           alreadyHolds: false,
           ...(proof ? { proof } : {}),
         },
-      ] as unknown as BuildPlan["criteria"];
+      ];
       return { ...base, criteria };
     };
-    // Release ready proves `command` criteria in this engine version.
+    // Release ready proves `command` criteria in the fresh-clone check.
     const proof = { command: "npm start", expect: { exitCode: 0 } };
 
     expect(provableProblems(withCommand(proof, [{ command: "npm ci" }]), ENGINE_STEPS)).toEqual([]);
@@ -374,6 +376,29 @@ describe("the plan-approval check at the freeze and the start", () => {
         /gaps that would fail its tasks' gates:\n- No task owns the shared file src\/routes\.ts[\s\S]*can't prove or run:\n- test-without-task: Criterion AC2/,
       ),
     });
+  });
+
+  it("names a missing proof once, with the other problems, in the freeze's one message", async () => {
+    const unproofed = plan({
+      sharedFiles: ["src/routes.ts"],
+      criteria: [
+        { id: "AC1", text: "The stock total sums the item counts." },
+        { id: "AC2", text: "`npm start` serves the stock page.", verification: "command" },
+      ],
+    });
+
+    const refusal = refuseUnfinishablePlan(unproofed, repo({}), ENGINE_STEPS);
+    await expect(refusal).rejects.toMatchObject({
+      code: "validation",
+      message: expect.stringMatching(
+        /- No task owns the shared file src\/routes\.ts[\s\S]*can't prove or run:\n- command-without-proof: Criterion AC2 takes the command method but has no proof/,
+      ),
+    });
+    const message = await refusal.then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(message.match(/no proof/g)).toHaveLength(1);
   });
 
   it("refuses to start a build whose plan can't finish, before it makes a worktree", async () => {

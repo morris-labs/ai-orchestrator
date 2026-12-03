@@ -13,12 +13,6 @@ export type StepOutcome = "next" | "wait";
 /** Runs one step of a build. A step must be safe to run again after a restart. */
 export type StepHandler = (ctx: BuildContext) => Promise<StepOutcome>;
 
-/**
- * A verification method that a step can prove: the plan schema's methods,
- * and `command`, which the release ready step proves once the schema has it.
- */
-export type ProvedMethod = VerificationMethod | "command";
-
 /** A plan feature that a step doesn't support yet, which the plan-approval check refuses. */
 export interface UnsupportedFeature {
   /** True when `plan` uses the feature. */
@@ -33,7 +27,7 @@ export interface UnsupportedFeature {
  */
 export interface StepCapabilities {
   /** The verification methods whose criteria the step proves, by the build's flow. */
-  proves?: Partial<Record<BuildFlow, readonly ProvedMethod[]>>;
+  proves?: Partial<Record<BuildFlow, readonly VerificationMethod[]>>;
   /**
    * The files that the step's seat may change for `plan`, or `null` when the
    * step writes nothing for it. An empty list means that the step can't do

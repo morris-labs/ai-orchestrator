@@ -3,12 +3,18 @@
 // result in the build's `release/` directory before the next one starts, so
 // a restarted engine continues from the last finished part:
 //
+// 0. The fresh-clone check (`release/fresh-clone.json`, see
+//    `fresh-clone.ts`): the build branch must install, start, build, and
+//    pass its gate commands from an empty clone, and each `command`
+//    criterion's proof must pass there. A failure goes to a Developer fix
+//    call, as the final gate's does, and escalates past `FRESH_CLONE_FIXES`.
 // 1. The criteria trace (`release/trace.json`): every test and UI check
 //    criterion needs a locked test that passes in the worktree. A test
 //    criterion's locked test passed the red check in tests first. Tests
 //    first doesn't cover the UI check criteria, so first the UI check (see
 //    `ui-check.ts`) locks a passing test for each one that no locked test
-//    names.
+//    names. Each `command` criterion traces to its proof in the fresh-clone
+//    check.
 // 2. The Scribe (`release/scribe.json`): the decision records, the glossary
 //    entries, and the changelog entry, committed on the build branch, and the
 //    pull request's title and description.
@@ -70,6 +76,13 @@ import { namedPaths } from "../paths.js";
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import {
+  FRESH_CLONE_FILES,
+  freshCloneGate,
+  freshCloneLine,
+  nextFreshCloneFixRound,
+  type FreshCloneRecord,
+} from "../fresh-clone.js";
+import {
   LOCKED_FORMAT_NOTE,
   gateReport,
   outsideWritable,
@@ -113,7 +126,9 @@ export interface TracedCriterion {
   verification: BuildCriterion["verification"];
   /** The locked tests that name the criterion, each with whether it passed. */
   tests: Array<ListedTest & { passed: boolean }>;
-  /** True when at least one of its tests passed. */
+  /** A `command` criterion's proof, as the fresh-clone check ran it. */
+  proof?: { command: string; passed: boolean; reason?: string };
+  /** True when at least one of its tests, or its proof, passed. */
   passed: boolean;
 }
 
@@ -193,8 +208,8 @@ async function planRecord(ctx: BuildContext): Promise<DoneScribe> {
 /**
  * What release ready does for a plan: the UI check proves the UI check
  * criteria of a pipeline build in the plan's test paths, and the pull
- * request's checklist hands the owner checks to the owner. The `command`
- * criteria's proofs run here too, in the fresh clone.
+ * request's checklist hands the owner checks to the owner. The fresh-clone
+ * check runs the `command` criteria's proofs.
  */
 export const CAPABILITIES: StepCapabilities = {
   proves: { pipeline: ["ui", "owner", "command"], single_session: ["owner", "command"] },
@@ -248,7 +263,33 @@ async function traceCriteria(ctx: BuildContext): Promise<TraceRecord> {
   return { passed: criteria.every((c) => c.passed), criteria };
 }
 
+/**
+ * The `command` criteria in the trace: each with its proof's step in the
+ * fresh-clone check's record. A criterion whose proof didn't run fails.
+ */
+function traceProofs(ctx: BuildContext, fresh: FreshCloneRecord | null): TracedCriterion[] {
+  return ctx.plan.criteria
+    .filter((c) => c.verification === "command")
+    .map((c) => {
+      const step = fresh?.steps.find((s) => s.stage === "proof" && s.criterion === c.id);
+      const passed = step?.passed ?? false;
+      const reason = step
+        ? step.reason
+        : "The fresh-clone check didn't run this criterion's proof.";
+      return {
+        id: c.id,
+        verification: c.verification,
+        tests: [],
+        proof: { command: c.proof?.command ?? "", passed, ...(reason ? { reason } : {}) },
+        passed,
+      };
+    });
+}
+
 function traceLine(c: TracedCriterion): string {
+  if (c.proof) {
+    return `- ${c.id} (${c.verification}): \`${c.proof.command}\` ${c.proof.passed ? "passes" : "fails"} in a fresh clone${c.proof.reason ? `. ${c.proof.reason}` : ""}.`;
+  }
   if (c.tests.length === 0) {
     return `- ${c.id} (${c.verification}): no locked test names this criterion, so nothing shows that it holds.`;
   }
@@ -435,6 +476,9 @@ export function pullRequestBody(
   const fixed = knownFailingLines(baseline, gate, true);
   const texts = new Map(ctx.plan.criteria.map((c) => [c.id, c.text]));
   const traced = trace.criteria.map((c) => {
+    if (c.proof) {
+      return `${c.id}: ${texts.get(c.id) ?? ""} Verified by \`${c.proof.command}\` in a fresh clone of the branch.`;
+    }
     const passing = c.tests.filter((t) => t.passed).map((t) => `\`${t.file}\` "${t.name}"`);
     return `${c.id}: ${texts.get(c.id) ?? ""} Verified by ${passing.join(", ")}.`;
   });
@@ -686,11 +730,34 @@ async function fixFinalGate(
   const n = fixes.attempts;
   const lock = await readTestLock(ctx.store);
   const task = await gateFixTask(ctx, result, n, lock !== null);
+  await developerFix(
+    ctx,
+    task,
+    `final-gate-fix-${fixes.round}-${n}`,
+    n,
+    "fix: make the final gate pass",
+  );
+}
+
+/**
+ * A Developer fix call of the release ready step, such as for the final gate
+ * or the fresh-clone check: puts back each change outside the Developer's
+ * paths and each locked test it changed beyond formatting, commits the rest
+ * with `message`, and locks the locked tests it reformatted.
+ */
+async function developerFix(
+  ctx: BuildContext,
+  task: RoleTask,
+  key: string,
+  n: number,
+  message: string,
+): Promise<void> {
+  const lock = await readTestLock(ctx.store);
   const paths = writablePaths(ctx.role(REVIEW_FIXER_SEAT), task);
   let start = await ctx.worktree.head();
   await ctx.callSeat({
     seat: REVIEW_FIXER_SEAT,
-    key: `final-gate-fix-${fixes.round}-${n}`,
+    key,
     step: "release_ready",
     task,
     kind: "final-gate-fix",
@@ -705,7 +772,7 @@ async function fixFinalGate(
   const check = lock ? await checkLock(ctx.worktree, lock) : null;
   if (lock && check && !check.passed) await ctx.worktree.restorePaths(lock.commit, check.changed);
   const commit = (await ctx.worktree.dirty())
-    ? await ctx.worktree.commitAll("fix: make the final gate pass")
+    ? await ctx.worktree.commitAll(message)
     : await ctx.worktree.head();
   const reformatted = check?.reformatted ?? [];
   if (lock && reformatted.length > 0) {
@@ -905,6 +972,7 @@ function digest(
   pm: TranscriptUsage | null,
   nits: readonly Finding[] = [],
   usage: readonly SeatStepUsage[] = [],
+  fresh: FreshCloneRecord | null = null,
 ): string {
   const owner = ownerChecks(ctx);
   return [
@@ -926,6 +994,7 @@ function digest(
           `- Criteria traced to passing tests: ${trace.criteria.map((c) => c.id).join(", ") || "none"}.`,
         ]),
     `- Owner checks for the owner: ${owner.map((c) => c.id).join(", ") || "none"}.`,
+    freshCloneLine(fresh),
     `- Known failing tests: ${knownFailingLines(baseline, gate).length}. Fixed tests: ${knownFailingLines(baseline, gate, true).length}. Flaky tests: ${baseline.flaky.length}.`,
     `- Record: ${scribe.commit ? `commit \`${scribe.commit.slice(0, 12)}\`` : "no record changes"}.`,
     `- Pull request title: ${scribe.title}`,
@@ -956,6 +1025,16 @@ function digest(
 /** The release ready step. */
 export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
   let trace = await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace));
+  // The fresh-clone check comes before the trace. A build whose trace an
+  // engine from before the check saved has gone past it, so it skips it.
+  let fresh: FreshCloneRecord | null = null;
+  if (!trace || (await ctx.store.readJson(ctx.store.path(FRESH_CLONE_FILES.record)))) {
+    fresh = await freshCloneGate(ctx, (task, key, n) =>
+      developerFix(ctx, task, key, n, "fix: make the build work from a fresh clone"),
+    );
+    if (!fresh) return "wait";
+    await ctx.calls.checkpoint();
+  }
   // The single-session flow locks no tests, so it has no criteria to trace.
   if (!trace && singleSession(ctx)) {
     trace = { passed: true, criteria: [] };
@@ -966,6 +1045,11 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
     if (unchecked.length > 0 && (await runUiCheck(ctx, unchecked)) === "wait") return "wait";
     trace = await traceCriteria(ctx);
     if (ctx.signal.aborted) throw new RunCancelled();
+    const proofs = traceProofs(ctx, fresh);
+    trace = {
+      passed: trace.passed && proofs.every((c) => c.passed),
+      criteria: [...trace.criteria, ...proofs],
+    };
     if (!trace.passed) {
       const failing = trace.criteria.filter((c) => !c.passed);
       await ctx.escalate({
@@ -1042,6 +1126,7 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
       pm,
       await reviewNits(ctx),
       await usageBySeatAndStep(ctx),
+      fresh,
     ),
   );
   ctx.state.note = `Release ready. The digest is in ${RELEASE_FILES.digest}.`;
@@ -1068,8 +1153,9 @@ export async function reopenReleaseReady(
   escalation: Escalation,
   request: EscalationResolve,
 ): Promise<void> {
-  // A final gate that failed after its fix calls gets new ones.
+  // A final gate or a fresh-clone check that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
+  await nextFreshCloneFixRound(ctx);
   // A UI check that escalated gets new rounds.
   if (!(await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace)))) {
     await reopenUiCheck(ctx);

@@ -29,7 +29,6 @@ export { REVIEW_FIXER_SEAT, REVIEW_POLL_MS, reviewTaskContext } from "./review.j
 export { ATTEMPT_CAP, type AttemptRecord } from "./tasks.js";
 export type {
   EngineSteps,
-  ProvedMethod,
   StepCapabilities,
   StepHandler,
   StepOutcome,
