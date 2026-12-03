@@ -6,6 +6,22 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `aio-build freeze` and `aio-build start` run a plan-approval check, which
+  refuses a plan that can't finish, in seconds instead of at release ready,
+  with every problem in one message. Each problem names its rule: a
+  criterion whose verification method no step of the plan's flow proves
+  (`unproven-method`), a test criterion that no task serves or whose tasks
+  list no test path, a UI check criterion that no test command, test path,
+  or owned test file can hold a browser test for, a `command` criterion
+  without a proof or setup commands, a step that writes with no file to
+  change, and a plan feature that a step doesn't support yet. Each step
+  declares what it proves in its own code, so the check can't drift from
+  the steps. The Architect and the Critic hear the problems in the draft
+  plan. The check has no override: change the plan, or make the criterion
+  an owner check.
+
 ## [3.9.0] - 2026-12-03
 
 ### Added
