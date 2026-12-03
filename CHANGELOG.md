@@ -18,6 +18,10 @@ section's heading must have the form `## [X.Y.Z]`.
   `projects.repos.list` and `engine.repos.list` routes take an optional
   `folder` query for this listing, refuse a folder outside the project root,
   and get the longer timeout of slow engine routes.
+- The Review app's **Policy** editor edits the policy of one repository in
+  the project. In the run launcher, click **Edit this repository's policy**.
+  The `projects.policy.get` and `projects.policy.put` routes take an optional
+  `repo` query, and refuse a repository outside the project root.
 
 ### Fixed
 
@@ -39,6 +43,16 @@ section's heading must have the form `## [X.Y.Z]`.
   globs might not fit a nested repository. The run state and the preview
   record the file in a `policyFile` field, and the Review app shows it as
   **Policy file** in the launcher's preview and on the run's page.
+- The engine uses the project's policy path setting, which
+  `aio project set --policy-path` and the `projects.update` route set and
+  the Review app's **Policy** editor already wrote to. Before, the setting
+  never reached the engine, so runs read `<root>/.aio/policy.yaml` whatever
+  it named. The server writes the setting to the `project-settings.json` file
+  in the engine's read-only config folder when the container starts or is
+  reused and when the setting changes, and the engine reads it on each policy
+  load. The setting names the project's policy file for the project root and
+  its worktrees, and for a nested repository without its own
+  `.aio/policy.yaml` file.
 
 ## [3.8.3] - 2026-12-02
 

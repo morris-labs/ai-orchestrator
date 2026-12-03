@@ -7,33 +7,51 @@ The pipeline itself stays the same for every repository.
 
 ## Location
 
-The policy file lives at `PROJECT/.aio/policy.yaml`, where `PROJECT`
-is the project root. Git ignores the `.aio/` directory, so the policy
-stays local to your machine. To keep it somewhere else, set the project's
-policy path in the project settings; a relative path is relative to the
-project root.
+The project's policy file lives at `PROJECT/.aio/policy.yaml`, where
+`PROJECT` is the project root. Git ignores the `.aio/` directory, so the
+policy stays local to your machine. To keep it somewhere else, set the
+project's policy path. A relative path is relative to the project root. An
+absolute path must be inside a folder that the project's container mounts,
+such as the project root, or the engine can't read it. To set the policy path
+from a terminal, run the following command:
 
-A run or build on another repository in the project, such as a repository
-nested at `PROJECT/repos/app`, uses the first policy file that exists of the
-following:
+```bash
+aio project set PROJECT_ID --policy-path POLICY_PATH
 
-1. The repository's own file, such as `PROJECT/repos/app/.aio/policy.yaml`.
-1. For a linked worktree, the file of the repository it belongs to.
-1. The project root's file, `PROJECT/.aio/policy.yaml`.
+```
+
+Replace the following:
+
+- `PROJECT_ID`: the project's ID, as `aio project list` shows it
+- `POLICY_PATH`: the policy file, relative to the project root or absolute
+
+The engine reads the policy path each time it loads a policy, so a change
+applies to the next run without a container restart.
+
+A run or build uses the first policy file that exists of the following:
+
+1. The repository's own file, such as `PROJECT/repos/app/.aio/policy.yaml`
+   for a repository nested at `PROJECT/repos/app`.
+1. For a linked worktree, the `.aio/policy.yaml` file of the repository it
+   belongs to.
+1. The project's policy file, which the policy path names.
+
+The project root and its worktrees skip the first two steps, so they always
+use the project's policy file. When no file exists, the run uses the
+defaults.
 
 The globs in a policy file are relative to the repository that the run
 reviews, so give a nested repository its own file when the root's globs don't
 fit it. A run records the file it uses: the run launcher's preview and the
 run's page show it as **Policy file**.
 
-To edit the project root's policy, open the project in **AI Orchestrator
-Review** and click **Policy**. The editor validates the file before it saves
-it. You can also edit any policy file in a text editor, which is the way to
-edit a nested repository's file. The engine reads the file at the start of
-each run.
-
-The lookup in each repository applies only to a relative policy path. An
-absolute policy path names one file for every repository.
+To edit the project's policy file, open the project in **AI Orchestrator
+Review** and click **Policy**. To edit the policy of the repository selected
+in the run launcher, click **Edit this repository's policy** in the launcher.
+For a nested repository, the editor works on the repository's own file, or
+for a linked worktree without one, on its repository's file, and saving
+creates the file when it doesn't exist. The editor validates the file before
+it saves it. You can also edit a policy file in a text editor.
 
 A repository without a policy file gets the defaults: no risk paths, no
 extra rules, no test or lint commands, and a group size limit from the run's
