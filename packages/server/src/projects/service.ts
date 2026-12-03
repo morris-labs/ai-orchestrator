@@ -45,6 +45,7 @@ import {
   accountDirsFile,
   readContainerLayout,
   writeAccountDirsFile,
+  writeProjectSettingsFile,
   writeContainerLayout,
   writeEngineTokenFile,
   writeMountsFile,
@@ -261,6 +262,24 @@ export class ProjectService {
     return projectContainerName(project.id);
   }
 
+  /**
+   * Writes the project's settings for its engine: the policy path, relative
+   * to the root or, when absolute, as the container sees it. A failed write
+   * leaves the engine on the last file, so it is logged, not thrown.
+   */
+  private writeEngineSettings(project: Project, container = this.containerName(project)): void {
+    try {
+      const policyPath = path.isAbsolute(project.policyPath)
+        ? hostToContainer(project.policyPath, this.hostOs)
+        : project.policyPath;
+      writeProjectSettingsFile(this.deps.env, container, { policyPath });
+    } catch (err) {
+      this.deps.log?.(
+        `Couldn't write the project settings for ${container}: ${(err as Error).message}`,
+      );
+    }
+  }
+
   /** The absolute host path of the project's policy file. */
   policyFile(project: Project): string {
     return path.isAbsolute(project.policyPath)
@@ -388,6 +407,8 @@ export class ProjectService {
     }
     if (u.policyPath !== undefined) next.policyPath = u.policyPath;
     const saved = this.repos.projects.put(next);
+    // The engine reads the file on each policy load, so a running one follows.
+    if (u.policyPath !== undefined) this.writeEngineSettings(saved);
     const stale = await this.staleDifferences(saved);
     return { project: saved, staleBoxes: stale.length > 0 ? this.runningBoxIds(saved) : [] };
   }
@@ -795,6 +816,7 @@ export class ProjectService {
         } else {
           // Covers a container from an older server, and a missed settings event.
           this.syncContainerAccountDirs(name);
+          this.writeEngineSettings(project, name);
           return { container: name, created: false, stale };
         }
       } else if (inspect) {
@@ -869,6 +891,7 @@ export class ProjectService {
           accountLinkTargets: facts.accountLinkTargets ?? [],
         });
         writeAccountDirsFile(this.deps.env, name, this.accountDirs());
+        this.writeEngineSettings(project, name);
       } catch (err) {
         this.deps.log?.(
           `Couldn't write the account folders for ${name}: ${(err as Error).message}`,

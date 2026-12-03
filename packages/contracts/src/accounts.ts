@@ -56,6 +56,26 @@ export const ENGINE_CONFIG_MOUNT = "/run/aio-config";
  */
 export const ENGINE_ACCOUNT_KEY_FILE = "account-key";
 
+/**
+ * The file in `ENGINE_CONFIG_MOUNT` that holds the project settings the
+ * engine reads, such as the policy path. The server writes it when the
+ * container starts and when the project's settings change; the engine reads
+ * it each time it loads a policy, so a change needs no restart.
+ */
+export const ENGINE_PROJECT_SETTINGS_FILE = "project-settings.json";
+
+/** The content of `ENGINE_PROJECT_SETTINGS_FILE`. */
+export const EngineProjectSettingsSchema = z
+  .object({
+    /**
+     * The project's policy file as the container sees it: relative to the
+     * project root, or absolute.
+     */
+    policyPath: z.string().min(1),
+  })
+  .strip();
+export type EngineProjectSettings = z.infer<typeof EngineProjectSettingsSchema>;
+
 /** The content of `ENGINE_ACCOUNT_DIRS_FILE`: an absolute folder per vendor. */
 export const EngineAccountDirsSchema = z
   .object({

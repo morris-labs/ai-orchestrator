@@ -21,7 +21,12 @@ import { EngineError } from "../api/core-interface.js";
 import type { EngineDeps } from "../core.js";
 import { systemClock } from "../core.js";
 import { DEFAULT_POLICY } from "@aio/contracts";
-import { loadPolicyExtras, loadRunPolicy, repoPolicyFile } from "../policy/load.js";
+import {
+  loadPolicyExtras,
+  loadRunPolicy,
+  repoPolicyFile,
+  type PolicyPathSetting,
+} from "../policy/load.js";
 import { Git } from "../range/git.js";
 import { baseWorktreePath, removeBaseWorktree } from "../verify/verify.js";
 import { drivePostPush } from "../postpush/loop.js";
@@ -90,7 +95,7 @@ export interface RunLocation {
   /** The project root; run files go under `<projectRoot>/.aio/runs/<run id>/`. */
   projectRoot: string;
   /** The policy file path relative to the project root, or absolute. */
-  policyPath?: string;
+  policyPath?: PolicyPathSetting;
 }
 
 export class RunController {

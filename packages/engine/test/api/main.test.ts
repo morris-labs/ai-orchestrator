@@ -3,7 +3,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { BUILD_SOCKET_ROUTES, type EngineEnv, type Vendor } from "@aio/contracts";
+import {
+  BUILD_SOCKET_ROUTES,
+  ENGINE_PROJECT_SETTINGS_FILE,
+  type EngineEnv,
+  type Vendor,
+} from "@aio/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startActiveRunsWriter, writeActiveRuns } from "../../src/main/active-runs.js";
 import { MockAdapter } from "../../src/adapters/mock.js";
@@ -20,6 +25,7 @@ import { readPackageVersion } from "../../src/main/version.js";
 import { CONTAINER, PROJECT_ROOT, TOKEN, fakeRunManager } from "./fixtures.js";
 import { tempDir } from "../tmp.js";
 import { PLAN, send } from "../build-socket/helpers.js";
+import { buildSampleRepo } from "../state/scenario.js";
 
 let dir: string;
 beforeEach(() => {
@@ -278,6 +284,53 @@ describe("startEngine with the real core", () => {
       const runs = await fetch(`${base}/runs`, { headers: { authorization: `Bearer ${TOKEN}` } });
       expect(await runs.json()).toEqual({ runs: [] });
       expect(readFileSync(path.join(stateDir, "active-runs"), "utf8")).toBe("0\n");
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("loads the policy file that the project's settings file names", async () => {
+    const repo = buildSampleRepo();
+    const configDir = path.join(dir, "config");
+    mkdirSync(configDir);
+    const custom = path.join(dir, "review-policy.yaml");
+    writeFileSync(custom, 'version: 1\nexcludePaths: ["**/*.py"]\n');
+    const env = {
+      AIO_ENGINE_TOKEN: TOKEN,
+      AIO_ENGINE_PORT: 0,
+      AIO_PROJECT_ROOT: repo,
+      AIO_CONTAINER: CONTAINER,
+      AIO_ENGINE_VERSION: readPackageVersion(),
+    } as unknown as EngineEnv;
+    const handle = await startEngine({
+      env,
+      token: TOKEN,
+      log: silentLogger,
+      stateDir: dir,
+      host: "127.0.0.1",
+      configDir,
+    });
+    const preview = async () => {
+      const res = await fetch(`http://127.0.0.1:${handle.address.port}/api/v1/runs/preview`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          projectId: "sample",
+          repoPath: repo,
+          base: "origin/main",
+          readOnly: true,
+        }),
+      });
+      return (await res.json()) as { policyFile?: string };
+    };
+    try {
+      expect((await preview()).policyFile).toBe(path.join(repo, ".aio", "policy.yaml"));
+      // The server rewrites the file on a settings change; the engine needs no restart.
+      writeFileSync(
+        path.join(configDir, ENGINE_PROJECT_SETTINGS_FILE),
+        JSON.stringify({ policyPath: custom }),
+      );
+      expect((await preview()).policyFile).toBe(custom);
     } finally {
       await handle.close();
     }

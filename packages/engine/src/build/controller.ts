@@ -25,7 +25,7 @@ import { RunCancelled, describeError } from "../calls/index.js";
 import { MessageRefused } from "../team/index.js";
 import { isDirectMessage } from "./owner/index.js";
 import { EngineError } from "../api/core-interface.js";
-import { loadPolicy } from "../policy/load.js";
+import { loadPolicy, type PolicyPathSetting } from "../policy/load.js";
 import { writeClosingRecord } from "./closing-record.js";
 import { BuildContext, type BuildServices } from "./context.js";
 import { ulid } from "./ids.js";
@@ -42,7 +42,7 @@ export interface BuildLocation {
   projectRoot: string;
   container: string;
   /** The policy file, for its tier models. */
-  policyPath?: string;
+  policyPath?: PolicyPathSetting;
   /** Options for loading role definitions, such as a test role library. */
   roles?: LoadRolesOptions;
 }

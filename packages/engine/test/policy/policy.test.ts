@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DEFAULT_POLICY, PolicyFileSchema } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { globToRegExp, matchesAny, matchesGlob } from "../../src/policy/glob.js";
@@ -14,6 +14,7 @@ import {
   repoPolicyFile,
 } from "../../src/policy/load.js";
 import { isRiskPath, policyPromptSection, rulesFor } from "../../src/policy/rules.js";
+import { policyPathSource, projectSettingsFileIn } from "../../src/policy/setting.js";
 import { tempDir } from "../tmp.js";
 
 describe("glob", () => {
@@ -120,9 +121,58 @@ describe("policy loading", () => {
     expect(repoPolicyFile(root, undefined, linked)).toBe(join(app, ".aio/policy.yaml"));
     write(linked, 30);
     expect(repoPolicyFile(root, undefined, linked)).toBe(join(linked, ".aio/policy.yaml"));
-    // The root keeps its own file, and an absolute path names the file for every repository.
     expect(repoPolicyFile(root, undefined, root)).toBe(join(root, ".aio/policy.yaml"));
-    expect(repoPolicyFile(root, "/etc/p.yaml", app)).toBe("/etc/p.yaml");
+  });
+
+  it("takes the project's policy path in place of the root's file, after a repository's own", async () => {
+    const root = tempDir("aio-policy-setting-");
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git(root, "init", "-q", "-b", "main");
+    git(
+      root,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "c",
+    );
+    const rootWorktree = join(root, ".worktrees", "feature");
+    git(root, "worktree", "add", "-q", "-b", "feature", rootWorktree);
+    const app = join(root, "repos", "app");
+    mkdirSync(app, { recursive: true });
+    git(app, "init", "-q", "-b", "main");
+    const write = (file: string, limit: number) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `version: 1\ngroupSizeLimit: ${limit}\n`);
+    };
+    write(join(root, ".aio/policy.yaml"), 10);
+    const custom = join(tempDir("aio-policy-custom-"), "review.yaml");
+    write(custom, 40);
+    write(join(root, "review/policy.yaml"), 50);
+
+    // The setting names the root's file, for the root and a worktree of it.
+    for (const repo of [root, rootWorktree]) {
+      expect(repoPolicyFile(root, custom, repo)).toBe(custom);
+      expect(repoPolicyFile(root, "review/policy.yaml", repo)).toBe(
+        join(root, "review/policy.yaml"),
+      );
+    }
+    expect((await loadPolicy(root, custom, rootWorktree)).groupSizeLimit).toBe(40);
+    // A nested repository without its own file takes the setting's file too.
+    expect(repoPolicyFile(root, custom, app)).toBe(custom);
+    // Its own `.aio/policy.yaml` comes first.
+    write(join(app, ".aio/policy.yaml"), 20);
+    expect(repoPolicyFile(root, custom, app)).toBe(join(app, ".aio/policy.yaml"));
+    // The setting can change while the engine runs: a function gives the path on each read.
+    let setting: string | undefined = custom;
+    expect(repoPolicyFile(root, () => setting, root)).toBe(custom);
+    setting = undefined;
+    expect(repoPolicyFile(root, () => setting, root)).toBe(join(root, ".aio/policy.yaml"));
   });
 });
 
@@ -176,5 +226,21 @@ describe("excludePaths in the policy", () => {
       /excludePaths\.0/,
     );
     expect(() => parsePolicy("version: 1\nexcludePath:\n  - fixtures/**\n")).toThrow(/excludePath/);
+  });
+});
+
+describe("the project's policy path setting", () => {
+  it("reads the server's settings file on each call", () => {
+    const dir = tempDir("aio-policy-settings-");
+    const file = projectSettingsFileIn(dir);
+    const warnings: string[] = [];
+    const read = policyPathSource(file, (m) => warnings.push(m));
+    expect(read()).toBeUndefined();
+    writeFileSync(file, JSON.stringify({ policyPath: "review/policy.yaml" }));
+    expect(read()).toBe("review/policy.yaml");
+    writeFileSync(file, "{");
+    expect(read()).toBeUndefined();
+    expect(read()).toBeUndefined();
+    expect(warnings).toHaveLength(1);
   });
 });

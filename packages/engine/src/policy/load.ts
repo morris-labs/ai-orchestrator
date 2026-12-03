@@ -49,22 +49,38 @@ function mainWorktree(dir: string): string | null {
 }
 
 /**
- * The policy file for a run or build on the repository at `repoPath`. With a
- * relative `policyPath`, that is the first that exists of the repository's
- * own file, its main worktree's file when it is a linked worktree, and the
- * project root's file; when none exists, the root's path. An absolute
- * `policyPath` names the file for every repository.
+ * The project's policy path setting: a path relative to the project root or
+ * absolute, or a function that reads it each time, so a change to the
+ * setting reaches a running engine. Absent or `undefined` means
+ * `DEFAULT_POLICY_PATH`.
+ */
+export type PolicyPathSetting = string | (() => string | undefined) | undefined;
+
+function settingValue(setting: PolicyPathSetting): string {
+  return (typeof setting === "function" ? setting() : setting) ?? DEFAULT_POLICY_PATH;
+}
+
+/**
+ * The policy file for a run or build on the repository at `repoPath`: the
+ * first that exists of the repository's own `.aio/policy.yaml`, the same
+ * file in its main worktree when it is a linked worktree, and the project's
+ * file, which the `policyPath` setting names. The project root and its
+ * worktrees skip the first two, so the setting holds for them. When none
+ * exists, the project's file.
  */
 export function repoPolicyFile(
   projectRoot: string,
-  policyPath = DEFAULT_POLICY_PATH,
+  policyPath?: PolicyPathSetting,
   repoPath?: string,
 ): string {
-  const rootFile = policyFilePath(projectRoot, policyPath);
-  if (isAbsolute(policyPath) || repoPath === undefined) return rootFile;
+  const projectFile = policyFilePath(projectRoot, settingValue(policyPath));
+  if (repoPath === undefined) return projectFile;
+  const root = resolve(projectRoot);
   const main = mainWorktree(repoPath);
-  const candidates = [repoPath, ...(main ? [main] : [])].map((dir) => join(dir, policyPath));
-  return candidates.find((file) => existsSync(file)) ?? rootFile;
+  const own = [repoPath, ...(main ? [main] : [])].map((dir) => resolve(dir));
+  if (own.includes(root)) return projectFile;
+  const candidates = own.map((dir) => join(dir, DEFAULT_POLICY_PATH));
+  return candidates.find((file) => existsSync(file)) ?? projectFile;
 }
 
 /**
@@ -149,7 +165,7 @@ export function parsePolicy(text: string, path = "policy.yaml"): PolicyFile {
  */
 export async function loadPolicy(
   projectRoot: string,
-  policyPath?: string,
+  policyPath?: PolicyPathSetting,
   repoPath?: string,
 ): Promise<PolicyFile> {
   const path = repoPolicyFile(projectRoot, policyPath, repoPath);
@@ -166,7 +182,7 @@ export async function loadPolicy(
 /** Loads the engine-only policy settings, or `NO_EXTRAS` when the file doesn't exist; see `loadPolicy()`. */
 export async function loadPolicyExtras(
   projectRoot: string,
-  policyPath?: string,
+  policyPath?: PolicyPathSetting,
   repoPath?: string,
 ): Promise<PolicyExtras> {
   const path = repoPolicyFile(projectRoot, policyPath, repoPath);
@@ -194,7 +210,7 @@ export function runPolicy(policy: PolicyFile, request: ResolvedRunRequest): Poli
 /** Loads the policy file for a run's repository; see `repoPolicyFile()` and `runPolicy()`. */
 export async function loadRunPolicy(
   projectRoot: string,
-  policyPath: string | undefined,
+  policyPath: PolicyPathSetting,
   request: ResolvedRunRequest,
 ): Promise<PolicyFile> {
   return runPolicy(await loadPolicy(projectRoot, policyPath, request.repoPath), request);

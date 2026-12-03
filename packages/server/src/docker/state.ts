@@ -11,7 +11,9 @@ import path from "node:path";
 import {
   ENGINE_ACCOUNT_DIRS_FILE,
   ENGINE_ACCOUNT_KEY_FILE,
+  ENGINE_PROJECT_SETTINGS_FILE,
   type EngineAccountDirs,
+  type EngineProjectSettings,
 } from "@aio/contracts";
 import { engineConfigDirFor, homePaths, type HostEnv } from "../records/env.js";
 import { readRegularFileSync, replaceFileSync } from "../records/regular-file.js";
@@ -133,6 +135,24 @@ export function readMountsFile(env: HostEnv, container: string): string[] | null
 
 export function accountDirsFile(env: HostEnv, container: string): string {
   return path.join(engineConfigDirFor(env, container), ENGINE_ACCOUNT_DIRS_FILE);
+}
+
+export function projectSettingsFile(env: HostEnv, container: string): string {
+  return path.join(engineConfigDirFor(env, container), ENGINE_PROJECT_SETTINGS_FILE);
+}
+
+/**
+ * Writes the project settings the engine reads, such as the policy path as
+ * the container sees it. The file is replaced rather than written through,
+ * so the engine never reads half of it.
+ */
+export function writeProjectSettingsFile(
+  env: HostEnv,
+  container: string,
+  settings: EngineProjectSettings,
+): void {
+  fs.mkdirSync(engineConfigDirFor(env, container), { recursive: true, mode: 0o700 });
+  replaceFileSync(projectSettingsFile(env, container), `${JSON.stringify(settings)}\n`);
 }
 
 /** What a container was launched with, which a settings change can't alter. */

@@ -11,7 +11,7 @@ import {
 } from "../../src/projects/ids.js";
 import { freeLoopbackPort, loopbackPortFree } from "../../src/projects/service.js";
 import { ROOT_SETUP_SCRIPT, SUDOERS_FILE } from "../../src/docker/scripts.js";
-import { engineTokenFile, readMountsFile } from "../../src/docker/state.js";
+import { engineTokenFile, projectSettingsFile, readMountsFile } from "../../src/docker/state.js";
 import type { ExecOptions } from "../../src/docker/types.js";
 import { containerHome } from "../../src/records/env.js";
 import { ApiError } from "../../src/records/errors.js";
@@ -176,6 +176,25 @@ describe("ProjectService", () => {
       total: 0,
       container: { state: "running", engine: { hostPort: 41000 } },
     });
+  });
+
+  it("gives the engine the policy path at the start and on each change", async () => {
+    const h = makeHarness();
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    const read = () =>
+      JSON.parse(fs.readFileSync(projectSettingsFile(h.env, r.container), "utf8")) as unknown;
+    expect(read()).toEqual({ policyPath: ".aio/policy.yaml" });
+    await h.core.projects.update(p.id, { policyPath: "review/policy.yaml" });
+    expect(read()).toEqual({ policyPath: "review/policy.yaml" });
+    // An absolute host path reaches the engine as the container sees it.
+    const custom = path.join(h.dir("policies"), "app.yaml");
+    await h.core.projects.update(p.id, { policyPath: custom });
+    expect(read()).toEqual({ policyPath: custom });
+    // A container from an older server gets the file when the server reuses it.
+    fs.rmSync(projectSettingsFile(h.env, r.container));
+    expect((await h.core.projects.ensureContainer(p.id)).created).toBe(false);
+    expect(read()).toEqual({ policyPath: custom });
   });
 
   it("runs the root setup step as root, without sudo, and turns sudo off by default", async () => {

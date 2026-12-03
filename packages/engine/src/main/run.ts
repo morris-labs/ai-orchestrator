@@ -32,6 +32,7 @@ import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
 import { BrokerClient } from "../secrets/broker-client.js";
 import { moveSecretsOutOfEnviron } from "./environ.js";
+import { policyPathSource, projectSettingsFileIn } from "../policy/setting.js";
 import { startActiveRunsWriter } from "./active-runs.js";
 import { accountDirsFileIn, readAccountDirs } from "../adapters/account-dirs.js";
 import { accountSkillDirs } from "../build/specialties/index.js";
@@ -191,12 +192,19 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
   // interface only, apart from the API's port.
   const team = new TeamBus({ log, version: engineVersion });
   await team.start();
+  // The project's policy path setting, read on each policy load. An engine
+  // with no config folder, such as one in a test, uses the default path.
+  const policyPath =
+    options.configDir !== undefined
+      ? policyPathSource(projectSettingsFileIn(options.configDir), (message) => log.warn(message))
+      : undefined;
   let runs: RunManager;
   try {
     runs =
       options.runs ??
       (await createRunManager({
         projectRoot,
+        ...(policyPath ? { policyPath } : {}),
         container,
         events: hub,
         leases,
@@ -214,6 +222,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
       options.builds ??
       (await createBuildManager({
         projectRoot,
+        ...(policyPath ? { policyPath } : {}),
         container,
         events: hub,
         leases,
