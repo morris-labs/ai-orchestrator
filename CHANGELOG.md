@@ -6,6 +6,15 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The review run launcher lists the Git repositories nested in a project's
+  folders, such as `repos/app`, by their path from the project root, along
+  with the root and its worktrees. Before, a repository that wasn't the
+  root or a worktree couldn't be picked, so its branches and its
+  `origin/main` base weren't found. The walk reads four folder levels and
+  skips hidden folders, symbolic links, and dependency and build folders.
+
 ## [3.8.3] - 2026-12-02
 
 ### Fixed

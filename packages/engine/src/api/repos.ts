@@ -1,5 +1,5 @@
-// Repositories under the project root: the root itself and every worktree in
-// `<root>/.worktrees/`. Git does the reading; `gh` lists open pull requests.
+// Repositories under the project root: the root itself, every worktree in
+// `<root>/.worktrees/`, and repositories nested in the project's folders. Git does the reading; `gh` lists open pull requests.
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { Logger } from "./core-interface.js";
@@ -33,6 +33,29 @@ export interface RepoServiceOptions {
 
 const SEP = "\x1f";
 
+/** How many folder levels below the project root the nested repository walk reads. */
+const NESTED_DEPTH = 4;
+/** The most folders the nested repository walk reads, so a large tree can't stall a listing. */
+const MAX_SCANNED_DIRS = 5000;
+/** Folders the nested repository walk never enters: dependencies and build output. */
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "target", "vendor", "__pycache__"]);
+
+function isRepo(dir: string): boolean {
+  return existsSync(path.join(dir, ".git"));
+}
+
+/** The names of the real folders in `dir`, sorted, or none when it can't be read. */
+function subdirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 export class RepoService {
   private readonly root: string;
   private readonly commitLimit: number;
@@ -42,25 +65,34 @@ export class RepoService {
     this.commitLimit = options.commitLimit ?? 20;
   }
 
-  /** The candidate repository paths: the root and each `.worktrees/*` directory with a `.git`. */
+  /**
+   * The candidate repository paths: the root, each `.worktrees/*` directory
+   * with a `.git`, and each repository nested in the project's folders, such
+   * as `repos/app`, down to `NESTED_DEPTH` levels. The walk follows no
+   * symbolic links and skips hidden folders, `node_modules`, and the other
+   * folders in `SKIPPED_DIRS`.
+   */
   repoPaths(): string[] {
     const paths: string[] = [];
-    if (existsSync(path.join(this.root, ".git"))) paths.push(this.root);
+    if (isRepo(this.root)) paths.push(this.root);
     const worktrees = path.join(this.root, ".worktrees");
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(worktrees, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
-        .map((d) => d.name)
-        .sort();
-    } catch {
-      // No worktrees directory.
-    }
-    for (const name of entries) {
+    for (const name of subdirs(worktrees)) {
       const dir = path.join(worktrees, name);
-      if (existsSync(path.join(dir, ".git"))) paths.push(dir);
+      if (isRepo(dir)) paths.push(dir);
     }
-    return paths;
+    const nested: string[] = [];
+    let budget = MAX_SCANNED_DIRS;
+    const walk = (dir: string, depth: number): void => {
+      for (const name of subdirs(dir)) {
+        if (name.startsWith(".") || SKIPPED_DIRS.has(name)) continue;
+        if (--budget < 0) return;
+        const child = path.join(dir, name);
+        if (isRepo(child)) nested.push(child);
+        if (depth < NESTED_DEPTH) walk(child, depth + 1);
+      }
+    };
+    walk(this.root, 1);
+    return [...paths, ...nested];
   }
 
   async list(): Promise<RepoInfo[]> {
@@ -75,12 +107,20 @@ export class RepoService {
     ]);
     return {
       path: repo,
-      name: path.basename(repo),
+      name: this.displayName(repo),
       currentBranch: branch.code === 0 && branch.stdout.trim() !== "" ? branch.stdout.trim() : null,
       headSha: head.code === 0 && head.stdout.trim() !== "" ? head.stdout.trim() : null,
       // A status that failed or timed out says nothing, so don't call the tree clean.
       dirty: status.code !== 0 || status.stdout.trim() !== "",
     };
+  }
+
+  /** The root's and a worktree's folder name, and a nested repository's path from the root. */
+  private displayName(repo: string): string {
+    if (repo === this.root || path.dirname(repo) === path.join(this.root, ".worktrees")) {
+      return path.basename(repo);
+    }
+    return path.relative(this.root, repo);
   }
 
   /** Resolves `repo` to a listed repository, or throws `not_found`. */

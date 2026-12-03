@@ -1,7 +1,7 @@
 // RepoService against real git repositories in a temporary directory, with
 // `gh` replaced by a fake.
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RepoInfoSchema, RepoRefsSchema } from "@aio/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -142,6 +142,53 @@ describe("RepoService", () => {
 
   it("refuses a path that isn't a listed repository", async () => {
     await expect(service().refs("/etc")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("lists repositories nested in the project's folders, by their path from the root", async () => {
+    const project = tempDir("engine-nested-");
+    const repo = (rel: string) => {
+      const dir = path.join(project, rel);
+      mkdirSync(dir, { recursive: true });
+      git(dir, "init", "-q", "-b", "main");
+      return dir;
+    };
+    try {
+      repo(".");
+      const app = repo("repos/app");
+      repo("repos/group/lib");
+      repo("node_modules/pkg");
+      repo(".cache/hidden");
+      repo("a/b/c/d/too-deep");
+      symlinkSync(app, path.join(project, "linked"));
+      const svc = new RepoService({ projectRoot: project, runner, log: silentLogger });
+      const repos = await svc.list();
+      expect(repos.map((r) => r.name)).toEqual([
+        path.basename(project),
+        path.join("repos", "app"),
+        path.join("repos", "group", "lib"),
+      ]);
+      expect(repos[1]?.currentBranch).toBe("main");
+      expect(svc.resolve("repos/app")).toBe(app);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("lists nested repositories under a root that isn't a repository", async () => {
+    const project = tempDir("engine-plain-");
+    try {
+      const dir = path.join(project, "repos", "app");
+      mkdirSync(dir, { recursive: true });
+      git(dir, "init", "-q", "-b", "main");
+      const repos = await new RepoService({
+        projectRoot: project,
+        runner,
+        log: silentLogger,
+      }).list();
+      expect(repos.map((r) => r.path)).toEqual([dir]);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 
   it("lists nothing under a root that isn't a repository", async () => {
