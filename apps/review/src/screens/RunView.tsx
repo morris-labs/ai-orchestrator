@@ -513,6 +513,11 @@ export function RunView({ runId }: { runId: string }) {
               : ""}
             {run.request.readOnly ? " · read-only" : ""} · depth {runDepth(run.request)}
           </p>
+          {run.policyFile ? (
+            <p className="muted small">
+              Policy file: <code>{run.policyFile}</code>
+            </p>
+          ) : null}
         </div>
         <div className="round-counter" aria-label="Round">
           <span className="tile-label">Round</span>

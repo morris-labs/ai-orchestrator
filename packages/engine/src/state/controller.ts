@@ -21,7 +21,7 @@ import { EngineError } from "../api/core-interface.js";
 import type { EngineDeps } from "../core.js";
 import { systemClock } from "../core.js";
 import { DEFAULT_POLICY } from "@aio/contracts";
-import { loadPolicyExtras, loadRunPolicy } from "../policy/load.js";
+import { loadPolicyExtras, loadRunPolicy, repoPolicyFile } from "../policy/load.js";
 import { Git } from "../range/git.js";
 import { baseWorktreePath, removeBaseWorktree } from "../verify/verify.js";
 import { drivePostPush } from "../postpush/loop.js";
@@ -166,6 +166,7 @@ export class RunController {
       stopReason: null,
       decision: null,
       ...(request.prNumber ? { prNumber: request.prNumber } : {}),
+      policyFile: repoPolicyFile(location.projectRoot, location.policyPath, request.repoPath),
       createdAt: now,
       updatedAt: now,
     };
@@ -178,7 +179,11 @@ export class RunController {
     eng.phase = request.pipeline;
     const store = new RunStore(location.projectRoot, runId);
     const ctx = new RunContext(state, eng, [], store, deps, policy);
-    ctx.extras = await loadPolicyExtras(location.projectRoot, location.policyPath);
+    ctx.extras = await loadPolicyExtras(
+      location.projectRoot,
+      location.policyPath,
+      request.repoPath,
+    );
     await ctx.persist();
     await ctx.emitRun();
     return new RunController(ctx, location);
@@ -276,7 +281,16 @@ export class RunController {
           this.location.policyPath,
           ctx.state.request,
         );
-        ctx.extras = await loadPolicyExtras(this.location.projectRoot, this.location.policyPath);
+        ctx.extras = await loadPolicyExtras(
+          this.location.projectRoot,
+          this.location.policyPath,
+          ctx.state.request.repoPath,
+        );
+        ctx.state.policyFile = repoPolicyFile(
+          this.location.projectRoot,
+          this.location.policyPath,
+          ctx.state.request.repoPath,
+        );
         await ensureWholeBase(ctx);
         if (ctx.state.status !== "running") {
           await ctx.setStatus("running", {

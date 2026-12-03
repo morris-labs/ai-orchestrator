@@ -77,6 +77,8 @@ export interface RunPreview {
   groups: FileGroup[];
   changedLines: number;
   dirty: boolean;
+  /** The policy file the run would use; see `repoPolicyFile()`. */
+  policyFile?: string;
   tokenEstimate?: {
     tokens: number;
     low?: number;

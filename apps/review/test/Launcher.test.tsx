@@ -28,6 +28,7 @@ const preview = {
     ],
   },
   dirty: true,
+  policyFile: "/home/user/src/example-app/.aio/policy.yaml",
   groups: [
     {
       id: "g1",
@@ -110,6 +111,7 @@ describe("Launcher", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Preview groups" }));
     expect(await screen.findByText(/2 groups, 312 changed lines/)).toBeInTheDocument();
+    expect(screen.getByText("/home/user/src/example-app/.aio/policy.yaml")).toBeInTheDocument();
     expect(screen.getByLabelText(/^Depth/)).toHaveValue("standard");
     expect(screen.getByLabelText("Token estimate")).toHaveTextContent(
       /about 3,200,000.*likely 1,900,000 to 5,100,000.*rough estimate.*2 groups/,

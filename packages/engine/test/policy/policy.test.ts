@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_POLICY, PolicyFileSchema } from "@aio/contracts";
@@ -6,9 +7,11 @@ import { globToRegExp, matchesAny, matchesGlob } from "../../src/policy/glob.js"
 import {
   PolicyError,
   loadPolicy,
+  loadPolicyExtras,
   parsePolicy,
   parsePolicyExtras,
   policyFilePath,
+  repoPolicyFile,
 } from "../../src/policy/load.js";
 import { isRiskPath, policyPromptSection, rulesFor } from "../../src/policy/rules.js";
 import { tempDir } from "../tmp.js";
@@ -75,6 +78,51 @@ describe("policy loading", () => {
     expect((await loadPolicy(root)).groupSizeLimit).toBe(50);
     expect(policyFilePath(root, "/etc/p.yaml")).toBe("/etc/p.yaml");
     expect(policyFilePath("/r")).toBe("/r/.aio/policy.yaml");
+  });
+
+  it("loads a repository's own policy, then its main worktree's, then the project root's", async () => {
+    const root = tempDir("aio-policy-repo-");
+    const app = join(root, "repos", "app");
+    mkdirSync(app, { recursive: true });
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git(app, "init", "-q", "-b", "main");
+    git(
+      app,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "c",
+    );
+    const linked = join(tempDir("aio-policy-wt-"), "linked");
+    git(app, "worktree", "add", "-q", "-b", "side", linked);
+    const write = (dir: string, limit: number) => {
+      mkdirSync(join(dir, ".aio"), { recursive: true });
+      writeFileSync(join(dir, ".aio/policy.yaml"), `version: 1\ngroupSizeLimit: ${limit}\n`);
+    };
+
+    // No file anywhere: the root's path, with the default policy.
+    expect(repoPolicyFile(root, undefined, app)).toBe(join(root, ".aio/policy.yaml"));
+    expect(await loadPolicy(root, undefined, app)).toEqual(DEFAULT_POLICY);
+    write(root, 10);
+    expect(repoPolicyFile(root, undefined, app)).toBe(join(root, ".aio/policy.yaml"));
+    expect((await loadPolicy(root, undefined, app)).groupSizeLimit).toBe(10);
+    write(app, 20);
+    expect(repoPolicyFile(root, undefined, app)).toBe(join(app, ".aio/policy.yaml"));
+    expect((await loadPolicy(root, undefined, app)).groupSizeLimit).toBe(20);
+    expect((await loadPolicyExtras(root, undefined, app)).groupSizeLimit).toBe(20);
+    // A linked worktree without its own file takes its repository's.
+    expect(repoPolicyFile(root, undefined, linked)).toBe(join(app, ".aio/policy.yaml"));
+    write(linked, 30);
+    expect(repoPolicyFile(root, undefined, linked)).toBe(join(linked, ".aio/policy.yaml"));
+    // The root keeps its own file, and an absolute path names the file for every repository.
+    expect(repoPolicyFile(root, undefined, root)).toBe(join(root, ".aio/policy.yaml"));
+    expect(repoPolicyFile(root, "/etc/p.yaml", app)).toBe("/etc/p.yaml");
   });
 });
 

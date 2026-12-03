@@ -305,7 +305,7 @@ export class BuildPlanner {
     services: Omit<BuildServices, "tierModels">,
   ): Promise<BuildPlanner> {
     const roles = await loadRoles(planning.repoPath, location.roles);
-    const policy = await loadPolicy(location.projectRoot, location.policyPath);
+    const policy = await loadPolicy(location.projectRoot, location.policyPath, planning.repoPath);
     const ledger = await store.loadLedger();
     return new BuildPlanner(planning, ledger, store, roles, location, services, policy.tierModels);
   }
@@ -648,7 +648,11 @@ export class BuildPlanner {
       const checkout = await this.prepareCheckout();
       // Planning and meeting calls take the same limit as a build seat's
       // calls: the policy's entry for the seat, then the role's own.
-      const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
+      const policy = await loadPolicy(
+        this.location.projectRoot,
+        this.location.policyPath,
+        this.planning.repoPath,
+      );
       const spec = seatCallSpec(role, input.placement, {
         seat,
         key: call.key,
@@ -985,7 +989,11 @@ export class BuildPlanner {
     const spec = await this.latest("analyst");
     const design = await this.latest("architect");
     if (!spec || !design) return;
-    const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
+    const policy = await loadPolicy(
+      this.location.projectRoot,
+      this.location.policyPath,
+      this.planning.repoPath,
+    );
     const draft = draftBuildPlan(spec, design, {
       commands: policyCommands(policy),
       issue: this.planning.issue,

@@ -112,6 +112,12 @@ describe("RunView", () => {
     expect(await screen.findByText(/depth thorough/)).toBeInTheDocument();
   });
 
+  it("shows the policy file the run loaded", async () => {
+    const policyFile = "/home/user/src/example-app/repos/app/.aio/policy.yaml";
+    renderWithStore(<RunView runId={RUN_ID} />, handlers({ ...lastRun(), policyFile }));
+    expect(await screen.findByText(policyFile)).toBeInTheDocument();
+  });
+
   it("shows each group's tier and reason", async () => {
     const { server } = renderWithStore(<RunView runId={RUN_ID} />, {
       ...handlers(),

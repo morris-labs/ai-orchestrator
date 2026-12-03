@@ -840,6 +840,13 @@ export const RunPreviewSchema = z.object({
   groups: z.array(FileGroupSchema),
   changedLines: z.number().int().nonnegative(),
   dirty: z.boolean(),
+  /**
+   * The policy file the run would use, as the container sees it: the
+   * repository's own `.aio/policy.yaml` when it exists, else the project
+   * root's. The file can be absent, and then the run uses the default
+   * policy. Absent from an older engine.
+   */
+  policyFile: z.string().min(1).optional(),
   /** A rough estimate from code, with no model call. Absent from an older engine. */
   tokenEstimate: z
     .object({

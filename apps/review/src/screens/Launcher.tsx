@@ -861,6 +861,11 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
               </>
             )}
           </p>
+          {preview.policyFile ? (
+            <p className="muted small">
+              Policy file: <code>{preview.policyFile}</code>
+            </p>
+          ) : null}
           {preview.excluded ? (
             <details aria-label="Excluded files">
               <summary>Excluded files: {preview.excluded.count}</summary>
