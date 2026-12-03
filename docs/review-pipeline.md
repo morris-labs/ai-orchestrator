@@ -600,6 +600,40 @@ A run reviews the changes between a base and a tip:
 - **Uncommitted changes**: a run refuses a dirty working tree unless you
   turn on **Include uncommitted changes**.
 
+### Choose the repository
+
+In the Review app's run launcher, the **Repository** list starts with the
+project root, the worktrees in its `.worktrees` folder, and the Git
+repositories nested up to four folder levels below the root, such as
+`repos/app`. Each entry shows its path from the project root, its branch, and
+whether it has uncommitted changes.
+
+To review a repository or worktree that the list doesn't show, follow these
+steps:
+
+1. Click **Browse...**, and in the folder dialog, select a folder inside the
+   project root. The dialog opens at the project root.
+1. In the **Repository** list, select the repository or worktree. The list
+   shows the following:
+   - The chosen folder itself, when it's a repository. The launcher selects
+     it.
+   - The repositories up to four folder levels below the chosen folder.
+   - Every worktree of each of those repositories, from `git worktree list`,
+     wherever the worktree lives, including outside the project root.
+
+To return to the starting list, click **Show the default list**.
+
+The folder walk skips hidden folders, symbolic links, and dependency and build
+folders such as `node_modules` and `dist`. The engine refuses a folder outside
+the project root.
+
+When the app runs outside Electron, or the project is on another machine or
+reached through a hub, the folder dialog can't see the project's folders. In
+that case, the launcher shows a **Folder** field instead of **Browse...**:
+enter the folder as a path from the project root, such as `repos`, or as an
+absolute path in the project's container, and then press Enter or click
+**List repositories**.
+
 ### Fix confirmed bugs regardless of origin
 
 The fixer repairs confirmed findings whether the change introduced them or they
