@@ -356,6 +356,22 @@ class ImageTest(unittest.TestCase):
         order = [text.index(s) for s in ("ARG CACHEBUST_PACKAGES", "ARG CACHEBUST=", "COPY dist/")]
         self.assertEqual(order, sorted(order))
 
+    def test_package_layer_installs_the_tools_the_engine_needs(self):
+        text = DOCKERFILE.read_text()
+        start = text.index("ARG CACHEBUST_PACKAGES")
+        layer = text[start : text.index("rm -rf /var/lib/apt/lists/*", start)]
+        lines = (line.split("#", 1)[0] for line in layer.splitlines())
+        packages = {
+            word
+            for line in lines
+            for word in line.replace("\\", " ").split()
+            if re.fullmatch(r"[a-z0-9][a-z0-9.+-]+", word)
+        }
+        # iproute2 gives the `ss` command that port discovery polls, and
+        # libfaketime lets a measurement suite move a server's clock.
+        for package in ("iproute2", "libfaketime", "git", "tmux", "jq"):
+            self.assertIn(package, packages)
+
     def test_nvm_node_has_corepack_and_pnpm(self):
         # Node.js 25 and later ship no corepack. Without one in the nvm node
         # that PATH finds first, `corepack enable` falls through to

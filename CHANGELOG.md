@@ -65,6 +65,9 @@ section's heading must have the form `## [X.Y.Z]`.
   8 MiB compressed isn't stored, and its record says so. Recording changes
   nothing in the worktree, so the engine handles every call as before. See
   "Call patches" in the `docs/build-pipeline/design.md` file.
+- The `aio-agent` image has the `libfaketime` package, so a measurement
+  suite can run a server with a moved clock through `LD_PRELOAD` and the
+  `FAKETIME` variable.
 
 ### Fixed
 
