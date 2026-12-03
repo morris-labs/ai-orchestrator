@@ -6,6 +6,13 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A read-only review run stops after its first round. It used to start
+  further rounds, up to its round cap, that reviewed nothing new, because a
+  read-only run never changes the code. At the `thorough` depth, a clean run
+  also had to wait for a second clean round.
+
 ## [3.10.0] - 2026-12-03
 
 ### Added

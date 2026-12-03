@@ -692,7 +692,7 @@ describe("rounds at the standard depth", () => {
     await made.run.start();
     const state = await made.run.settled();
     expect(state.error).toBeUndefined();
-    expect(made.ctx.round).toBe(2);
+    expect(made.ctx.round).toBe(1);
     expect(reviews.length).toBeGreaterThan(0);
     expect(reviews.filter((p) => p.includes("in round 2"))).toEqual([]);
   });

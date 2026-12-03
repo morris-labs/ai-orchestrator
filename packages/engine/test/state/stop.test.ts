@@ -54,6 +54,22 @@ describe("the clean stop", () => {
   });
 });
 
+describe("a read-only run", () => {
+  it("stops after its first round, with confirmed findings and at the thorough depth", async () => {
+    const { ctx } = await makeRun({ request: { readOnly: true, depth: "thorough" } });
+    ctx.state.round = 1;
+    ctx.findings.push(finding("F-0001", "confirmed", ctx.state.id));
+    expect(await endRound(ctx)).toBe("clean");
+  });
+
+  it("stops at the round cap when a finding is still pending after its first round", async () => {
+    const { ctx } = await makeRun({ request: { readOnly: true } });
+    ctx.state.round = 1;
+    ctx.findings.push(finding("F-0001", "pending", ctx.state.id));
+    expect(await endRound(ctx)).toBe("round_cap");
+  });
+});
+
 describe("an oscillation in the last round", () => {
   it("asks a person instead of finishing at the round cap", async () => {
     const { ctx } = await makeRun({ request: { roundCap: 2 } });
