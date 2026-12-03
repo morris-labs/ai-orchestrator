@@ -104,6 +104,12 @@ export interface BuildServices {
    * Without it, preflight doesn't check the plan's secrets.
    */
   secretNames?: () => Promise<string[]>;
+  /**
+   * The container's start identity, or `null` when the engine can't tell
+   * it. Preflight records it, and a drive in a container with another
+   * identity runs the setup commands again. Without it, a drive never does.
+   */
+  containerStart?: () => Promise<string | null>;
   /** When a message resumes a session and when it gets a fresh agent. Default: the schema's defaults. */
   sessions?: BuildSessionSettings;
   /** The policy's limits on each agent call. Default: the engine's and the roles' time limits. */

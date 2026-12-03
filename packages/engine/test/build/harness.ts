@@ -172,6 +172,8 @@ export interface BuildWorldOptions {
   accountDirs?: Partial<Record<Vendor, () => string | undefined>>;
   /** Step handlers that take the place of the pipeline's own. */
   handlers?: BuildPipeline["handlers"];
+  /** The container's start identity, asked on every drive. Default: the engine's own reading. */
+  containerStart?: () => Promise<string | null>;
 }
 
 /**
@@ -290,6 +292,7 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
       reviewPollMs: 25,
       pipeline: worldPipeline(options),
       ...(options.secretNames ? { secretNames: options.secretNames } : {}),
+      ...(options.containerStart ? { containerStart: options.containerStart } : {}),
     });
     return { events, broker, manager, runs };
   };

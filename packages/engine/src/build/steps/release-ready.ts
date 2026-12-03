@@ -90,7 +90,7 @@ import {
 import { reportProjectManagerUsage, type TranscriptUsage } from "../pm-usage.js";
 import { seatStepTable, usageBySeatAndStep, type SeatStepUsage } from "../usage-history.js";
 import { CLEAN_REVIEW, REVIEW_FIXER_SEAT, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
-import type { StepOutcome } from "./types.js";
+import type { StepCapabilities, StepOutcome } from "./types.js";
 import { reopenUiCheck, runUiCheck, uncheckedUiCriteria } from "./ui-check.js";
 
 /** The seat that writes the record. */
@@ -189,6 +189,21 @@ async function planRecord(ctx: BuildContext): Promise<DoneScribe> {
     body: `${ctx.plan.title}. The build ran the single-session flow: one Developer session wrote the change, and one review run checked it.`,
   };
 }
+
+/**
+ * What release ready does for a plan: the UI check proves the UI check
+ * criteria of a pipeline build in the plan's test paths, and the pull
+ * request's checklist hands the owner checks to the owner. The `command`
+ * criteria's proofs run here too, in the fresh clone.
+ */
+export const CAPABILITIES: StepCapabilities = {
+  proves: { pipeline: ["ui", "owner", "command"], single_session: ["owner", "command"] },
+  writes: "the tests of the UI check criteria, in the UI check",
+  writable: (plan) =>
+    plan.flow !== "single_session" && plan.criteria.some((c) => c.verification === "ui")
+      ? [...new Set(plan.tasks.flatMap((task) => task.tests))]
+      : null,
+};
 
 /** The criteria that a test or a UI check verifies. */
 function checkedCriteria(ctx: BuildContext): BuildCriterion[] {

@@ -191,6 +191,11 @@ describe("aio-build", () => {
       action: "retry",
       own: ["src/api.ts", "test/routes.test.ts"],
     });
+    // A setup command keeps its commas and spaces.
+    expect(await resolve(["retry", "--setup", "ln -sf a,b /usr/local/bin/pnpm"])).toMatchObject({
+      action: "retry",
+      setup: "ln -sf a,b /usr/local/bin/pnpm",
+    });
     expect(
       await resolve(["retry", "--engine-defect", "--note", "The gate reads the wrong file."]),
     ).toMatchObject({

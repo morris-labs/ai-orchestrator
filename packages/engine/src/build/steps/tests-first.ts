@@ -40,7 +40,7 @@ import { setupNote, testEnvironmentNote } from "../test-command.js";
 import type { RoleTask } from "../roles/index.js";
 import { lockFiles, readTestLock, writeTestLock } from "../test-lock.js";
 import { COVERAGE_REPORT_FILE, runCoverageCheck, type CoverageReport } from "./coverage-check.js";
-import type { StepOutcome } from "./types.js";
+import type { StepCapabilities, StepOutcome } from "./types.js";
 
 /** Rounds the Test engineer always gets before tests first can escalate. */
 export const TESTS_FIRST_ROUND_CAP = 3;
@@ -123,6 +123,20 @@ export interface Scope {
 function unique(items: readonly string[]): string[] {
   return [...new Set(items)];
 }
+
+/**
+ * What tests first does for a plan: in the pipeline flow, it writes and
+ * locks a test for each test criterion in the plan's test paths, and the
+ * criteria trace at release ready runs those tests.
+ */
+export const CAPABILITIES: StepCapabilities = {
+  proves: { pipeline: ["test"] },
+  writes: "the tests of the test criteria",
+  writable: (plan) =>
+    plan.criteria.some((c) => c.verification === "test")
+      ? unique(plan.tasks.flatMap((task) => task.tests))
+      : null,
+};
 
 function roleTask(ctx: BuildContext, scope: Scope, context: string): RoleTask {
   return {

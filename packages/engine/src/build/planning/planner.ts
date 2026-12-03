@@ -76,7 +76,8 @@ import { FileCallCache, type BuildServices } from "../context.js";
 import type { BuildLocation } from "../controller.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText, unquotedOwnerCriteria } from "../owner-criteria.js";
-import { checkPlan, planGaps, refusePlanGaps } from "../plan-check.js";
+import { checkPlan, planGaps, provableProblems, refuseUnfinishablePlan } from "../plan-check.js";
+import { ENGINE_STEPS } from "../steps/index.js";
 import { PlacementError, SeatPlacements } from "../placements/index.js";
 import { loadRoles } from "../roles/index.js";
 import { seatCallSpec } from "../seat-call.js";
@@ -445,20 +446,24 @@ export class BuildPlanner {
   }
 
   /**
-   * The gaps that `planGaps()` finds in the draft plan, for the Architect and
-   * the Critic, or `""` without a draft or a gap.
+   * The gaps that `planGaps()` and the problems that `provableProblems()`
+   * find in the draft plan, for the Architect and the Critic, or `""`
+   * without a draft or a gap.
    */
   private async draftGapsText(): Promise<string> {
     const draft = BuildPlanSchema.safeParse(
       await this.store.readJson<unknown>(this.store.path(BUILD_DRAFT_FILE)).catch(() => null),
     );
     if (!draft.success) return "";
-    const gaps = await planGaps(draft.data, this.codeRoot());
+    const gaps = [
+      ...(await planGaps(draft.data, this.codeRoot())),
+      ...provableProblems(draft.data, ENGINE_STEPS),
+    ];
     if (gaps.length === 0) return "";
     return [
       "## Gaps in the draft plan",
       "",
-      "The engine's checks found these gaps in the draft plan's ownership and order. A freeze refuses the plan until each one is closed, so close them in your answer:",
+      "The engine's checks found these gaps in the draft plan's ownership and order, and these criteria or steps that the build can't prove or run. A freeze refuses the plan until each one is closed, so close them in your answer:",
       "",
       ...gaps.map((gap) => `- ${gap}`),
     ].join("\n");
@@ -1074,7 +1079,7 @@ export class BuildPlanner {
       repoRoot: this.planning.repoPath,
       skillDirs: this.services.skillDirs(),
     });
-    await refusePlanGaps(plan, this.codeRoot());
+    await refuseUnfinishablePlan(plan, this.codeRoot(), ENGINE_STEPS);
     const hash = planHash(plan);
     const latest = this.planning.frozen.at(-1);
     if (latest?.hash === hash) {

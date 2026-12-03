@@ -15,6 +15,12 @@
 // with a baseline skips the step. A command that can't run escalates, and
 // the step saves nothing for it, so it checks every command again once the
 // plan or the worktree is fixed.
+//
+// The environment is plan state: `preflight.json` records the container's
+// start identity, and each drive in a container with another identity, such
+// as after a box restart, runs the setup commands and the check that the
+// commands run again before any agent call (see `rerunSetupAfterRestart()`).
+// Setup commands must be safe to run more than once.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BuildCommands, PolicyCommand } from "@aio/contracts";
@@ -38,6 +44,22 @@ export interface PreflightRecord {
   checks: GateCommandResult[];
   /** One result per test command for each finished run. */
   runs: GateCommandResult[][];
+  /**
+   * The start identity of the container that the setup commands last ran
+   * in. Absent in a record from before the engine kept it, or where the
+   * engine can't tell it.
+   */
+  container?: string;
+  /** The setup reruns after container restarts, oldest first. */
+  restarts?: SetupRerun[];
+}
+
+/** A rerun of the setup commands after a container restart. */
+export interface SetupRerun {
+  /** The start identity of the new container. */
+  container: string;
+  at: string;
+  setup: GateCommandResult[];
 }
 
 const PREFLIGHT_FILE = "preflight.json";
@@ -99,13 +121,24 @@ function noSetupWarning(lockfiles: readonly string[]): string {
   return `The worktree has ${files}, but the plan has no setup commands, so preflight installed no dependencies. Add the install command to the plan's setup commands and to the policy file's \`setup\` list.`;
 }
 
+/** Why the engine ran the setup again, for an escalation after a restart. */
+const RESTART_NOTE =
+  "The container restarted since the setup commands last ran, so the engine ran them again before any agent call: what they put outside the build's files, such as a package manager shim or a browser cache, is gone after a restart.";
+
+/** What a resolution of a preflight escalation after a hand repair must pass. */
+function repairNote(slug: string): string {
+  return `When you repair the environment by hand, such as with a link that a setup command needs, pass the repair's shell command when you resolve: aio-build resolve ${slug} ESCALATION retry --setup "COMMAND". The engine adds it to the plan's setup commands, before the plan's own, so that it runs again after a container restart.`;
+}
+
 /**
  * Runs the plan's setup commands. Returns their results and warnings, or
  * the outcome of the escalation when one fails: the other commands can't
- * run in a worktree whose setup failed.
+ * run in a worktree whose setup failed. `restart` marks a rerun after a
+ * container restart.
  */
 async function runSetup(
   ctx: BuildContext,
+  restart = false,
 ): Promise<{ setup: GateCommandResult[]; warnings: string[] } | StepOutcome> {
   const commands = ctx.plan.commands;
   if (commands.setup.length === 0) {
@@ -115,9 +148,17 @@ async function runSetup(
   const setup = await runCommands(ctx, setupCommands(commands));
   const failed = setup.filter((c) => !c.passed);
   if (failed.length > 0) {
-    return escalateCommands(ctx, failed, "failed", [
-      "Preflight runs the setup commands before every other command, in the environment of the plan's test commands. Fix the setup commands in the plan, or the worktree, then resolve this escalation with a retry.",
-    ]);
+    return escalateCommands(
+      ctx,
+      failed,
+      "failed",
+      [
+        ...(restart ? [RESTART_NOTE] : []),
+        "Preflight runs the setup commands before every other command, in the environment of the plan's test commands. Fix the setup commands in the plan, or the worktree, then resolve this escalation with a retry.",
+        repairNote(ctx.state.slug),
+      ],
+      restart,
+    );
   }
   return { setup, warnings: [] };
 }
@@ -132,13 +173,14 @@ async function escalateCommands(
   failed: readonly GateCommandResult[],
   verb: "can't run" | "failed" = "can't run",
   notes: readonly string[] = [],
+  restart = false,
 ): Promise<StepOutcome> {
   const names = failed.map((c) => `${c.kind} command \`${c.command}\``);
   await ctx.escalate({
     kind: "preflight",
     level: "project_manager",
     taskId: null,
-    summary: `Preflight: the plan's ${names.join(", ")} ${verb}.`,
+    summary: `Preflight: ${restart ? "after a container restart, " : ""}the plan's ${names.join(", ")} ${verb}.`,
     details: [
       ...failed.map((c) =>
         [
@@ -216,6 +258,7 @@ export async function runPreflight(ctx: BuildContext): Promise<StepOutcome> {
   const path = store.path(PREFLIGHT_FILE);
   let record = await store.readJson<PreflightRecord>(path);
   if (!record) {
+    const container = (await ctx.services.containerStart?.()) ?? null;
     const ready = await runSetup(ctx);
     if (typeof ready === "string") return ready;
     // The first test run doubles as the test commands' check.
@@ -228,6 +271,7 @@ export async function runPreflight(ctx: BuildContext): Promise<StepOutcome> {
       ...(ready.warnings.length > 0 ? { warnings: ready.warnings } : {}),
       checks,
       runs: [first],
+      ...(container !== null ? { container } : {}),
     };
     await store.writeJson(path, record);
     await warnProjectManager(ctx, ready.warnings);
@@ -243,4 +287,48 @@ export async function runPreflight(ctx: BuildContext): Promise<StepOutcome> {
     ...(checks.length > 0 ? { checks } : {}),
   });
   return "next";
+}
+
+/**
+ * Runs the plan's setup commands and the check that the plan's commands
+ * run again when the container restarted since preflight recorded its
+ * start identity, before the drive makes any agent call: the environment
+ * that the setup made outside the build's files is gone. A record without
+ * an identity, from an engine before this check, counts as another
+ * container, because an engine install restarts every container. Returns
+ * `"wait"` when a command failed and the step escalated as `preflight`, or
+ * `null` when the drive goes on. A build whose preflight hasn't recorded
+ * its setup yet runs the setup in the step.
+ */
+export async function rerunSetupAfterRestart(ctx: BuildContext): Promise<StepOutcome | null> {
+  const { store } = ctx;
+  const path = store.path(PREFLIGHT_FILE);
+  const record = await store.readJson<PreflightRecord>(path);
+  if (!record) return null;
+  const container = (await ctx.services.containerStart?.()) ?? null;
+  if (container === null || record.container === container) return null;
+  ctx.services.log.info("Running a build's setup commands again after a container restart", {
+    build: ctx.state.slug,
+    container,
+  });
+  const ready = await runSetup(ctx, true);
+  if (typeof ready === "string") return ready;
+  const checks = await runCommands(ctx, ofKind(ctx.plan.commands, "typecheck", "lint", "test"));
+  const failed = checks.filter(couldNotRun);
+  if (failed.length > 0) {
+    return escalateCommands(
+      ctx,
+      failed,
+      "can't run",
+      [RESTART_NOTE, repairNote(ctx.state.slug)],
+      true,
+    );
+  }
+  const at = new Date(ctx.services.clock.now()).toISOString();
+  await store.writeJson(path, {
+    ...record,
+    container,
+    restarts: [...(record.restarts ?? []), { container, at, setup: ready.setup }],
+  } satisfies PreflightRecord);
+  return null;
 }

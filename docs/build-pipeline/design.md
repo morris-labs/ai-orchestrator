@@ -453,6 +453,22 @@ it instead of guessing a package manager. Agents never install
 dependencies or rebuild native modules themselves; a task that changes the
 dependencies reruns the plan's setup commands as written.
 
+The environment is plan state. What the setup commands put outside the
+build's files, such as a package manager shim or a Playwright browser
+cache, lives in the container, and a box restart loses it. Preflight
+records the container's start identity, the boot ID and the start time of
+process 1, in the `preflight.json` file. When a drive starts in a container
+with another identity, such as after a restart or an engine install, the
+engine runs the setup commands and the check that the plan's commands run
+again before any agent call, records the rerun under `restarts`, and raises
+a `preflight` escalation when one fails. Setup commands must therefore be
+safe to run more than once. When the Project manager repairs the
+environment by hand to resolve a `preflight` escalation, it passes the
+repair's command with `aio-build resolve SLUG ESCALATION retry --setup
+"COMMAND"`. The engine adds the command to the plan's setup commands, after
+earlier repairs and before the plan's own commands, which the repair can be
+needed for, so every later setup run replays it.
+
 The engine then checks that the test, type check, and lint commands that
 the build plan names all run, and records a baseline from three runs of the
 repository's tests:

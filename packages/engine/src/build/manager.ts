@@ -50,6 +50,7 @@ import {
   type BuildOrigin,
   type BuildPipeline,
 } from "./controller.js";
+import { readContainerStart } from "./container-start.js";
 import type { BuildServices, ReviewRuns } from "./context.js";
 import { BuildPlanner, planHash } from "./planning/index.js";
 import { RoleError } from "./roles/index.js";
@@ -177,6 +178,8 @@ export interface BuildManagerDeps extends CoreDeps {
   reviewPollMs?: number;
   /** The secret names the project gives builds. Without it, preflight doesn't check the plan's secrets. */
   secretNames?: () => Promise<string[]>;
+  /** The container's start identity. Default: the boot ID and the start time of process 1. */
+  containerStart?: () => Promise<string | null>;
 }
 
 /** Turns a creation error into one the API maps to a status. */
@@ -223,6 +226,7 @@ export class EngineBuildManager implements BuildManager {
       ...(deps.reviews ? { reviews: deps.reviews } : {}),
       ...(deps.reviewPollMs !== undefined ? { reviewPollMs: deps.reviewPollMs } : {}),
       ...(deps.secretNames ? { secretNames: deps.secretNames } : {}),
+      containerStart: deps.containerStart ?? readContainerStart,
     };
     this.location = {
       projectRoot: deps.projectRoot,

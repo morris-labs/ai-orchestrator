@@ -127,6 +127,29 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
   if (request.push !== undefined && request.by !== "owner") {
     refuse("The push answer is the owner's. Record it with the owner's decision.");
   }
+  if (
+    request.setup !== undefined &&
+    (escalation.kind !== "preflight" ||
+      (request.action !== "retry" && request.action !== "clarify"))
+  ) {
+    refuse(
+      `Only a retry or clarify of a preflight escalation takes a setup command. Escalation ${escalation.id} is a ${escalation.kind} escalation.`,
+    );
+  }
+}
+
+/**
+ * Adds a hand repair's command to the plan's setup commands, after the
+ * repairs that earlier resolutions added and before the plan's own setup
+ * commands, which can need it: a repair such as a link fixes what a setup
+ * command failed on. A command that the setup holds already stays where it is.
+ */
+async function recordSetup(ctx: BuildContext, command: string): Promise<void> {
+  const setup = ctx.plan.commands.setup;
+  if (setup.some((c) => c.command === command)) return;
+  const earlier = ctx.state.escalations.filter((e) => e.resolution?.setup !== undefined).length;
+  setup.splice(Math.min(earlier, setup.length), 0, { command });
+  await ctx.store.savePlan(ctx.plan);
 }
 
 /**
@@ -309,6 +332,7 @@ export async function resolveEscalation(
   await REOPEN[escalation.kind]?.(ctx, escalation, request);
   if (request.push !== undefined) await ctx.recordPush(request.push);
   if (request.own && escalation.taskId) await ctx.recordOwned(escalation.taskId, request.own);
+  if (request.setup !== undefined) await recordSetup(ctx, request.setup);
   if (request.action === "reorder" && request.order) ctx.state.taskOrder = request.order;
   if (request.cause === "engine_defect") {
     escalation.defectNote = await writeDefectNote(ctx, escalation, request);
@@ -323,6 +347,7 @@ export async function resolveEscalation(
     ...(request.decision !== undefined ? { decision: request.decision } : {}),
     ...(request.push !== undefined ? { push: request.push } : {}),
     ...(request.own !== undefined ? { own: request.own } : {}),
+    ...(request.setup !== undefined ? { setup: request.setup } : {}),
     ...(request.cause !== undefined ? { cause: request.cause } : {}),
     changes: request.changes,
     resolvedAt: now,

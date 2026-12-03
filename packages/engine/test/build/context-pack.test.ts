@@ -63,6 +63,7 @@ function packPlan(ownedFiles: string[] = ["src/cart.mjs"]) {
         title: "Receipt printer",
         description: "Print a receipt that shows the cart total.",
         ownedFiles: ["src/receipt.mjs"],
+        tests: ["test/receipt.test.mjs"],
         criteria: ["AC2"],
         dependsOn: ["T1"],
       },

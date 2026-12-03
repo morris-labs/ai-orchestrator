@@ -5,12 +5,15 @@
 //
 // A freeze also checks the plan for gaps in its ownership and order, which
 // would fail a task's gate, or the Contracts step's, on every attempt (see
-// `planGaps()`).
+// `planGaps()`). The freeze and the start run the plan-approval check: every
+// criterion needs a step that can prove it, and every step that writes needs
+// files (see `provableProblems()`).
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import {
   TASK_LIMITS,
   taskLimitText,
+  type BuildCriterion,
   type BuildPlan,
   type BuildTask,
   type RoleDefinition,
@@ -22,6 +25,8 @@ import {
   SpecialtyPlanError,
   type SpecialtySources,
 } from "./specialties/index.js";
+import { stepsForFlow } from "./steps/index.js";
+import type { EngineSteps, ProvedMethod } from "./steps/types.js";
 
 /**
  * Throws `EngineError` `validation` when `plan` has more tasks than its
@@ -372,19 +377,172 @@ export async function planGaps(plan: PlanOwnership, repoRoot: string): Promise<s
   return gaps;
 }
 
+/** "Criterion AC1 takes" or "Criteria AC1, AC2 take". */
+function criteriaTake(ids: readonly string[]): string {
+  return ids.length === 1 ? `Criterion ${ids[0]} takes` : `Criteria ${ids.join(", ")} take`;
+}
+
 /**
- * Throws `EngineError` `validation` that lists every gap that `planGaps()`
- * finds, so that a freeze doesn't lock in a plan whose tasks would fail
- * their gates.
+ * A test command or test path that can hold a browser test: a browser test
+ * runner, an end-to-end test folder, or a component test file.
  */
-export async function refusePlanGaps(plan: PlanOwnership, repoRoot: string): Promise<void> {
-  const gaps = await planGaps(plan, repoRoot);
-  if (gaps.length === 0) return;
+const BROWSER_TEST =
+  /playwright|cypress|puppeteer|webdriver|wdio|selenium|testcafe|nightwatch|e2e|browser|\.[cm]?[jt]sx$|\.vue$|\.svelte$/i;
+
+/**
+ * The problems that keep a build of `plan` from finishing on the engine
+ * that `engine` describes, each as a sentence that starts with the rule's
+ * name and says how to fix the plan. The plan-approval check runs it at the
+ * freeze and the start, so that a plan that can't finish fails in seconds
+ * instead of at release ready, hours later. Its rules:
+ *
+ * - `unproven-method`: no step of the plan's flow proves a criterion's
+ *   verification method. Each step file declares what it proves (see
+ *   `StepCapabilities`).
+ * - `test-without-task`: no task serves a test criterion.
+ * - `test-without-test-path`: in the pipeline flow, no task that serves a
+ *   test criterion lists a test path for tests first to write in.
+ * - `ui-without-browser-test`: no test command, test path, or owned test
+ *   file can hold a browser test for a UI check criterion.
+ * - `command-without-proof` and `command-without-setup`: a `command`
+ *   criterion has no proof, or the plan has no setup commands for the fresh
+ *   clone that runs it.
+ * - `empty-writable-set`: a step that writes gets no file from the plan.
+ * - `unsupported-feature`: the plan uses a feature that a step lists as
+ *   unsupported.
+ */
+export function provableProblems(plan: BuildPlan, engine: EngineSteps): string[] {
+  const flow = plan.flow ?? "pipeline";
+  const steps = stepsForFlow(engine.steps, plan.flow).map((step) => ({
+    step,
+    can: engine.capabilities[step] ?? {},
+  }));
+  const proven = new Set(steps.flatMap(({ can }) => can.proves?.[flow] ?? []));
+  const method = (c: BuildCriterion) => c.verification as ProvedMethod;
+  const problems: string[] = [];
+
+  const byMethod = new Map<ProvedMethod, string[]>();
+  for (const criterion of plan.criteria.filter((c) => !proven.has(method(c)))) {
+    byMethod.set(method(criterion), [...(byMethod.get(method(criterion)) ?? []), criterion.id]);
+  }
+  const provable = [...proven].sort().join(", ") || "none";
+  for (const [unproven, ids] of byMethod) {
+    problems.push(
+      `unproven-method: ${criteriaTake(ids)} the ${unproven} verification method, which no step of the ${flow.replace("_", "-")} flow proves in this engine version. Change ${ids.length === 1 ? "it" : "each"} to a method that a step proves (${provable}), or make ${ids.length === 1 ? "it an owner check" : "them owner checks"}.`,
+    );
+  }
+
+  const servedBy = (id: string) => plan.tasks.filter((t) => t.criteria.includes(id));
+  const tests = plan.criteria.filter((c) => method(c) === "test");
+  const orphans = tests.filter((c) => servedBy(c.id).length === 0).map((c) => c.id);
+  if (orphans.length > 0) {
+    problems.push(
+      `test-without-task: ${criteriaTake(orphans)} the test method, but no task serves ${orphans.length === 1 ? "it" : "them"}, so no Developer makes ${orphans.length === 1 ? "its test" : "their tests"} pass. Add each to the criteria of the task that delivers it.`,
+    );
+  }
+  const testPaths = plan.tasks.flatMap((t) => t.tests);
+  if (flow === "pipeline" && testPaths.length > 0) {
+    for (const criterion of tests) {
+      const tasks = servedBy(criterion.id);
+      if (tasks.length === 0 || tasks.some((t) => t.tests.length > 0)) continue;
+      const ids = tasks.map((t) => t.id);
+      problems.push(
+        `test-without-test-path: Criterion ${criterion.id} takes the test method, but its ${ids.length === 1 ? `task ${ids[0]} lists` : `tasks ${ids.join(", ")} list`} no test path, so tests first has nowhere to write its test. Add the test file or glob to the task's tests.`,
+      );
+    }
+  }
+
+  const ui = plan.criteria.filter((c) => method(c) === "ui").map((c) => c.id);
+  // The UI check also takes a browser test that a Developer wrote in its owned files.
+  const holders = [
+    ...plan.commands.test.map((c) => c.command),
+    ...testPaths,
+    ...plan.tasks.flatMap((t) => t.ownedFiles).filter((p) => TEST_FILE.test(p) || /e2e/i.test(p)),
+  ];
+  if (ui.length > 0 && !holders.some((h) => BROWSER_TEST.test(h))) {
+    problems.push(
+      `ui-without-browser-test: ${criteriaTake(ui)} the ui method, but no test command, test path, or owned test file of the plan can hold a browser test, so no test can show ${ui.length === 1 ? "it" : "them"} in the running app. Add a browser test path, such as tests/e2e/**, to the tests of the task that builds the page, and a test command that runs it, such as npx playwright test, or make ${ui.length === 1 ? "it an owner check" : "them owner checks"}.`,
+    );
+  }
+
+  const commands = plan.criteria.filter((c) => method(c) === "command");
+  const unproofed = commands.filter((c) => (c as { proof?: unknown }).proof == null);
+  if (unproofed.length > 0) {
+    const ids = unproofed.map((c) => c.id);
+    problems.push(
+      `command-without-proof: ${criteriaTake(ids)} the command method, but no proof. Give each a proof: the command, and the exit status that it expects.`,
+    );
+  }
+  if (commands.length > 0 && plan.commands.setup.length === 0) {
+    const ids = commands.map((c) => c.id);
+    problems.push(
+      `command-without-setup: ${criteriaTake(ids)} the command method, but the plan has no setup commands, so the fresh clone that runs ${ids.length === 1 ? "its proof" : "their proofs"} has no dependencies. Add the install command to the plan's setup commands.`,
+    );
+  }
+
+  for (const { step, can } of steps) {
+    const writable = can.writable?.(plan);
+    if (!writable || writable.length > 0) continue;
+    problems.push(
+      `empty-writable-set: The ${step} step writes ${can.writes ?? "files"}, but the plan gives it no file to change. Add the test files or globs to the tests of the tasks that serve those criteria.`,
+    );
+  }
+
+  for (const { step, can } of steps) {
+    for (const feature of can.unsupported ?? []) {
+      if (feature.uses(plan))
+        problems.push(`unsupported-feature: The ${step} step: ${feature.problem}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Throws `EngineError` `validation` when `provableProblems()` finds a
+ * problem, as the start of a build does.
+ */
+export function refuseUnprovable(plan: BuildPlan, engine: EngineSteps): void {
+  const problems = provableProblems(plan, engine);
+  if (problems.length === 0) return;
   throw new EngineError(
     "validation",
     [
-      "The build plan has gaps that would fail its tasks' gates. Close each one in the plan, or ask the Architect to, and freeze again:",
-      ...gaps.map((gap) => `- ${gap}`),
+      "The build plan has criteria or steps that this engine can't prove or run:",
+      ...problems.map((problem) => `- ${problem}`),
+      "Change the plan, freeze it again, and start the build from the new version.",
+    ].join("\n"),
+  );
+}
+
+/**
+ * Throws `EngineError` `validation` that lists every gap that `planGaps()`
+ * finds and every problem that `provableProblems()` finds, in one message,
+ * so that a freeze doesn't lock in a plan that can't finish.
+ */
+export async function refuseUnfinishablePlan(
+  plan: BuildPlan,
+  repoRoot: string,
+  engine: EngineSteps,
+): Promise<void> {
+  const gaps = await planGaps(plan, repoRoot);
+  const problems = provableProblems(plan, engine);
+  if (gaps.length === 0 && problems.length === 0) return;
+  throw new EngineError(
+    "validation",
+    [
+      ...(gaps.length > 0
+        ? [
+            "The build plan has gaps that would fail its tasks' gates:",
+            ...gaps.map((gap) => `- ${gap}`),
+          ]
+        : []),
+      ...(problems.length > 0
+        ? [
+            "The build plan has criteria or steps that this engine can't prove or run:",
+            ...problems.map((problem) => `- ${problem}`),
+          ]
+        : []),
+      "Close each one in the plan, or ask the Architect to, and freeze again.",
     ].join("\n"),
   );
 }

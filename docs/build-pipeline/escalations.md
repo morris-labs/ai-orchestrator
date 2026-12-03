@@ -35,7 +35,7 @@ The file holds the following fields:
 | `agent_call` | An agent call fails twice, a vendor refuses it, or it needs a decision; or a team chat message can't be delivered. A call that stops at its time limit or at the model's output limit says so in its reason. | Project manager |
 | `placement` | A seat can't be placed, such as a placement that breaks the single-vendor setting. | Project manager |
 | `specialty` | A task's specialty pack can't be loaded. | Project manager |
-| `preflight` | A setup command of the plan fails, or a test, type check, or lint command of the plan can't run. The details hold each command's output tail. | Project manager |
+| `preflight` | A setup command of the plan fails, or a test, type check, or lint command of the plan can't run, at preflight or when the engine runs the setup again after a container restart. The details hold each command's output tail. Resolve a hand repair with `retry --setup "COMMAND"`, so that the next restart replays it. | Project manager |
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |

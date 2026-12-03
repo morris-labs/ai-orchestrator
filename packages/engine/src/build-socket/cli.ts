@@ -57,8 +57,8 @@ export const BUILD_USAGE = `Usage:
   aio-build cancel SLUG [--json]
   aio-build resolve SLUG ESCALATION ACTION [--note TEXT] [--order TASKS]
                     [--decision OPTION] [--waive FINDINGS] [--push yes|no]
-                    [--changes PARTS] [--own FILES] [--engine-defect]
-                    [--owner] [--json]
+                    [--changes PARTS] [--own FILES] [--setup COMMAND]
+                    [--engine-defect] [--owner] [--json]
   aio-build help
 
 Plans and drives a build of this box's project through the AI Orchestrator
@@ -156,7 +156,9 @@ Requests:
             the build plan left out of every task. For a contracts,
             tests_first, review, or release_ready escalation, --own gives
             the step's seat the files, such as an existing catalog test
-            that the Contracts step must change. An escalation for the owner, such as a missing
+            that the Contracts step must change. After a hand repair of a
+            preflight escalation, pass the repair's command with --setup.
+            An escalation for the owner, such as a missing
             secret, takes only the owner's decision: ask the owner, then
             pass --owner. For a release ready escalation, ask the owner
             whether the build can push its branch and open its pull
@@ -217,6 +219,12 @@ Options:
                  engine adds them to the task's owned files in the build
                  plan. A test path, and a file that another unfinished task
                  owns, stay out.
+  --setup COMMAND
+                 With retry or clarify of a preflight escalation: the shell
+                 command of a hand repair of the build's environment, such
+                 as a link that a setup command needs. The engine adds it to
+                 the build plan's setup commands, before the plan's own, so
+                 that the setup after a container restart replays it.
   --engine-defect
                  Name an engine defect as the escalation's cause. Needs
                  --note, which describes the defect, and an action other
@@ -349,6 +357,7 @@ const OPTIONS: Record<string, readonly string[]> = {
     "--push",
     "--changes",
     "--own",
+    "--setup",
     "--engine-defect",
     "--owner",
   ],
@@ -371,6 +380,7 @@ const VALUE_OPTIONS = [
   "--waive",
   "--changes",
   "--own",
+  "--setup",
 ];
 
 /** Options that take no value. */
@@ -420,6 +430,7 @@ function resolution(
   const push = values.get("--push");
   const changes = values.get("--changes");
   const own = values.get("--own");
+  const setup = values.get("--setup");
   if (waive !== undefined && option === undefined) throw new Error("--waive needs --decision.");
   return {
     escalation,
@@ -433,6 +444,7 @@ function resolution(
     ...(push !== undefined ? { push: pushAnswer(push) } : {}),
     ...(changes !== undefined ? { changes: list(changes) } : {}),
     ...(own !== undefined ? { own: list(own) } : {}),
+    ...(setup !== undefined ? { setup } : {}),
     ...(flags.has("--engine-defect") ? { cause: "engine_defect" } : {}),
   };
 }

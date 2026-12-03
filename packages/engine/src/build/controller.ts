@@ -30,8 +30,15 @@ import { writeClosingRecord } from "./closing-record.js";
 import { BuildContext, type BuildServices } from "./context.js";
 import { ulid } from "./ids.js";
 import { loadRoles, type LoadRolesOptions } from "./roles/index.js";
-import { BUILD_PIPELINE, STEP_HANDLERS, stepsForFlow, type StepHandler } from "./steps/index.js";
-import { checkPlan } from "./plan-check.js";
+import {
+  BUILD_PIPELINE,
+  ENGINE_STEPS,
+  STEP_HANDLERS,
+  stepsForFlow,
+  type StepHandler,
+} from "./steps/index.js";
+import { checkPlan, refuseUnprovable } from "./plan-check.js";
+import { rerunSetupAfterRestart } from "./steps/preflight.js";
 import { resolveEscalation } from "./resolve.js";
 import { BuildStore } from "./store.js";
 import { recordFinishedBuild } from "./usage-history.js";
@@ -151,6 +158,8 @@ export class BuildController {
       { repoRoot: repoPath, skillDirs: services.skillDirs() },
       { taskLimit: request.taskLimit ?? true },
     );
+    // What this engine version can prove, not the steps a test pipeline runs.
+    refuseUnprovable(request.plan, ENGINE_STEPS);
     const full = await servicesFor(location, services, repoPath);
     const base = await worktree.resolveBase(request.base);
     await worktree.create(base);
@@ -239,6 +248,11 @@ export class BuildController {
       await ctx.beginDrive();
       await ctx.worktree.ensure();
       if (ctx.state.status !== "running") await ctx.setStatus("running");
+      // After a container restart, the setup runs again before any agent call.
+      const held = ctx.openEscalations().some((e) => e.taskId === null);
+      if (!held && (await ctx.worktreeLock.drive(() => rerunSetupAfterRestart(ctx))) === "wait") {
+        return;
+      }
       // Messages that a stopped engine or drive left waiting get their turns.
       ctx.sessions.resumePending();
       for (;;) {
