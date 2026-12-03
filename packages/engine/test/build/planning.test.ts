@@ -395,6 +395,7 @@ describe("freezing the build plan", () => {
           description: "Sum the prices.",
           ownedFiles: ["src/cart.mjs"],
           criteria: ["AC1"],
+          tests: ["test/cart.test.mjs"],
         },
       ],
       commands: { test: [{ command: "node test/cart.test.mjs" }] },

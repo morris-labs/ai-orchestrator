@@ -133,7 +133,7 @@ const ROLE_LABELS: Record<AgentRole, string> = {
 
 /**
  * A short label for a call from its role and cache key, such as
- * `Review G03` or `Verify F-0012`.
+ * `Review G03`, `Review flow M2`, or `Verify F-0012`.
  */
 export function taskLabel(role: AgentRole, key: string, groupId: string | null): string {
   const base = ROLE_LABELS[role];
@@ -144,6 +144,8 @@ export function taskLabel(role: AgentRole, key: string, groupId: string | null):
     ? ` (${extra[1] === "ledger" ? "coverage" : "more"} follow-up ${extra[2]})`
     : "";
   if (groupId) return `${base} ${groupId}${follow}`;
+  const flow = /^find-flow-(.+?)-(?:claude|codex|copilot)(?:-|$)/.exec(key)?.[1];
+  if (role === "reviewer" && flow) return `${base} flow ${flow}${follow}`;
   if (role === "reviewer") return `${base} whole diff${follow}`;
   return base;
 }

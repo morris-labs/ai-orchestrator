@@ -14,7 +14,10 @@ import { rename } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   EngineRunCreateSchema,
+  buildReviewSettings,
+  type BuildPlan,
   type Escalation,
+  type FlowReview,
   type EscalationResolve,
   type RunState,
   type RunStatus,
@@ -212,6 +215,53 @@ async function fixerSession(
   };
 }
 
+/**
+ * The brief every flow reviewer of a build gets, before its milestone's
+ * facts.
+ */
+export const FLOW_REVIEW_BRIEF =
+  "This flow is one milestone of a build: its tasks were written one at a time, by agents that each saw only their own task. Find behavior that breaks when two features meet, such as a state one task changes and another reads, or a rule one task enforces and another path skips.";
+
+/**
+ * The flow reviewers of a build's review run: one for each milestone of the
+ * plan, which reads every file of the milestone's tasks, with a brief that
+ * holds the milestone's goal, tasks, acceptance criteria, and contracts. A
+ * plan without milestones gets none.
+ */
+export function milestoneFlowReviews(plan: BuildPlan): FlowReview[] {
+  const criteria = new Map(plan.criteria.map((c) => [c.id, c.text]));
+  return plan.milestones.map((milestone) => {
+    const tasks = plan.tasks.filter((t) => milestone.tasks.includes(t.id));
+    const files = [...new Set(tasks.flatMap((t) => [...t.ownedFiles, ...t.tests, ...t.contracts]))];
+    const ids = [...new Set(tasks.flatMap((t) => t.criteria))];
+    const contracts = [...new Set(tasks.flatMap((t) => t.contracts))];
+    const brief = [
+      FLOW_REVIEW_BRIEF,
+      "",
+      `Milestone ${milestone.id}: ${milestone.title}. Goal: ${milestone.goal}`,
+      "",
+      "Tasks:",
+      ...tasks.map((t) => `- ${t.id}: ${t.title}`),
+      "",
+      "Acceptance criteria that the milestone's features must meet together:",
+      ...ids.map((id) => `- ${id}: ${criteria.get(id) ?? ""}`),
+      ...(contracts.length > 0
+        ? [
+            "",
+            "Contracts: the shared types, routes, and commands that the tasks implement:",
+            ...contracts.map((c) => `- ${c}`),
+          ]
+        : []),
+    ].join("\n");
+    return {
+      id: milestone.id.replace(/[^A-Za-z0-9_-]/g, "_"),
+      title: milestone.title,
+      files,
+      brief,
+    };
+  });
+}
+
 /** Starts the build's review run with the run id `runId`. */
 async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Promise<void> {
   const placement = ctx.seats.place(REVIEW_FIXER_SEAT);
@@ -219,6 +269,9 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
   // A single-vendor build's run gives every role to its vendor, with the
   // cross-vendor rule off, as the fixer's placement already does.
   const single = ctx.state.placements.singleVendor;
+  // The build size sets how deep the run reads, and the plan can change it.
+  const settings = buildReviewSettings(ctx.plan.size, ctx.plan.review);
+  const flows = settings.flowReviews ? milestoneFlowReviews(ctx.plan) : [];
   await runs.start(
     EngineRunCreateSchema.parse({
       runId,
@@ -229,7 +282,12 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       roles: { fixer: placement.vendor },
       ...(single ? { singleVendor: single } : {}),
       verifyFloor: BUILD_REVIEW_VERIFY_FLOOR,
+      profile: settings.profile,
+      depth: settings.depth,
+      modelTier: settings.modelTier,
+      ...(settings.roundCap !== undefined ? { roundCap: settings.roundCap } : {}),
       build: {
+        ...(flows.length > 0 ? { flowReviews: flows } : {}),
         buildId: ctx.state.id,
         fixer: {
           placement: { ...placement, fresh: session === undefined },

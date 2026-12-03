@@ -213,9 +213,45 @@ close it:
   package's name, that the test passes to `Object.keys`, `Object.entries`,
   or `Object.values`, or loops over with `for ... in`.
 
-The Architect and the Critic hear the gaps in the draft plan with their
-next call, so ask the Architect to close them, or close them in the draft
-yourself. A test that doesn't exist yet can't show what it needs: when a
+The freeze and the start also run the plan-approval check, so that a plan
+that can't finish fails in seconds instead of at release ready, hours
+later. The check reads what each step proves from the step's own code, for
+the plan's flow, and refuses a plan with every problem in one message. Each
+problem starts with the name of its rule:
+
+- `unproven-method`: no step of the plan's flow proves a criterion's
+  verification method. In the pipeline flow, tests first proves the `test`
+  criteria, and release ready proves the `ui` criteria with its UI check and
+  hands the `owner` criteria to the owner. In the single-session flow, the
+  Developer writes the tests for the `test` and `ui` criteria. Release ready
+  proves the `command` criteria in both flows.
+- `test-without-task`: no task serves a `test` criterion.
+- `test-without-test-path`: in the pipeline flow, no task that serves a
+  `test` criterion lists a test path, so tests first has nowhere to write
+  its test.
+- `ui-without-browser-test`: the plan has a `ui` criterion, but no test
+  command, test path, or test file that a task owns can hold a browser
+  test, such as a Playwright command, a `tests/e2e/**` path, or a component
+  test in a `.tsx` file.
+- `command-without-proof`: a `command` criterion has no proof.
+- `proof-without-command`, `proof-bad-output`, and `proof-ready-and-exit`:
+  a criterion of another method has a proof, a proof's output pattern isn't
+  a valid regular expression, or a proof has both a ready probe and an exit
+  status or output pattern.
+- `command-without-setup`: the plan has no setup commands for the fresh
+  clone that runs a `command` criterion's proof.
+- `empty-writable-set`: a step that writes gets no file from the plan, such
+  as tests first in a plan whose tasks list no test path.
+- `unsupported-feature`: the plan uses a feature that a step lists as not
+  supported yet.
+
+The check has no override. Change the plan, or make the criterion an owner
+check. A build that an earlier engine started doesn't run the check again
+when it resumes.
+
+The Architect and the Critic hear the gaps and the plan-approval problems
+in the draft plan with their next call, so ask the Architect to close them,
+or close them in the draft yourself. A test that doesn't exist yet can't show what it needs: when a
 task's attempt passes the tests but changes a file it doesn't own, the
 engine raises an `unowned_files` escalation. See
 [Escalations](escalations.md). The frozen version, the
@@ -229,6 +265,11 @@ any seat.
 When planning has the single-vendor setting, the freeze writes its vendor
 into the plan's `singleVendor` field, and refuses a plan that names
 another vendor there. A plan for a small build sets the field itself.
+
+The build size sets how deeply the build's review run reads the diff. To
+change it, such as to keep a large build's review cheaper, add a `review`
+field to the plan file before the freeze. For the settings and their
+defaults, see [Build review](design.md#build-review).
 
 ## Start the build
 
@@ -244,7 +285,8 @@ starts from the commit that the planning seats read. The engine refuses a
 start with `--base` at another commit, because the plan describes the code
 at the planning base, and it removes the planning checkout once the build
 starts. It also refuses a start with a plan file that differs from the
-frozen plan, and refuses planning requests once the build runs.
+frozen plan, or a plan that fails the plan-approval check, and refuses
+planning requests once the build runs.
 
 ## Files
 

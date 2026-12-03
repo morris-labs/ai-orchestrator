@@ -76,7 +76,8 @@ import { FileCallCache, type BuildServices } from "../context.js";
 import type { BuildLocation } from "../controller.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText, unquotedOwnerCriteria } from "../owner-criteria.js";
-import { checkPlan, planGaps, refusePlanGaps } from "../plan-check.js";
+import { checkPlan, planGaps, provableProblems, refuseUnfinishablePlan } from "../plan-check.js";
+import { ENGINE_STEPS } from "../steps/index.js";
 import { PlacementError, SeatPlacements } from "../placements/index.js";
 import { loadRoles } from "../roles/index.js";
 import { seatCallSpec } from "../seat-call.js";
@@ -445,20 +446,24 @@ export class BuildPlanner {
   }
 
   /**
-   * The gaps that `planGaps()` finds in the draft plan, for the Architect and
-   * the Critic, or `""` without a draft or a gap.
+   * The gaps that `planGaps()` and the problems that `provableProblems()`
+   * find in the draft plan, for the Architect and the Critic, or `""`
+   * without a draft or a gap.
    */
   private async draftGapsText(): Promise<string> {
     const draft = BuildPlanSchema.safeParse(
       await this.store.readJson<unknown>(this.store.path(BUILD_DRAFT_FILE)).catch(() => null),
     );
     if (!draft.success) return "";
-    const gaps = await planGaps(draft.data, this.codeRoot());
+    const gaps = [
+      ...(await planGaps(draft.data, this.codeRoot())),
+      ...provableProblems(draft.data, ENGINE_STEPS),
+    ];
     if (gaps.length === 0) return "";
     return [
       "## Gaps in the draft plan",
       "",
-      "The engine's checks found these gaps in the draft plan's ownership and order. A freeze refuses the plan until each one is closed, so close them in your answer:",
+      "The engine's checks found these gaps in the draft plan's ownership and order, and these criteria or steps that the build can't prove or run. A freeze refuses the plan until each one is closed, so close them in your answer:",
       "",
       ...gaps.map((gap) => `- ${gap}`),
     ].join("\n");
@@ -1074,7 +1079,7 @@ export class BuildPlanner {
       repoRoot: this.planning.repoPath,
       skillDirs: this.services.skillDirs(),
     });
-    await refusePlanGaps(plan, this.codeRoot());
+    await refuseUnfinishablePlan(plan, this.codeRoot(), ENGINE_STEPS);
     const hash = planHash(plan);
     const latest = this.planning.frozen.at(-1);
     if (latest?.hash === hash) {
@@ -1161,8 +1166,11 @@ export class BuildPlanner {
   }
 }
 
+/** The plan command lists that the policy file can set. */
+type PolicyLists = Pick<BuildCommands, "setup" | "test" | "typecheck" | "lint">;
+
 /** The policy file's gate commands, by plan command list. */
-function policyCommands(policy: PolicyFile): BuildCommands {
+function policyCommands(policy: PolicyFile): PolicyLists {
   return {
     setup: policy.setup ?? [],
     test: policy.tests,
@@ -1178,7 +1186,7 @@ function policyCommands(policy: PolicyFile): BuildCommands {
  */
 function policyCommandsText(policy: PolicyFile): string {
   const commands = policyCommands(policy);
-  const lists = (Object.keys(commands) as (keyof BuildCommands)[]).map((list) => {
+  const lists = (Object.keys(commands) as (keyof PolicyLists)[]).map((list) => {
     const set = commands[list].map((c) => `\`${c.command}\`${c.cwd ? ` in ${c.cwd}` : ""}`);
     return `- ${list}: ${set.length > 0 ? set.join(", ") : "none, so the draft takes yours"}`;
   });
@@ -1188,6 +1196,8 @@ function policyCommandsText(policy: PolicyFile): string {
     "The project's policy file sets these gate commands. The draft plan uses each list that the policy sets, and takes each list it leaves empty from your commands:",
     "",
     ...lists,
+    "",
+    "The policy file has no build or start commands, so the draft plan takes yours. The fresh-clone check at release ready runs the start commands right after setup, before the build, as the owner runs them in a fresh clone.",
   ].join("\n");
 }
 

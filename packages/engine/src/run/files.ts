@@ -8,7 +8,7 @@ import type { ZodType, ZodTypeDef } from "zod";
  * Writes `data` to `path` through a temporary file in the same directory and
  * a rename, so a reader sees either the old file or the new one, never half.
  */
-export async function writeFileAtomic(path: string, data: string): Promise<void> {
+export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {

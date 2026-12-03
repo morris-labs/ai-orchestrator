@@ -174,6 +174,15 @@ unclear, and settle the size first: it decides the path.
   the policy. Each task's
   `specialties` must name packs that exist; leave the list empty when
   unsure.
+  When the product starts and keeps running, such as a server, add its
+  start command to `commands.start` with a ready probe, such as
+  `{"command": "pnpm start", "ready": {"port": 3000}}`, and its build
+  command to `commands.build`. At release ready the engine clones the
+  branch into an empty folder and runs setup, then start, then build and
+  the gate commands. Give a criterion that names a command the owner runs,
+  such as an install or a start, the `command` verification method and a
+  `proof`, such as `{"command": "pnpm start", "expect": {"ready": {"port":
+  3000}}}`; the engine runs it in that clone.
 - **Medium or large**: run the planning team. Each request waits for the
   seat, minutes to hours, so run every `plan` and `meet` with
   `run_in_background` and keep talking with the owner meanwhile.
@@ -320,7 +329,14 @@ Planning is done when the owner approves the plan in words.
    `aio-build freeze SLUG [PLAN_FILE] --push yes|no --flow pipeline|single-session`.
    Leave out `PLAN_FILE` to freeze the draft. A changed plan becomes the
    next version; frozen versions never change. The build record and the
-   status file show the chosen flow.
+   status file show the chosen flow. The freeze refuses a plan that can't
+   finish, with every problem in one message, each named by its rule, such
+   as `unproven-method` or `ui-without-browser-test`. Fix each one in the
+   plan, or ask the Architect to, and freeze again. A criterion that no
+   step can prove becomes an owner check only with the owner's yes, because
+   it changes the criteria. There is no override. A `ui` criterion needs a
+   test command, test path, or owned test file that can hold a browser
+   test, such as `tests/e2e/**`.
 3. Start: `aio-build start SLUG`.
 4. Tell the owner the build runs on the branch `build/SLUG`, that they can
    watch it in the Builds area of the Boxes app, and that you report each

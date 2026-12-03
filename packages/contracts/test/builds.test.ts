@@ -99,6 +99,63 @@ describe("BuildPlanSchema", () => {
     const bad = { ...plan, commands: { test: [] } };
     expect(() => BuildPlanSchema.parse(bad)).toThrow(/test/);
   });
+
+  it("adds no build, start, or proof field to a plan without them, so its JSON stays the same", () => {
+    const parsed = BuildPlanSchema.parse(plan);
+    expect(Object.keys(parsed.commands).sort()).toEqual(["lint", "setup", "test", "typecheck"]);
+    expect(JSON.stringify(parsed.criteria[0])).not.toContain("proof");
+  });
+
+  it("takes build and start commands with a ready probe", () => {
+    const commands = {
+      ...plan.commands,
+      build: [{ command: "pnpm build" }],
+      start: [
+        { command: "pnpm start", ready: { port: 3000, timeoutSeconds: 90 } },
+        { command: "pnpm preview", cwd: "web", ready: { url: "http://127.0.0.1:4173/" } },
+      ],
+    };
+    const parsed = roundTrip(BuildPlanSchema, { ...plan, commands });
+    expect(parsed.commands.build).toEqual(commands.build);
+    expect(parsed.commands.start).toEqual(commands.start);
+  });
+
+  it("refuses a ready probe with neither or both of a URL and a port", () => {
+    for (const ready of [{}, { url: "http://127.0.0.1:3000/", port: 3000 }]) {
+      const commands = { ...plan.commands, start: [{ command: "pnpm start", ready }] };
+      expect(() => BuildPlanSchema.parse({ ...plan, commands })).toThrow(/url or a port/);
+    }
+  });
+
+  it("takes a command criterion with its proof, and drops a null proof", () => {
+    const criteria = [
+      { ...plan.criteria[0], proof: null },
+      {
+        id: "AC2",
+        text: "`pnpm start` serves the app on port 3000.",
+        verification: "command",
+        proof: { command: "pnpm start", expect: { ready: { port: 3000 } } },
+      },
+      {
+        id: "AC3",
+        text: "`pnpm install --frozen-lockfile` exits 0.",
+        verification: "command",
+        proof: { command: "pnpm install --frozen-lockfile" },
+      },
+    ];
+    const tasks = [{ ...plan.tasks[0], criteria: ["AC1", "AC2", "AC3"] }];
+    const parsed = roundTrip(BuildPlanSchema, { ...plan, criteria, tasks });
+    expect(parsed.criteria[0]?.proof).toBeUndefined();
+    expect(JSON.stringify(parsed.criteria[0])).not.toContain("proof");
+    expect(parsed.criteria[1]).toMatchObject({
+      verification: "command",
+      proof: { command: "pnpm start", expect: { ready: { port: 3000 } } },
+    });
+    expect(parsed.criteria[2]?.proof).toEqual({
+      command: "pnpm install --frozen-lockfile",
+      expect: {},
+    });
+  });
 });
 
 describe("BuildCreateSchema", () => {

@@ -68,7 +68,10 @@ front of it. When two test commands assign the same name, the first one's
 value counts, and a name that the per-test command assigns itself keeps the
 per-test command's value. An assignment counts only when a command follows
 it, so `A=1; make test` and `A=1 && make test` set nothing. A command that
-starts with `env` sets nothing either.
+starts with `env` sets nothing either. A command that isn't one simple
+command, such as an `if`, a subshell, or an `&&` list, can't take the
+assignments in front, so the engine puts them in an `export` before it
+instead: `export A=1; if [ -f x ]; then make test; fi`.
 
 The plan's setup commands get the same assignments, so a dependency
 install at preflight builds native modules for the Node.js that the tests

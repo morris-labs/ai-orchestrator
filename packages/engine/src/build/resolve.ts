@@ -130,6 +130,39 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
 }
 
 /**
+ * Refuses a setup command on a resolution that doesn't run the preflight
+ * again: only a retry or clarify of a preflight escalation records one. It
+ * runs before the escalate action hands the escalation to the owner, which
+ * would drop the command without a word.
+ */
+function checkSetup(escalation: Escalation, request: EscalationResolve): void {
+  if (request.setup === undefined) return;
+  const usage = "Only a retry or clarify of a preflight escalation takes a setup command.";
+  if (escalation.kind !== "preflight") {
+    refuse(`${usage} Escalation ${escalation.id} is a ${escalation.kind} escalation.`);
+  }
+  if (request.action !== "retry" && request.action !== "clarify") {
+    refuse(
+      `${usage} The ${request.action} action doesn't run the setup again, so it would drop the command. Resolve escalation ${escalation.id} with retry --setup "COMMAND".`,
+    );
+  }
+}
+
+/**
+ * Adds a hand repair's command to the plan's setup commands, after the
+ * repairs that earlier resolutions added and before the plan's own setup
+ * commands, which can need it: a repair such as a link fixes what a setup
+ * command failed on. A command that the setup holds already stays where it is.
+ */
+async function recordSetup(ctx: BuildContext, command: string): Promise<void> {
+  const setup = ctx.plan.commands.setup;
+  if (setup.some((c) => c.command === command)) return;
+  const earlier = ctx.state.escalations.filter((e) => e.resolution?.setup !== undefined).length;
+  setup.splice(Math.min(earlier, setup.length), 0, { command });
+  await ctx.store.savePlan(ctx.plan);
+}
+
+/**
  * Checks the files that a resolution gives a build step without a task:
  * never a locked test. The Contracts step gets a test path only when the
  * file exists, such as a catalog test that a contract change breaks: tests
@@ -284,6 +317,7 @@ export async function resolveEscalation(
   if (request.action === "escalate" && request.by === "owner") {
     refuse(`Escalation ${escalation.id} is with the owner already.`);
   }
+  checkSetup(escalation, request);
   await checkOwn(ctx, escalation, request);
   if (request.by !== "owner" && (request.action === "escalate" || ownerChanges.length > 0)) {
     escalation.level = "owner";
@@ -309,6 +343,7 @@ export async function resolveEscalation(
   await REOPEN[escalation.kind]?.(ctx, escalation, request);
   if (request.push !== undefined) await ctx.recordPush(request.push);
   if (request.own && escalation.taskId) await ctx.recordOwned(escalation.taskId, request.own);
+  if (request.setup !== undefined) await recordSetup(ctx, request.setup);
   if (request.action === "reorder" && request.order) ctx.state.taskOrder = request.order;
   if (request.cause === "engine_defect") {
     escalation.defectNote = await writeDefectNote(ctx, escalation, request);
@@ -323,6 +358,7 @@ export async function resolveEscalation(
     ...(request.decision !== undefined ? { decision: request.decision } : {}),
     ...(request.push !== undefined ? { push: request.push } : {}),
     ...(request.own !== undefined ? { own: request.own } : {}),
+    ...(request.setup !== undefined ? { setup: request.setup } : {}),
     ...(request.cause !== undefined ? { cause: request.cause } : {}),
     changes: request.changes,
     resolvedAt: now,

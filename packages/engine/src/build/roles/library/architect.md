@@ -37,7 +37,7 @@ outputs:
             from here. Give an empty list where the project has no such
             command.
           additionalProperties: false
-          required: [setup, test, typecheck, lint]
+          required: [setup, test, typecheck, lint, build, start]
           properties:
             setup:
               type: array
@@ -62,6 +62,46 @@ outputs:
               description: The lint commands, with the format check, such as prettier --check.
               items:
                 type: string
+            build:
+              type: array
+              description: >-
+                The commands that build the product, such as pnpm build. The
+                fresh-clone check at release ready runs them after the start
+                commands. Give an empty list when the product has no build.
+              items:
+                type: string
+            start:
+              type: array
+              description: >-
+                The commands that start the product as the owner runs them
+                right after the install, such as pnpm start, each with a
+                ready probe: a URL that answers, or a port that accepts a
+                connection. The fresh-clone check runs them in an empty clone
+                right after setup and before any build, so a start command
+                must build what it needs itself. Give an empty list for a
+                product that doesn't keep running, such as a library or a
+                one-shot CLI.
+              items:
+                type: object
+                additionalProperties: false
+                required: [command, ready]
+                properties:
+                  command:
+                    type: string
+                  ready:
+                    type: object
+                    additionalProperties: false
+                    description: Give either url or port, not both.
+                    properties:
+                      url:
+                        type: string
+                        description: A URL that answers with a status below 500 once the product is ready.
+                      port:
+                        type: integer
+                        description: A local port that accepts a connection once the product is ready.
+                      timeoutSeconds:
+                        type: integer
+                        description: How long to wait for the probe, at most 600. Default 60.
         architecture:
           type: string
           description: >-
@@ -172,6 +212,8 @@ rules:
   - Name only specialties from the list you were given.
   - Keep each criterion ID as the spec numbers it.
   - State the project's gate commands in commands, not only in the architecture. The engine reads that field, not your prose.
+  - Name the build and start commands in commands.build and commands.start. Write each start command as the owner runs it after the install, with no build before it, and the probe the brief implies, such as the port it names.
+  - When a criterion names a command that the owner runs, such as an install, a start, or a build, keep it a command criterion with its proof, and make the matching start or build command agree with that proof.
 ---
 
 You design a build before any code for it exists. The Developers each see

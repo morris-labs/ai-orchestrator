@@ -46,7 +46,7 @@ import { writablePaths, type RoleTask } from "../roles/index.js";
 import { pathMatcher } from "../paths.js";
 import { lockFiles, readTestLock, relockReformatted, writeTestLock } from "../test-lock.js";
 import { setupNote } from "../test-command.js";
-import type { StepOutcome } from "./types.js";
+import type { StepCapabilities, StepOutcome } from "./types.js";
 
 /** Attempts a task gets before it escalates, and the attempts a retry adds. */
 export const ATTEMPT_CAP = 4;
@@ -112,6 +112,15 @@ function singleSession(ctx: BuildContext): boolean {
 /** What the Developer must know in the single-session flow, where no tests come first. */
 const SINGLE_SESSION_NOTE =
   "This build runs the single-session flow: no Test engineer wrote tests first, and no test is locked. Write the tests that show each acceptance criterion holds, in your owned files, with the code. One review run follows your work, and its confirmed findings come back to this session.";
+
+/**
+ * What the tasks step does for a plan: in the single-session flow, the
+ * Developer writes the tests for the test and UI check criteria with the
+ * code (see `SINGLE_SESSION_NOTE`), and the final gate runs them.
+ */
+export const CAPABILITIES: StepCapabilities = {
+  proves: { single_session: ["test", "ui"] },
+};
 
 function roleTask(ctx: BuildContext, task: BuildTask, context: string, pack?: string): RoleTask {
   const criteria = new Map(ctx.plan.criteria.map((c) => [c.id, c.text]));

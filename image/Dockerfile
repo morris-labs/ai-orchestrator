@@ -58,6 +58,9 @@ RUN echo "packages cache key: ${CACHEBUST_PACKAGES}" && \
     openjdk-21-jdk maven \
     # Python
     python3 python3-pip \
+    # libfaketime gives a process a moved clock, which measurement suites
+    # use to move a server's clock
+    libfaketime \
     && rm -rf /var/lib/apt/lists/*
 
 # Ubuntu 24.04 and later base images ship a uid and gid 1000 "ubuntu" user.

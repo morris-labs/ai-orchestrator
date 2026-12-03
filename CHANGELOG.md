@@ -6,6 +6,86 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `aio-build freeze` and `aio-build start` run a plan-approval check, which
+  refuses a plan that can't finish, in seconds instead of at release ready,
+  with every problem in one message. Each problem names its rule: a
+  criterion whose verification method no step of the plan's flow proves
+  (`unproven-method`), a test criterion that no task serves or whose tasks
+  list no test path, a UI check criterion that no test command, test path,
+  or owned test file can hold a browser test for, a `command` criterion
+  without a proof, a proof that the fresh-clone check can't run, a
+  `command` criterion in a plan without setup commands, a step that writes with no file to
+  change, and a plan feature that a step doesn't support yet. Each step
+  declares what it proves in its own code, so the check can't drift from
+  the steps. The Architect and the Critic hear the problems in the draft
+  plan. The check has no override: change the plan, or make the criterion
+  an owner check.
+- `aio-build resolve SLUG ESCALATION retry --setup "COMMAND"` records a hand
+  repair of a `preflight` escalation, such as a link that a setup command
+  needs. The engine adds the command to the plan's setup commands, before
+  the plan's own, so the setup after a container restart replays it. A
+  resolution that passes `--setup` with an action that doesn't run the
+  setup again, such as `escalate`, or for another escalation kind, gets a
+  usage error instead of dropping the command.
+- A build's release ready step starts with a fresh-clone check. The engine
+  clones the build branch into an empty temporary folder and runs the
+  plan's setup commands, then its start commands, then its build, test,
+  type check, and lint commands, and saves the run in
+  `release/fresh-clone.json`. Each start command runs right after setup, as
+  the owner runs it, with a ready probe: a URL or a port. The engine stops
+  the command's process group after the probe and fails a start that leaves
+  its port in use. A failure goes to a Developer fix call, at most two
+  times, and then escalates as `release_ready`. The build plan's `commands`
+  take optional `build` and `start` lists, which the Architect states, and
+  the release ready digest reports the check.
+- A `command` verification method for acceptance criteria. A criterion that
+  names a command the owner runs, such as an install or a start, carries a
+  `proof`: the command and the exit status, output pattern, or ready probe
+  it must meet. The engine runs each proof in the fresh-clone check, and the
+  criteria trace and the pull request show the result. Tests first and the
+  coverage check skip these criteria, and the plan-approval check refuses a
+  `command` criterion without a proof. The Analyst, the Architect, and the
+  Critic get rules for the method.
+- A build's review run reads deeper as the build grows. A medium build's run
+  uses the `balanced` profile and the `thorough` depth with a round cap of
+  5. A large build's run also uses large-tier models for every call and
+  adds one flow reviewer per milestone, which reads every file of the
+  milestone's tasks with the milestone's goal, criteria, and contracts, and
+  looks for behavior that breaks when two features meet. A small build's
+  run keeps the stand-alone defaults. A build on one vendor keeps every call
+  on that vendor. To change the settings for one build, add a `review` field
+  to the plan before the freeze. See "Build review" in the
+  `docs/build-pipeline/design.md` file.
+- Builds record what each seat call that can write changed, for replay.
+  After each such call, the engine saves the change as a compressed patch,
+  `calls/patches/KEY.patch.gz`, with a record, `calls/patches/KEY.json`,
+  that names the worktree snapshots the patch goes from and to. A patch over
+  8 MiB compressed isn't stored, and its record says so. Recording changes
+  nothing in the worktree, so the engine handles every call as before. See
+  "Call patches" in the `docs/build-pipeline/design.md` file.
+- The `aio-agent` image has the `libfaketime` package, so a measurement
+  suite can run a server with a moved clock through `LD_PRELOAD` and the
+  `FAKETIME` variable.
+
+### Fixed
+
+- A build runs its plan's setup commands again after a container restart.
+  Before, a restart lost what the setup made outside the build's files,
+  such as a package manager shim or a Playwright browser cache, and the
+  next step failed on it, such as a UI check round with `pnpm: not found`.
+  Preflight records the container's start identity in `preflight.json`, and
+  a drive in a container with another identity, such as after a box restart
+  or an engine install, runs the setup commands and the check that the
+  plan's commands run before any agent call. A failure raises a `preflight`
+  escalation.
+- A setup or per-test command that isn't one simple command, such as an
+  `if` or an `&&` list, gets the plan's test environment in an `export`
+  before it. The engine used to put the assignments in front of it, which
+  is a shell syntax error before an `if` and reaches only the first command
+  of an `&&` list.
+
 ## [3.9.0] - 2026-12-03
 
 ### Added

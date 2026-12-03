@@ -13,6 +13,8 @@
 //   events.jsonl                 every event the build sent
 //   calls/KEY.json               each finished agent call, so a resume never repeats one
 //   calls/failed/KEY.AGENT.json  each agent call that failed or was stopped, with its tokens
+//   calls/patches/KEY.patch.gz   what each finished seat call that can write changed (`call-patch.ts`)
+//   calls/patches/KEY.json       that patch's record: its start and end, sizes, and notes
 //   tasks/TASK/attempt-N.json    each attempt: its start, its agent call, and its gate result
 //   tasks/TASK/pack.md           the task's context pack, which every attempt reuses
 //   tasks/TASK/pack.json         the pack's key and the files it includes (`context-pack.ts`)
@@ -150,6 +152,16 @@ export class BuildStore {
     }
   }
 
+  /** The compressed patch of what call `key` changed in the worktree (`call-patch.ts`). */
+  callPatchPath(key: string): string {
+    return this.path("calls", "patches", `${fileKey(key)}.patch.gz`);
+  }
+
+  /** The record of call `key`'s patch (`call-patch.ts`). */
+  callPatchRecordPath(key: string): string {
+    return this.path("calls", "patches", `${fileKey(key)}.json`);
+  }
+
   attemptPath(taskId: string, attempt: number): string {
     return this.path("tasks", fileKey(taskId), `attempt-${attempt}.json`);
   }
@@ -173,5 +185,9 @@ export class BuildStore {
 
   writeText(path: string, text: string): Promise<void> {
     return writeFileAtomic(path, text);
+  }
+
+  writeBytes(path: string, data: Uint8Array): Promise<void> {
+    return writeFileAtomic(path, data);
   }
 }

@@ -17,6 +17,8 @@ Resolve anything the frozen plan already covers, with
 | Situation | Action |
 |---|---|
 | A transient failure: `agent_call`, a flaky `preflight` command, an `attempt_cap` whose diagnosis files show the next attempt can pass | `retry` |
+| A `preflight` escalation that you fixed by repairing the environment by hand, such as a link that a setup command needs | `retry --setup "COMMAND"`, where `COMMAND` is the shell command that made the repair. The engine adds it to the plan's setup commands, before the plan's own, so the setup after a container restart replays it. A repair that isn't passed this way is lost at the next restart |
+| A `preflight` escalation whose summary says "after a container restart" | The engine ran the setup commands again because the box restarted, and one failed or a command can't run. Repair the environment, then `retry --setup "COMMAND"` |
 | A task needs work from a task that hasn't run yet | `reorder --order T2,T1` |
 | The agents misread something the plan implies, a `question_cap` whose answer the plan holds, or a test dispute you rule on | `clarify --note "THE ANSWER"` |
 | A test dispute where the locked test stays as it is | `retry` |

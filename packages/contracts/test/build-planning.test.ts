@@ -202,6 +202,65 @@ describe("the full build plan", () => {
     ]);
   });
 
+  it("takes the Architect's build and start commands, and leaves them out when the design has none", () => {
+    const spec = BuildSpecSchema.parse(analystAnswer);
+    const design = BuildDesignSchema.parse({
+      ...architectAnswer,
+      commands: {
+        setup: ["pnpm install --frozen-lockfile"],
+        test: ["pnpm test"],
+        typecheck: [],
+        lint: [],
+        build: ["pnpm build"],
+        start: [{ command: "pnpm start", ready: { port: 3000, url: null, timeoutSeconds: null } }],
+      },
+    });
+    const plan = BuildPlanSchema.parse(draftBuildPlan(spec, design, { commands: {} }));
+    expect(plan.commands.build).toEqual([{ command: "pnpm build" }]);
+    expect(plan.commands.start).toEqual([
+      { command: "pnpm start", ready: { port: 3000, url: null, timeoutSeconds: null } },
+    ]);
+
+    const empty = BuildDesignSchema.parse({
+      ...architectAnswer,
+      commands: { setup: [], test: ["pnpm test"], typecheck: [], lint: [], build: [], start: [] },
+    });
+    const without = BuildPlanSchema.parse(draftBuildPlan(spec, empty, { commands: {} }));
+    expect(Object.keys(without.commands).sort()).toEqual(["lint", "setup", "test", "typecheck"]);
+  });
+
+  it("carries a command criterion's proof from the Analyst's spec into the plan", () => {
+    const answer = {
+      ...analystAnswer,
+      criteria: [
+        ...analystAnswer.criteria,
+        {
+          id: "AC9",
+          text: "`pnpm start` serves the app on port 3000.",
+          verification: "command",
+          alreadyHolds: false,
+          proof: {
+            command: "pnpm start",
+            cwd: null,
+            expect: { exitCode: null, output: null, ready: { port: 3000 } },
+          },
+        },
+      ],
+    };
+    const draft = draftBuildPlan(
+      BuildSpecSchema.parse(answer),
+      BuildDesignSchema.parse(architectAnswer),
+      {
+        commands,
+      },
+    );
+    expect(draft.criteria.at(-1)).toMatchObject({
+      id: "AC9",
+      verification: "command",
+      proof: { command: "pnpm start", expect: { ready: { port: 3000 } } },
+    });
+  });
+
   it("reads a saved design from before the Architect stated gate commands", () => {
     const design = BuildDesignSchema.parse(architectAnswer);
     expect(design.commands).toBeUndefined();

@@ -4,11 +4,11 @@
 import type { BuildFlow, BuildStep } from "@aio/contracts";
 import { runContracts } from "./contracts.js";
 import { runPreflight } from "./preflight.js";
-import { runReleaseReady } from "./release-ready.js";
+import { CAPABILITIES as RELEASE_READY, runReleaseReady } from "./release-ready.js";
 import { runReview } from "./review.js";
-import { runTasks } from "./tasks.js";
-import { runTestsFirst } from "./tests-first.js";
-import type { StepHandler } from "./types.js";
+import { CAPABILITIES as TASKS, runTasks } from "./tasks.js";
+import { CAPABILITIES as TESTS_FIRST, runTestsFirst } from "./tests-first.js";
+import type { EngineSteps, StepCapabilities, StepHandler } from "./types.js";
 
 export {
   CONTRACTS_SEAT,
@@ -27,7 +27,13 @@ export { PREFLIGHT_RUNS, type PreflightRecord } from "./preflight.js";
 export { RELEASE_FILES, SCRIBE } from "./release-ready.js";
 export { REVIEW_FIXER_SEAT, REVIEW_POLL_MS, reviewTaskContext } from "./review.js";
 export { ATTEMPT_CAP, type AttemptRecord } from "./tasks.js";
-export type { StepHandler, StepOutcome } from "./types.js";
+export type {
+  EngineSteps,
+  StepCapabilities,
+  StepHandler,
+  StepOutcome,
+  UnsupportedFeature,
+} from "./types.js";
 export {
   TESTS_FIRST_MAX_ROUNDS,
   TESTS_FIRST_ROUND_CAP,
@@ -73,3 +79,17 @@ export const STEP_HANDLERS: Partial<Record<BuildStep, StepHandler>> = {
   review: runReview,
   release_ready: runReleaseReady,
 };
+
+/**
+ * What each step that proves a criterion or writes for a plan does, from
+ * the step's own file. The preflight, Contracts, and review steps prove no
+ * criterion, and the Contracts step always has the contract files to write.
+ */
+export const STEP_CAPABILITIES: Partial<Record<BuildStep, StepCapabilities>> = {
+  tests_first: TESTS_FIRST,
+  tasks: TASKS,
+  release_ready: RELEASE_READY,
+};
+
+/** The steps that this engine version runs and what each can do, which the plan-approval check reads. */
+export const ENGINE_STEPS: EngineSteps = { steps: BUILD_PIPELINE, capabilities: STEP_CAPABILITIES };

@@ -1,13 +1,20 @@
 // Profiles and role assignment (design.md, "Profiles" and "Vendor roles").
-import { BALANCED_CLAUDE_ROUNDS, VENDOR_ROLES, profileRoles } from "@aio/contracts";
+import {
+  BALANCED_CLAUDE_ROUNDS,
+  VENDOR_ROLES,
+  WHOLE_PROJECT_EXCLUDES,
+  profileRoles,
+} from "@aio/contracts";
 import type {
   AgentRole,
   FileGroup,
+  FlowReview,
   Profile,
   RoleAssignment,
   RunDepth,
   Vendor,
 } from "@aio/contracts";
+import { matchesAny, matchesGlob } from "../policy/glob.js";
 import { FOCUS_AREAS } from "../prompts/templates.js";
 
 // The profile defaults live in the contracts, so the Review app can show them.
@@ -78,6 +85,45 @@ export interface ReviewTask {
   /** `null` for a whole-diff review. */
   groupId: string | null;
   focusAreas: readonly string[] | null;
+  /**
+   * A reviewer that reads by feature flow: the flow, and the changed files
+   * it covers. Absent for a file group or whole-diff reviewer.
+   */
+  flow?: { review: FlowReview; changed: readonly string[] };
+}
+
+/**
+ * The flow reviewers of a run's first round: one call per flow that covers a
+ * changed file, on the first reviewer that takes groups, or the first
+ * reviewer when none does. A flow file is a path or a glob. Lockfiles and
+ * generated, vendored, and minified files (`WHOLE_PROJECT_EXCLUDES`) stay
+ * out of a flow: the file group reviewers read them.
+ */
+export function planFlowReviews(
+  reviewers: readonly Vendor[],
+  groups: readonly FileGroup[],
+  flows: readonly FlowReview[],
+): ReviewTask[] {
+  const vendor = reviewers.find((v) => v !== "copilot") ?? reviewers[0];
+  if (!vendor) return [];
+  const changed = [...new Set(groups.flatMap((g) => g.files))];
+  return flows.flatMap((review) => {
+    const covered = changed.filter(
+      (file) =>
+        review.files.some((p) => p === file || matchesGlob(file, p)) &&
+        !matchesAny(file, WHOLE_PROJECT_EXCLUDES),
+    );
+    if (covered.length === 0) return [];
+    return [
+      {
+        key: `flow-${review.id}-${vendor}`,
+        vendor,
+        groupId: null,
+        focusAreas: null,
+        flow: { review, changed: covered },
+      },
+    ];
+  });
 }
 
 /**

@@ -213,6 +213,25 @@ export function profileRoles(profile: Profile, round: number): RoleAssignment {
 }
 
 /**
+ * A reviewer that reads by feature flow instead of by file group: one
+ * reviewer call in a run's first round that gets an explicit list of files,
+ * such as every file of a build milestone's tasks, and a brief that says
+ * what the files do together. It reviews the changed lines of those files
+ * and reads the rest as context.
+ */
+export const FlowReviewSchema = z.object({
+  /** A short ID, unique in the run, such as a milestone's `M2`. */
+  id: z.string().regex(/^[A-Za-z0-9_-]+$/),
+  /** What the flow is, such as the milestone's title. */
+  title: z.string().min(1),
+  /** Repository paths or globs of the files the flow covers. */
+  files: z.array(z.string().min(1)).min(1),
+  /** What the reviewer looks for, and the facts it needs, such as criteria and contracts. */
+  brief: z.string().min(1),
+});
+export type FlowReview = z.infer<typeof FlowReviewSchema>;
+
+/**
  * The option a build sets on the review run it starts. The run's calls name
  * the build, so the server exempts them from the usage ceilings, and the
  * fixer takes the build's seat: its vendor, tier, and effort, as a fresh
@@ -266,6 +285,11 @@ export const BuildRunOptionSchema = z.object({
         .optional(),
     })
     .optional(),
+  /**
+   * Reviewers that read by feature flow, such as one per milestone, beside
+   * the file group reviewers of the run's first round. Absent means none.
+   */
+  flowReviews: z.array(FlowReviewSchema).optional(),
 });
 export type BuildRunOption = z.infer<typeof BuildRunOptionSchema>;
 

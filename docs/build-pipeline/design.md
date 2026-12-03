@@ -443,7 +443,8 @@ digest. The owner can tell the Project manager to pause after any milestone.
 Before the first milestone, the engine makes the fresh build worktree ready
 with the build plan's setup commands, such as a dependency install. Each
 setup command runs once, before every other command, with the leading
-`NAME=value` assignments of the plan's test commands in front, so the
+`NAME=value` assignments of the plan's test commands in front, or in an
+`export` before a setup command that isn't one simple command, so the
 dependencies install for the same Node.js or interpreter that the tests
 use. A setup command that fails stops the build with a `preflight`
 escalation that holds the command's output tail. A plan without setup
@@ -452,6 +453,22 @@ commands runs none: when the worktree's root holds a lockfile, such as
 it instead of guessing a package manager. Agents never install
 dependencies or rebuild native modules themselves; a task that changes the
 dependencies reruns the plan's setup commands as written.
+
+The environment is plan state. What the setup commands put outside the
+build's files, such as a package manager shim or a Playwright browser
+cache, lives in the container, and a box restart loses it. Preflight
+records the container's start identity, the boot ID and the start time of
+process 1, in the `preflight.json` file. When a drive starts in a container
+with another identity, such as after a restart or an engine install, the
+engine runs the setup commands and the check that the plan's commands run
+again before any agent call, records the rerun under `restarts`, and raises
+a `preflight` escalation when one fails. Setup commands must therefore be
+safe to run more than once. When the Project manager repairs the
+environment by hand to resolve a `preflight` escalation, it passes the
+repair's command with `aio-build resolve SLUG ESCALATION retry --setup
+"COMMAND"`. The engine adds the command to the plan's setup commands, after
+earlier repairs and before the plan's own commands, which the repair can be
+needed for, so every later setup run replays it.
 
 The engine then checks that the test, type check, and lint commands that
 the build plan names all run, and records a baseline from three runs of the
@@ -720,6 +737,59 @@ When the gate fails twice in a row on the same failure fingerprint, the
 engine seats the Debugger, and the Developer applies its diagnosis. After four
 attempts, the task escalates.
 
+### Build review
+
+The build size sets how deeply the build's review run reads the diff, as
+the following table shows. A small build's run uses the defaults of a
+stand-alone run. In one measured large build, a run at those defaults read
+192 files and 24,590 changed lines in 56 seconds and raised no finding, so
+larger builds read deeper:
+
+| Setting | Small | Medium | Large |
+|---|---|---|---|
+| Profile | `offload` | `balanced` | `balanced` |
+| Depth | `standard` | `thorough` | `thorough` |
+| Model tier | `auto` | `auto` | `large` |
+| Round cap | 2, the depth's own | 5 | 5 |
+| Flow reviewers | None | None | One for each milestone |
+
+For what each setting does, see [Depth](../review-pipeline.md#depth),
+[Profiles](../review-pipeline.md#profiles), and
+[Model tiers](../review-pipeline.md#model-tiers). The run's verification
+floor is always `nit`. A build on one vendor keeps every call of the run on
+that vendor at any size, and the profile then has no effect.
+
+A flow reviewer reads by feature flow instead of by file group. It gets
+every file of its milestone's tasks: the owned files, the tests, and the
+contracts. Its brief holds the milestone's goal, its tasks, their acceptance
+criteria, and the contracts, and asks it to find behavior that breaks when
+two features meet. It reviews the changed lines of those files in the run's
+first round, beside the file group reviewers, and its findings go through
+verification like any other. The run's task list names it `Review flow M1`,
+for milestone `M1`. A milestone whose files the build didn't change gets
+no flow reviewer. Lockfiles and generated, vendored, and minified files stay
+out of a flow; the file group reviewers read them. When a flow's diff is too
+large for one prompt, the flow reviewer reads it with `git diff` instead.
+
+To change these settings for one build, add a `review` field to the build
+plan before the freeze. Each setting it names replaces the size's, and each
+one it leaves out keeps the size's value:
+
+```json
+{
+  "review": {
+    "depth": "standard",
+    "modelTier": "auto",
+    "flowReviews": false
+  }
+}
+
+```
+
+The field takes `profile`, `depth`, `modelTier`, `roundCap` (1 to 25), and
+`flowReviews`. A plan that lowers the depth to `standard` without a
+`roundCap` gets the depth's own cap of 2.
+
 ### Review findings
 
 Inside a build, the review pipeline's stages run unchanged. The fixer runs
@@ -753,11 +823,36 @@ owner approves the methods with the spec:
   owner. A model judges a screenshot against the UI designer's spec only when
   the build plan opts in.
 - **Owner check:** a manual item on the pull request's checklist.
+- **Command:** a command that the owner runs, such as an install, a start,
+  or a build. The criterion carries a `proof`: the command line, an
+  optional folder, and what it must do. The proof expects an exit status
+  (default 0), with an optional regular expression that the output must
+  match, or a ready probe for a command that keeps running, such as a
+  server. The engine runs each proof in the fresh-clone check at release
+  ready, and the criteria trace records the result. Tests first and the
+  coverage check skip these criteria. The plan-approval check refuses a
+  command criterion without a proof, a proof on another method, an output
+  pattern that isn't a valid regular expression, and a proof with both a
+  ready probe and an exit status or output pattern, with the plan's other
+  problems in one message. The Analyst gives this
+  method to each criterion whose text names a command the owner runs, the
+  Critic checks each use, and the owner sees every proof with the spec.
+
+  ```json
+  {
+    "id": "AC1",
+    "text": "With no environment variables set, `pnpm start` serves the app on port 3000.",
+    "verification": "command",
+    "proof": { "command": "pnpm start", "expect": { "ready": { "port": 3000 } } }
+  }
+  ```
 
 ## Release ready
 
 A milestone or build is release ready when all of the following hold:
 
+- The build branch works from a fresh clone, and every command criterion's
+  proof passes there. See [Fresh-clone check](#fresh-clone-check).
 - Every test and UI check criterion has at least one passing locked test,
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
@@ -775,6 +870,54 @@ A milestone or build is release ready when all of the following hold:
   build opts in, and it never blocks.
 - The docs, the changelog entry, the version bump, and the pull request
   description are written, with owner checks listed.
+
+### Fresh-clone check
+
+The build worktree holds ignored files, such as installed dependencies and
+build output, that can hide a missing step: a `start` script that needs a
+build first, or an install that the pinned package manager refuses. So the
+release ready step's first part clones the build branch with
+`git clone --no-hardlinks` into a new temporary folder and runs, in order:
+
+1. The plan's setup commands, in the environment of the plan's test
+   commands, as preflight runs them. A failing setup command ends the check.
+2. The plan's start commands (`commands.start`), right after setup and
+   before any build, as the owner runs them in a fresh clone. The engine
+   starts each one, waits for its ready probe, then stops the command's
+   process group and checks that the probe's port is free again. A probe
+   is a URL that must answer with a status below 500, or a local port that
+   must accept a connection, within `timeoutSeconds` (default 60).
+3. The proof of each command criterion, in the same state.
+4. The plan's build commands (`commands.build`).
+5. The plan's test, type check, and lint commands. The final gate decides a
+   failure that the build worktree has too, so the check counts a failure
+   only when the same command passes in the worktree and fails again in the
+   clone.
+
+The engine deletes the clone afterwards and saves the run in
+`release/fresh-clone.json`. A plan without start commands skips that part,
+and the release ready digest says so.
+
+```json
+"commands": {
+  "setup": [{ "command": "pnpm install --frozen-lockfile" }],
+  "test": [{ "command": "pnpm test" }],
+  "build": [{ "command": "pnpm build" }],
+  "start": [{ "command": "pnpm start", "ready": { "port": 3000, "timeoutSeconds": 90 } }]
+}
+```
+
+A failure goes to a Developer fix call with the check's report, at most two
+times (`release/fresh-clone-fixes.json`), and the check runs again after
+each one. A failure past that raises a `release_ready` escalation; a retry
+gives two more fix calls, and `--own FILES` gives the fix calls files
+outside their paths, such as a new configuration file. Some failures come
+from the environment, not the branch: a probe's port in use before the
+start, or a clone that fails. Those escalate at once, with no fix call.
+
+A start command that leaves a process running outside its process group,
+such as a daemon, keeps the port open after the stop. The check fails it,
+and can't stop that process.
 
 ### UI check
 
@@ -901,6 +1044,34 @@ The build plan stays as working state in the `.aio/builds/SLUG/` directory,
 which Git ignores. A memory sink interface copies each record to the owner's
 memory archive. The Librarian reads the archive through its tools. The sink lets the archive live inside
 AI Orchestrator or stay a local add-on without a design change.
+
+### Call patches
+
+Every build records what each of its seat calls changed, so a replay harness
+can later run the build through the engine with no model call. After each
+seat call that can write, the engine saves two files in the build's
+`calls/patches/` directory, next to the call's `calls/KEY.json` record:
+
+- `KEY.patch.gz`: the change from the worktree at the call's start to the
+  worktree at its end, as `git diff --binary`, compressed with gzip. It
+  covers commits, uncommitted changes, and untracked files that Git doesn't
+  ignore, and leaves out the `.aio/` folder.
+- `KEY.json`: the patch's record. `start` and `end` name commits whose trees
+  are the worktree before and after the call, and `startHead` and `endHead`
+  name the branch head at each point. The record also gives the number of
+  changed files and the patch's size before and after compression.
+
+The patch applies to the `start` tree and gives the `end` tree. The engine
+builds each snapshot in a temporary index, so recording changes nothing in
+the worktree, its index, or the build branch, and the engine handles the call
+as it would without the recorder.
+
+A patch whose compressed size is over 8 MiB isn't stored. Its record then
+has no `patch` file and a `note` that says why, as does the record of a call
+that changed no file. A call that the call cache answers after a restart
+makes no call and leaves no new patch. A read-only seat call, a failed call,
+and the calls of the build's review run leave no patch; the review run keeps
+its own records under `.aio/runs/`.
 
 ## Usage watcher
 
@@ -1114,7 +1285,9 @@ task arrives with parallel Developers.
 
 The build plan holds its own setup, test, type check, and lint commands.
 The draft plan takes each list from the policy file when the policy sets
-it, and from the Architect's design otherwise.
+it, and from the Architect's design otherwise. The plan's build and start
+commands, which only the fresh-clone check runs, always come from the
+Architect's design; a plan without them leaves the fields out.
 
 ### Review pipeline
 
