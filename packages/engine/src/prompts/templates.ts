@@ -143,6 +143,45 @@ export interface FinderPromptInput {
   standard?: boolean;
   /** The diff holds only the fixer's change from an earlier round. */
   fixDiffOnly?: boolean;
+  /**
+   * A reviewer that reads by feature flow (`FlowReview`): its title and
+   * brief. Absent for a file group or whole-diff reviewer.
+   */
+  flow?: { title: string; brief: string };
+  /**
+   * The diff is too large for the prompt, so the reviewer reads it with Git
+   * instead. `diff` is then empty.
+   */
+  diffOmitted?: boolean;
+}
+
+/** The prompt's diff, or how to read it when it's too large to include. */
+function diffSection(input: FinderPromptInput): string {
+  if (input.diffOmitted) {
+    return section(
+      "Diff",
+      `The diff is too large to include here. For each changed file in the ledger, read its diff with \`git diff ${input.range.baseSha} ${input.range.tipSha} -- PATH\` in ${input.range.repoPath}, where PATH is the file's path.`,
+    );
+  }
+  return section("Diff", `\`\`\`diff\n${input.diff.trimEnd()}\n\`\`\``);
+}
+
+/** What a flow reviewer looks for, beside its brief. */
+export const FLOW_REVIEW_RULE =
+  "Read the files below as one feature flow, not file by file: follow each request, command, or event from its entry point through the code that handles it to what it stores and what it shows, and back. Look for behavior that breaks when two features meet: state that one feature changes and another reads, an order of steps that one feature assumes and another breaks, a check that one path makes and another skips, and data that one feature writes in a shape another doesn't expect. Read the other files of the repository when a flow leads there.";
+
+/** The flow reviewer's section; `listFiles` adds the flow's files, for a prompt with no files section. */
+function flowSection(input: FinderPromptInput, listFiles: boolean): string {
+  if (!input.flow) return "";
+  const files = listFiles
+    ? `\n\nFiles of the flow:\n${input.files.map((f) => `- ${f}`).join("\n")}`
+    : "";
+  return section("Flow", `${FLOW_REVIEW_RULE}\n\n${input.flow.brief}${files}`);
+}
+
+function finderScope(input: FinderPromptInput): string {
+  if (input.flow) return `the "${input.flow.title}" flow`;
+  return input.groupId === null ? "the whole diff" : `file group ${input.groupId}`;
 }
 
 function hunkList(hunks: readonly Hunk[]): string {
@@ -215,10 +254,12 @@ function join(parts: readonly string[]): string {
 /** The finder prompt: recall first, a verdict for every hunk, and the findings log. */
 export function finderPrompt(input: FinderPromptInput): string {
   if (input.standard) return terseFinderPrompt(input);
-  const scope = input.groupId === null ? "the whole diff" : `file group ${input.groupId}`;
-  const focus = input.focusAreas
-    ? `Concentrate on ${input.focusAreas.join(", ")}. Another reviewer covers the other areas, but report anything else you notice too.`
-    : "Cover every area: correctness, error handling, security, data exposure, resource handling, concurrency, and performance.";
+  const scope = finderScope(input);
+  const focus = input.flow
+    ? "Cover every area, with the flow first: correctness, error handling, security, data exposure, resource handling, concurrency, and performance."
+    : input.focusAreas
+      ? `Concentrate on ${input.focusAreas.join(", ")}. Another reviewer covers the other areas, but report anything else you notice too.`
+      : "Cover every area: correctness, error handling, security, data exposure, resource handling, concurrency, and performance.";
   const report = input.standard
     ? [
         ...STANDARD_REPORT_RULES,
@@ -245,6 +286,7 @@ export function finderPrompt(input: FinderPromptInput): string {
     "",
     "You are read-only: don't edit files, commit, or run commands that change the repository. You can read any file and run read-only commands.",
     "",
+    flowSection(input, false),
     section("How to report", report.join("\n")),
     section("Severity", SEVERITY_ANCHORS.map((r) => `- ${r}`).join("\n")),
     section(
@@ -265,7 +307,7 @@ export function finderPrompt(input: FinderPromptInput): string {
       ].join("\n"),
     ),
     section("Repository policy", input.policySection),
-    section("Diff", `\`\`\`diff\n${input.diff.trimEnd()}\n\`\`\``),
+    diffSection(input),
     jsonInstruction(REVIEW_OUTPUT_JSON_SCHEMA),
   ]);
 }
@@ -278,7 +320,7 @@ function introducedRule(range: RangeInfo): string {
 
 /** The finder prompt at the `standard` depth. */
 function terseFinderPrompt(input: FinderPromptInput): string {
-  const scope = input.groupId === null ? "the whole diff" : `file group ${input.groupId}`;
+  const scope = finderScope(input);
   return join([
     input.range.wholeProject
       ? `Review ${scope} in round ${input.round} of the project at ${input.range.tipSha} in ${input.range.repoPath}. You are read-only. ${WHOLE_PROJECT_REVIEW}`
@@ -286,6 +328,7 @@ function terseFinderPrompt(input: FinderPromptInput): string {
     input.fixDiffOnly
       ? "The diff holds only what the fixer changed after the last review. Check those changes, not the rest of the branch."
       : "",
+    flowSection(input, true),
     section(
       "Report",
       [
@@ -304,7 +347,7 @@ function terseFinderPrompt(input: FinderPromptInput): string {
       `Report one again only if the flaw remains after its fix.\n\n${formatFindingsLog(input.findingsLog, true)}`,
     ),
     section("Repository policy", input.policySection),
-    section("Diff", `\`\`\`diff\n${input.diff.trimEnd()}\n\`\`\``),
+    diffSection(input),
     terseJsonInstruction(TERSE_REVIEW_SCHEMA),
   ]);
 }

@@ -98,7 +98,7 @@ import {
 } from "./context.js";
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
-import { planReviews, type ReviewTask } from "./profiles.js";
+import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
 
 /** Ledger follow-ups per reviewer before the engine accepts missing verdicts. */
 export const LEDGER_FOLLOW_UPS = 2;
@@ -114,6 +114,12 @@ const BATCH_TIMEOUT_FACTOR = 4;
  * window, the smallest that a sweeper model has.
  */
 export const SWEEP_PROMPT_TOKEN_LIMIT = 96_000;
+
+/**
+ * The most tokens, by `strictTokenCount`, of a flow reviewer's prompt with
+ * its diff inline. A larger one leaves the diff out.
+ */
+export const FLOW_PROMPT_TOKEN_LIMIT = SWEEP_PROMPT_TOKEN_LIMIT;
 /**
  * Parallel reviewer tasks per vendor in the find stage. Each task is one
  * CLI agent; without a limit a large range starts one per group at once,
@@ -430,15 +436,27 @@ async function runReviewTask(
   groups: readonly FileGroup[],
 ): Promise<ReviewTaskResult> {
   const group = task.groupId ? groups.find((g) => g.id === task.groupId) : undefined;
-  const files = group ? group.files : [...new Set(groups.flatMap((g) => g.files))];
-  const hunks: Hunk[] = group ? group.hunks : groups.flatMap((g) => g.hunks);
+  // A flow reviewer reviews the changed lines of its flow's files, and its
+  // prompt names every file of the flow, changed or not, to read as context.
+  const flow = task.flow;
+  const changed = flow
+    ? flow.changed
+    : group
+      ? group.files
+      : [...new Set(groups.flatMap((g) => g.files))];
+  const files = flow ? [...new Set([...flow.changed, ...flow.review.files])] : changed;
+  const hunks: Hunk[] = flow
+    ? groups.flatMap((g) => g.hunks).filter((h) => flow.changed.includes(h.file))
+    : group
+      ? group.hunks
+      : groups.flatMap((g) => g.hunks);
   const standard = runDepth(ctx.state.request) === "standard";
   const reviewRange = await ctx.ensureReviewRange();
   const fixDiffOnly = reviewRange.fixDiffOnly;
   const diffBase = reviewRange.changeBase;
-  const diff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), files);
+  const diff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
   const repoPath = await readOnlyRepo(ctx);
-  const prompt = finderPrompt({
+  const promptInput = {
     range: { ...reviewRange.promptRange, repoPath },
     round: ctx.round,
     groupId: task.groupId,
@@ -450,8 +468,20 @@ async function runReviewTask(
     policySection: policyPromptSection(ctx.policy, files),
     standard,
     fixDiffOnly,
-  });
-  const tier = callTier(ctx, "reviewer", groups, group ? group.files : undefined);
+    ...(flow ? { flow: { title: flow.review.title, brief: flow.review.brief } } : {}),
+  };
+  let prompt = finderPrompt(promptInput);
+  // A flow spans many groups, so its diff can outgrow a model's context
+  // window; the reviewer then reads the diff with Git.
+  if (flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
+    prompt = finderPrompt({ ...promptInput, diff: "", diffOmitted: true });
+  }
+  const tier = callTier(
+    ctx,
+    "reviewer",
+    groups,
+    flow ? flow.changed : group ? group.files : undefined,
+  );
   const effort = ctx.state.request.reviewerEffort;
   const reviewerEffort = effort ? { effort } : {};
   const base = {
@@ -567,16 +597,20 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
   const file = ctx.store.roundFile(ctx.round, "find");
   const saved = await ctx.store.readJson<FindOutput>(file);
   if (saved) return saved;
-  const tasks = planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
-    depth: runDepth(ctx.state.request),
-    named: ctx.eng.manualRoles.reviewer,
-    groupsOnly: reviewsWholeProject(ctx),
-  });
+  const flows = ctx.round === 1 ? (ctx.state.request.build?.flowReviews ?? []) : [];
+  const tasks = [
+    ...planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
+      depth: runDepth(ctx.state.request),
+      named: ctx.eng.manualRoles.reviewer,
+      groupsOnly: reviewsWholeProject(ctx),
+    }),
+    ...planFlowReviews(ctx.state.roles.reviewer, groups, flows),
+  ];
   const effort = ctx.state.request.reviewerEffort;
   await ctx.planTasks(
     tasks.map((t) => {
       const group = groups.find((g) => g.id === t.groupId);
-      const tier = callTier(ctx, "reviewer", groups, group?.files);
+      const tier = callTier(ctx, "reviewer", groups, t.flow ? t.flow.changed : group?.files);
       const { model } = chooseCallModel(
         ctx.deps.models,
         ctx.policy.tierModels,

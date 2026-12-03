@@ -721,7 +721,10 @@ of them.
    diff hunk, and continues in the same session until it finds nothing new.
    Reviewers, disprovers, confirmers, and sweepers read a checkout of the
    tip that the engine owns, not your checkout, so you can keep working
-   while they run.
+   while they run. A build's review run can add flow reviewers to the first
+   round: each reads one milestone's files as a feature flow, and the task
+   list names it `Review flow M1`. See
+   [Build review](build-pipeline/design.md#build-review).
 1. **Merge**: removes duplicate findings, and records the overlap rate
    between reviewers. Two findings are duplicates when they have the same
    fingerprint, or when their lines overlap or sit within 3 lines of each

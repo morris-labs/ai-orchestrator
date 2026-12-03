@@ -92,5 +92,9 @@ describe("task list", () => {
       "Review G03 (coverage follow-up 1)",
     );
     expect(taskLabel("reviewer", "find-copilot", null)).toBe("Review whole diff");
+    expect(taskLabel("reviewer", "find-flow-M2-claude", null)).toBe("Review flow M2");
+    expect(taskLabel("reviewer", "find-flow-M2-codex-more1", null)).toBe(
+      "Review flow M2 (more follow-up 1)",
+    );
   });
 });

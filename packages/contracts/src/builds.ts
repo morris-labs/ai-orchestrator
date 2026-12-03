@@ -26,6 +26,7 @@ import {
   type BuildStatus,
 } from "./build-events.js";
 import { RoleNameSchema } from "./build-roles.js";
+import { BuildReviewSettingsSchema } from "./build-review.js";
 import { DecisionAnswerSchema } from "./runs.js";
 import { BuildPlacementsSchema, PlacementOverrideSchema } from "./placements.js";
 import { PolicyCommandSchema } from "./policy.js";
@@ -631,6 +632,12 @@ export const BuildPlanSchema = z
     singleVendor: VendorSchema.nullable().default(null),
     /** Placement overrides by seat, over the role defaults and the single-vendor setting. */
     placements: z.record(RoleNameSchema, PlacementOverrideSchema).default({}),
+    /**
+     * Review run settings in place of the build size's defaults
+     * (`buildReviewSettings`). Absent rather than empty, so that a plan
+     * without them keeps its hash.
+     */
+    review: BuildReviewSettingsSchema.optional(),
     /**
      * The owner's push answer: `true` lets the build push its branch and open
      * its pull request, and `false` keeps the branch local. `null` means

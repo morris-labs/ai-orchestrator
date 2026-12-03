@@ -737,6 +737,59 @@ When the gate fails twice in a row on the same failure fingerprint, the
 engine seats the Debugger, and the Developer applies its diagnosis. After four
 attempts, the task escalates.
 
+### Build review
+
+The build size sets how deeply the build's review run reads the diff, as
+the following table shows. A small build's run uses the defaults of a
+stand-alone run. In one measured large build, a run at those defaults read
+192 files and 24,590 changed lines in 56 seconds and raised no finding, so
+larger builds read deeper:
+
+| Setting | Small | Medium | Large |
+|---|---|---|---|
+| Profile | `offload` | `balanced` | `balanced` |
+| Depth | `standard` | `thorough` | `thorough` |
+| Model tier | `auto` | `auto` | `large` |
+| Round cap | 2, the depth's own | 5 | 5 |
+| Flow reviewers | None | None | One for each milestone |
+
+For what each setting does, see [Depth](../review-pipeline.md#depth),
+[Profiles](../review-pipeline.md#profiles), and
+[Model tiers](../review-pipeline.md#model-tiers). The run's verification
+floor is always `nit`. A build on one vendor keeps every call of the run on
+that vendor at any size, and the profile then has no effect.
+
+A flow reviewer reads by feature flow instead of by file group. It gets
+every file of its milestone's tasks: the owned files, the tests, and the
+contracts. Its brief holds the milestone's goal, its tasks, their acceptance
+criteria, and the contracts, and asks it to find behavior that breaks when
+two features meet. It reviews the changed lines of those files in the run's
+first round, beside the file group reviewers, and its findings go through
+verification like any other. The run's task list names it `Review flow M1`,
+for milestone `M1`. A milestone whose files the build didn't change gets
+no flow reviewer. Lockfiles and generated, vendored, and minified files stay
+out of a flow; the file group reviewers read them. When a flow's diff is too
+large for one prompt, the flow reviewer reads it with `git diff` instead.
+
+To change these settings for one build, add a `review` field to the build
+plan before the freeze. Each setting it names replaces the size's, and each
+one it leaves out keeps the size's value:
+
+```json
+{
+  "review": {
+    "depth": "standard",
+    "modelTier": "auto",
+    "flowReviews": false
+  }
+}
+
+```
+
+The field takes `profile`, `depth`, `modelTier`, `roundCap` (1 to 25), and
+`flowReviews`. A plan that lowers the depth to `standard` without a
+`roundCap` gets the depth's own cap of 2.
+
 ### Review findings
 
 Inside a build, the review pipeline's stages run unchanged. The fixer runs
@@ -991,6 +1044,34 @@ The build plan stays as working state in the `.aio/builds/SLUG/` directory,
 which Git ignores. A memory sink interface copies each record to the owner's
 memory archive. The Librarian reads the archive through its tools. The sink lets the archive live inside
 AI Orchestrator or stay a local add-on without a design change.
+
+### Call patches
+
+Every build records what each of its seat calls changed, so a replay harness
+can later run the build through the engine with no model call. After each
+seat call that can write, the engine saves two files in the build's
+`calls/patches/` directory, next to the call's `calls/KEY.json` record:
+
+- `KEY.patch.gz`: the change from the worktree at the call's start to the
+  worktree at its end, as `git diff --binary`, compressed with gzip. It
+  covers commits, uncommitted changes, and untracked files that Git doesn't
+  ignore, and leaves out the `.aio/` folder.
+- `KEY.json`: the patch's record. `start` and `end` name commits whose trees
+  are the worktree before and after the call, and `startHead` and `endHead`
+  name the branch head at each point. The record also gives the number of
+  changed files and the patch's size before and after compression.
+
+The patch applies to the `start` tree and gives the `end` tree. The engine
+builds each snapshot in a temporary index, so recording changes nothing in
+the worktree, its index, or the build branch, and the engine handles the call
+as it would without the recorder.
+
+A patch whose compressed size is over 8 MiB isn't stored. Its record then
+has no `patch` file and a `note` that says why, as does the record of a call
+that changed no file. A call that the call cache answers after a restart
+makes no call and leaves no new patch. A read-only seat call, a failed call,
+and the calls of the build's review run leave no patch; the review run keeps
+its own records under `.aio/runs/`.
 
 ## Usage watcher
 
