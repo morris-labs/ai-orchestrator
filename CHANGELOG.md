@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-03
+
 ### Added
 
 - The review run launcher has a **Browse...** button next to the
