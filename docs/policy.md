@@ -13,10 +13,27 @@ stays local to your machine. To keep it somewhere else, set the project's
 policy path in the project settings; a relative path is relative to the
 project root.
 
-To edit the policy, open the project in **AI Orchestrator Review** and click
-**Policy**. The editor validates the file before it saves it. You can also
-edit the file in any text editor; the engine reads it at the start of each
-run.
+A run or build on another repository in the project, such as a repository
+nested at `PROJECT/repos/app`, uses the first policy file that exists of the
+following:
+
+1. The repository's own file, such as `PROJECT/repos/app/.aio/policy.yaml`.
+1. For a linked worktree, the file of the repository it belongs to.
+1. The project root's file, `PROJECT/.aio/policy.yaml`.
+
+The globs in a policy file are relative to the repository that the run
+reviews, so give a nested repository its own file when the root's globs don't
+fit it. A run records the file it uses: the run launcher's preview and the
+run's page show it as **Policy file**.
+
+To edit the project root's policy, open the project in **AI Orchestrator
+Review** and click **Policy**. The editor validates the file before it saves
+it. You can also edit any policy file in a text editor, which is the way to
+edit a nested repository's file. The engine reads the file at the start of
+each run.
+
+The lookup in each repository applies only to a relative policy path. An
+absolute policy path names one file for every repository.
 
 A repository without a policy file gets the defaults: no risk paths, no
 extra rules, no test or lint commands, and a group size limit from the run's

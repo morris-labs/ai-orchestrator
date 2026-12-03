@@ -627,6 +627,11 @@ The folder walk skips hidden folders, symbolic links, and dependency and build
 folders such as `node_modules` and `dist`. The engine refuses a folder outside
 the project root.
 
+A run on a nested repository uses that repository's own `.aio/policy.yaml`
+file when it has one, and the project root's file otherwise. **Preview
+groups** and the run's page show the file as **Policy file**. For more
+information, see [Policy file](policy.md#location).
+
 When the app runs outside Electron, or the project is on another machine or
 reached through a hub, the folder dialog can't see the project's folders. In
 that case, the launcher shows a **Folder** field instead of **Browse...**:

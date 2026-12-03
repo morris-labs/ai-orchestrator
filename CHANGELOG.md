@@ -32,6 +32,13 @@ section's heading must have the form `## [X.Y.Z]`.
   listing returns, including a worktree outside the project root.
 - In the review run launcher, a tip that followed the selected repository's
   branch follows a newly selected repository's branch.
+- A review run, a preview, a build, and build planning load the policy from
+  the reviewed repository's own `.aio/policy.yaml` file, then from the file of
+  the repository a linked worktree belongs to, and then from the project
+  root's file. Before, every repository took the project root's policy, whose
+  globs might not fit a nested repository. The run state and the preview
+  record the file in a `policyFile` field, and the Review app shows it as
+  **Policy file** in the launcher's preview and on the run's page.
 
 ## [3.8.3] - 2026-12-02
 
