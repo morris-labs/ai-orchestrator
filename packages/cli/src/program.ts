@@ -1156,7 +1156,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .option("--name <name>", "The display name.")
     .option("--primary-repo <path>", "The primary repository.")
     .option("--clear-primary-repo", "Remove the primary repository.")
-    .option("--policy-path <path>", "The policy file, relative to the root.")
+    .option(
+      "--policy-path <path>",
+      "The project's policy file, relative to the root or absolute. A repository's own .aio/policy.yaml comes first.",
+    )
     .option("--tcp-map <host:container>", "A TCP map (repeatable); replaces the list.", collect)
     .option("--clear-tcp-maps", "Remove every TCP map.")
     .option("--mount <host[:container]>", "A mount (repeatable); replaces the list.", collect)

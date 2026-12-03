@@ -140,7 +140,7 @@ function AppShell() {
       screen = <DashboardScreen />;
       break;
     case "policy":
-      screen = <Policy projectId={route.query.get("project")} />;
+      screen = <Policy projectId={route.query.get("project")} repo={route.query.get("repo")} />;
       break;
     case "settings":
       screen = <Settings />;

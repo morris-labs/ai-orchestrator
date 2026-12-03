@@ -110,8 +110,12 @@ export function createFakeCore(): FakeCore {
         record(`projects.remove:${id}:${String(force)}`);
         return { removed: true, boxes: [] };
       },
-      getPolicy: async () => policyResult,
-      putPolicy: async (_id, policy) => ({
+      getPolicy: async (_id, repo) => {
+        if (repo !== undefined) record(`projects.getPolicy:${repo}`);
+        return policyResult;
+      },
+      putPolicy: async (_id, policy, _base, repo) => ({
+        ...(repo !== undefined ? (record(`projects.putPolicy:${repo}`), {}) : {}),
         ...policyResult,
         exists: true,
         ...("text" in policy ? {} : { policy }),

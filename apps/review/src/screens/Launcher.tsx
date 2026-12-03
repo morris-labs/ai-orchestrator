@@ -445,6 +445,13 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
                 </div>
               </>
             )}
+            {form.projectId && form.repoPath ? (
+              <p className="small">
+                <a href={href("/policy", { project: form.projectId, repo: form.repoPath })}>
+                  Edit this repository's policy
+                </a>
+              </p>
+            ) : null}
             {form.boxId ? <p className="muted small">For box {form.boxId}</p> : null}
           </fieldset>
 

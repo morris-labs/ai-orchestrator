@@ -1,4 +1,5 @@
-// Policy editor: loads and saves `<project>/.aio/policy.yaml` through
+// Policy editor: loads and saves the project's policy file, or with a
+// repository, the policy file a run on that repository reads first, through
 // the server, as a form or as raw YAML, validated with the contract schema.
 // It saves the file's text, so comments in the file survive, and passes the
 // revision it loaded, so a file changed on disk meanwhile isn't overwritten
@@ -154,7 +155,14 @@ interface Loaded {
   revision?: string;
 }
 
-export function Policy({ projectId }: { projectId: string | null }) {
+export function Policy({
+  projectId,
+  repo = null,
+}: {
+  projectId: string | null;
+  /** A repository in the project, as its container sees it; `null` edits the project's file. */
+  repo?: string | null;
+}) {
   const api = useApiClient();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [policy, setPolicy] = useState<PolicyFile>(DEFAULT_POLICY);
@@ -174,9 +182,9 @@ export function Policy({ projectId }: { projectId: string | null }) {
   // the file changed on disk since then.
   const [revision, setRevision] = useState<string | undefined>(undefined);
   const [conflict, setConflict] = useState(false);
-  // The project whose policy the form holds. Save stays off until the
-  // selected project's policy loads, so a failed or late load can't write
-  // one project's policy into another.
+  // The project and repository whose policy the form holds. Save stays off
+  // until the selected policy loads, so a failed or late load can't write
+  // one project's or repository's policy into another's.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
 
@@ -184,8 +192,10 @@ export function Policy({ projectId }: { projectId: string | null }) {
     api.call("projects.list").then((r) => setProjects(r.projects), setError);
   }, [api]);
   const selected = projectId ?? projects[0]?.project.id ?? null;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
+  const selectedKey = selected === null ? null : JSON.stringify([selected, repo]);
+  const selectedRef = useRef(selectedKey);
+  selectedRef.current = selectedKey;
+  const repoQuery = repo ? { repo } : {};
 
   // Unsaved edits are lost on a project switch or a route change: ask first.
   useEffect(() => {
@@ -220,20 +230,25 @@ export function Policy({ projectId }: { projectId: string | null }) {
     setLoadedFor(null);
     setMeta(null);
     setError(null);
-    api.call("projects.policy.get", { params: { projectId: selected } }).then(
-      (r) => {
-        if (!live) return;
-        load(r);
-        setLoadedFor(selected);
-      },
-      (err: unknown) => {
-        if (live) setError(err);
-      },
-    );
+    api
+      .call("projects.policy.get", {
+        params: { projectId: selected },
+        ...(repo ? { query: { repo } } : {}),
+      })
+      .then(
+        (r) => {
+          if (!live) return;
+          load(r);
+          setLoadedFor(selectedKey);
+        },
+        (err: unknown) => {
+          if (live) setError(err);
+        },
+      );
     return () => {
       live = false;
     };
-  }, [api, selected, reloads]);
+  }, [api, selected, repo, reloads]);
 
   /** The policy as the active tab holds it. */
   function current(): ReturnType<typeof validatePolicy> {
@@ -266,7 +281,7 @@ export function Policy({ projectId }: { projectId: string | null }) {
 
   async function save(overwrite = false) {
     const target = loadedFor;
-    if (!target || target !== selected) return;
+    if (!target || target !== selectedKey || !selected) return;
     const r = current();
     if (!r.ok) {
       setErrors(r.errors);
@@ -275,8 +290,8 @@ export function Policy({ projectId }: { projectId: string | null }) {
     const text = tab === "yaml" ? yamlText : mergePolicyYaml(yamlText, r.policy);
     try {
       const res = await api.call("projects.policy.put", {
-        params: { projectId: target },
-        ...(revision && !overwrite ? { query: { baseRevision: revision } } : {}),
+        params: { projectId: selected },
+        query: { ...repoQuery, ...(revision && !overwrite ? { baseRevision: revision } : {}) },
         body: { text },
       });
       // The user may have switched projects while the save ran.
@@ -313,6 +328,14 @@ export function Policy({ projectId }: { projectId: string | null }) {
           ))}
         </select>
       </Field>
+      {repo ? (
+        <p className="muted small">
+          Repository: <span className="mono">{repo}</span>.{" "}
+          <a href={href("/policy", { project: selected ?? undefined })}>
+            Edit the project's policy
+          </a>
+        </p>
+      ) : null}
       {meta ? (
         <p className="muted small">
           <span className="mono">{meta.path}</span>
@@ -463,7 +486,7 @@ export function Policy({ projectId }: { projectId: string | null }) {
           type="button"
           className="primary"
           onClick={() => void save()}
-          disabled={!selected || loadedFor !== selected}
+          disabled={!selected || loadedFor !== selectedKey}
         >
           Save
         </button>

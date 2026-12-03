@@ -567,6 +567,10 @@ describe("Launcher folder browsing", () => {
       target: { value: OUTSIDE_WORKTREE },
     });
     expect(screen.getByLabelText("Tip branch")).toHaveValue("fix/crash");
+    expect(screen.getByRole("link", { name: "Edit this repository's policy" })).toHaveAttribute(
+      "href",
+      `#/policy?project=${PROJECT}&repo=${encodeURIComponent(OUTSIDE_WORKTREE)}`,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Preview groups" }));
     await waitFor(() => expect(server.callsTo("runs.preview")).toHaveLength(1));
     expect(server.callsTo("runs.preview")[0]!.body).toMatchObject({ repoPath: OUTSIDE_WORKTREE });

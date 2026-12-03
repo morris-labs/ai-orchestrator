@@ -1019,6 +1019,29 @@ describe("C2 routes", () => {
     expect((await post(`${B}/purge`, { dryRun: true })).json()).toMatchObject({ dryRun: true });
   });
 
+  it("passes a repository to the policy routes", async () => {
+    const repo = encodeURIComponent("/work/example-app/repos/lib");
+    const got = await h.server.app.inject({
+      method: "GET",
+      url: `${P}/policy?repo=${repo}`,
+      headers: AUTH,
+    });
+    expect(got.statusCode).toBe(200);
+    const put = await h.server.app.inject({
+      method: "PUT",
+      url: `${P}/policy?repo=${repo}`,
+      headers: AUTH,
+      payload: { text: "version: 1\n" },
+    });
+    expect(put.statusCode).toBe(200);
+    expect(h.core.calls).toEqual(
+      expect.arrayContaining([
+        "projects.getPolicy:/work/example-app/repos/lib",
+        "projects.putPolicy:/work/example-app/repos/lib",
+      ]),
+    );
+  });
+
   it("proxies repository routes to the project's engine", async () => {
     const res = await h.server.app.inject({
       method: "GET",

@@ -328,6 +328,17 @@ export const PolicyTextSchema = z.object({ text: z.string() }).strict();
  * and writes as it is.
  */
 export const PolicyPutSchema = z.union([PolicyFileSchema, PolicyTextSchema]);
+
+/** The query of `projects.policy.get` and `projects.policy.put`. */
+export const PolicyRepoQuerySchema = z.object({
+  /**
+   * A repository in the project, as the container sees it, such as a
+   * nested repository or a worktree. The route then works on the policy
+   * file a run on that repository reads first. Absent means the project's
+   * policy file.
+   */
+  repo: z.string().min(1).optional(),
+});
 export type PolicyPut = z.infer<typeof PolicyPutSchema>;
 
 export const BoxStatsSchema = z.object({
@@ -1315,17 +1326,20 @@ export const serverRoutes = {
   "projects.policy.get": http({
     method: "GET",
     path: `${projects}/:projectId/policy`,
-    summary: "Read the policy file, or the default when there is none.",
+    summary:
+      "Read the policy file of the project, or of one repository in it, or the default when there is none.",
+    query: PolicyRepoQuerySchema,
     response: PolicyResultSchema,
+    errors: ["validation"],
   }),
   "projects.policy.put": http({
     method: "PUT",
     path: `${projects}/:projectId/policy`,
-    summary: "Write the policy file.",
-    query: z.object({ baseRevision: z.string().min(1).optional() }),
+    summary: "Write the policy file of the project, or of one repository in it.",
+    query: PolicyRepoQuerySchema.extend({ baseRevision: z.string().min(1).optional() }),
     body: PolicyPutSchema,
     response: PolicyResultSchema,
-    errors: ["conflict"],
+    errors: ["conflict", "validation"],
   }),
   "projects.repos.list": http({
     method: "GET",

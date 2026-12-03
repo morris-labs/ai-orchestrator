@@ -111,9 +111,10 @@ export function apiCoreOf(server: ServerCore, dockerApi: Docker): Core {
         await projects.ensureContainer(projectId);
       },
       remove: (projectId, force) => boxes.removeProject(projectId, { force }),
-      getPolicy: async (projectId) => readPolicy(projects.policyFile(projects.get(projectId))),
-      putPolicy: async (projectId, policy, baseRevision) =>
-        writePolicy(projects.policyFile(projects.get(projectId)), policy, baseRevision),
+      getPolicy: async (projectId, repo) =>
+        readPolicy(projects.policyFile(projects.get(projectId), repo)),
+      putPolicy: async (projectId, policy, baseRevision, repo) =>
+        writePolicy(projects.policyFile(projects.get(projectId), repo), policy, baseRevision),
     },
 
     boxes: {
