@@ -42,6 +42,18 @@ describe("resolveRange", () => {
     });
   });
 
+  it("resolves a range in a linked worktree outside the repository's folder", async () => {
+    const wt = join(tempDir("engine-range-wt-"), "linked");
+    git(repo, "worktree", "add", "-q", "-b", "linked-tip", wt, "feature");
+    const r = await resolveRange(runner, input(wt));
+    expect(r).toMatchObject({
+      baseSha: mainSha,
+      tipRef: "linked-tip",
+      tipSha,
+      diffBaseSha: mainSha,
+    });
+  });
+
   it("diffs from the merge base, not a moved base", async () => {
     git(repo, "checkout", "-q", "-b", "moved", "main");
     writeFileSync(join(repo, "extra.txt"), "x\n");
