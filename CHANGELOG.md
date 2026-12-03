@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-03
+
 ### Added
 
 - `aio-build freeze` and `aio-build start` run a plan-approval check, which
