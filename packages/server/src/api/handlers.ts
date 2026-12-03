@@ -240,9 +240,11 @@ export function createHandlers(deps: ApiDeps): HttpHandlers {
     "projects.policy.get": async ({ params }) => core.projects.getPolicy(params.projectId),
     "projects.policy.put": async ({ params, query, body }) =>
       core.projects.putPolicy(params.projectId, body, query.baseRevision),
-    "projects.repos.list": async ({ params }) => {
+    "projects.repos.list": async ({ params, query }) => {
       await core.projects.get(params.projectId);
-      return deps.engines.requireProject(params.projectId).call("engine.repos.list") as never;
+      return deps.engines
+        .requireProject(params.projectId)
+        .call("engine.repos.list", { query }) as never;
     },
     "projects.repos.refs": async ({ params, query }) => {
       await core.projects.get(params.projectId);

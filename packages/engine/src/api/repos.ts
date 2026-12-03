@@ -1,6 +1,9 @@
-// Repositories under the project root: the root itself, every worktree in
-// `<root>/.worktrees/`, and repositories nested in the project's folders. Git does the reading; `gh` lists open pull requests.
-import { existsSync, readdirSync } from "node:fs";
+// Repositories under the project root. The default listing holds the root
+// itself, every worktree in `<root>/.worktrees/`, and repositories nested in
+// the project's folders. A folder listing holds the repositories in one
+// folder of the root and every worktree of each, wherever it lives. Git does
+// the reading; `gh` lists open pull requests.
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Logger } from "./core-interface.js";
 import { EngineError } from "./core-interface.js";
@@ -33,7 +36,7 @@ export interface RepoServiceOptions {
 
 const SEP = "\x1f";
 
-/** How many folder levels below the project root the nested repository walk reads. */
+/** How many folder levels below its start the nested repository walk reads. */
 const NESTED_DEPTH = 4;
 /** The most folders the nested repository walk reads, so a large tree can't stall a listing. */
 const MAX_SCANNED_DIRS = 5000;
@@ -42,6 +45,68 @@ const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "target", "vendor
 
 function isRepo(dir: string): boolean {
   return existsSync(path.join(dir, ".git"));
+}
+
+function isDirectory(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `child` is `parent` or a path below it, comparing the paths as written. */
+function within(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** `p` with its symbolic links resolved, or `null` when it doesn't exist. */
+function realPath(p: string): string | null {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The repositories in `start` and in its folders down to `NESTED_DEPTH`
+ * levels, in walk order: `start` itself first when `includeStart` is set.
+ * The walk follows no symbolic links and skips hidden folders and the
+ * folders in `SKIPPED_DIRS`.
+ */
+function nestedRepos(start: string, includeStart: boolean): string[] {
+  const found: string[] = includeStart && isRepo(start) ? [start] : [];
+  let budget = MAX_SCANNED_DIRS;
+  const walk = (dir: string, depth: number): void => {
+    for (const name of subdirs(dir)) {
+      if (name.startsWith(".") || SKIPPED_DIRS.has(name)) continue;
+      if (--budget < 0) return;
+      const child = path.join(dir, name);
+      if (isRepo(child)) found.push(child);
+      if (depth < NESTED_DEPTH) walk(child, depth + 1);
+    }
+  };
+  walk(start, 1);
+  return found;
+}
+
+/**
+ * The worktree paths in `git worktree list --porcelain` output, main
+ * worktree first. Bare repositories and worktrees whose folder is gone are
+ * left out.
+ */
+export function parseWorktreeList(output: string): string[] {
+  const paths: string[] = [];
+  for (const block of output.split(/\n\s*\n/)) {
+    const lines = block.split("\n").map((l) => l.trimEnd());
+    const head = lines.find((l) => l.startsWith("worktree "));
+    if (!head) continue;
+    if (lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
+    paths.push(path.resolve(head.slice("worktree ".length)));
+  }
+  return paths;
 }
 
 /** The names of the real folders in `dir`, sorted, or none when it can't be read. */
@@ -80,23 +145,80 @@ export class RepoService {
       const dir = path.join(worktrees, name);
       if (isRepo(dir)) paths.push(dir);
     }
-    const nested: string[] = [];
-    let budget = MAX_SCANNED_DIRS;
-    const walk = (dir: string, depth: number): void => {
-      for (const name of subdirs(dir)) {
-        if (name.startsWith(".") || SKIPPED_DIRS.has(name)) continue;
-        if (--budget < 0) return;
-        const child = path.join(dir, name);
-        if (isRepo(child)) nested.push(child);
-        if (depth < NESTED_DEPTH) walk(child, depth + 1);
-      }
-    };
-    walk(this.root, 1);
-    return [...paths, ...nested];
+    return [...paths, ...nestedRepos(this.root, false)];
   }
 
+  /**
+   * The repository paths in `folder`: the folder itself when it is a
+   * repository, the repositories nested below it (the same walk as
+   * `repoPaths()`), and every worktree of each from `git worktree list`,
+   * wherever the worktree lives. Each repository comes before its other
+   * worktrees, which are sorted by path.
+   */
+  private async folderPaths(start: string): Promise<string[]> {
+    const repos = nestedRepos(start, true);
+    const families = await Promise.all(repos.map((r) => this.worktrees(r)));
+    const paths = new Set<string>();
+    repos.forEach((repo, i) => {
+      paths.add(repo);
+      for (const wt of families[i] ?? []) paths.add(wt);
+    });
+    return [...paths];
+  }
+
+  /** Lists the root, its `.worktrees` folder, and the repositories nested in the root's folders. */
   async list(): Promise<RepoInfo[]> {
     return Promise.all(this.repoPaths().map((p) => this.info(p)));
+  }
+
+  /**
+   * Lists the repositories in `folder`, absolute or relative to the root,
+   * and their worktrees, with the folder's resolved path. The folder's own
+   * repository, when it is one, comes first and has that path.
+   */
+  async listFolder(folder: string): Promise<{ folder: string; repos: RepoInfo[] }> {
+    const start = this.folder(folder);
+    const paths = await this.folderPaths(start);
+    return { folder: start, repos: await Promise.all(paths.map((p) => this.info(p))) };
+  }
+
+  /**
+   * Resolves `folder`, absolute or relative to the root, to a folder inside
+   * the root. Throws `validation` for a folder outside the root, symbolic
+   * links resolved, and `not_found` for one that doesn't exist.
+   */
+  private folder(folder: string): string {
+    const dir = path.resolve(this.root, folder);
+    if (!this.contains(dir)) {
+      throw new EngineError(
+        "validation",
+        `The folder ${folder} is outside the project root ${this.root}.`,
+      );
+    }
+    if (!isDirectory(dir)) throw new EngineError("not_found", `No folder at ${folder}.`);
+    return dir;
+  }
+
+  /** Whether `p` is inside the root, both as written and with symbolic links resolved. */
+  private contains(p: string): boolean {
+    if (!within(this.root, p)) return false;
+    const real = realPath(p);
+    const realRoot = realPath(this.root);
+    return real === null || realRoot === null || within(realRoot, real);
+  }
+
+  /**
+   * The worktrees of `repo` other than `repo` itself: the main worktree
+   * first, then the linked worktrees sorted by path. Each one has a `.git`
+   * entry, so a folder that git still lists after a move is left out.
+   */
+  private async worktrees(repo: string): Promise<string[]> {
+    const listed = await this.git(repo, ["worktree", "list", "--porcelain"]);
+    if (listed.code !== 0) return [];
+    const [main, ...linked] = parseWorktreeList(listed.stdout);
+    return [...(main === undefined ? [] : [main]), ...linked.sort()].filter(
+      (p) => p !== repo && isRepo(p),
+    );
   }
 
   async info(repo: string): Promise<RepoInfo> {
@@ -115,25 +237,29 @@ export class RepoService {
     };
   }
 
-  /** The root's and a worktree's folder name, and a nested repository's path from the root. */
+  /** The root's folder name, and any other repository's path from the root. */
   private displayName(repo: string): string {
-    if (repo === this.root || path.dirname(repo) === path.join(this.root, ".worktrees")) {
-      return path.basename(repo);
-    }
-    return path.relative(this.root, repo);
+    return repo === this.root ? path.basename(repo) : path.relative(this.root, repo);
   }
 
-  /** Resolves `repo` to a listed repository, or throws `not_found`. */
-  resolve(repo: string): string {
+  /**
+   * Resolves `repo`, absolute or relative to the root, to a repository that
+   * a listing can return, or throws `not_found`. That is a repository inside
+   * the root, symbolic links resolved, or a worktree outside the root of a
+   * repository inside it.
+   */
+  async resolve(repo: string): Promise<string> {
     const wanted = path.resolve(this.root, repo);
-    const found = this.repoPaths().find((p) => p === wanted);
-    if (!found)
-      throw new EngineError("not_found", `No repository at ${repo} under the project root.`);
-    return found;
+    if (isRepo(wanted)) {
+      if (this.contains(wanted)) return wanted;
+      const family = await this.worktrees(wanted);
+      if (family.some((p) => this.contains(p))) return wanted;
+    }
+    throw new EngineError("not_found", `No repository at ${repo} under the project root.`);
   }
 
   async refs(repo: string, fetch = false): Promise<RepoRefs> {
-    const dir = this.resolve(repo);
+    const dir = await this.resolve(repo);
     let fetchError: string | undefined;
     if (fetch) {
       // The container has no stored Git sign-in. The helper asks the secrets

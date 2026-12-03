@@ -60,10 +60,11 @@ export interface EngineCallInput {
 
 const DEFAULT_BACKOFF = [500, 1000, 2000, 5000, 10_000, 30_000];
 
-/** Routes that do slow Git work: a preview of a large range, or a fetch. */
+/** Routes that do slow Git work: a preview of a large range, a fetch, or a listing of many repositories. */
 const SLOW_ROUTES: ReadonlySet<string> = new Set([
   "engine.runs.preview",
   "engine.runs.create",
+  "engine.repos.list",
   "engine.repos.refs",
 ]);
 const SLOW_ROUTE_TIMEOUT_MS = 300_000;

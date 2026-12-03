@@ -956,7 +956,25 @@ export const RepoInfoSchema = z.object({
   dirty: z.boolean(),
 });
 
-export const RepoListSchema = z.object({ repos: z.array(RepoInfoSchema) });
+export const RepoListSchema = z.object({
+  repos: z.array(RepoInfoSchema),
+  /**
+   * The folder a folder listing covers, resolved, as the container sees it.
+   * When the folder is a repository, the entry with this path is it.
+   * Absent from the default listing.
+   */
+  folder: z.string().min(1).optional(),
+});
+
+export const RepoListQuerySchema = z.object({
+  /**
+   * A folder inside the project root, as the container sees it or relative
+   * to the root. The listing then holds the repositories in that folder and
+   * every worktree of each, wherever it lives. Absent lists the root, its
+   * `.worktrees` folder, and the repositories nested in the root's folders.
+   */
+  folder: z.string().min(1).optional(),
+});
 
 export const RepoRefsQuerySchema = z.object({
   repo: z.string().min(1),
@@ -1305,7 +1323,10 @@ export const serverRoutes = {
   "projects.repos.list": http({
     method: "GET",
     path: `${projects}/:projectId/repos`,
-    summary: "List git repositories under the project root; proxied to the project's engine.",
+    summary:
+      "List git repositories under the project root, or the ones in a folder of it and their worktrees; proxied to the project's engine.",
+    query: RepoListQuerySchema,
+    errors: ["validation", "not_found"],
     response: RepoListSchema,
   }),
   "projects.repos.refs": http({
@@ -2052,7 +2073,10 @@ export const engineRoutes = {
   "engine.repos.list": http({
     method: "GET",
     path: `${V1}/repos`,
-    summary: "List git repositories under the project root.",
+    summary:
+      "List git repositories under the project root, or the ones in a folder of it and their worktrees.",
+    errors: ["validation", "not_found"],
+    query: RepoListQuerySchema,
     response: RepoListSchema,
   }),
   "engine.repos.refs": http({

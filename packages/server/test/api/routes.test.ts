@@ -1030,6 +1030,16 @@ describe("C2 routes", () => {
       key: "engine.repos.refs",
       input: { query: { repo: "/work/example-app" } },
     });
+    const folder = await h.server.app.inject({
+      method: "GET",
+      url: `${P}/repos?folder=${encodeURIComponent("/work/example-app/repos")}`,
+      headers: AUTH,
+    });
+    expect(folder.statusCode).toBe(200);
+    expect(h.engine.calls.at(-1)).toMatchObject({
+      key: "engine.repos.list",
+      input: { query: { folder: "/work/example-app/repos" } },
+    });
     const missing = await h.server.app.inject({
       method: "GET",
       url: `${V1}/projects/nope/repos`,
