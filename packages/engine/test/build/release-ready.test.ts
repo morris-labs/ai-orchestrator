@@ -1062,6 +1062,79 @@ function uiCheck(file: string, writeFiles?: Record<string, string>): MockRespons
 }
 
 describe("the release ready step's UI check", () => {
+  it("passes in its first round after a container restart, because the setup ran again", async () => {
+    // The browser that the setup command installs lives outside the build's
+    // files, as Playwright's browser cache does, and a restart loses it.
+    const env = join(tempDir("aio-container-"), "env");
+    let identity = "boot-1/100";
+    const world = await buildWorld({
+      steps: BUILD_PIPELINE,
+      review: true,
+      release: true,
+      containerStart: () => Promise.resolve(identity),
+    });
+    const browser = `${env}/bin/browser`;
+    const check: MockResponse = {
+      match: "Task ui-check",
+      output: {
+        summary: "Listed the UI check.",
+        tests: [
+          {
+            file: "e2e/checkout.spec.mjs",
+            name: "AC3 the checkout page shows the cart total",
+            criterion: "AC3",
+            command: `${browser} e2e/checkout.spec.mjs`,
+          },
+        ],
+      },
+    };
+    world.script({
+      codex: [TEST_ENGINEER, { ...check, times: 1, delayMs: 5_000 }, check, SCRIBE, CLEAN_REVIEW],
+      claude: [
+        {
+          ...UI_DEVELOPER,
+          writeFiles: { ...DEVELOPER.writeFiles, "e2e/checkout.spec.mjs": UI_TEST },
+        },
+        CLEAN_REVIEW,
+      ],
+    });
+    const plan = uiPlan();
+    plan.commands = {
+      ...plan.commands,
+      setup: [
+        {
+          command: `mkdir -p ${env}/bin && printf '#!/bin/sh\\nexec node "$@"\\n' > ${browser} && chmod +x ${browser}`,
+        },
+      ],
+    };
+
+    await world.start("cart-total", plan);
+    const end = Date.now() + 20_000;
+    while (!world.calls().some((c) => c.prompt.includes("Task ui-check"))) {
+      if (Date.now() > end) throw new Error("The UI check never called the Test engineer.");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    // The box restarts during the UI check: a new container, without the browser.
+    identity = "boot-1/200";
+    rmSync(env, { recursive: true, force: true });
+    await world.restart();
+    const state = await world.settle("cart-total");
+
+    expect(state.escalations).toEqual([
+      expect.objectContaining({ kind: "release_ready", level: "owner" }),
+    ]);
+    expect(state.escalations[0]?.summary).toMatch(/push answer/);
+    const [first, second] = world.jsonFiles("cart-total", "release/ui-check") as {
+      check?: { passed: boolean };
+    }[];
+    expect(first?.check?.passed).toBe(true);
+    expect(second).toBeUndefined();
+    const preflight = JSON.parse(world.file("cart-total", "preflight.json")) as {
+      restarts?: { container: string }[];
+    };
+    expect(preflight.restarts).toEqual([expect.objectContaining({ container: "boot-1/200" })]);
+  });
+
   it("locks a passing test that names a UI check criterion, which tests first doesn't cover", async () => {
     const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
     world.script({

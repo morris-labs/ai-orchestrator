@@ -947,6 +947,15 @@ const resolutionFields = {
    */
   own: z.array(RepoPathSchema).min(1).optional(),
   /**
+   * With `retry` or `clarify` for a `preflight` escalation: the shell
+   * command of a hand repair of the build's environment, such as a link that
+   * a setup command needs. The engine adds it to the plan's setup commands,
+   * after the repairs that earlier resolutions added and before the plan's
+   * own, so that every later setup run, such as the one after a container
+   * restart, replays it.
+   */
+  setup: z.string().trim().min(1).optional(),
+  /**
    * What caused the escalation. With `engine_defect`, the engine writes the
    * note to an engine defect note and pauses the build until the owner
    * resumes it. Needs `note`, and an action other than `escalate`.

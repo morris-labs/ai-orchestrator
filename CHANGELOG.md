@@ -21,6 +21,22 @@ section's heading must have the form `## [X.Y.Z]`.
   the steps. The Architect and the Critic hear the problems in the draft
   plan. The check has no override: change the plan, or make the criterion
   an owner check.
+- `aio-build resolve SLUG ESCALATION retry --setup "COMMAND"` records a hand
+  repair of a `preflight` escalation, such as a link that a setup command
+  needs. The engine adds the command to the plan's setup commands, before
+  the plan's own, so the setup after a container restart replays it.
+
+### Fixed
+
+- A build runs its plan's setup commands again after a container restart.
+  Before, a restart lost what the setup made outside the build's files,
+  such as a package manager shim or a Playwright browser cache, and the
+  next step failed on it, such as a UI check round with `pnpm: not found`.
+  Preflight records the container's start identity in `preflight.json`, and
+  a drive in a container with another identity, such as after a box restart
+  or an engine install, runs the setup commands and the check that the
+  plan's commands run before any agent call. A failure raises a `preflight`
+  escalation.
 
 ## [3.9.0] - 2026-12-03
 

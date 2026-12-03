@@ -38,6 +38,7 @@ import {
   type StepHandler,
 } from "./steps/index.js";
 import { checkPlan, refuseUnprovable } from "./plan-check.js";
+import { rerunSetupAfterRestart } from "./steps/preflight.js";
 import { resolveEscalation } from "./resolve.js";
 import { BuildStore } from "./store.js";
 import { recordFinishedBuild } from "./usage-history.js";
@@ -247,6 +248,11 @@ export class BuildController {
       await ctx.beginDrive();
       await ctx.worktree.ensure();
       if (ctx.state.status !== "running") await ctx.setStatus("running");
+      // After a container restart, the setup runs again before any agent call.
+      const held = ctx.openEscalations().some((e) => e.taskId === null);
+      if (!held && (await ctx.worktreeLock.drive(() => rerunSetupAfterRestart(ctx))) === "wait") {
+        return;
+      }
       // Messages that a stopped engine or drive left waiting get their turns.
       ctx.sessions.resumePending();
       for (;;) {
