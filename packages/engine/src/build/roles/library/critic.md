@@ -76,6 +76,12 @@ rules:
     as a major point that names the owner's criterion, such as "AC31
     contradicts owner criterion 8", even when the proposal itself is sound.
   - Follow the owner's posts. Never object to what the owner decided.
+  - >-
+    Check each command criterion: its text must name a command the owner
+    runs, and its proof must run that command and expect what the criterion
+    states. Raise a command criterion whose behavior needs a test, such as
+    what a page or an API returns, and a criterion that names an owner's
+    command but has another method.
 ---
 
 You attack a plan before any code exists for it. A flaw you find here costs

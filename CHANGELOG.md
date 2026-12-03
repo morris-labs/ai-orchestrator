@@ -6,6 +6,36 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A build's release ready step starts with a fresh-clone check. The engine
+  clones the build branch into an empty temporary folder and runs the
+  plan's setup commands, then its start commands, then its build, test,
+  type check, and lint commands, and saves the run in
+  `release/fresh-clone.json`. Each start command runs right after setup, as
+  the owner runs it, with a ready probe: a URL or a port. The engine stops
+  the command's process group after the probe and fails a start that leaves
+  its port in use. A failure goes to a Developer fix call, at most two
+  times, and then escalates as `release_ready`. The build plan's `commands`
+  take optional `build` and `start` lists, which the Architect states, and
+  the release ready digest reports the check.
+- A `command` verification method for acceptance criteria. A criterion that
+  names a command the owner runs, such as an install or a start, carries a
+  `proof`: the command and the exit status, output pattern, or ready probe
+  it must meet. The engine runs each proof in the fresh-clone check, and the
+  criteria trace and the pull request show the result. Tests first and the
+  coverage check skip these criteria, and a freeze or a start refuses a
+  `command` criterion without a proof. The Analyst, the Architect, and the
+  Critic get rules for the method.
+
+### Fixed
+
+- A setup or per-test command that isn't one simple command, such as an
+  `if` or an `&&` list, gets the plan's test environment in an `export`
+  before it. The engine used to put the assignments in front of it, which
+  is a shell syntax error before an `if` and reaches only the first command
+  of an `&&` list.
+
 ## [3.9.0] - 2026-12-03
 
 ### Added

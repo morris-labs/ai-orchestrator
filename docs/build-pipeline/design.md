@@ -443,7 +443,8 @@ digest. The owner can tell the Project manager to pause after any milestone.
 Before the first milestone, the engine makes the fresh build worktree ready
 with the build plan's setup commands, such as a dependency install. Each
 setup command runs once, before every other command, with the leading
-`NAME=value` assignments of the plan's test commands in front, so the
+`NAME=value` assignments of the plan's test commands in front, or in an
+`export` before a setup command that isn't one simple command, so the
 dependencies install for the same Node.js or interpreter that the tests
 use. A setup command that fails stops the build with a `preflight`
 escalation that holds the command's output tail. A plan without setup
@@ -753,11 +754,35 @@ owner approves the methods with the spec:
   owner. A model judges a screenshot against the UI designer's spec only when
   the build plan opts in.
 - **Owner check:** a manual item on the pull request's checklist.
+- **Command:** a command that the owner runs, such as an install, a start,
+  or a build. The criterion carries a `proof`: the command line, an
+  optional folder, and what it must do. The proof expects an exit status
+  (default 0), with an optional regular expression that the output must
+  match, or a ready probe for a command that keeps running, such as a
+  server. The engine runs each proof in the fresh-clone check at release
+  ready, and the criteria trace records the result. Tests first and the
+  coverage check skip these criteria. A plan check refuses a command
+  criterion without a proof, a proof on another method, an output pattern
+  that isn't a valid regular expression, and a proof with both a ready
+  probe and an exit status or output pattern. The Analyst gives this
+  method to each criterion whose text names a command the owner runs, the
+  Critic checks each use, and the owner sees every proof with the spec.
+
+  ```json
+  {
+    "id": "AC1",
+    "text": "With no environment variables set, `pnpm start` serves the app on port 3000.",
+    "verification": "command",
+    "proof": { "command": "pnpm start", "expect": { "ready": { "port": 3000 } } }
+  }
+  ```
 
 ## Release ready
 
 A milestone or build is release ready when all of the following hold:
 
+- The build branch works from a fresh clone, and every command criterion's
+  proof passes there. See [Fresh-clone check](#fresh-clone-check).
 - Every test and UI check criterion has at least one passing locked test,
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
@@ -775,6 +800,54 @@ A milestone or build is release ready when all of the following hold:
   build opts in, and it never blocks.
 - The docs, the changelog entry, the version bump, and the pull request
   description are written, with owner checks listed.
+
+### Fresh-clone check
+
+The build worktree holds ignored files, such as installed dependencies and
+build output, that can hide a missing step: a `start` script that needs a
+build first, or an install that the pinned package manager refuses. So the
+release ready step's first part clones the build branch with
+`git clone --no-hardlinks` into a new temporary folder and runs, in order:
+
+1. The plan's setup commands, in the environment of the plan's test
+   commands, as preflight runs them. A failing setup command ends the check.
+2. The plan's start commands (`commands.start`), right after setup and
+   before any build, as the owner runs them in a fresh clone. The engine
+   starts each one, waits for its ready probe, then stops the command's
+   process group and checks that the probe's port is free again. A probe
+   is a URL that must answer with a status below 500, or a local port that
+   must accept a connection, within `timeoutSeconds` (default 60).
+3. The proof of each command criterion, in the same state.
+4. The plan's build commands (`commands.build`).
+5. The plan's test, type check, and lint commands. The final gate decides a
+   failure that the build worktree has too, so the check counts a failure
+   only when the same command passes in the worktree and fails again in the
+   clone.
+
+The engine deletes the clone afterwards and saves the run in
+`release/fresh-clone.json`. A plan without start commands skips that part,
+and the release ready digest says so.
+
+```json
+"commands": {
+  "setup": [{ "command": "pnpm install --frozen-lockfile" }],
+  "test": [{ "command": "pnpm test" }],
+  "build": [{ "command": "pnpm build" }],
+  "start": [{ "command": "pnpm start", "ready": { "port": 3000, "timeoutSeconds": 90 } }]
+}
+```
+
+A failure goes to a Developer fix call with the check's report, at most two
+times (`release/fresh-clone-fixes.json`), and the check runs again after
+each one. A failure past that raises a `release_ready` escalation; a retry
+gives two more fix calls, and `--own FILES` gives the fix calls files
+outside their paths, such as a new configuration file. Some failures come
+from the environment, not the branch: a probe's port in use before the
+start, or a clone that fails. Those escalate at once, with no fix call.
+
+A start command that leaves a process running outside its process group,
+such as a daemon, keeps the port open after the stop. The check fails it,
+and can't stop that process.
 
 ### UI check
 
@@ -1114,7 +1187,9 @@ task arrives with parallel Developers.
 
 The build plan holds its own setup, test, type check, and lint commands.
 The draft plan takes each list from the policy file when the policy sets
-it, and from the Architect's design otherwise.
+it, and from the Architect's design otherwise. The plan's build and start
+commands, which only the fresh-clone check runs, always come from the
+Architect's design; a plan without them leaves the fields out.
 
 ### Review pipeline
 

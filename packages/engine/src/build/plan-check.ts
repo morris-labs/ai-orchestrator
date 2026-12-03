@@ -1,7 +1,8 @@
 // The checks a build plan must pass before a freeze or a start: the plan
 // keeps to its size's task limit, unless a version before the limit froze it, every task's role has a role file, every
 // specialty a task names exists, and no seat's placement breaks the
-// single-vendor setting.
+// single-vendor setting, and every `command` criterion has a proof that the
+// fresh-clone check can run.
 //
 // A freeze also checks the plan for gaps in its ownership and order, which
 // would fail a task's gate, or the Contracts step's, on every attempt (see
@@ -11,6 +12,7 @@ import { join, posix } from "node:path";
 import {
   TASK_LIMITS,
   taskLimitText,
+  type BuildCriterion,
   type BuildPlan,
   type BuildTask,
   type RoleDefinition,
@@ -31,11 +33,13 @@ import {
  * the task limit froze, it skips the task limit.
  */
 export async function checkPlan(
-  plan: Pick<BuildPlan, "tasks"> & Partial<Pick<BuildPlan, "size" | "singleVendor" | "placements">>,
+  plan: Pick<BuildPlan, "tasks"> &
+    Partial<Pick<BuildPlan, "size" | "singleVendor" | "placements" | "criteria">>,
   roles: ReadonlyMap<string, RoleDefinition>,
   sources: SpecialtySources,
   { taskLimit = true }: { taskLimit?: boolean } = {},
 ): Promise<void> {
+  checkProofs(plan.criteria ?? []);
   const size = plan.size ?? "medium";
   const limit = TASK_LIMITS[size];
   if (taskLimit && limit !== null && plan.tasks.length > limit) {
@@ -66,6 +70,46 @@ export async function checkPlan(
   } catch (error) {
     if (error instanceof SpecialtyPlanError) throw new EngineError("validation", error.message);
     throw error;
+  }
+}
+
+/**
+ * Throws `EngineError` `validation` for a `command` criterion without a
+ * proof, a proof on a criterion of another method, and a proof whose output
+ * pattern isn't a valid regular expression: the fresh-clone check couldn't
+ * prove such a criterion.
+ */
+export function checkProofs(criteria: readonly BuildCriterion[]): void {
+  for (const c of criteria) {
+    if (c.verification === "command" && !c.proof) {
+      throw new EngineError(
+        "validation",
+        `Criterion ${c.id} has the command verification method but no proof. Give it a proof with the command the owner runs and what it must do, such as { "command": "pnpm start", "expect": { "ready": { "port": 3000 } } }, or give it another verification method.`,
+      );
+    }
+    if (c.verification !== "command" && c.proof) {
+      throw new EngineError(
+        "validation",
+        `Criterion ${c.id} has a proof, but its verification method is ${c.verification}. Only a command criterion has a proof: change its method to command, or remove the proof.`,
+      );
+    }
+    const pattern = c.proof?.expect.output;
+    if (pattern) {
+      try {
+        new RegExp(pattern, "m");
+      } catch {
+        throw new EngineError(
+          "validation",
+          `The proof of criterion ${c.id} has the output pattern ${JSON.stringify(pattern)}, which isn't a valid regular expression.`,
+        );
+      }
+    }
+    if (c.proof?.expect.ready && (c.proof.expect.exitCode != null || c.proof.expect.output)) {
+      throw new EngineError(
+        "validation",
+        `The proof of criterion ${c.id} has a ready probe and an exit status or output pattern. A proof with a ready probe passes when the probe succeeds while the command runs, so remove exitCode and output.`,
+      );
+    }
   }
 }
 
