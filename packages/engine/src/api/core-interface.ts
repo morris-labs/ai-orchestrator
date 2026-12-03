@@ -26,6 +26,7 @@ import type {
 } from "@aio/contracts";
 import type { AdapterSet, Clock, CommandRunner, EventSink, LeaseBroker } from "../core.js";
 import type { GitHubClient } from "../postpush/github.js";
+import type { PolicyPathSetting } from "../policy/load.js";
 
 export type { EventDraft, EventEnvelopeKey, EventSink, LeaseBroker } from "../core.js";
 
@@ -77,6 +78,8 @@ export interface RunPreview {
   groups: FileGroup[];
   changedLines: number;
   dirty: boolean;
+  /** The policy file the run would use; see `repoPolicyFile()`. */
+  policyFile?: string;
   tokenEstimate?: {
     tokens: number;
     low?: number;
@@ -162,8 +165,8 @@ export interface CoreDeps {
   clock?: Clock;
   /** Model per vendor; absent leaves each CLI's default. */
   models?: Partial<Record<Vendor, string>>;
-  /** The policy file, relative to the project root or absolute. */
-  policyPath?: string;
+  /** The policy file, relative to the project root or absolute; see `PolicyPathSetting`. */
+  policyPath?: PolicyPathSetting;
 }
 
 /** Statuses that count as active for the keeper. */

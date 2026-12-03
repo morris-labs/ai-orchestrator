@@ -36,7 +36,7 @@ import {
 } from "../api/core-interface.js";
 import type { EngineDeps } from "../core.js";
 import { globProblem } from "../policy/glob.js";
-import { PolicyError, loadPolicy, loadPolicyExtras } from "../policy/load.js";
+import { PolicyError, loadPolicy, loadPolicyExtras, repoPolicyFile } from "../policy/load.js";
 import { GhCliClient } from "../postpush/github.js";
 import { ExecaRunner } from "../range/exec.js";
 import { Git, GitError } from "../range/git.js";
@@ -303,9 +303,22 @@ export class EngineRunManager implements RunManager {
         },
         github,
       );
-      const policy = await loadPolicy(this.location.projectRoot, this.location.policyPath);
+      const policyFile = repoPolicyFile(
+        this.location.projectRoot,
+        this.location.policyPath,
+        request.repoPath,
+      );
+      const policy = await loadPolicy(
+        this.location.projectRoot,
+        this.location.policyPath,
+        request.repoPath,
+      );
       refuseBadExcludes(request.excludePaths);
-      const extras = await loadPolicyExtras(this.location.projectRoot, this.location.policyPath);
+      const extras = await loadPolicyExtras(
+        this.location.projectRoot,
+        this.location.policyPath,
+        request.repoPath,
+      );
       const { groups, excluded } = await resolveReviewRange({
         git: new Git(runner, request.repoPath),
         resolved: { ...range, includeWorktree: request.includeWorktree && range.includeWorktree },
@@ -382,6 +395,7 @@ export class EngineRunManager implements RunManager {
           history: await loadTokenHistory(this.location.projectRoot),
           hostHistory: request.hostTokenSamples ?? [],
         }),
+        policyFile,
         excluded: {
           count: excluded.length,
           files: excluded.slice(0, PREVIEW_EXCLUDED_LIMIT),

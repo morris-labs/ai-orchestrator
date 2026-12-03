@@ -237,12 +237,15 @@ export function createHandlers(deps: ApiDeps): HttpHandlers {
       await deps.upgrade?.waitReady();
       return core.projects.restartContainer(params.projectId);
     },
-    "projects.policy.get": async ({ params }) => core.projects.getPolicy(params.projectId),
+    "projects.policy.get": async ({ params, query }) =>
+      core.projects.getPolicy(params.projectId, query.repo),
     "projects.policy.put": async ({ params, query, body }) =>
-      core.projects.putPolicy(params.projectId, body, query.baseRevision),
-    "projects.repos.list": async ({ params }) => {
+      core.projects.putPolicy(params.projectId, body, query.baseRevision, query.repo),
+    "projects.repos.list": async ({ params, query }) => {
       await core.projects.get(params.projectId);
-      return deps.engines.requireProject(params.projectId).call("engine.repos.list") as never;
+      return deps.engines
+        .requireProject(params.projectId)
+        .call("engine.repos.list", { query }) as never;
     },
     "projects.repos.refs": async ({ params, query }) => {
       await core.projects.get(params.projectId);

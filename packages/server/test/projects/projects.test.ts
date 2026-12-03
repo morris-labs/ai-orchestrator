@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,7 +12,7 @@ import {
 } from "../../src/projects/ids.js";
 import { freeLoopbackPort, loopbackPortFree } from "../../src/projects/service.js";
 import { ROOT_SETUP_SCRIPT, SUDOERS_FILE } from "../../src/docker/scripts.js";
-import { engineTokenFile, readMountsFile } from "../../src/docker/state.js";
+import { engineTokenFile, projectSettingsFile, readMountsFile } from "../../src/docker/state.js";
 import type { ExecOptions } from "../../src/docker/types.js";
 import { containerHome } from "../../src/records/env.js";
 import { ApiError } from "../../src/records/errors.js";
@@ -176,6 +177,65 @@ describe("ProjectService", () => {
       total: 0,
       container: { state: "running", engine: { hostPort: 41000 } },
     });
+  });
+
+  it("names the policy file of a repository in the project for the editor", async () => {
+    const h = makeHarness();
+    const root = h.dir("app");
+    const p = h.core.projects.ensureForRoot(root);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    const nested = path.join(root, "repos", "lib");
+    fs.mkdirSync(nested, { recursive: true });
+    git(nested, "init", "-q", "-b", "main");
+    git(
+      nested,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "c",
+    );
+    const linked = path.join(h.dir("elsewhere"), "lib-side");
+    git(nested, "worktree", "add", "-q", "-b", "side", linked);
+    const own = path.join(nested, ".aio", "policy.yaml");
+
+    expect(h.core.projects.policyFile(p, root)).toBe(path.join(root, ".aio/policy.yaml"));
+    expect(h.core.projects.policyFile(p, nested)).toBe(own);
+    // A worktree without its own file edits its repository's, once that exists.
+    expect(h.core.projects.policyFile(p, linked)).toBe(path.join(linked, ".aio/policy.yaml"));
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.writeFileSync(own, "version: 1\n");
+    expect(h.core.projects.policyFile(p, linked)).toBe(own);
+    // The project root follows the policy path setting.
+    const { project: set } = await h.core.projects.update(p.id, { policyPath: "review.yaml" });
+    expect(h.core.projects.policyFile(set, root)).toBe(path.join(root, "review.yaml"));
+    expect(() => h.core.projects.policyFile(p, h.dir("other"))).toThrow(
+      expect.objectContaining({ code: "validation" }),
+    );
+  });
+
+  it("gives the engine the policy path at the start and on each change", async () => {
+    const h = makeHarness();
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    const read = () =>
+      JSON.parse(fs.readFileSync(projectSettingsFile(h.env, r.container), "utf8")) as unknown;
+    expect(read()).toEqual({ policyPath: ".aio/policy.yaml" });
+    await h.core.projects.update(p.id, { policyPath: "review/policy.yaml" });
+    expect(read()).toEqual({ policyPath: "review/policy.yaml" });
+    // An absolute host path reaches the engine as the container sees it.
+    const custom = path.join(h.dir("policies"), "app.yaml");
+    await h.core.projects.update(p.id, { policyPath: custom });
+    expect(read()).toEqual({ policyPath: custom });
+    // A container from an older server gets the file when the server reuses it.
+    fs.rmSync(projectSettingsFile(h.env, r.container));
+    expect((await h.core.projects.ensureContainer(p.id)).created).toBe(false);
+    expect(read()).toEqual({ policyPath: custom });
   });
 
   it("runs the root setup step as root, without sudo, and turns sudo off by default", async () => {

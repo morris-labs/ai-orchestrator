@@ -1,6 +1,8 @@
-// Loads the repository policy, `<project>/.aio/policy.yaml` by default.
+// Loads the repository policy: the reviewed repository's own
+// `.aio/policy.yaml` when it has one, else `<project>/.aio/policy.yaml`.
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   DEFAULT_POLICY,
   DEFAULT_POLICY_PATH,
@@ -25,6 +27,60 @@ export class PolicyError extends Error {
 /** The policy path for a project: `policyPath` relative to the root unless absolute. */
 export function policyFilePath(projectRoot: string, policyPath = DEFAULT_POLICY_PATH): string {
   return isAbsolute(policyPath) ? policyPath : join(projectRoot, policyPath);
+}
+
+/**
+ * The main worktree of the linked worktree at `dir`, read from its `.git`
+ * file and the `commondir` file it points to, or `null` for a folder that
+ * isn't a linked worktree.
+ */
+function mainWorktree(dir: string): string | null {
+  try {
+    const dotGit = join(dir, ".git");
+    if (!statSync(dotGit).isFile()) return null;
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+    if (!match) return null;
+    const gitDir = resolve(dir, match[1]!.trim());
+    const common = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim());
+    return basename(common) === ".git" ? dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The project's policy path setting: a path relative to the project root or
+ * absolute, or a function that reads it each time, so a change to the
+ * setting reaches a running engine. Absent or `undefined` means
+ * `DEFAULT_POLICY_PATH`.
+ */
+export type PolicyPathSetting = string | (() => string | undefined) | undefined;
+
+function settingValue(setting: PolicyPathSetting): string {
+  return (typeof setting === "function" ? setting() : setting) ?? DEFAULT_POLICY_PATH;
+}
+
+/**
+ * The policy file for a run or build on the repository at `repoPath`: the
+ * first that exists of the repository's own `.aio/policy.yaml`, the same
+ * file in its main worktree when it is a linked worktree, and the project's
+ * file, which the `policyPath` setting names. The project root and its
+ * worktrees skip the first two, so the setting holds for them. When none
+ * exists, the project's file.
+ */
+export function repoPolicyFile(
+  projectRoot: string,
+  policyPath?: PolicyPathSetting,
+  repoPath?: string,
+): string {
+  const projectFile = policyFilePath(projectRoot, settingValue(policyPath));
+  if (repoPath === undefined) return projectFile;
+  const root = resolve(projectRoot);
+  const main = mainWorktree(repoPath);
+  const own = [repoPath, ...(main ? [main] : [])].map((dir) => resolve(dir));
+  if (own.includes(root)) return projectFile;
+  const candidates = own.map((dir) => join(dir, DEFAULT_POLICY_PATH));
+  return candidates.find((file) => existsSync(file)) ?? projectFile;
 }
 
 /**
@@ -103,9 +159,16 @@ export function parsePolicy(text: string, path = "policy.yaml"): PolicyFile {
   return policy;
 }
 
-/** Loads the policy file, or returns `DEFAULT_POLICY` when it doesn't exist. */
-export async function loadPolicy(projectRoot: string, policyPath?: string): Promise<PolicyFile> {
-  const path = policyFilePath(projectRoot, policyPath);
+/**
+ * Loads the policy file, or returns `DEFAULT_POLICY` when it doesn't exist.
+ * With `repoPath`, the file is the one `repoPolicyFile()` picks.
+ */
+export async function loadPolicy(
+  projectRoot: string,
+  policyPath?: PolicyPathSetting,
+  repoPath?: string,
+): Promise<PolicyFile> {
+  const path = repoPolicyFile(projectRoot, policyPath, repoPath);
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -116,12 +179,13 @@ export async function loadPolicy(projectRoot: string, policyPath?: string): Prom
   return parsePolicy(text, path);
 }
 
-/** Loads the engine-only policy settings, or `NO_EXTRAS` when the file doesn't exist. */
+/** Loads the engine-only policy settings, or `NO_EXTRAS` when the file doesn't exist; see `loadPolicy()`. */
 export async function loadPolicyExtras(
   projectRoot: string,
-  policyPath?: string,
+  policyPath?: PolicyPathSetting,
+  repoPath?: string,
 ): Promise<PolicyExtras> {
-  const path = policyFilePath(projectRoot, policyPath);
+  const path = repoPolicyFile(projectRoot, policyPath, repoPath);
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -143,11 +207,11 @@ export function runPolicy(policy: PolicyFile, request: ResolvedRunRequest): Poli
   return { ...policy, tests: gate.tests, typecheck: gate.typecheck, lint: gate.lint };
 }
 
-/** Loads the policy file for a run; see `runPolicy()`. */
+/** Loads the policy file for a run's repository; see `repoPolicyFile()` and `runPolicy()`. */
 export async function loadRunPolicy(
   projectRoot: string,
-  policyPath: string | undefined,
+  policyPath: PolicyPathSetting,
   request: ResolvedRunRequest,
 ): Promise<PolicyFile> {
-  return runPolicy(await loadPolicy(projectRoot, policyPath), request);
+  return runPolicy(await loadPolicy(projectRoot, policyPath, request.repoPath), request);
 }

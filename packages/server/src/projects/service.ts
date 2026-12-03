@@ -6,7 +6,9 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import {
+  containerToHost,
   engineContentMatches,
+  DEFAULT_POLICY_PATH,
   DEFAULT_ENGINE_PORT,
   ProjectInputSchema,
   ProjectUpdateSchema,
@@ -45,6 +47,7 @@ import {
   accountDirsFile,
   readContainerLayout,
   writeAccountDirsFile,
+  writeProjectSettingsFile,
   writeContainerLayout,
   writeEngineTokenFile,
   writeMountsFile,
@@ -62,6 +65,7 @@ import {
 } from "../records/env.js";
 import { ApiError, notFound } from "../records/errors.js";
 import type { CoreEvents } from "../records/events.js";
+import { mainWorktree } from "./policy.js";
 import type { CoreHooks, EngineHealth } from "../records/hooks.js";
 import type { KeyedMutex } from "../records/mutex.js";
 import { assertMountable, assertUniqueNames, type SettingsService } from "../records/settings.js";
@@ -261,11 +265,53 @@ export class ProjectService {
     return projectContainerName(project.id);
   }
 
-  /** The absolute host path of the project's policy file. */
-  policyFile(project: Project): string {
-    return path.isAbsolute(project.policyPath)
+  /**
+   * Writes the project's settings for its engine: the policy path, relative
+   * to the root or, when absolute, as the container sees it. A failed write
+   * leaves the engine on the last file, so it is logged, not thrown.
+   */
+  private writeEngineSettings(project: Project, container = this.containerName(project)): void {
+    try {
+      const policyPath = path.isAbsolute(project.policyPath)
+        ? hostToContainer(project.policyPath, this.hostOs)
+        : project.policyPath;
+      writeProjectSettingsFile(this.deps.env, container, { policyPath });
+    } catch (err) {
+      this.deps.log?.(
+        `Couldn't write the project settings for ${container}: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * The absolute host path of the policy file the editor works on. Without
+   * `repo`, and for the project root or a worktree of it, that is the file
+   * the project's policy path names. For another repository, given as the
+   * container sees it, that is the file the engine reads first for it: its
+   * own `.aio/policy.yaml`, or for a linked worktree without one, its
+   * repository's file when that exists. Throws `validation` for a
+   * repository that is neither in the project root nor a worktree of one.
+   */
+  policyFile(project: Project, repo?: string): string {
+    const projectFile = path.isAbsolute(project.policyPath)
       ? project.policyPath
       : path.join(project.root, project.policyPath);
+    if (repo === undefined) return projectFile;
+    const host = containerToHost(repo, this.hostOs);
+    const root = path.resolve(project.root);
+    const main = host === null ? null : mainWorktree(host);
+    const inRoot = (p: string | null) =>
+      p !== null && (p === root || p.startsWith(`${root}${path.sep}`));
+    if (host === null || !(inRoot(path.resolve(host)) || inRoot(main))) {
+      throw new ApiError(
+        "validation",
+        `${repo} isn't a repository in the project ${project.name}.`,
+      );
+    }
+    if (path.resolve(host) === root || main === root) return projectFile;
+    const own = path.join(host, DEFAULT_POLICY_PATH);
+    const shared = main === null ? null : path.join(main, DEFAULT_POLICY_PATH);
+    return !fs.existsSync(own) && shared !== null && fs.existsSync(shared) ? shared : own;
   }
 
   engineEndpoint(projectId: string): EngineEndpoint | undefined {
@@ -388,6 +434,8 @@ export class ProjectService {
     }
     if (u.policyPath !== undefined) next.policyPath = u.policyPath;
     const saved = this.repos.projects.put(next);
+    // The engine reads the file on each policy load, so a running one follows.
+    if (u.policyPath !== undefined) this.writeEngineSettings(saved);
     const stale = await this.staleDifferences(saved);
     return { project: saved, staleBoxes: stale.length > 0 ? this.runningBoxIds(saved) : [] };
   }
@@ -795,6 +843,7 @@ export class ProjectService {
         } else {
           // Covers a container from an older server, and a missed settings event.
           this.syncContainerAccountDirs(name);
+          this.writeEngineSettings(project, name);
           return { container: name, created: false, stale };
         }
       } else if (inspect) {
@@ -869,6 +918,7 @@ export class ProjectService {
           accountLinkTargets: facts.accountLinkTargets ?? [],
         });
         writeAccountDirsFile(this.deps.env, name, this.accountDirs());
+        this.writeEngineSettings(project, name);
       } catch (err) {
         this.deps.log?.(
           `Couldn't write the account folders for ${name}: ${(err as Error).message}`,

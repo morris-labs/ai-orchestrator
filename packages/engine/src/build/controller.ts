@@ -25,7 +25,7 @@ import { RunCancelled, describeError } from "../calls/index.js";
 import { MessageRefused } from "../team/index.js";
 import { isDirectMessage } from "./owner/index.js";
 import { EngineError } from "../api/core-interface.js";
-import { loadPolicy } from "../policy/load.js";
+import { loadPolicy, type PolicyPathSetting } from "../policy/load.js";
 import { writeClosingRecord } from "./closing-record.js";
 import { BuildContext, type BuildServices } from "./context.js";
 import { ulid } from "./ids.js";
@@ -42,7 +42,7 @@ export interface BuildLocation {
   projectRoot: string;
   container: string;
   /** The policy file, for its tier models. */
-  policyPath?: string;
+  policyPath?: PolicyPathSetting;
   /** Options for loading role definitions, such as a test role library. */
   roles?: LoadRolesOptions;
 }
@@ -76,8 +76,9 @@ const LIVE_RUN: readonly RunState["status"][] = [
 async function servicesFor(
   location: BuildLocation,
   services: Omit<BuildServices, "tierModels" | "sessions">,
+  repoPath: string,
 ): Promise<BuildServices> {
-  const policy = await loadPolicy(location.projectRoot, location.policyPath);
+  const policy = await loadPolicy(location.projectRoot, location.policyPath, repoPath);
   return {
     ...services,
     ...(policy.tierModels ? { tierModels: policy.tierModels } : {}),
@@ -150,7 +151,7 @@ export class BuildController {
       { repoRoot: repoPath, skillDirs: services.skillDirs() },
       { taskLimit: request.taskLimit ?? true },
     );
-    const full = await servicesFor(location, services);
+    const full = await servicesFor(location, services, repoPath);
     const base = await worktree.resolveBase(request.base);
     await worktree.create(base);
     const store = new BuildStore(location.projectRoot, request.slug);
@@ -211,7 +212,7 @@ export class BuildController {
       state.branch,
     );
     const roles = await loadRoles(state.repoPath, location.roles);
-    const full = await servicesFor(location, services);
+    const full = await servicesFor(location, services, state.repoPath);
     const ctx = new BuildContext(state, plan, ledger, store, worktree, roles, full);
     // A person's pause outlasts the engine: no call, such as a message turn, starts until the resume.
     if (state.status === "paused" && state.pausedBy !== undefined) ctx.calls.requestPause();

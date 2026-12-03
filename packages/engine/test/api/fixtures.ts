@@ -426,7 +426,11 @@ export async function listenEngine(overrides: { hub?: EventHub; leases?: EngineL
     log: silentLogger,
     runs: fakeRunManager(),
     builds: fakeBuildManager(),
-    repos: { list: async () => [], refs: async () => ({}) as never },
+    repos: {
+      list: async () => [],
+      listFolder: async (folder) => ({ folder, repos: [] }),
+      refs: async () => ({}) as never,
+    },
     ports: { list: () => [] },
   });
   await app.listen({ host: "127.0.0.1", port: 0 });

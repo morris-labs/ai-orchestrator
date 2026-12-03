@@ -120,12 +120,18 @@ export interface CoreProjects {
   recreateContainer?(projectId: string): Promise<void>;
   /** Throws `conflict` for a project with boxes unless `force`, and `box_running` while one runs. */
   remove(projectId: string, force: boolean): Promise<{ removed: boolean; boxes: string[] }>;
-  getPolicy(projectId: string): Promise<PolicyResult>;
+  /** Reads the project's policy, or with `repo`, that repository's; see `ProjectService.policyFile()`. */
+  getPolicy(projectId: string, repo?: string): Promise<PolicyResult>;
   /**
    * Writes the policy, as an object or as text. With `baseRevision`, throws
    * `conflict` when the file changed since that revision.
    */
-  putPolicy(projectId: string, policy: PolicyPut, baseRevision?: string): Promise<PolicyResult>;
+  putPolicy(
+    projectId: string,
+    policy: PolicyPut,
+    baseRevision?: string,
+    repo?: string,
+  ): Promise<PolicyResult>;
 }
 
 export interface CoreBoxes {

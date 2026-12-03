@@ -328,6 +328,17 @@ export const PolicyTextSchema = z.object({ text: z.string() }).strict();
  * and writes as it is.
  */
 export const PolicyPutSchema = z.union([PolicyFileSchema, PolicyTextSchema]);
+
+/** The query of `projects.policy.get` and `projects.policy.put`. */
+export const PolicyRepoQuerySchema = z.object({
+  /**
+   * A repository in the project, as the container sees it, such as a
+   * nested repository or a worktree. The route then works on the policy
+   * file a run on that repository reads first. Absent means the project's
+   * policy file.
+   */
+  repo: z.string().min(1).optional(),
+});
 export type PolicyPut = z.infer<typeof PolicyPutSchema>;
 
 export const BoxStatsSchema = z.object({
@@ -840,6 +851,13 @@ export const RunPreviewSchema = z.object({
   groups: z.array(FileGroupSchema),
   changedLines: z.number().int().nonnegative(),
   dirty: z.boolean(),
+  /**
+   * The policy file the run would use, as the container sees it: the
+   * repository's own `.aio/policy.yaml` when it exists, else the project
+   * root's. The file can be absent, and then the run uses the default
+   * policy. Absent from an older engine.
+   */
+  policyFile: z.string().min(1).optional(),
   /** A rough estimate from code, with no model call. Absent from an older engine. */
   tokenEstimate: z
     .object({
@@ -956,7 +974,25 @@ export const RepoInfoSchema = z.object({
   dirty: z.boolean(),
 });
 
-export const RepoListSchema = z.object({ repos: z.array(RepoInfoSchema) });
+export const RepoListSchema = z.object({
+  repos: z.array(RepoInfoSchema),
+  /**
+   * The folder a folder listing covers, resolved, as the container sees it.
+   * When the folder is a repository, the entry with this path is it.
+   * Absent from the default listing.
+   */
+  folder: z.string().min(1).optional(),
+});
+
+export const RepoListQuerySchema = z.object({
+  /**
+   * A folder inside the project root, as the container sees it or relative
+   * to the root. The listing then holds the repositories in that folder and
+   * every worktree of each, wherever it lives. Absent lists the root, its
+   * `.worktrees` folder, and the repositories nested in the root's folders.
+   */
+  folder: z.string().min(1).optional(),
+});
 
 export const RepoRefsQuerySchema = z.object({
   repo: z.string().min(1),
@@ -1290,22 +1326,28 @@ export const serverRoutes = {
   "projects.policy.get": http({
     method: "GET",
     path: `${projects}/:projectId/policy`,
-    summary: "Read the policy file, or the default when there is none.",
+    summary:
+      "Read the policy file of the project, or of one repository in it, or the default when there is none.",
+    query: PolicyRepoQuerySchema,
     response: PolicyResultSchema,
+    errors: ["validation"],
   }),
   "projects.policy.put": http({
     method: "PUT",
     path: `${projects}/:projectId/policy`,
-    summary: "Write the policy file.",
-    query: z.object({ baseRevision: z.string().min(1).optional() }),
+    summary: "Write the policy file of the project, or of one repository in it.",
+    query: PolicyRepoQuerySchema.extend({ baseRevision: z.string().min(1).optional() }),
     body: PolicyPutSchema,
     response: PolicyResultSchema,
-    errors: ["conflict"],
+    errors: ["conflict", "validation"],
   }),
   "projects.repos.list": http({
     method: "GET",
     path: `${projects}/:projectId/repos`,
-    summary: "List git repositories under the project root; proxied to the project's engine.",
+    summary:
+      "List git repositories under the project root, or the ones in a folder of it and their worktrees; proxied to the project's engine.",
+    query: RepoListQuerySchema,
+    errors: ["validation", "not_found"],
     response: RepoListSchema,
   }),
   "projects.repos.refs": http({
@@ -2052,7 +2094,10 @@ export const engineRoutes = {
   "engine.repos.list": http({
     method: "GET",
     path: `${V1}/repos`,
-    summary: "List git repositories under the project root.",
+    summary:
+      "List git repositories under the project root, or the ones in a folder of it and their worktrees.",
+    errors: ["validation", "not_found"],
+    query: RepoListQuerySchema,
     response: RepoListSchema,
   }),
   "engine.repos.refs": http({

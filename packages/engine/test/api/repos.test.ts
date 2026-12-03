@@ -1,7 +1,7 @@
 // RepoService against real git repositories in a temporary directory, with
 // `gh` replaced by a fake.
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RepoInfoSchema, RepoRefsSchema } from "@aio/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -62,7 +62,7 @@ describe("RepoService", () => {
     for (const r of repos) RepoInfoSchema.parse(r);
     expect(repos.map((r) => [r.name, r.currentBranch, r.dirty])).toEqual([
       [path.basename(root), "main", false],
-      ["feature", "claude/feature", true],
+      [path.join(".worktrees", "feature"), "claude/feature", true],
     ]);
     expect(repos[0]?.headSha).toMatch(/^[0-9a-f]{40}$/);
   });
@@ -144,6 +144,53 @@ describe("RepoService", () => {
     await expect(service().refs("/etc")).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("lists repositories nested in the project's folders, by their path from the root", async () => {
+    const project = tempDir("engine-nested-");
+    const repo = (rel: string) => {
+      const dir = path.join(project, rel);
+      mkdirSync(dir, { recursive: true });
+      git(dir, "init", "-q", "-b", "main");
+      return dir;
+    };
+    try {
+      repo(".");
+      const app = repo("repos/app");
+      repo("repos/group/lib");
+      repo("node_modules/pkg");
+      repo(".cache/hidden");
+      repo("a/b/c/d/too-deep");
+      symlinkSync(app, path.join(project, "linked"));
+      const svc = new RepoService({ projectRoot: project, runner, log: silentLogger });
+      const repos = await svc.list();
+      expect(repos.map((r) => r.name)).toEqual([
+        path.basename(project),
+        path.join("repos", "app"),
+        path.join("repos", "group", "lib"),
+      ]);
+      expect(repos[1]?.currentBranch).toBe("main");
+      expect(await svc.resolve("repos/app")).toBe(app);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("lists nested repositories under a root that isn't a repository", async () => {
+    const project = tempDir("engine-plain-");
+    try {
+      const dir = path.join(project, "repos", "app");
+      mkdirSync(dir, { recursive: true });
+      git(dir, "init", "-q", "-b", "main");
+      const repos = await new RepoService({
+        projectRoot: project,
+        runner,
+        log: silentLogger,
+      }).list();
+      expect(repos.map((r) => r.path)).toEqual([dir]);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
   it("lists nothing under a root that isn't a repository", async () => {
     const empty = tempDir("engine-empty-");
     try {
@@ -153,5 +200,97 @@ describe("RepoService", () => {
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+});
+
+describe("RepoService folder listing", () => {
+  let project: string;
+  let outside: string;
+  let svc: RepoService;
+  const repo = (rel: string) => {
+    const dir = path.join(project, rel);
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(path.join(dir, "a.txt"), "one\n");
+    git(dir, "add", "a.txt");
+    git(dir, "commit", "-q", "-m", "First commit");
+    return dir;
+  };
+
+  beforeAll(() => {
+    project = tempDir("engine-folder-");
+    outside = tempDir("engine-outside-");
+    repo(".");
+    const app = repo("repos/app");
+    repo("repos/deep/a/b/lib");
+    repo("repos/node_modules/pkg");
+    repo("other/tool");
+    // A worktree outside `.worktrees`, one in another folder of the root,
+    // and one outside the project root.
+    git(app, "worktree", "add", "-q", "-b", "side", path.join(app, "side-wt"));
+    git(app, "worktree", "add", "-q", "-b", "elsewhere", path.join(project, "wt", "app-elsewhere"));
+    git(app, "worktree", "add", "-q", "-b", "away", path.join(outside, "app-away"));
+    // A repository outside the root that shares no worktrees with one inside it.
+    mkdirSync(path.join(outside, "stranger"));
+    git(path.join(outside, "stranger"), "init", "-q", "-b", "main");
+    symlinkSync(outside, path.join(project, "escape"));
+    svc = new RepoService({ projectRoot: project, runner, log: silentLogger });
+  });
+
+  afterAll(() => {
+    rmSync(project, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it("lists the repositories in a folder, and every worktree of each, by path from the root", async () => {
+    const { folder, repos } = await svc.listFolder("repos");
+    expect(folder).toBe(path.join(project, "repos"));
+    for (const r of repos) RepoInfoSchema.parse(r);
+    expect(repos.map((r) => [r.name, r.currentBranch])).toEqual([
+      [path.join("repos", "app"), "main"],
+      [path.join("repos", "app", "side-wt"), "side"],
+      [path.join("wt", "app-elsewhere"), "elsewhere"],
+      [path.relative(project, path.join(outside, "app-away")), "away"],
+      [path.join("repos", "deep", "a", "b", "lib"), "main"],
+    ]);
+  });
+
+  it("lists the folder's own repository first, from an absolute path", async () => {
+    const { folder, repos } = await svc.listFolder(path.join(project, "repos", "app"));
+    expect(repos[0]?.path).toBe(folder);
+    expect(folder).toBe(path.join(project, "repos", "app"));
+    expect(repos.map((r) => r.currentBranch)).toEqual(["main", "side", "elsewhere", "away"]);
+  });
+
+  it("lists the root and its nested repositories for the root folder", async () => {
+    const names = (await svc.listFolder(".")).repos.map((r) => r.name);
+    expect(names[0]).toBe(path.basename(project));
+    expect(names).toContain(path.join("other", "tool"));
+    expect(names).toContain(path.join("repos", "app"));
+  });
+
+  it("refuses a folder outside the project root", async () => {
+    await expect(svc.listFolder(outside)).rejects.toMatchObject({ code: "validation" });
+    await expect(svc.listFolder("..")).rejects.toMatchObject({ code: "validation" });
+    await expect(svc.listFolder("escape")).rejects.toMatchObject({ code: "validation" });
+    await expect(svc.listFolder("missing")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("accepts every repository and worktree a folder listing returns", async () => {
+    const listed = [
+      ...(await svc.listFolder("repos")).repos,
+      ...(await svc.listFolder("other")).repos,
+    ];
+    for (const r of listed) {
+      expect(await svc.resolve(r.path)).toBe(r.path);
+      expect((await svc.refs(r.path)).recentCommits).toHaveLength(1);
+    }
+  });
+
+  it("refuses a repository outside the root that shares no worktrees with one inside it", async () => {
+    await expect(svc.refs(path.join(outside, "stranger"))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(svc.refs("escape/stranger")).rejects.toMatchObject({ code: "not_found" });
   });
 });

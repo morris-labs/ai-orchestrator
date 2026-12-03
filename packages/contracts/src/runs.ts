@@ -635,6 +635,12 @@ export const RunStateSchema = z.object({
   pausedUntil: IsoDateTimeSchema.optional(),
   prNumber: z.number().int().positive().optional(),
   prUrl: z.string().url().optional(),
+  /**
+   * The policy file the run last loaded, as the container sees it: the
+   * repository's own `.aio/policy.yaml` when it exists, else the project
+   * root's. Absent on runs from before the field.
+   */
+  policyFile: z.string().min(1).optional(),
   error: z.string().optional(),
   /**
    * Problems the run reports without stopping for them, such as a Copilot

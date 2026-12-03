@@ -847,7 +847,12 @@ describe("EngineClient timeouts", () => {
   };
 
   it("names only real routes as slow", () => {
-    for (const key of ["engine.runs.preview", "engine.runs.create", "engine.repos.refs"]) {
+    for (const key of [
+      "engine.runs.preview",
+      "engine.runs.create",
+      "engine.repos.list",
+      "engine.repos.refs",
+    ]) {
       expect(engineRoutes).toHaveProperty([key]);
     }
   });

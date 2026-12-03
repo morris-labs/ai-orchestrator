@@ -1,7 +1,7 @@
 // The run manager over real run controllers: a read-only run on the sample
 // repository with mock vendors through the adapter bridge, and the API
 // error mapping.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EventSchema, FindingSchema, RunStateSchema } from "@aio/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -79,6 +79,48 @@ describe("newer saved run state", () => {
     expect(JSON.parse(readFileSync(store.path("engine.json"), "utf8"))).toEqual({
       futureBookkeeping: true,
     });
+  });
+});
+
+describe("the policy of a run's repository", () => {
+  const request = (repoPath: string) =>
+    ({
+      projectId: "sample",
+      repoPath,
+      base: "origin/main",
+      readOnly: true,
+      roundCap: 1,
+    }) as never;
+  const writePolicy = (dir: string, text: string) => {
+    mkdirSync(join(dir, ".aio"), { recursive: true });
+    writeFileSync(join(dir, ".aio", "policy.yaml"), text);
+  };
+
+  it("uses the repository's own policy file and records it in the preview and the run", async () => {
+    const root = tempDir("aio-policy-root-");
+    const repo = buildSampleRepo();
+    writePolicy(root, "version: 1\n");
+    writePolicy(repo, 'version: 1\nexcludePaths: ["**/*.py"]\n');
+    const { runs } = manager(root);
+    const preview = await runs.preview(request(repo));
+    expect(preview.policyFile).toBe(join(repo, ".aio", "policy.yaml"));
+    expect(preview.excluded?.files.some((f) => f.source === "policy")).toBe(true);
+    const runId = uniqueRunId();
+    const started = await runs.start({ ...(request(repo) as object), runId } as never);
+    expect(started.policyFile).toBe(join(repo, ".aio", "policy.yaml"));
+    const state = RunStateSchema.parse(await waitFor(runs, runId));
+    expect(state.policyFile).toBe(join(repo, ".aio", "policy.yaml"));
+  });
+
+  it("falls back to the project root's policy file", async () => {
+    const root = tempDir("aio-policy-root-");
+    const repo = buildSampleRepo();
+    // The sample repository carries its own policy file; this one has none.
+    rmSync(join(repo, ".aio", "policy.yaml"));
+    writePolicy(root, 'version: 1\nexcludePaths: ["**/*.py"]\n');
+    const preview = await manager(root).runs.preview(request(repo));
+    expect(preview.policyFile).toBe(join(root, ".aio", "policy.yaml"));
+    expect(preview.excluded?.files.some((f) => f.source === "policy")).toBe(true);
   });
 });
 

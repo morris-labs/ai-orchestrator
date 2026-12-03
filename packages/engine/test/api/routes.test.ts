@@ -51,6 +51,10 @@ async function build(expectedVersion = "1.0.0-dev", engineVersion = "1.0.0-dev")
           dirty: false,
         },
       ],
+      listFolder: async (folder) => {
+        if (folder === "/elsewhere") throw new EngineError("validation", "Outside the root.");
+        return { folder, repos: [] };
+      },
       refs: async () => ({
         localBranches: ["main"],
         remoteBranches: ["origin/main"],
@@ -486,6 +490,22 @@ describe("engine API behavior", () => {
     expect(res.json()).toEqual({
       error: { code: "invalid_state", message: "The run is finished." },
     });
+  });
+
+  it("lists a folder's repositories when the query names one, and refuses one outside the root", async () => {
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/v1/repos?folder=${encodeURIComponent(`${PROJECT_ROOT}/repos`)}`,
+      headers: auth,
+    });
+    expect(listed.json()).toEqual({ folder: `${PROJECT_ROOT}/repos`, repos: [] });
+    const outside = await app.inject({
+      method: "GET",
+      url: "/api/v1/repos?folder=%2Felsewhere",
+      headers: auth,
+    });
+    expect(outside.statusCode).toBe(400);
+    expect(outside.json()).toMatchObject({ error: { code: "validation" } });
   });
 
   it("hides an unexpected error behind a 500", async () => {

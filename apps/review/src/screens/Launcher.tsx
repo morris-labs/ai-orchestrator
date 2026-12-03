@@ -1,7 +1,10 @@
-// Run launcher: container, repository, base, tip, pipeline, profile and
-// roles, options, a group preview, and Start. A deep link `?project=&box=` prefills it.
+// Run launcher: container, repository (from the default list or a folder
+// picked with Browse), base, tip, pipeline, profile and roles, options, a
+// group preview, and Start. A deep link `?project=&box=` prefills it.
 import {
   DEPTH_DEFAULTS,
+  LOCAL_MACHINE_ID,
+  defaultContainerPath,
   EffortSchema,
   describeWindowShare,
   type ModelTierChoice,
@@ -17,7 +20,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBanner, Field } from "../components/common.js";
 import { useFleet, useFleetState } from "../components/machines.js";
 import { machineSupports } from "../state/fleet.js";
-import { listRefs, listRepos, EMPTY_REFS, type RepoInfo, type RepoRefs } from "../lib/repos.js";
+import {
+  listFolderRepos,
+  listRefs,
+  listRepos,
+  repoLabel,
+  EMPTY_REFS,
+  type RepoInfo,
+  type RepoRefs,
+} from "../lib/repos.js";
+import { bridge } from "../lib/bridge.js";
 import { href, navigate } from "../state/router.js";
 import { useApiClient, useRestoreFocusAfterBusy } from "@aio/ui/hooks";
 import { ProfileSelect, RoleTable } from "../components/roles.js";
@@ -44,6 +56,22 @@ const CONCURRENCY_HINTS: Record<BuildTarget["concurrency"], string> = {
 };
 
 type Preview = RouteOf<"runs.preview">["response"];
+
+/**
+ * `form` with the repository `next` selected, or none for `null`. A tip that
+ * is empty or names the old selection's branch follows the new one's
+ * branch; a tip that a person or a box set stays.
+ */
+function withRepo(
+  form: LauncherForm,
+  known: readonly RepoInfo[],
+  next: RepoInfo | null,
+): LauncherForm {
+  if (next === null) return { ...form, repoPath: "" };
+  const before = known.find((r) => r.path === form.repoPath);
+  const filledIn = form.tip === "" || form.tip === (before?.currentBranch ?? "");
+  return { ...form, repoPath: next.path, ...(filledIn ? { tip: next.currentBranch ?? "" } : {}) };
+}
 
 export function Launcher({ prefill }: { prefill: { project: string | null; box: string | null } }) {
   const api = useApiClient();
@@ -105,26 +133,100 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
 
   const summary = projects.find((p) => p.project.id === form.projectId) ?? null;
 
+  // The native folder dialog sees this PC's folders, so Browse needs the
+  // dialog and a project on this PC. Otherwise a text field takes the folder.
+  const pickDirectory = bridge()?.pickDirectory;
+  const machineIsLocal =
+    fleet === null ||
+    fleetState.selected === LOCAL_MACHINE_ID ||
+    fleetState.machines.some((m) => m.machine.id === fleetState.selected && m.machine.isLocal);
+  const canBrowse = pickDirectory !== undefined && machineIsLocal;
+  // The folder the Repository list shows, for one project. `null` shows the
+  // default list: the root, its worktrees, and its nested repositories.
+  const [folder, setFolder] = useState<{ projectId: string; path: string } | null>(null);
+  const [folderText, setFolderText] = useState("");
+  // The folder the engine listed, resolved, for the hint.
+  const [listedFolder, setListedFolder] = useState<string | null>(null);
+  const folderPath =
+    folder !== null && folder.projectId === summary?.project.id ? folder.path : null;
+
   useEffect(() => {
     if (!summary) {
       setRepos([]);
       return;
     }
     let live = true;
-    listRepos(api, summary).then((r) => {
-      if (!live) return;
-      setRepos(r.repos);
-      setReposFromServer(r.fromServer);
-      setForm((f) => {
-        if (f.repoPath) return f;
-        const first = r.repos[0];
-        return first ? { ...f, repoPath: first.path, tip: f.tip || first.currentBranch || "" } : f;
-      });
-    }, setError);
+    if (folderPath !== null) {
+      listFolderRepos(api, summary.project.id, folderPath).then(
+        (r) => {
+          if (!live) return;
+          setRepos(r.repos);
+          setReposFromServer(true);
+          setListedFolder(r.folder);
+          // The chosen folder's own repository first; else the selection
+          // stays when it is listed, or moves to the first entry.
+          const own = r.repos.find((x) => x.path === r.folder);
+          setForm((f) => {
+            const next =
+              own ??
+              (r.repos.some((x) => x.path === f.repoPath) ? undefined : (r.repos[0] ?? null));
+            return next === undefined ? f : withRepo(f, repoOptions, next);
+          });
+          setPreview(null);
+        },
+        (err: unknown) => {
+          if (!live) return;
+          setError(err);
+          setFolder(null);
+        },
+      );
+    } else {
+      setListedFolder(null);
+      listRepos(api, summary).then((r) => {
+        if (!live) return;
+        setRepos(r.repos);
+        setReposFromServer(r.fromServer);
+        setForm((f) => {
+          if (f.repoPath) return f;
+          const first = r.repos[0];
+          return first
+            ? { ...f, repoPath: first.path, tip: f.tip || first.currentBranch || "" }
+            : f;
+        });
+      }, setError);
+    }
     return () => {
       live = false;
     };
-  }, [api, summary]);
+    // `repoOptions` is read for the old selection's branch only, so a change
+    // to it doesn't list the folder again.
+  }, [api, summary, folderPath]);
+
+  function showFolder(path: string) {
+    if (!summary) return;
+    setError(null);
+    setListedFolder(null);
+    setFolder({ projectId: summary.project.id, path });
+  }
+
+  async function browse() {
+    if (!summary || !pickDirectory) return;
+    let chosen: string | null;
+    try {
+      chosen = await pickDirectory(summary.project.root);
+    } catch (err) {
+      setError(err);
+      return;
+    }
+    // The dialog answers with a path on this PC; the engine reads the
+    // container's path, which differs on Windows.
+    if (chosen) showFolder(defaultContainerPath(chosen));
+  }
+
+  function listTypedFolder() {
+    const typed = folderText.trim();
+    if (typed) showFolder(defaultContainerPath(typed));
+  }
 
   useEffect(() => {
     if (!form.projectId || !form.repoPath) return;
@@ -140,7 +242,7 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
     if (form.repoPath && !list.some((r) => r.path === form.repoPath)) {
       list.unshift({
         path: form.repoPath,
-        name: `${form.repoPath} (box worktree)`,
+        name: form.boxId ? `${form.repoPath} (box worktree)` : form.repoPath,
         currentBranch: null,
         headSha: null,
         dirty: false,
@@ -149,6 +251,13 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
     return list;
   }, [repos, form.repoPath]);
   const repo = repoOptions.find((r) => r.path === form.repoPath) ?? null;
+  const shownFolder = useMemo(() => {
+    const shown = listedFolder ?? folderPath ?? "";
+    const root = summary ? defaultContainerPath(summary.project.root).replace(/\/+$/, "") : "";
+    if (root === "") return shown;
+    if (shown === root) return "the project root";
+    return shown.startsWith(`${root}/`) ? shown.slice(root.length + 1) : shown;
+  }, [listedFolder, folderPath, summary]);
 
   const knownBases = useMemo(
     () =>
@@ -245,7 +354,10 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
             <Field label="Container">
               <select
                 value={form.projectId}
-                onChange={(e) => update({ projectId: e.target.value, repoPath: "", boxId: "" })}
+                onChange={(e) => {
+                  setFolder(null);
+                  update({ projectId: e.target.value, repoPath: "", boxId: "" });
+                }}
               >
                 <option value="">Select a project container</option>
                 {projects.map((p) => (
@@ -259,21 +371,87 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
             <Field
               label="Repository"
               hint={
-                reposFromServer
-                  ? undefined
-                  : "The server can't list repositories yet; showing the project's primary repository."
+                folderPath !== null
+                  ? repos.length > 0
+                    ? `Repositories in ${shownFolder} and their worktrees.`
+                    : `No repositories in ${shownFolder}.`
+                  : reposFromServer
+                    ? undefined
+                    : "The server can't list repositories yet; showing the project's primary repository."
               }
             >
-              <select value={form.repoPath} onChange={(e) => update({ repoPath: e.target.value })}>
+              <select
+                value={form.repoPath}
+                onChange={(e) => {
+                  const path = e.target.value;
+                  setForm((f) =>
+                    path === ""
+                      ? withRepo(f, repoOptions, null)
+                      : withRepo(f, repoOptions, repoOptions.find((r) => r.path === path) ?? null),
+                  );
+                  setPreview(null);
+                }}
+              >
                 <option value="">Select a repository</option>
                 {repoOptions.map((r) => (
                   <option key={r.path} value={r.path}>
-                    {r.name}
-                    {r.dirty ? " (uncommitted changes)" : ""}
+                    {repoLabel(r)}
                   </option>
                 ))}
               </select>
             </Field>
+            {canBrowse ? (
+              <div className="row">
+                <button type="button" disabled={!summary} onClick={() => void browse()}>
+                  Browse...
+                </button>
+                {folderPath !== null ? (
+                  <button type="button" onClick={() => setFolder(null)}>
+                    Show the default list
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <Field
+                  label="Folder"
+                  hint="A folder in the project, from the project root or as an absolute path. The Repository list then shows its repositories and their worktrees."
+                >
+                  <input
+                    value={folderText}
+                    placeholder="repos"
+                    onChange={(e) => setFolderText(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter lists the folder instead of starting the run.
+                      if (e.key !== "Enter") return;
+                      e.preventDefault();
+                      listTypedFolder();
+                    }}
+                  />
+                </Field>
+                <div className="row">
+                  <button
+                    type="button"
+                    disabled={!summary || folderText.trim() === ""}
+                    onClick={listTypedFolder}
+                  >
+                    List repositories
+                  </button>
+                  {folderPath !== null ? (
+                    <button type="button" onClick={() => setFolder(null)}>
+                      Show the default list
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            )}
+            {form.projectId && form.repoPath ? (
+              <p className="small">
+                <a href={href("/policy", { project: form.projectId, repo: form.repoPath })}>
+                  Edit this repository's policy
+                </a>
+              </p>
+            ) : null}
             {form.boxId ? <p className="muted small">For box {form.boxId}</p> : null}
           </fieldset>
 
@@ -690,6 +868,11 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
               </>
             )}
           </p>
+          {preview.policyFile ? (
+            <p className="muted small">
+              Policy file: <code>{preview.policyFile}</code>
+            </p>
+          ) : null}
           {preview.excluded ? (
             <details aria-label="Excluded files">
               <summary>Excluded files: {preview.excluded.count}</summary>

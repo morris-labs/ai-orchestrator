@@ -6,6 +6,54 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The review run launcher has a **Browse...** button next to the
+  **Repository** list. It opens the native folder dialog at the project root,
+  and the list then shows every Git repository in the chosen folder and
+  every worktree of each, wherever the worktree lives, and selects the
+  folder's own repository when it is one. **Show the default list** goes
+  back. Without the dialog, or for a project on another machine or reached
+  through a hub, a **Folder** field takes the path instead. The
+  `projects.repos.list` and `engine.repos.list` routes take an optional
+  `folder` query for this listing, refuse a folder outside the project root,
+  and get the longer timeout of slow engine routes.
+- The Review app's **Policy** editor edits the policy of one repository in
+  the project. In the run launcher, click **Edit this repository's policy**.
+  The `projects.policy.get` and `projects.policy.put` routes take an optional
+  `repo` query, and refuse a repository outside the project root.
+
+### Fixed
+
+- The review run launcher's default list also holds the Git repositories
+  nested in a project's folders, such as `repos/app`. Before, a repository
+  that wasn't the root or a worktree couldn't be picked, so its branches and
+  its `origin/main` base weren't found. Each entry other than the root shows
+  its path from the project root, its branch, and the uncommitted-changes
+  marker. The folder walk reads four folder levels and skips hidden folders,
+  symbolic links, and dependency and build folders.
+- The engine's branch lookup accepts every repository and worktree that a
+  listing returns, including a worktree outside the project root.
+- In the review run launcher, a tip that followed the selected repository's
+  branch follows a newly selected repository's branch.
+- A review run, a preview, a build, and build planning load the policy from
+  the reviewed repository's own `.aio/policy.yaml` file, then from the file of
+  the repository a linked worktree belongs to, and then from the project
+  root's file. Before, every repository took the project root's policy, whose
+  globs might not fit a nested repository. The run state and the preview
+  record the file in a `policyFile` field, and the Review app shows it as
+  **Policy file** in the launcher's preview and on the run's page.
+- The engine uses the project's policy path setting, which
+  `aio project set --policy-path` and the `projects.update` route set and
+  the Review app's **Policy** editor already wrote to. Before, the setting
+  never reached the engine, so runs read `<root>/.aio/policy.yaml` whatever
+  it named. The server writes the setting to the `project-settings.json` file
+  in the engine's read-only config folder when the container starts or is
+  reused and when the setting changes, and the engine reads it on each policy
+  load. The setting names the project's policy file for the project root and
+  its worktrees, and for a nested repository without its own
+  `.aio/policy.yaml` file.
+
 ## [3.8.3] - 2026-12-02
 
 ### Fixed

@@ -49,6 +49,28 @@ function handlers(text?: string) {
 }
 
 describe("Policy", () => {
+  it("edits the policy of one repository in the project", async () => {
+    const repo = "/home/user/src/example-app/repos/lib";
+    const { server } = renderWithStore(
+      <Policy projectId={PROJECT} repo={repo} />,
+      handlers("version: 1\n"),
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Risk paths/)).toHaveValue("src/auth/**"));
+    expect(server.callsTo("projects.policy.get")[0]!.query).toEqual({ repo });
+    expect(screen.getByText(repo)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit the project's policy" })).toHaveAttribute(
+      "href",
+      `#/policy?project=${PROJECT}`,
+    );
+    fireEvent.change(screen.getByLabelText(/^Group size limit/), { target: { value: "250" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.callsTo("projects.policy.put")).toHaveLength(1));
+    expect(server.callsTo("projects.policy.put")[0]!.query).toEqual({
+      repo,
+      baseRevision: "sha256:one",
+    });
+  });
+
   it("loads the policy into the form and saves edits", async () => {
     const { server } = renderWithStore(<Policy projectId={PROJECT} />, handlers());
     await waitFor(() => expect(screen.getByLabelText(/^Risk paths/)).toHaveValue("src/auth/**"));

@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Launcher } from "../src/screens/Launcher.js";
 import { DEFAULT_FORM, buildRunRequest } from "../src/screens/launcherModel.js";
+import { EMPTY_REFS } from "../src/lib/repos.js";
 import { BOX, PROJECT, boxView, lastRun, project } from "./helpers/data.js";
 import { FakeApiError } from "@aio/ui/testing";
 import { renderWithStore } from "./helpers/render.js";
@@ -27,6 +28,7 @@ const preview = {
     ],
   },
   dirty: true,
+  policyFile: "/home/user/src/example-app/.aio/policy.yaml",
   groups: [
     {
       id: "g1",
@@ -109,6 +111,7 @@ describe("Launcher", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Preview groups" }));
     expect(await screen.findByText(/2 groups, 312 changed lines/)).toBeInTheDocument();
+    expect(screen.getByText("/home/user/src/example-app/.aio/policy.yaml")).toBeInTheDocument();
     expect(screen.getByLabelText(/^Depth/)).toHaveValue("standard");
     expect(screen.getByLabelText("Token estimate")).toHaveTextContent(
       /about 3,200,000.*likely 1,900,000 to 5,100,000.*rough estimate.*2 groups/,
@@ -499,5 +502,149 @@ describe("Launcher", () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/^Repository/)).toHaveValue("/home/user/src/other-app"),
     );
+  });
+});
+
+describe("Launcher folder browsing", () => {
+  const ROOT = "/home/user/src/example-app";
+  const NESTED = `${ROOT}/repos/WideTrial`;
+  const OUTSIDE_WORKTREE = "/home/user/src/wide-trial-fix";
+  const repo = (path: string, name: string, currentBranch: string, dirty = false) => ({
+    path,
+    name,
+    currentBranch,
+    headSha: "abcdef1",
+    dirty,
+  });
+  const folderHandlers = () => ({
+    ...handlers(),
+    "projects.repos.list": (r: { query: Record<string, unknown> }) =>
+      r.query.folder === undefined
+        ? { repos: [repo(ROOT, "example-app", "feature/x")] }
+        : {
+            folder: NESTED,
+            repos: [
+              repo(NESTED, "repos/WideTrial", "main"),
+              repo(OUTSIDE_WORKTREE, "../wide-trial-fix", "fix/crash", true),
+            ],
+          },
+    "projects.repos.refs": () => ({ ...EMPTY_REFS, localBranches: ["main"] }),
+  });
+
+  afterEach(() => {
+    delete (globalThis as { aio?: unknown }).aio;
+  });
+
+  it("lists a browsed folder's repositories and worktrees, and selects the folder's own", async () => {
+    const pickDirectory = vi.fn(async () => NESTED);
+    (globalThis as { aio?: unknown }).aio = {
+      takeToken: () => null,
+      serverUrl: null,
+      pickDirectory,
+    };
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: PROJECT, box: null }} />,
+      folderHandlers(),
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    expect(screen.getByLabelText("Tip branch")).toHaveValue("feature/x");
+    expect(screen.queryByLabelText("Folder")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Browse..." }));
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(NESTED));
+    expect(pickDirectory).toHaveBeenCalledWith(ROOT);
+    expect(server.callsTo("projects.repos.list").at(-1)!.query).toEqual({ folder: NESTED });
+    expect(screen.getByRole("option", { name: "repos/WideTrial (main)" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "../wide-trial-fix (fix/crash, uncommitted changes)" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "example-app (feature/x)" })).toBeNull();
+    expect(screen.getByText("Repositories in repos/WideTrial and their worktrees.")).toBeVisible();
+    // The tip that followed the old selection follows the new one.
+    expect(screen.getByLabelText("Tip branch")).toHaveValue("main");
+
+    fireEvent.change(screen.getByLabelText(/^Repository/), {
+      target: { value: OUTSIDE_WORKTREE },
+    });
+    expect(screen.getByLabelText("Tip branch")).toHaveValue("fix/crash");
+    expect(screen.getByRole("link", { name: "Edit this repository's policy" })).toHaveAttribute(
+      "href",
+      `#/policy?project=${PROJECT}&repo=${encodeURIComponent(OUTSIDE_WORKTREE)}`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview groups" }));
+    await waitFor(() => expect(server.callsTo("runs.preview")).toHaveLength(1));
+    expect(server.callsTo("runs.preview")[0]!.body).toMatchObject({ repoPath: OUTSIDE_WORKTREE });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(server.callsTo("runs.create")).toHaveLength(1));
+    expect(server.callsTo("runs.create")[0]!.body).toMatchObject({
+      repoPath: OUTSIDE_WORKTREE,
+      tip: "fix/crash",
+    });
+  });
+
+  it("goes back to the default list", async () => {
+    (globalThis as { aio?: unknown }).aio = {
+      takeToken: () => null,
+      serverUrl: null,
+      pickDirectory: async () => NESTED,
+    };
+    renderWithStore(<Launcher prefill={{ project: PROJECT, box: null }} />, folderHandlers());
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    fireEvent.click(screen.getByRole("button", { name: "Browse..." }));
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(NESTED));
+    fireEvent.click(screen.getByRole("button", { name: "Show the default list" }));
+    expect(await screen.findByRole("option", { name: "example-app (feature/x)" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show the default list" })).toBeNull();
+  });
+
+  it("keeps the list when the dialog is canceled", async () => {
+    (globalThis as { aio?: unknown }).aio = {
+      takeToken: () => null,
+      serverUrl: null,
+      pickDirectory: async () => null,
+    };
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: PROJECT, box: null }} />,
+      folderHandlers(),
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    fireEvent.click(screen.getByRole("button", { name: "Browse..." }));
+    await act(async () => {});
+    expect(server.callsTo("projects.repos.list").every((c) => c.query.folder === undefined)).toBe(
+      true,
+    );
+    expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT);
+  });
+
+  it("takes a typed folder without the native dialog, and Enter lists it", async () => {
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: PROJECT, box: null }} />,
+      folderHandlers(),
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    expect(screen.queryByRole("button", { name: "Browse..." })).toBeNull();
+    const field = screen.getByLabelText(/^Folder/);
+    fireEvent.change(field, { target: { value: "repos/WideTrial" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(NESTED));
+    expect(server.callsTo("projects.repos.list").at(-1)!.query).toEqual({
+      folder: "repos/WideTrial",
+    });
+    expect(server.callsTo("runs.create")).toHaveLength(0);
+  });
+
+  it("shows the engine's refusal of a folder outside the project root", async () => {
+    renderWithStore(<Launcher prefill={{ project: PROJECT, box: null }} />, {
+      ...folderHandlers(),
+      "projects.repos.list": (r: { query: Record<string, unknown> }) => {
+        if (r.query.folder === undefined) return { repos: [repo(ROOT, "example-app", "main")] };
+        throw new FakeApiError("validation", "The folder /etc is outside the project root.", 400);
+      },
+    });
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    fireEvent.change(screen.getByLabelText(/^Folder/), { target: { value: "/etc" } });
+    fireEvent.click(screen.getByRole("button", { name: "List repositories" }));
+    expect(await screen.findByText(/outside the project root/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT);
   });
 });

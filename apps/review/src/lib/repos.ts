@@ -50,6 +50,33 @@ export async function listRepos(
   }
 }
 
+/**
+ * Lists the repositories in `folder`, as the project's container sees it or
+ * relative to the project root, and every worktree of each. `folder` is the
+ * resolved folder, which names the folder's own repository when it is one.
+ * The fallback doesn't cover this listing: a refused folder is an error.
+ */
+export async function listFolderRepos(
+  api: ApiClient,
+  projectId: string,
+  folder: string,
+): Promise<{ repos: RepoInfo[]; folder: string | null }> {
+  const listed = await api.call("projects.repos.list", {
+    params: { projectId },
+    query: { folder },
+  });
+  return { repos: listed.repos, folder: listed.folder ?? null };
+}
+
+/** A repository's option text: its name, branch, and uncommitted-changes marker. */
+export function repoLabel(repo: RepoInfo): string {
+  const notes = [
+    ...(repo.currentBranch ? [repo.currentBranch] : repo.headSha ? ["detached"] : []),
+    ...(repo.dirty ? ["uncommitted changes"] : []),
+  ];
+  return notes.length > 0 ? `${repo.name} (${notes.join(", ")})` : repo.name;
+}
+
 export async function listRefs(
   api: ApiClient,
   projectId: string,

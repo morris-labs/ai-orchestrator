@@ -46,7 +46,11 @@ export interface HealthInfo {
 export interface HandlerDeps {
   runs: RunManager;
   builds: BuildManager;
-  repos: { list(): Promise<RepoInfo[]>; refs(repo: string, fetch?: boolean): Promise<RepoRefs> };
+  repos: {
+    list(): Promise<RepoInfo[]>;
+    listFolder(folder: string): Promise<{ folder: string; repos: RepoInfo[] }>;
+    refs(repo: string, fetch?: boolean): Promise<RepoRefs>;
+  };
   ports: { list(): Listener[] };
   health: () => HealthInfo;
 }
@@ -71,7 +75,10 @@ export function createHandlers(deps: HandlerDeps): EngineHandlers {
   const run = (i: { params: Record<string, string> }) => param(i, "runId");
   return {
     "engine.health": () => deps.health(),
-    "engine.repos.list": async () => ({ repos: await deps.repos.list() }),
+    "engine.repos.list": async (i) =>
+      i.query.folder === undefined
+        ? { repos: await deps.repos.list() }
+        : deps.repos.listFolder(i.query.folder),
     "engine.repos.refs": (i) => deps.repos.refs(i.query.repo, i.query.fetch === "true"),
     "engine.runs.list": async (i) => ({ runs: await runs.list(i.query) }),
     "engine.runs.preview": (i) => runs.preview(i.body),

@@ -31,6 +31,29 @@ export function revisionOf(text: string | null): string {
   return `sha256:${createHash("sha256").update(text).digest("hex")}`;
 }
 
+/**
+ * The main worktree of the linked worktree at `dir`, read from its `.git`
+ * file and the `commondir` file it points to, or `null` for a folder that
+ * isn't a linked worktree. The engine's `policy/load.ts` file reads it the
+ * same way to pick a run's policy file.
+ */
+export function mainWorktree(dir: string): string | null {
+  try {
+    const dotGit = path.join(dir, ".git");
+    if (!fs.statSync(dotGit).isFile()) return null;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"));
+    if (!match) return null;
+    const gitDir = path.resolve(dir, match[1]!.trim());
+    const common = path.resolve(
+      gitDir,
+      fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim(),
+    );
+    return path.basename(common) === ".git" ? path.dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
 function readText(file: string): string | null {
   try {
     return fs.readFileSync(file, "utf8");
