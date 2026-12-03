@@ -69,16 +69,23 @@ function repo(files: Record<string, string>): string {
 }
 
 /** A port that nothing listens on. */
+/**
+ * A free port below the kernel's ephemeral range (32768 and up on Linux).
+ * Ports from `listen(0)` come from that range, so another test's outgoing
+ * connection could take one, or a probe could connect to itself, and the
+ * check would then call the port busy.
+ */
 async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
+  for (let i = 0; i < 50; i++) {
+    const port = 20000 + Math.floor(Math.random() * 12000);
+    const free = await new Promise<boolean>((resolve) => {
+      const server = createServer();
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error("No free port between 20000 and 32000.");
 }
 
 function commands(input: Partial<Record<keyof BuildCommands, unknown>> = {}): BuildCommands {
