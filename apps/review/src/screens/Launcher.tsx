@@ -147,7 +147,8 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
   const [folderText, setFolderText] = useState("");
   // The folder the engine listed, resolved, for the hint.
   const [listedFolder, setListedFolder] = useState<string | null>(null);
-  const folderPath = folder !== null && folder.projectId === summary?.project.id ? folder.path : null;
+  const folderPath =
+    folder !== null && folder.projectId === summary?.project.id ? folder.path : null;
 
   useEffect(() => {
     if (!summary) {
@@ -188,7 +189,9 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
         setForm((f) => {
           if (f.repoPath) return f;
           const first = r.repos[0];
-          return first ? { ...f, repoPath: first.path, tip: f.tip || first.currentBranch || "" } : f;
+          return first
+            ? { ...f, repoPath: first.path, tip: f.tip || first.currentBranch || "" }
+            : f;
         });
       }, setError);
     }
@@ -384,11 +387,7 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
                   setForm((f) =>
                     path === ""
                       ? withRepo(f, repoOptions, null)
-                      : withRepo(
-                          f,
-                          repoOptions,
-                          repoOptions.find((r) => r.path === path) ?? null,
-                        ),
+                      : withRepo(f, repoOptions, repoOptions.find((r) => r.path === path) ?? null),
                   );
                   setPreview(null);
                 }}

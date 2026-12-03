@@ -535,7 +535,11 @@ describe("Launcher folder browsing", () => {
 
   it("lists a browsed folder's repositories and worktrees, and selects the folder's own", async () => {
     const pickDirectory = vi.fn(async () => NESTED);
-    (globalThis as { aio?: unknown }).aio = { takeToken: () => null, serverUrl: null, pickDirectory };
+    (globalThis as { aio?: unknown }).aio = {
+      takeToken: () => null,
+      serverUrl: null,
+      pickDirectory,
+    };
     const { server } = renderWithStore(
       <Launcher prefill={{ project: PROJECT, box: null }} />,
       folderHandlers(),
