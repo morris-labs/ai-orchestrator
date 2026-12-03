@@ -10,6 +10,7 @@ const { contextBridge, ipcRenderer } = require("electron") as typeof Electron;
 const config = ipcRenderer.sendSync("aio:config") as {
   serverUrl: string | null;
   appVersion: string;
+  localServer?: boolean;
 };
 let tokenTaken = false;
 
@@ -33,6 +34,13 @@ contextBridge.exposeInMainWorld("aio", {
   serverUrl: config.serverUrl,
   appVersion: config.appVersion,
   relaunch: () => ipcRenderer.send("aio:relaunch"),
+  // A folder this PC's dialog picks exists only for a server on this PC.
+  ...(config.localServer === false
+    ? {}
+    : {
+        pickDirectory: (defaultPath?: string) =>
+          ipcRenderer.invoke("aio:pick-directory", defaultPath) as Promise<string | null>,
+      }),
   onNavigate(listener: (hash: string) => void) {
     navigateListener = listener;
     if (pendingHash !== null) {

@@ -116,6 +116,40 @@ describe("the launcher on another machine", () => {
   });
 });
 
+describe("folder browsing across machines", () => {
+  afterEach(() => {
+    delete (globalThis as { aio?: unknown }).aio;
+  });
+
+  it.each([
+    ["this PC", "local", true],
+    ["another machine", "m1", false],
+  ])("offers the native dialog for a project on %s: %s", async (_where, id, browse) => {
+    (globalThis as { aio?: unknown }).aio = {
+      takeToken: () => null,
+      serverUrl: null,
+      pickDirectory: async () => null,
+    };
+    const { local, build, fleet } = setup();
+    await fleet.refresh();
+    for (const s of [local, build]) {
+      s.on("projects.list", () => ({ projects: [project] }));
+      s.on("projects.repos.refs", () => EMPTY_REFS);
+    }
+    fleet.select(id);
+    render(
+      <FleetProvider fleet={fleet}>
+        <StoreProvider store={fleet.storeFor(id)}>
+          <Launcher prefill={{ project: project.project.id, box: null }} />
+        </StoreProvider>
+      </FleetProvider>,
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).not.toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Browse..." }) !== null).toBe(browse);
+    expect(screen.queryByLabelText(/^Folder/) !== null).toBe(!browse);
+  });
+});
+
 describe("parallel calls on another machine", () => {
   async function startWithParallelCalls(
     capabilities: string[],

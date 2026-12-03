@@ -10,6 +10,12 @@ export interface AioBridge {
   takeToken(): string | null;
   serverUrl: string | null;
   onNavigate?(listener: (hash: string) => void): () => void;
+  /**
+   * Opens the native folder dialog at `defaultPath` and resolves to the
+   * chosen folder, or `null` when the dialog is canceled. Absent when the
+   * app's server runs on another machine.
+   */
+  pickDirectory?(defaultPath?: string): Promise<string | null>;
 }
 
 /** The bridge, or `undefined` in a plain browser. */

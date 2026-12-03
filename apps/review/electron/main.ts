@@ -33,10 +33,12 @@ import {
   Notification,
   Tray,
   app,
+  dialog,
   ipcMain,
   nativeImage,
   session,
   shell,
+  type OpenDialogOptions,
 } from "electron";
 import {
   APP_USER_MODEL_ID,
@@ -411,7 +413,24 @@ if (!app.requestSingleInstanceLock()) {
   });
   ipcMain.on("aio:config", (e) => {
     // Under the Vite dev server the page calls its own origin, which proxies to the server.
-    e.returnValue = { serverUrl: DEV_URL ? null : config.serverUrl, appVersion: app.getVersion() };
+    e.returnValue = {
+      serverUrl: DEV_URL ? null : config.serverUrl,
+      appVersion: app.getVersion(),
+      // Through a hub the server runs on another machine, where a folder
+      // that this PC's dialog picks doesn't exist.
+      localServer: hubProxy === null,
+    };
+  });
+  // Picks a folder with the native dialog, for the run launcher's Browse button.
+  ipcMain.handle("aio:pick-directory", async (e, defaultPath?: unknown) => {
+    const url = e.senderFrame?.url;
+    if (typeof url !== "string" || !isAppPage(url, APP_PAGES)) return null;
+    const opts: OpenDialogOptions = {
+      properties: ["openDirectory"],
+      ...(typeof defaultPath === "string" && defaultPath !== "" ? { defaultPath } : {}),
+    };
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return res.canceled ? null : (res.filePaths[0] ?? null);
   });
   // The preload asks once per page load and hands the token to the page once.
   ipcMain.on("aio:token", (e) => {
