@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { gateFailureLine, runTaskGate } from "../../src/build/gate.js";
 import { runRedCheck } from "../../src/build/red-check.js";
 import {
+  inTestEnvironment,
   leadingAssignments,
   listedTestCommand,
   runListedTest,
@@ -121,6 +122,29 @@ describe("setupNote", () => {
     expect(note).toContain("`PATH=/usr/bin:$PATH make deps` in `native`");
     expect(note).toMatch(/already installed/);
     expect(note).toMatch(/rerun/i);
+  });
+
+  it("exports the assignments before a compound command, which can't take them in front", async () => {
+    const commands = { test: [{ command: "DEMO_MODE=on node --test" }] };
+    const line = inTestEnvironment(
+      'if [ "$DEMO_MODE" = on ]; then exit 0; else exit 1; fi',
+      commands,
+    );
+    expect(line).toBe(
+      'export DEMO_MODE=on; if [ "$DEMO_MODE" = on ]; then exit 0; else exit 1; fi',
+    );
+    expect(inTestEnvironment("( exit 0 )", commands)).toBe("export DEMO_MODE=on; ( exit 0 )");
+    expect(inTestEnvironment("pnpm install", commands)).toBe("DEMO_MODE=on pnpm install");
+    expect(inTestEnvironment("echo 'a && b'", commands)).toBe("DEMO_MODE=on echo 'a && b'");
+    // In front of a list, an assignment would reach only its first command.
+    expect(inTestEnvironment("pnpm install && pnpm build", commands)).toBe(
+      "export DEMO_MODE=on; pnpm install && pnpm build",
+    );
+    expect(inTestEnvironment("make\nmake test", commands)).toBe(
+      "export DEMO_MODE=on; make\nmake test",
+    );
+    const run = await new ShellRunner().run(line, [], { cwd: process.cwd() });
+    expect(run.exitCode).toBe(0);
   });
 
   it("says the build has no setup commands when the plan lists none", () => {
