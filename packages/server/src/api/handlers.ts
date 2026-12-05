@@ -65,6 +65,7 @@ const RUN_PROXY_KEYS = [
   "findings.list",
   "findings.get",
   "findings.waive",
+  "findings.answerIntent",
 ] as const;
 type RunProxyKey = (typeof RUN_PROXY_KEYS)[number];
 

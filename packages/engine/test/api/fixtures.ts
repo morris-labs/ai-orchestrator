@@ -138,6 +138,7 @@ export function fakeRunManager(): {
     findings: vi.fn(async () => [finding]),
     finding: vi.fn(async (_r: string, id: string) => (id === finding.id ? detail : null)),
     waive: vi.fn(async () => ({ ...finding, verdict: "waived" })),
+    answerIntent: vi.fn(async () => ({ ...finding, verdict: "confirmed" })),
     usageSamples: vi.fn(async () => [usageSample]),
     activeRunCount: vi.fn(() => 1),
     close: vi.fn(async () => {}),

@@ -374,6 +374,12 @@ describe("RouteOf", () => {
     type Waive = RouteOf<"engine.findings.waive">;
     expectTypeOf<Waive["params"]>().toEqualTypeOf<{ runId: string; findingId: string }>();
     expectTypeOf<Waive["body"]>().toEqualTypeOf<{ reason: string }>();
+    type Answer = RouteOf<"engine.findings.answerIntent">;
+    expectTypeOf<Answer["params"]>().toEqualTypeOf<{ runId: string; findingId: string }>();
+    expectTypeOf<Answer["body"]>().toEqualTypeOf<{
+      answer: "intended" | "not_intended";
+      note?: string | undefined;
+    }>();
     type Events = RouteOf<"events.stream">;
     expectTypeOf<Events["kind"]>().toEqualTypeOf<"ws">();
     expectTypeOf<

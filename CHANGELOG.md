@@ -30,6 +30,13 @@ section's heading must have the form `## [X.Y.Z]`.
   agree against a higher source of intent. The finding stays pending with an
   `intentQuestion` for a person, doesn't hold the run open, and appears in a
   build's pull request under **Review intent questions**.
+- A person answers an intent question with `aio review answer RUN_ID
+  FINDING_ID intended|not-intended [--note TEXT]`, the Findings screen's
+  **Intended** and **Not intended** buttons, or the `findings.answerIntent`
+  route. `intended` disproves the finding and `not-intended` confirms it; a
+  finished run that fixes goes back to its fix stage. The history entry
+  keeps the answer as `intentAnswer`. A run that ends with unanswered intent
+  questions names them in a notice.
 - `aio review start`, `aio-box-review start`, and `aio-drive review start`
   take `--intent TEXT`, `--intent-file FILE`, and `--intent-pr`. Servers list
   the `runs.intent.v1` capability, and `aio review start` refuses the options

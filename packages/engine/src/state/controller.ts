@@ -15,6 +15,7 @@ import {
   type RunRetry,
   type RunState,
   type Vendor,
+  type IntentAnswer,
 } from "@aio/contracts";
 import type { z } from "zod";
 import { EngineError } from "../api/core-interface.js";
@@ -637,6 +638,61 @@ export class RunController {
     } finally {
       this.retrying = false;
     }
+  }
+
+  /**
+   * Records a person's answer to a finding's intent question. `intended`
+   * disproves the finding and `not_intended` confirms it, with the question
+   * and the answer as evidence and the answer in the history entry. A run
+   * that fixes and finished before pre-push fixing ended goes back to its
+   * fix stage, so the confirmed finding reaches the fixer like any other.
+   */
+  async answerIntent(findingId: string, answer: IntentAnswer): Promise<Finding> {
+    const ctx = this.ctx;
+    const f = ctx.findingById(findingId);
+    if (!f) throw new InvalidStateError(`The run has no finding ${findingId}.`);
+    if (f.verdict !== "pending" || f.intentQuestion === undefined) {
+      throw new InvalidStateError(`Finding ${findingId} has no intent question to answer.`);
+    }
+    const question = f.intentQuestion;
+    const intended = answer.answer === "intended";
+    const evidence = [
+      `Intent question: ${question}`,
+      intended
+        ? "A person answered that the code does what is meant."
+        : "A person answered that the code doesn't do what is meant.",
+      ...(answer.note ? [`Note: ${answer.note}`] : []),
+    ].join("\n");
+    delete f.intentQuestion;
+    await ctx.setVerdict(
+      f,
+      intended ? "disproved" : "confirmed",
+      { kind: "human" },
+      evidence,
+      {},
+      { intentAnswer: answer },
+    );
+    if (!intended && this.reopensForFix()) {
+      await ctx.setStage("fix");
+      await ctx.setStatus("running", { stopReason: null, finishedAt: undefined });
+      this.drive();
+    }
+    return structuredClone(f);
+  }
+
+  /**
+   * True when a confirmed answer must restart the run to reach the fixer:
+   * a finished pre-push run that fixes. An active run reaches it on its own.
+   */
+  private reopensForFix(): boolean {
+    const ctx = this.ctx;
+    return (
+      !this.active &&
+      ctx.state.status === "finished" &&
+      ctx.state.stage === "done" &&
+      !ctx.state.request.readOnly &&
+      ctx.eng.phase === "pre-push"
+    );
   }
 
   /** Waives one finding outside a decision. */

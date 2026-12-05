@@ -1849,6 +1849,30 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       print(r, () => findingRows(r.findings));
     });
 
+  review
+    .command("answer")
+    .description(
+      "Answer a finding's intent question: intended disproves it, and not-intended confirms it, so a run that fixes sends it to the fixer.",
+    )
+    .argument("<runId>")
+    .argument("<findingId>")
+    .argument(
+      "<answer>",
+      "intended or not-intended.",
+      choice(["intended", "not-intended"] as const),
+    )
+    .option("--note <text>", "Why, for the finding's history.")
+    .action(async (runId: string, findingId: string, answer: string, o: { note?: string }) => {
+      const f = await client().call("findings.answerIntent", {
+        params: { runId, findingId },
+        body: {
+          answer: answer === "intended" ? "intended" : "not_intended",
+          ...(o.note !== undefined ? { note: o.note } : {}),
+        },
+      });
+      print(f, () => `${f.id} is ${f.verdict}.\n`);
+    });
+
   const decide = review
     .command("decide")
     .description("Answer the decision a run waits for.")

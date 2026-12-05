@@ -1045,10 +1045,35 @@ question a person must decide.
 An intent question leaves the finding `pending` with its `intentQuestion`
 field set. The finding doesn't hold the run open, no disprover checks it
 again, and a retry keeps it. A run that ends with one stops at
-`clean_with_followups`. `aio review findings` shows the verdict as
+`clean_with_followups`, with a notice that names each finding that waits for
+an answer. `aio review findings` shows the verdict as
 `pending (intent question)`, `aio-box-review` lists each question, and a
-build's pull request lists them under **Review intent questions**. To close
-one, decide which behavior is meant, then waive the finding or fix the code.
+build's pull request lists them under **Review intent questions**.
+
+To answer an intent question, run the following command:
+
+```bash
+aio review answer RUN_ID FINDING_ID ANSWER --note NOTE
+
+```
+
+Replace the following:
+
+- `RUN_ID`: the ID of the review run
+- `FINDING_ID`: the ID of the finding, such as `F-0201`
+- `ANSWER`: `intended` when the code does what is meant, or `not-intended`
+  when it doesn't
+- `NOTE`: optional, why, in your words
+
+`intended` disproves the finding, and `not-intended` confirms it. The
+question, the answer, and the note become the finding's evidence, and the
+history entry keeps the answer as `intentAnswer`. In a run that fixes, a
+confirmed finding goes to the fixer like any other: a finished pre-push run
+goes back to its fix stage. In the Review app, the Findings screen shows the
+question with **Intended** and **Not intended** buttons and a note field. In
+the server API, send `POST /api/v1/runs/RUN_ID/findings/FINDING_ID/intent-answer`
+with a body of `answer` (`intended` or `not_intended`) and an optional
+`note`.
 
 To give a run its statement of intent, pass one of the following options
 to `aio review start`, `aio-box-review start`, or `aio-drive review start`:

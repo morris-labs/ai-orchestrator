@@ -102,6 +102,7 @@ export function createHandlers(deps: HandlerDeps): EngineHandlers {
       return found(id, runs.finding(run(i), id), "finding");
     },
     "engine.findings.waive": (i) => runs.waive(run(i), param(i, "findingId"), i.body.reason),
+    "engine.findings.answerIntent": (i) => runs.answerIntent(run(i), param(i, "findingId"), i.body),
     "engine.usage.samples": async (i) => ({ samples: await runs.usageSamples(i.query) }),
     "engine.builds.create": (i) => deps.builds.start(i.body),
     "engine.builds.get": async (i) => {

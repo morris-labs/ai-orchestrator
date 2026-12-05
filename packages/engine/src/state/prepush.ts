@@ -305,6 +305,14 @@ export async function finish(ctx: RunContext, reason: StopReason): Promise<void>
       ctx.state.notices = [...(ctx.state.notices ?? []), notice];
     }
   }
+  const questions = ctx.findings.filter((f) => f.verdict === "pending" && f.intentQuestion);
+  if (questions.length > 0) {
+    const n = questions.length;
+    const notice = `The run waits for a person to answer ${n} intent ${n === 1 ? "question" : "questions"}: ${questions.map((f) => f.id).join(", ")}. Answer each with aio review answer RUN_ID FINDING_ID intended or not-intended, or on the Findings screen.`;
+    if (!ctx.state.notices?.includes(notice)) {
+      ctx.state.notices = [...(ctx.state.notices ?? []), notice];
+    }
+  }
   await summarizeRootCauses(ctx);
   await disposeCheckouts(ctx);
   await ctx.setStage("done");

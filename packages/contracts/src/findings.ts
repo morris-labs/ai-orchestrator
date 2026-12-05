@@ -80,6 +80,19 @@ export const SeverityChangeSchema = z.object({
 });
 export type SeverityChange = z.infer<typeof SeverityChangeSchema>;
 
+/**
+ * A person's answer to a finding's intent question. `intended`: the code
+ * does what is meant, so the finding is disproved. `not_intended`: it
+ * doesn't, so the finding is confirmed and, in a run that fixes, goes to
+ * the fixer.
+ */
+export const IntentAnswerSchema = z.object({
+  answer: z.enum(["intended", "not_intended"]),
+  /** Why, in the person's words, for the finding's history. */
+  note: z.string().trim().min(1).max(4000).optional(),
+});
+export type IntentAnswer = z.infer<typeof IntentAnswerSchema>;
+
 /** One verdict change in a finding's trail. */
 export const FindingHistoryEntrySchema = z.object({
   time: IsoDateTimeSchema,
@@ -90,6 +103,8 @@ export const FindingHistoryEntrySchema = z.object({
   round: z.number().int().positive().optional(),
   /** The severity change the entry made, when it made one. */
   severityChange: SeverityChangeSchema.optional(),
+  /** The person's answer to an intent question, on the entry it decided. */
+  intentAnswer: IntentAnswerSchema.optional(),
 });
 export type FindingHistoryEntry = z.infer<typeof FindingHistoryEntrySchema>;
 

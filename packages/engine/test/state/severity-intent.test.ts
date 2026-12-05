@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { EngineDeps, VendorAdapter } from "../../src/core.js";
 import type { GitHubClient, PrInfo } from "../../src/postpush/github.js";
 import { resolveRunIntent } from "../../src/state/intent.js";
-import { openFindings } from "../../src/state/prepush.js";
+import { finish, openFindings } from "../../src/state/prepush.js";
 import { verifyCandidates, verifyPending } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
 
@@ -281,5 +281,104 @@ describe("a pull request as the source of intent", () => {
     const { ctx } = await makeRun({ request: { intent: { source: "owner", text: "Keep it." } } });
     await resolveRunIntent(ctx);
     expect(ctx.state.request.intent).toEqual({ source: "owner", text: "Keep it." });
+  });
+});
+
+describe("a person's answer to an intent question", () => {
+  const question = "The brief counts from the last completion; the code counts from today.";
+
+  async function waiting(request: Record<string, unknown> = {}, adapters?: EngineDeps["adapters"]) {
+    const made = await makeRun({
+      request: { depth: "standard", ...request },
+      ...(adapters ? { adapters } : {}),
+    });
+    const { ctx } = made;
+    const f = finding(1, ctx.state.id, UNDO_500);
+    f.intentQuestion = question;
+    ctx.findings = [f];
+    ctx.state.round = 1;
+    await ctx.setStage("done");
+    await ctx.setStatus("finished", { stopReason: "clean_with_followups" });
+    return made;
+  }
+
+  it("intended: disproves the finding with the answer as evidence, in the history", async () => {
+    const { run, ctx } = await waiting({ readOnly: true });
+    const f = await run.answerIntent("F-0001", {
+      answer: "intended",
+      note: "Editing N restarts the count on purpose.",
+    });
+    expect(f.verdict).toBe("disproved");
+    expect(f.intentQuestion).toBeUndefined();
+    expect(f.evidence).toContain(question);
+    expect(f.evidence).toContain("Editing N restarts the count on purpose.");
+    expect(f.history.at(-1)).toMatchObject({
+      verdict: "disproved",
+      actor: { kind: "human" },
+      intentAnswer: { answer: "intended", note: "Editing N restarts the count on purpose." },
+    });
+    expect(ctx.state.status).toBe("finished");
+  });
+
+  it("not intended: confirms the finding, and a read-only run stays finished", async () => {
+    const { run, ctx } = await waiting({ readOnly: true });
+    const f = await run.answerIntent("F-0001", { answer: "not_intended" });
+    expect(f.verdict).toBe("confirmed");
+    expect(f.history.at(-1)).toMatchObject({
+      verdict: "confirmed",
+      actor: { kind: "human" },
+      intentAnswer: { answer: "not_intended" },
+    });
+    expect(ctx.state.status).toBe("finished");
+  });
+
+  it("not intended: sends the finding to the fixer of a finished fixing run", async () => {
+    const fixed: string[][] = [];
+    const fixer = adapter("claude", {
+      fix: ({ prompt }) => {
+        const ids = [...prompt.matchAll(/F-\d{4}/g)].map((m) => m[0]);
+        fixed.push([...new Set(ids)]);
+        return {
+          fixed: [],
+          notFixed: ids.map((id) => ({ id, reason: "Left for a person." })),
+          summary: "",
+        };
+      },
+      confirm: () => ({ incomplete: [], findings: [] }),
+      review: () => ({ findings: [], ledger: [] }),
+      sweep: () => ({ findings: [] }),
+    });
+    const { run, ctx } = await waiting({ singleVendor: "claude" }, { claude: fixer });
+    await run.answerIntent("F-0001", {
+      answer: "not_intended",
+      note: "Count from the last completion.",
+    });
+    expect(ctx.state.status).toBe("running");
+    await run.settled();
+    expect(fixed[0]).toEqual(["F-0001"]);
+    expect(ctx.state.status).not.toBe("failed");
+    expect(ctx.state.error).toBeUndefined();
+  });
+
+  it("refuses a finding with no intent question, and an unknown finding", async () => {
+    const { run, ctx } = await waiting({ readOnly: true });
+    delete ctx.findings[0]!.intentQuestion;
+    await expect(run.answerIntent("F-0001", { answer: "intended" })).rejects.toThrow(
+      /no intent question/,
+    );
+    await expect(run.answerIntent("F-0099", { answer: "intended" })).rejects.toThrow(/F-0099/);
+  });
+});
+
+describe("a run that waits only on intent questions", () => {
+  it("says so in a notice that names the findings and how to answer", async () => {
+    const { ctx } = await makeRun({ request: { depth: "standard", readOnly: true } });
+    const f = finding(1, ctx.state.id, UNDO_500);
+    f.intentQuestion = "Which rule is meant?";
+    ctx.findings = [f];
+    await finish(ctx, "clean_with_followups");
+    expect(ctx.state.notices?.join("\n")).toMatch(
+      /waits for a person to answer 1 intent question: F-0001.*aio review answer/,
+    );
   });
 });

@@ -1211,6 +1211,20 @@ describe("review", () => {
     expect(out).toContain("confirmed (severity disputed: P2 to P3)");
   });
 
+  it("answers an intent question as intended or not intended, with a note", async () => {
+    server.on(`POST /api/v1/runs/${RUN}/findings/F-0001/intent-answer`, {
+      body: { ...finding, verdict: "confirmed" },
+    });
+    expect(
+      await cli(["review", "answer", RUN, "F-0001", "not-intended", "--note", "Count from it."]),
+    ).toBe(0);
+    expect(last()?.body).toEqual({ answer: "not_intended", note: "Count from it." });
+    expect(out).toContain("F-0001 is confirmed.");
+    expect(await cli(["review", "answer", RUN, "F-0001", "intended"])).toBe(0);
+    expect(last()?.body).toEqual({ answer: "intended" });
+    expect(await cli(["review", "answer", RUN, "F-0001", "maybe"])).toBe(2);
+  });
+
   it("lists findings with filters", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, { body: { findings: [finding] } });
     await cli(["review", "findings", RUN, "--severity", "P1", "--round", "2"]);

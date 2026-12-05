@@ -23,6 +23,7 @@ import type {
   Vendor,
   Verdict,
   WindowShareLine,
+  IntentAnswer,
 } from "@aio/contracts";
 import type {
   AdapterSet,
@@ -142,6 +143,8 @@ export interface RunManager {
   findings(runId: string, filter: FindingFilter): Promise<Finding[]>;
   finding(runId: string, findingId: string): Promise<FindingDetail | null>;
   waive(runId: string, findingId: string, reason: string): Promise<Finding>;
+  /** Records a person's answer to a finding's intent question. */
+  answerIntent(runId: string, findingId: string, answer: IntentAnswer): Promise<Finding>;
   usageSamples(filter: UsageFilter): Promise<TimedUsageSample[]>;
   /**
    * The number of runs that keep the container alive: pending, running,
