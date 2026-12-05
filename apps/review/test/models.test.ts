@@ -1,4 +1,5 @@
 import { DEFAULT_POLICY, defaultConfig, introducedLabel, VerdictSchema } from "@aio/contracts";
+import type { Finding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import {
   canWaive,
@@ -204,6 +205,31 @@ describe("filterFindings", () => {
     [{ ...NO_FILTER, verdict: "fixed" as const }, ["F-0001", "F-0003"]],
   ])("%o", (filter, want) => {
     expect(filterFindings(all, filter).map((f) => f.id)).toEqual(want);
+  });
+
+  it("ranks by severity, then reach, and lists a cluster's members after their representative", () => {
+    const [base] = all;
+    const f = (id: string, patch: Partial<Finding>): Finding => ({ ...base!, id, ...patch });
+    const ranked = filterFindings(
+      [
+        f("F-0101", { severity: "P3" }),
+        f("F-0102", { severity: "P2", duplicateOf: "F-0104" }),
+        f("F-0103", {
+          severity: "P2",
+          severityFields: {
+            impact: "wrong_result",
+            reach: "unusual_input_or_timing",
+            kind: "product_bug",
+          },
+        }),
+        f("F-0104", {
+          severity: "P2",
+          severityFields: { impact: "wrong_result", reach: "default_path", kind: "product_bug" },
+        }),
+      ],
+      NO_FILTER,
+    );
+    expect(ranked.map((x) => x.id)).toEqual(["F-0104", "F-0102", "F-0103", "F-0101"]);
   });
 
   it("lists every vendor that raised a finding", () => {

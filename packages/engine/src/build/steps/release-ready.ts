@@ -55,13 +55,14 @@ import { readFile, readdir } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
   BuildCriterion,
+  CoverageStatement,
   Escalation,
   EscalationResolve,
   Finding,
   RunState,
   StopReason,
 } from "@aio/contracts";
-import { waitsForPerson } from "@aio/contracts";
+import { coverageLines, stopReasonText, waitsForPerson } from "@aio/contracts";
 import { RunCancelled, describeError } from "../../calls/index.js";
 import type { GateCommandResult } from "../../gate/gate.js";
 import { untrusted } from "../../prompts/templates.js";
@@ -451,6 +452,33 @@ async function reviewNits(ctx: BuildContext): Promise<Finding[]> {
   return confirmed.filter((f) => f.severity === "nit" && f.fixCommit === undefined);
 }
 
+/** What the build's review run checked, or `null` when no run or statement is at hand. */
+async function reviewCoverage(
+  ctx: BuildContext,
+): Promise<{ run: RunState; coverage: CoverageStatement } | null> {
+  const runs = ctx.services.reviews;
+  const review = await ctx.store.readJson<{ runId: string }>(ctx.store.path("review", "run.json"));
+  if (!runs?.coverage || !review) return null;
+  const run = await runs.get(review.runId);
+  if (!run) return null;
+  return { run, coverage: await runs.coverage(review.runId) };
+}
+
+/**
+ * The coverage statement as Markdown: each line a bullet, and the lines
+ * under a heading line nested under it.
+ */
+function coverageSection(review: { run: RunState; coverage: CoverageStatement }): string[] {
+  return [
+    "## Review coverage",
+    "",
+    `The build's review run \`${review.run.id}\` ended: ${stopReasonText(review.run.stopReason)}. This is what it checked.`,
+    "",
+    ...coverageLines(review.coverage).map((l) => (l.startsWith("- ") ? `  ${l}` : `- ${l}`)),
+    "",
+  ];
+}
+
 function nitLine(f: Finding): string {
   const where = f.file ? ` \`${f.file}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}\`` : "";
   return `- [ ] ${f.id}${where}: ${f.title}`;
@@ -479,6 +507,7 @@ export function pullRequestBody(
   gate: FinalGateRecord,
   followUps: readonly Finding[],
   nits: readonly Finding[] = [],
+  review: { run: RunState; coverage: CoverageStatement } | null = null,
 ): string {
   const questions = followUps.filter((f) => f.intentQuestion !== undefined);
   const unchecked = followUps.filter((f) => f.intentQuestion === undefined);
@@ -523,6 +552,7 @@ export function pullRequestBody(
     "",
     ...bullets(flakyLines(baseline), "None."),
     "",
+    ...(review ? coverageSection(review) : []),
     ...(questions.length === 0
       ? []
       : [
@@ -1113,6 +1143,7 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
       gate,
       await reviewFollowUps(ctx),
       await reviewNits(ctx),
+      await reviewCoverage(ctx),
     );
   if (written === null) await ctx.store.writeText(bodyFile, body);
   await ctx.calls.checkpoint();

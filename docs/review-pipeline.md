@@ -1416,7 +1416,7 @@ A run ends, or stops for you, when one of the following holds:
 
 | Condition | Result |
 |---|---|
-| Clean | Two rounds in a row, or one at the `standard` depth, confirm no finding above `nit`. The branch is ready to push. |
+| Clean | Two rounds in a row, or one at the `standard` depth, confirm no finding above `nit`. The branch is ready to push. Screens say "no confirmed findings left in what the run checked" and show the coverage statement. |
 | Clean above the floor | The same test as clean, with findings below the verification floor left unchecked. The result is `clean_above_floor`, not `clean`. |
 | Clean with follow-ups | The same test as clean, with findings that no vendor would check. The result is `clean_with_followups`. Check those findings yourself before you push. |
 | Round cap | The run reaches its round limit: 2 by default at the `standard` depth, and 25 at `thorough`. The run stops and asks you. |
@@ -1431,6 +1431,89 @@ A run ends, or stops for you, when one of the following holds:
 High overlap isn't a stop condition. When more than half of the findings
 come from more than one reviewer for two rounds, the scheduler alternates
 the vendors across rounds instead of running them side by side.
+
+## Coverage statement
+
+A run that confirms no finding proves only that its reviewers found nothing in
+what they read. In one measured case, a standard review of a 25,000-line
+change ended `clean` with no findings while real P2 bugs existed. So every run
+reports a coverage statement: what it checked, computed from its own run files
+with no model call. The stop reason stays in the run's state, and every
+screen pairs it with the statement.
+
+The statement holds the following:
+
+- **Summary**: one or two sentences, such as "Reviewed 83 of 83 file groups
+  (192 files, 25,068 changed lines) and 7 flows at the thorough depth in 2
+  rounds, and raised 536 candidates."
+- **Outcome**: `clean`, `clean_withheld`, `findings`, or `incomplete`. For
+  more information, see the following section.
+- **Settings**: the depth, profile, tier choice, verification floor, yield
+  rules turned off, and whether the run had a statement of intent.
+- **Roles**: the calls of each role, with the tiers and models they ran at,
+  from the `rounds/N/calls/` files.
+- **Rounds**: for each round, the file groups that a full reviewer, a
+  focused-question reviewer of a tests, config, or docs group, or a
+  whole-diff reviewer finished; the groups that no reviewer finished, and
+  why; the coverage ledger's hunks that came back sound, with findings, or
+  with no verdict; and the continuation calls.
+- **Flows**: each flow reviewer of round 1, where it came from, the shared
+  state that a derived flow follows, the changed files it covered, and
+  whether it ran or read its diff with Git because the diff didn't fit.
+- **Skipped**: work that a yield rule, a cap, the budget, the request's
+  `stopAfter` stage, a failed call, a context window, or a cancel left
+  undone, with the reason.
+- **Candidates**: reports raised, folded by the merge, clustered, verified
+  (and by script), confirmed, fixed, disproved, waived, below the floor,
+  without a verdict, intent questions, and follow-ups.
+- **Not checked**: what no part of the run checked, such as behavior,
+  runtime, files outside the diff, and intent when the run had none.
+
+### When a run isn't called clean
+
+A run whose stop reason is `clean`, `clean_above_floor`,
+`clean_with_followups`, or `pr_clean` has the outcome `clean` only when none
+of the following holds. Otherwise, its outcome is `clean_withheld`, and the
+statement lists each case that holds:
+
+- A file group of round 1 has no reviewer that finished.
+- Two or more changed files write the same state, and no flow reviewer ran.
+  A run with more than one group that derived no flows and named none also
+  counts.
+- A change of 2,000 changed lines or more produced no candidates.
+- A finding at P1 or P2 has no verdict.
+
+A run that waits for a decision other than `budget`, or that finished with
+another stop reason, such as `round_cap`, has the outcome `findings`. A run that hasn't ended, that stopped at
+a `budget` decision or after its `stopAfter` stage, or that failed or was
+cancelled has the outcome `incomplete`.
+
+### Read the statement
+
+The statement appears in the following places:
+
+- The Review app's run view shows a **Coverage** section.
+- `aio review status RUN_ID` prints it after the run's details, and its
+  `--json` output adds a `coverage` field. `aio review findings RUN_ID`
+  leads with the summary.
+- `aio-box-review` and `aio-drive review` print it after the run's outcome,
+  and their `--json` output adds a `coverage` field.
+- The JSON, Markdown, and HTML exports of the findings include it.
+- A build's pull request description has a **Review coverage** section.
+- The `GET /api/v1/runs/RUN_ID/coverage` route returns it as JSON. Replace
+  `RUN_ID` with the run's ID.
+
+A server or engine from before the statement doesn't have the route, and the
+CLI and the Review app then show the run without it.
+
+### Findings in rank order
+
+The screens, the CLI, and the exports list findings in the order a person
+reads them: by severity, then by reach, from the default path to operator or
+hostile input only, then by the number of independent reports, then by ID. A
+cluster shows as one item under its representative, with its members named
+after it. The Markdown export leads with the top 10 items that a disprover
+didn't disprove and no person waived.
 
 ## Decisions
 

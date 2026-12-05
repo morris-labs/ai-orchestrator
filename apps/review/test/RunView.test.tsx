@@ -2,7 +2,14 @@ import type { Decision, Finding, RunState } from "@aio/contracts";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DecisionPanel, RunList, RunView, StageStepper } from "../src/screens/RunView.js";
-import { RUN_ID, demoFindings, demoRounds, lastRun, loadDemoEvents } from "./helpers/data.js";
+import {
+  RUN_ID,
+  coverageOf,
+  demoFindings,
+  demoRounds,
+  lastRun,
+  loadDemoEvents,
+} from "./helpers/data.js";
 import { renderWithStore } from "./helpers/render.js";
 
 const findings = demoFindings();
@@ -157,6 +164,44 @@ describe("RunView", () => {
   it("shows the run's depth, and thorough for a run with no depth", async () => {
     renderWithStore(<RunView runId={RUN_ID} />, handlers());
     expect(await screen.findByText(/depth thorough/)).toBeInTheDocument();
+  });
+
+  it("qualifies a clean stop and shows what the run checked", async () => {
+    const run: RunState = {
+      ...lastRun(),
+      status: "finished",
+      stage: "done",
+      stopReason: "clean",
+      decision: null,
+    };
+    const coverage = {
+      ...coverageOf(run.id),
+      outcome: "clean_withheld" as const,
+      cleanWithheld: ["1 file group had no reviewer that finished."],
+    };
+    renderWithStore(<RunView runId={RUN_ID} />, {
+      ...handlers(run),
+      "runs.coverage": () => coverage,
+    });
+    expect(
+      await screen.findByText("Stopped: no confirmed findings left in what the run checked."),
+    ).toBeInTheDocument();
+    const region = await screen.findByRole("region", { name: "Coverage" });
+    expect(within(region).getByText(coverage.summary)).toBeInTheDocument();
+    expect(within(region).getByText("Not called clean")).toBeInTheDocument();
+    expect(
+      within(region).getByText("1 file group had no reviewer that finished."),
+    ).toBeInTheDocument();
+    expect(within(region).getByText(/^Runtime: /)).toBeInTheDocument();
+    expect(within(region).getByRole("table", { name: "Reviewed" })).toHaveTextContent(
+      "Full review",
+    );
+  });
+
+  it("shows the run without coverage when the server has none", async () => {
+    renderWithStore(<RunView runId={RUN_ID} />, handlers());
+    await screen.findByText(/Needs your decision/);
+    expect(screen.queryByRole("region", { name: "Coverage" })).not.toBeInTheDocument();
   });
 
   it("shows the policy file the run loaded", async () => {

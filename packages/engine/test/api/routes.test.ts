@@ -191,6 +191,14 @@ const cases: Record<string, Case> = {
     url: `${base}/${RUN}/rounds`,
     check: (j) => expect((j as { rounds: unknown[] }).rounds).toHaveLength(1),
   },
+  "engine.runs.coverage": {
+    method: "GET",
+    url: `${base}/${RUN}/coverage`,
+    check: (j) => {
+      expect(runs.coverage).toHaveBeenCalledWith(RUN);
+      expect(j).toMatchObject({ runId: RUN, outcome: "clean" });
+    },
+  },
   "engine.findings.list": {
     method: "GET",
     url: `${base}/${RUN}/findings?severity=P1&round=2`,

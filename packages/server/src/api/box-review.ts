@@ -4,10 +4,12 @@
 // start and read runs only in its own project, and this module limits it
 // further to the box's own branch and the runs that box started.
 import {
+  CoverageStatementSchema,
   RunRequestSchema,
   boxWorkDir,
   type BrokerReviewRunResponse,
   type BrokerReviewStartRequest,
+  type CoverageStatement,
   type Finding,
   type RunState,
 } from "@aio/contracts";
@@ -39,6 +41,27 @@ async function ownBox(deps: Pick<ApiDeps, "core">, projectId: string, boxId: str
     throw new ApiError("not_found", `This project has no box ${boxId}.`);
   }
   return view;
+}
+
+/**
+ * The run's coverage statement from its engine, or `undefined` when the
+ * engine can't give it, such as an engine from before the statement. The
+ * statement adds to the answer, so its absence never fails it.
+ */
+export async function engineCoverage(
+  engine: {
+    call(key: "engine.runs.coverage", input: { params: { runId: string } }): Promise<unknown>;
+  },
+  runId: string,
+): Promise<CoverageStatement | undefined> {
+  try {
+    const parsed = CoverageStatementSchema.safeParse(
+      await engine.call("engine.runs.coverage", { params: { runId } }),
+    );
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function runNotFound(runId: string, boxId: string): ApiError {
@@ -104,9 +127,10 @@ export function createBoxReview(deps: RunStartDeps): BoxReview {
           findings: Finding[];
         };
         findings = listed.findings;
-      } else {
-        findings = deps.runs.findings?.(runId) ?? [];
+        const coverage = await engineCoverage(engine, runId);
+        return { run, findings, ...(coverage ? { coverage } : {}) };
       }
+      findings = deps.runs.findings?.(runId) ?? [];
       return { run, findings };
     },
   };

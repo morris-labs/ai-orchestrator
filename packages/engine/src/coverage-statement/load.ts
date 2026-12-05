@@ -1,0 +1,97 @@
+// Reads the run files that the coverage statement needs. Every file is
+// optional: a run that stopped early, or one saved by an older engine,
+// lacks some, and the statement says what it can from the rest.
+import { readdir } from "node:fs/promises";
+import {
+  runDepth,
+  yieldRules,
+  type FileGroup,
+  type Finding,
+  type PolicyFile,
+  type RunState,
+} from "@aio/contracts";
+import type { RunStore } from "../run/store.js";
+import type { EngineState } from "../run/engine-state.js";
+import { lowYieldKinds } from "../state/yield.js";
+import type { FindOutput } from "../state/steps.js";
+import type {
+  CoverageCall,
+  CoverageMerge,
+  CoverageRecords,
+  CoverageRoundRecords,
+} from "./statement.js";
+
+/** The file in which a round records the changed files that exclude globs left out. */
+export const EXCLUDED_FILE = "excluded";
+
+async function readOptional<T>(store: RunStore, relative: string): Promise<T | undefined> {
+  try {
+    return await store.readJson<T>(relative);
+  } catch {
+    // A file cut short by a crash says nothing; the statement goes without it.
+    return undefined;
+  }
+}
+
+async function loadCalls(store: RunStore, round: number): Promise<CoverageCall[]> {
+  let names: string[];
+  try {
+    names = (await readdir(store.path(`rounds/${round}/calls`))).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const calls = await Promise.all(
+    names.sort().map(async (name) => {
+      const saved = await readOptional<{ model?: unknown; tier?: { tier?: unknown } }>(
+        store,
+        `rounds/${round}/calls/${name}`,
+      );
+      return {
+        key: name.slice(0, -".json".length),
+        tier: typeof saved?.tier?.tier === "string" ? saved.tier.tier : undefined,
+        model: typeof saved?.model === "string" ? saved.model : undefined,
+      };
+    }),
+  );
+  return calls;
+}
+
+/** The records of a run for `buildCoverageStatement`. */
+export async function loadCoverageRecords(input: {
+  store: RunStore;
+  state: RunState;
+  findings: readonly Finding[];
+  policy: PolicyFile;
+  engine?: Pick<EngineState, "reviewRange">;
+}): Promise<CoverageRecords> {
+  const { store, state } = input;
+  const rounds: CoverageRoundRecords[] = [];
+  for (let n = 1; n <= state.round; n++) {
+    const saved = await readOptional<Array<{ path: string; source: string }>>(
+      store,
+      store.roundFile(n, EXCLUDED_FILE),
+    );
+    // Runs saved before the excluded file keep the latest round's range.
+    const range = input.engine?.reviewRange;
+    const excluded = saved ?? (range && range.round === n ? range.excluded : undefined);
+    rounds.push({
+      round: n,
+      groups: await readOptional<FileGroup[]>(store, store.roundFile(n, "groups")),
+      find: await readOptional<FindOutput>(store, store.roundFile(n, "find")),
+      merge: await readOptional<CoverageMerge>(store, store.roundFile(n, "merge")),
+      sweep: await readOptional<CoverageMerge>(store, store.roundFile(n, "sweep")),
+      excluded,
+      calls: await loadCalls(store, n),
+    });
+  }
+  // A find file saved before `ReviewTaskResult.question` doesn't say which
+  // reviewers answered focused questions; the yield rule and the policy do.
+  const questions =
+    runDepth(state.request) === "thorough" && yieldRules(state.request).lowYieldGroups;
+  return {
+    state,
+    findings: input.findings,
+    rounds,
+    ...(questions ? { questionKinds: (g: FileGroup) => lowYieldKinds(g, input.policy) } : {}),
+  };
+}

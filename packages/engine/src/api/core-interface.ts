@@ -5,6 +5,7 @@
 // uses are the ones `src/core.ts` defines; the engine's `EventHub` and
 // `EngineLeaseBroker` implement them.
 import type {
+  CoverageStatement,
   ApiErrorCode,
   DecisionAnswer,
   RunRetry,
@@ -140,6 +141,8 @@ export interface RunManager {
   push(runId: string, options: PushOptions): Promise<RunState>;
   groups(runId: string): Promise<FileGroup[]>;
   rounds(runId: string): Promise<RoundSummary[]>;
+  /** What the run checked, from its own records. */
+  coverage(runId: string): Promise<CoverageStatement>;
   findings(runId: string, filter: FindingFilter): Promise<Finding[]>;
   finding(runId: string, findingId: string): Promise<FindingDetail | null>;
   waive(runId: string, findingId: string, reason: string): Promise<Finding>;

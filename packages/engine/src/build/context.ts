@@ -4,6 +4,7 @@
 // event stream the same way.
 import type {
   BuildDecision,
+  CoverageStatement,
   BuildSessionSettings,
   CallLimits,
   DecisionAnswer,
@@ -74,6 +75,8 @@ export interface ReviewRuns {
   decide(runId: string, answer: DecisionAnswer): Promise<RunState>;
   /** Continues a failed run. */
   retry(runId: string, options: RunRetry): Promise<RunState>;
+  /** What the run checked. Absent on a stand-in without coverage statements. */
+  coverage?(runId: string): Promise<CoverageStatement>;
   /** Pauses, resumes, and cancels the run with the build. */
   pause(runId: string): Promise<RunState>;
   resume(runId: string): Promise<RunState>;

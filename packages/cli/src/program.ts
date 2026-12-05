@@ -21,6 +21,9 @@ import {
   RUN_INTENT_CAPABILITY,
   runIntentFromFlags,
   severityDispute,
+  coverageLines,
+  rankFindings,
+  stopReasonText,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
@@ -45,6 +48,7 @@ import {
   type Ceiling,
   type ContainerInfo,
   type Finding,
+  type CoverageStatement,
   type FlowReview,
   type HostOs,
   type Job,
@@ -561,7 +565,7 @@ function runDetail(r: RunState): string {
     ["Disprover", r.roles.disprover],
     ["Confirmer", r.roles.confirmer],
     ["Fixer", r.roles.fixer],
-    ["Stop reason", r.stopReason],
+    ["Stop reason", r.stopReason ? `${stopReasonText(r.stopReason)} (${r.stopReason})` : null],
     ["Decision", r.decision ? `${r.decision.kind}: ${r.decision.message}` : null],
     ["Paused until", r.pausedUntil],
     ["Pull request", r.prUrl],
@@ -585,10 +589,14 @@ function disputedVerdict(f: Finding): string {
   return dispute ? `${f.verdict} (severity disputed: ${dispute.from} to ${dispute.to})` : f.verdict;
 }
 
+/**
+ * The findings as a table, ranked by severity and reach, with a cluster as
+ * one row under its representative.
+ */
 function findingRows(findings: Finding[]) {
   return table(
     ["ID", "SEV", "VERDICT", "ROUND", "LOCATION", "TITLE"],
-    findings.map((f) => [
+    rankFindings(findings).map(({ finding: f, members }) => [
       f.id,
       f.severity,
       f.intentQuestion
@@ -604,9 +612,26 @@ function findingRows(findings: Finding[]) {
                 : disputedVerdict(f),
       f.round,
       f.file ? (f.lines ? `${f.file}:${f.lines[0]}-${f.lines[1]}` : f.file) : null,
-      f.title,
+      members.length > 0 ? `${f.title} (also ${members.map((m) => m.id).join(", ")})` : f.title,
     ]),
   );
+}
+
+/** The run's coverage statement, or `null` from a server that predates it. */
+async function runCoverage(c: ServerClient, runId: string): Promise<CoverageStatement | null> {
+  try {
+    return await c.call("runs.coverage", { params: { runId } });
+  } catch (err) {
+    // An older server has no coverage route.
+    if (err instanceof ApiCallError && [404, 405, 501].includes(err.status)) return null;
+    throw err;
+  }
+}
+
+function coverageText(coverage: CoverageStatement): string {
+  return `Coverage:\n${coverageLines(coverage)
+    .map((l) => `  ${l}`)
+    .join("\n")}\n`;
 }
 
 function checkRows(checks: SetupCheck[]) {
@@ -1693,12 +1718,13 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           print(r, () => runRows(r.runs));
           return;
         }
-        const [run, rounds] = await Promise.all([
+        const [run, rounds, coverage] = await Promise.all([
           c.call("runs.get", { params: { runId } }),
           c.call("runs.rounds", { params: { runId } }),
+          runCoverage(c, runId),
         ]);
-        print({ run, rounds: rounds.rounds }, () => {
-          const text = runDetail(run);
+        print({ run, rounds: rounds.rounds, ...(coverage ? { coverage } : {}) }, () => {
+          const text = runDetail(run) + (coverage ? `\n${coverageText(coverage)}` : "");
           if (rounds.rounds.length === 0) return text;
           return (
             text +
@@ -1888,11 +1914,14 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .addOption(new Option("--severity <severity>").choices(SEVERITIES))
     .option("--round <n>", "Only findings from this round.", positiveInt)
     .action(async (runId: string, o: { verdict?: string; severity?: string; round?: number }) => {
-      const r = await client().call("findings.list", {
+      const c = client();
+      // The JSON output stays the findings list; the text leads with what the run checked.
+      const coverage = globals().json ? null : await runCoverage(c, runId);
+      const r = await c.call("findings.list", {
         params: { runId },
         query: { verdict: o.verdict as "pending", severity: o.severity as "P1", round: o.round },
       });
-      print(r, () => findingRows(r.findings));
+      print(r, () => (coverage ? `${coverage.summary}\n\n` : "") + findingRows(r.findings));
     });
 
   review

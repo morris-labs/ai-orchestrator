@@ -495,6 +495,12 @@ describe("the release ready step", () => {
       /## Flaky tests\n[\s\S]*`node test\/stock\.test\.mjs`: not ok - stock sync/,
     );
     expect(body).toMatch(/## Acceptance criteria\n\n- AC1: /);
+    // The review run's coverage statement says what the review checked, in
+    // place of a bare "clean".
+    expect(body).toMatch(
+      /## Review coverage\n\nThe build's review run [^\n]*\.\n\n- Reviewed \d+ of \d+ file groups? /,
+    );
+    expect(body).toMatch(/## Review coverage[\s\S]*- Not checked:\n {2}- Behavior: /);
   });
 
   it("records the owner's push answer from a resolve request and ends with the branch local", async () => {

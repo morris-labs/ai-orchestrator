@@ -1,0 +1,350 @@
+// The coverage statement as a pure function of a run's records: what the run
+// reviewed and with which kind of reviewer, what it skipped and why, what
+// happened to its candidates, and when it withholds the word "clean".
+import {
+  CoverageStatementSchema,
+  RunRequestSchema,
+  type FileGroup,
+  type Finding,
+  type RunState,
+  type RunTask,
+} from "@aio/contracts";
+import { describe, expect, it } from "vitest";
+import {
+  buildCoverageStatement,
+  type CoverageRecords,
+} from "../../src/coverage-statement/statement.js";
+import type { ReviewTaskResult } from "../../src/state/steps.js";
+
+const RUN = "01JB8Z5K3W6Q2V9X4T7R0M1N2P";
+const T = "2026-12-05T09:00:00.000Z";
+
+function runState(patch: Partial<RunState> = {}, request: Record<string, unknown> = {}): RunState {
+  return {
+    id: RUN,
+    projectId: "example",
+    container: "aio-agent-proj-example",
+    request: RunRequestSchema.parse({
+      projectId: "example",
+      repoPath: "/work/example-app",
+      depth: "thorough",
+      modelTier: "auto",
+      ...request,
+    }),
+    status: "finished",
+    stage: "done",
+    round: 1,
+    profile: "balanced",
+    roles: { reviewer: ["claude"], disprover: "claude", confirmer: "claude", fixer: "claude" },
+    stopReason: "clean",
+    decision: null,
+    createdAt: T,
+    updatedAt: T,
+    ...patch,
+  };
+}
+
+function group(id: string, files: string[], lines: number): FileGroup {
+  return {
+    id,
+    files,
+    kind: lines >= 50 ? "major" : "minor",
+    changedLines: lines,
+    riskPath: false,
+    hunks: files.map((file, i) => ({ id: `${id}-H0${i + 1}`, file, start: 1, end: 10 })),
+  };
+}
+
+function task(
+  key: string,
+  groupId: string | null,
+  entries: Array<[string, string, "sound" | "findings" | "missing"]>,
+  extra: Partial<ReviewTaskResult> = {},
+): ReviewTaskResult {
+  return {
+    key,
+    vendor: "claude",
+    model: "claude-opus",
+    groupId,
+    focusAreas: null,
+    findings: [],
+    ledger: {
+      groupId,
+      entries: entries.map(([hunkId, file, verdict]) => ({
+        hunkId,
+        file,
+        verdict,
+        reason: "",
+        reviewers: ["claude-opus"],
+      })),
+    },
+    calls: 1,
+    ...extra,
+  };
+}
+
+function runTask(key: string, groupId: string | null, state: RunTask["state"]): RunTask {
+  return { key, round: 1, stage: "find", role: "reviewer", groupId, label: key, state, seq: 0 };
+}
+
+function finding(id: string, patch: Partial<Finding> = {}): Finding {
+  return {
+    id,
+    fingerprint: `fp-${id}`,
+    severity: "P2",
+    title: `Finding ${id}`,
+    file: "src/a.ts",
+    lines: [1, 2],
+    failureCase: "",
+    category: "correctness",
+    introduced: true,
+    reportedBy: "claude-opus",
+    alsoReportedBy: [],
+    verdict: "confirmed",
+    verification: "code-reading",
+    evidence: "",
+    runId: RUN,
+    round: 1,
+    groupId: "G01",
+    hunkIds: [],
+    origin: "reviewer",
+    history: [],
+    ...patch,
+  };
+}
+
+const G01 = group("G01", ["src/a.ts", "src/b.ts"], 120);
+const G02 = group("G02", ["test/a.test.ts"], 40);
+const G03 = group("G03", ["docs/a.md"], 10);
+
+function records(patch: Partial<CoverageRecords> = {}): CoverageRecords {
+  return {
+    state: runState(),
+    findings: [],
+    rounds: [
+      {
+        round: 1,
+        groups: [G01, G02, G03],
+        find: {
+          round: 1,
+          tasks: [
+            task("G01-claude", "G01", [
+              ["G01-H01", "src/a.ts", "findings"],
+              ["G01-H02", "src/b.ts", "sound"],
+            ]),
+            task("G02-claude", "G02", [["G02-H01", "test/a.test.ts", "sound"]], {
+              question: ["test"],
+              continuation: {
+                calls: 0,
+                skipped: "The first pass found no product bug at P3 or above.",
+              },
+            }),
+            task("G03-claude", "G03", [["G03-H01", "docs/a.md", "missing"]], {
+              question: ["doc"],
+            }),
+          ],
+        },
+        merge: { raisedByVendor: { claude: 3 }, duplicates: [{}] },
+        sweep: {
+          skipped: true,
+          reason: "This round confirmed no finding, so the sweep had no pattern.",
+        },
+        excluded: [{ path: "package-lock.json", source: "policy" }],
+        calls: [
+          { key: "find-G01-claude", tier: "large", model: "claude-opus" },
+          { key: "find-G02-claude", tier: "medium", model: "claude-sonnet" },
+          { key: "find-G03-claude", tier: "medium", model: "claude-sonnet" },
+          { key: "verify-F-0001", tier: "large", model: "claude-opus" },
+        ],
+      },
+    ],
+    ...patch,
+  };
+}
+
+describe("buildCoverageStatement", () => {
+  it("says which groups each kind of reviewer read, with the ledger and the tiers per role", () => {
+    const s = CoverageStatementSchema.parse(buildCoverageStatement(records()));
+    expect(s.settings).toMatchObject({
+      depth: "thorough",
+      profile: "balanced",
+      modelTier: "auto",
+      rounds: 1,
+      roles: [
+        {
+          role: "reviewer",
+          calls: 3,
+          tiers: ["large", "medium"],
+          models: ["claude-opus", "claude-sonnet"],
+        },
+        { role: "disprover", calls: 1, tiers: ["large"], models: ["claude-opus"] },
+      ],
+    });
+    expect(s.rounds[0]).toMatchObject({
+      round: 1,
+      complete: true,
+      groups: 3,
+      files: 4,
+      lines: 170,
+      reviewed: [
+        { kind: "full", groups: 1, files: 2, lines: 120 },
+        { kind: "question", groups: 2, files: 2, lines: 50 },
+      ],
+      unreviewed: [],
+      hunks: { total: 4, sound: 2, findings: 1, missing: 1 },
+      continuations: { calls: 0, skipped: 1 },
+    });
+    expect(s.excluded).toEqual([{ path: "package-lock.json", source: "policy" }]);
+    expect(s.intent).toEqual({ supplied: false, source: null });
+    expect(s.skipped.map((k) => k.kind)).toEqual(["yield_rule", "yield_rule", "not_needed"]);
+    expect(s.notChecked.join(" ")).toMatch(/behavior/i);
+    expect(s.notChecked.join(" ")).toMatch(/outside the diff/i);
+    expect(s.notChecked.join(" ")).toMatch(/statement of intent/i);
+  });
+
+  it("counts candidates through merge, clusters, and verdicts", () => {
+    const s = buildCoverageStatement(
+      records({
+        state: runState({ stopReason: "clean_above_floor" }, { verifyFloor: "P3" }),
+        findings: [
+          finding("F-0001", { verdict: "fixed", verification: "script" }),
+          finding("F-0002", { duplicateOf: "F-0001", verdict: "fixed" }),
+          finding("F-0003", { verdict: "disproved" }),
+          finding("F-0004", {
+            severity: "nit",
+            verdict: "pending",
+            verification: null,
+            unverifiedReason: "below_verify_floor",
+          }),
+          finding("F-0005", { verdict: "pending", verification: null, intentQuestion: "Meant?" }),
+        ],
+      }),
+    );
+    expect(s.candidates).toEqual({
+      raised: 3,
+      merged: 1,
+      findings: 5,
+      clusters: 1,
+      clusterMembers: 1,
+      verified: 3,
+      byScript: 1,
+      confirmed: 0,
+      fixed: 2,
+      disproved: 1,
+      waived: 0,
+      belowFloor: 1,
+      unverified: 0,
+      intentQuestions: 1,
+      followUps: 0,
+      uncheckedAtP2: 1,
+    });
+    // A P2 intent question has no verdict, so the run isn't called clean.
+    expect(s.outcome).toBe("clean_withheld");
+    expect(s.cleanWithheld.join(" ")).toMatch(/1 finding at P1 or P2 has no verdict/);
+  });
+
+  it("calls a clean run clean only when nothing withholds the word", () => {
+    const clean = buildCoverageStatement(
+      records({ state: runState({ derivedFlows: { flows: [], notes: ["No shared state."] } }) }),
+    );
+    expect(clean.outcome).toBe("clean");
+    expect(clean.cleanWithheld).toEqual([]);
+    expect(clean.summary).toMatch(/^Reviewed 3 of 3 file groups \(4 files, 170 changed lines\)/);
+    expect(clean.summary).toMatch(/no confirmed finding is left in what the run checked/i);
+    expect(clean.summary).not.toMatch(/\bclean\b/);
+  });
+
+  it("withholds clean when files share state and no flow reviewer ran", () => {
+    const s = buildCoverageStatement(
+      records({
+        state: runState({
+          derivedFlows: {
+            flows: [
+              {
+                id: "households",
+                title: "households table",
+                files: ["src/a.ts", "src/b.ts"],
+                brief: "Follow households.",
+                entities: [{ kind: "table", name: "households" }],
+                writers: ["src/a.ts", "src/b.ts"],
+                readers: [],
+              },
+            ],
+            notes: [],
+          },
+        }),
+      }),
+    );
+    expect(s.outcome).toBe("clean_withheld");
+    expect(s.flows).toEqual([
+      {
+        id: "households",
+        title: "households table",
+        source: "derived",
+        entities: ["table households"],
+        files: 2,
+        ran: false,
+        diffOmitted: false,
+      },
+    ]);
+    expect(s.cleanWithheld.join(" ")).toMatch(/write the same state \(table households\)/);
+  });
+
+  it("withholds clean when a large change produced no candidates", () => {
+    const big = group("G01", ["src/a.ts"], 2400);
+    const base = records();
+    const s = buildCoverageStatement({
+      ...base,
+      state: runState({ derivedFlows: { flows: [], notes: [] } }),
+      rounds: [
+        {
+          ...base.rounds[0]!,
+          groups: [big],
+          merge: { raisedByVendor: { claude: 0 }, duplicates: [] },
+          find: {
+            round: 1,
+            tasks: [task("G01-claude", "G01", [["G01-H01", "src/a.ts", "sound"]])],
+          },
+        },
+      ],
+    });
+    expect(s.outcome).toBe("clean_withheld");
+    expect(s.cleanWithheld.join(" ")).toMatch(/2,400 changed lines produced no candidates/);
+  });
+
+  it("names the groups a budget stop left unreviewed, from the task list when find has no output", () => {
+    const s = buildCoverageStatement(
+      records({
+        state: runState({
+          status: "waiting_decision",
+          stage: "find",
+          stopReason: null,
+          decision: {
+            kind: "budget",
+            findingIds: [],
+            options: ["resume", "cancel"],
+            message: "The run spent 3 of 3 calls.",
+          },
+          tasks: [
+            runTask("find-G01-claude", "G01", "done"),
+            runTask("find-G02-claude", "G02", "queued"),
+            runTask("find-G03-claude", "G03", "failed"),
+          ],
+        }),
+        rounds: [{ ...records().rounds[0]!, find: undefined }],
+      }),
+    );
+    expect(s.outcome).toBe("incomplete");
+    expect(s.rounds[0]).toMatchObject({
+      complete: false,
+      reviewed: [{ kind: "full", groups: 1, files: 2, lines: 120 }],
+      unreviewed: [
+        { groupId: "G02", reason: "The run stopped at a budget decision before its reviewer ran." },
+        { groupId: "G03", reason: "Its reviewer call failed." },
+      ],
+    });
+    expect(s.rounds[0]?.hunks).toBeUndefined();
+    expect(s.skipped).toContainEqual({ kind: "budget", reason: "The run spent 3 of 3 calls." });
+    expect(s.summary).toMatch(/^Reviewed 1 of 3 file groups/);
+  });
+});

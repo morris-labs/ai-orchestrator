@@ -95,6 +95,7 @@ export function createHandlers(deps: HandlerDeps): EngineHandlers {
     "engine.runs.push": (i) => runs.push(run(i), i.body),
     "engine.runs.groups": async (i) => ({ groups: await runs.groups(run(i)) }),
     "engine.runs.rounds": async (i) => ({ rounds: await runs.rounds(run(i)) }),
+    "engine.runs.coverage": (i) => runs.coverage(run(i)),
     "engine.findings.list": async (i) => ({ findings: await runs.findings(run(i), i.query) }),
     "engine.findings.get": async (i) => {
       const id = param(i, "findingId");

@@ -37,6 +37,7 @@ import {
 import type { ApiDeps } from "./deps.js";
 import { ApiError } from "./errors.js";
 import { startRun, type RunStartDeps } from "./run-start.js";
+import { engineCoverage } from "./box-review.js";
 
 /** What the broker's drive routes call. `projectId` is the broker socket's project. */
 export interface BoxDrive {
@@ -339,9 +340,10 @@ export function createBoxDrive(deps: BoxDriveDeps, options: BoxDriveOptions = {}
             findings: Finding[];
           };
           findings = listed.findings;
-        } else {
-          findings = deps.runs.findings?.(runId) ?? [];
+          const coverage = await engineCoverage(engine, runId);
+          return { run, findings, ...(coverage ? { coverage } : {}) };
         }
+        findings = deps.runs.findings?.(runId) ?? [];
         return { run, findings };
       }
       throw runNotFound(runId);

@@ -4,6 +4,7 @@
 import {
   EngineRunCreateSchema,
   RUNS_DIR,
+  type CoverageStatement,
   type DecisionAnswer,
   type EngineRunCreate,
   type FileGroup,
@@ -33,6 +34,8 @@ import { baseWorktreePath, removeBaseWorktree } from "../verify/verify.js";
 import { drivePostPush } from "../postpush/loop.js";
 import { resolveRange } from "../range/resolve.js";
 import { newEngineState } from "../run/engine-state.js";
+import { loadCoverageRecords } from "../coverage-statement/load.js";
+import { buildCoverageStatement } from "../coverage-statement/statement.js";
 import { RunStore } from "../run/store.js";
 import { saveTokenSample } from "../run/token-history.js";
 import {
@@ -249,6 +252,19 @@ export class RunController {
 
   async rounds(): Promise<RoundSummary[]> {
     return this.ctx.store.loadRounds();
+  }
+
+  /** What the run checked, from its own records (`CoverageStatement`). */
+  async coverage(): Promise<CoverageStatement> {
+    return buildCoverageStatement(
+      await loadCoverageRecords({
+        store: this.ctx.store,
+        state: this.ctx.state,
+        findings: this.ctx.findings,
+        policy: this.ctx.policy,
+        engine: this.ctx.eng,
+      }),
+    );
   }
 
   /** True while the driver is working on the run. */
