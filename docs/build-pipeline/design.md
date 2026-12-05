@@ -773,8 +773,11 @@ no flow reviewer. Lockfiles and generated, vendored, and minified files stay
 out of a flow; the file group reviewers read them. When a flow's diff is too
 large for one prompt, the flow reviewer reads it with `git diff` instead.
 The build sets the flows in the run request's `flowReviews` field, which a
-stand-alone run can set too. For more information, see
-[Flow reviewers](../review-pipeline.md#flow-reviewers).
+stand-alone run can set too. A run with milestone flows also derives flows
+from shared state, because the bugs between features often cross milestones.
+A run without them derives flows as any run does. For more information, see
+[Flow reviewers](../review-pipeline.md#flow-reviewers) and
+[Derived flows](../review-pipeline.md#derived-flows).
 
 To change these settings for one build, add a `review` field to the build
 plan before the freeze. Each setting it names replaces the size's, and each
@@ -792,7 +795,8 @@ one it leaves out keeps the size's value:
 ```
 
 The field takes `profile`, `depth`, `modelTier`, `roundCap` (1 to 25), and
-`flowReviews`. A plan that lowers the depth to `standard` without a
+`flowReviews`. A `flowReviews` value of `false` turns off derived flows too.
+A plan that lowers the depth to `standard` without a
 `roundCap` gets the depth's own cap of 2.
 
 ### Review findings

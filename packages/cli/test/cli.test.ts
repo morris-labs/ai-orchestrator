@@ -1063,6 +1063,30 @@ describe("review", () => {
     expect(out).toMatch(/Reviewer effort \(copilot\):\s+default/);
   });
 
+  it("shows the flows a run derived from shared state, and why it left some out", async () => {
+    const flow = {
+      id: "state-orders",
+      title: "Shared state: orders",
+      files: ["src/edit.ts", "src/undo.ts"],
+      brief: "B.",
+      entities: [{ kind: "table", name: "orders" }],
+      writers: ["src/edit.ts", "src/undo.ts"],
+      readers: [],
+    };
+    server.on(`GET /api/v1/runs/${RUN}`, {
+      body: {
+        ...runState,
+        derivedFlows: { flows: [flow], notes: ["Left out 1 flow past the cap of 6: carts."] },
+      },
+    });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, { body: { rounds: [] } });
+    expect(await cli(["review", "status", RUN])).toBe(0);
+    expect(out).toMatch(
+      /Derived flow:\s+state-orders: Shared state: orders \(written by src\/edit.ts, src\/undo.ts\)/,
+    );
+    expect(out).toMatch(/Flow note:\s+Left out 1 flow past the cap of 6: carts\./);
+  });
+
   it("pauses, resumes, and cancels", async () => {
     for (const verb of ["pause", "resume", "cancel"]) {
       server.on(`POST /api/v1/runs/${RUN}/${verb}`, { body: runState });

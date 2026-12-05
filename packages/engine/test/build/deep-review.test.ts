@@ -51,6 +51,9 @@ describe("the build review run's settings", () => {
     const { run, prompts } = await reviewRun(cartPlan());
     expect(run?.request).toMatchObject({ depth: "standard", modelTier: "auto", roundCap: 2 });
     expect(run?.request.flowReviews).toBeUndefined();
+    // With no milestone flows, the run derives flows from shared state as
+    // any run does; the cart writes none.
+    expect(run?.request.deriveFlows).toBeUndefined();
     expect(prompts.some((p) => p.includes("flow"))).toBe(false);
   });
 
@@ -68,6 +71,8 @@ describe("the build review run's settings", () => {
       expect.objectContaining({ id: "M1", title: "Cart total" }),
     ]);
     expect(run?.request.build).not.toHaveProperty("flowReviews");
+    // Flows from shared state cross the milestones, beside them.
+    expect(run?.request.deriveFlows).toBe(true);
     expect(run?.tasks?.map((t) => t.label)).toContain("Review flow M1");
     const flow = prompts.find((p) => p.includes('Review the "Cart total" flow'));
     expect(flow).toBeDefined();
@@ -111,6 +116,7 @@ describe("the build review run's settings", () => {
     );
     expect(run?.request).toMatchObject({ depth: "standard", modelTier: "auto", roundCap: 2 });
     expect(run?.request.flowReviews).toBeUndefined();
+    expect(run?.request.deriveFlows).toBe(false);
     expect(prompts.some((p) => p.includes('"Cart total" flow'))).toBe(false);
   });
 });

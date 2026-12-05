@@ -30,11 +30,16 @@ Version 4 adds a run's budget and its stop-after stage to the request, the
 unchanged. An engine that knows only version 3 refuses a version 4 run, so it
 can't resume a run without the budget that bounds it.
 
+Version 5 adds the request's `deriveFlows` field and the run's `derivedFlows`
+field, which holds the flow reviewers that the run derived from shared state.
+Older runs load unchanged and derive no flows when they resume past the group
+stage. An engine that knows only version 4 refuses a version 5 run, so it
+can't drop a run's choice to turn derived flows off.
+
 The cluster step before verify adds the `clusters`, `clustered`, `split`, and
-`answeredBy` fields to
-a round's `verify-batches.json` and `sweep-verify-batches.json` files, and
-records each member's representative in the finding's existing `duplicateOf`
-field. Both fields are optional, so the state version doesn't change: a plan
+`answeredBy` fields to a round's `verify-batches.json` and
+`sweep-verify-batches.json` files, and records each member's representative
+in the finding's existing `duplicateOf` field. These fields are optional, so the state version doesn't change: a plan
 saved without them resumes with the duplicates and batches it holds, and the
 cluster step places only the findings that plan doesn't name.
 

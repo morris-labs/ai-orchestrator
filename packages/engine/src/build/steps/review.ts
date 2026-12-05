@@ -274,6 +274,11 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
   // The build size sets how deep the run reads, and the plan can change it.
   const settings = buildReviewSettings(ctx.plan.size, ctx.plan.review);
   const flows = settings.flowReviews ? milestoneFlowReviews(ctx.plan) : [];
+  // Flows from shared state cross the milestones, so a run with milestone
+  // flows derives them too. A plan that turns flow reviewers off turns both
+  // off; otherwise the run derives them as any run does.
+  const deriveFlows =
+    ctx.plan.review?.flowReviews === false ? false : flows.length > 0 ? true : undefined;
   await runs.start(
     EngineRunCreateSchema.parse({
       runId,
@@ -289,6 +294,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       modelTier: settings.modelTier,
       ...(settings.roundCap !== undefined ? { roundCap: settings.roundCap } : {}),
       ...(flows.length > 0 ? { flowReviews: flows } : {}),
+      ...(deriveFlows !== undefined ? { deriveFlows } : {}),
       build: {
         buildId: ctx.state.id,
         fixer: {
