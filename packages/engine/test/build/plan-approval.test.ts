@@ -236,6 +236,28 @@ describe("provableProblems", () => {
     expect(provableProblems(plan(), engine)).toEqual([]);
   });
 
+  it("refuses brief tests whose author a plan places on a vendor that can't keep it from the code", () => {
+    const owner = { ownerCriteria: [{ id: "1", text: "The cart shows its total." }] };
+    const problem = expect.stringMatching(
+      /^unsupported-feature: The brief_tests step: brief-tester-unconfined:/,
+    );
+    expect(provableProblems(plan({ ...owner, singleVendor: "codex" }), ENGINE_STEPS)).toEqual([
+      problem,
+    ]);
+    expect(
+      provableProblems(
+        plan({ ...owner, placements: { "brief-tester": { vendor: "copilot" } } }),
+        ENGINE_STEPS,
+      ),
+    ).toEqual([problem]);
+    expect(provableProblems(plan(owner), ENGINE_STEPS)).toEqual([]);
+    // A plan that turns the brief tests off, or has no owner's criteria, runs no brief tests.
+    expect(
+      provableProblems(plan({ ...owner, singleVendor: "codex", briefTests: false }), ENGINE_STEPS),
+    ).toEqual([]);
+    expect(provableProblems(plan({ singleVendor: "codex" }), ENGINE_STEPS)).toEqual([]);
+  });
+
   it("lists every problem at once", () => {
     const many = plan({
       criteria: [

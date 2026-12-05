@@ -256,6 +256,26 @@ describe("ClaudeAdapter.interpret", () => {
 });
 
 describe("ClaudeAdapter.buildArgs", () => {
+  it("confines a call to its working folder: no shell, reads and edits only there, hidden folders denied", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), {
+        tools: "confined",
+        cwd: "/tmp/suite/",
+        hiddenDirs: ["/repo", "/repo/.worktrees/b1"],
+      }),
+    );
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Write,Edit");
+    expect(args[args.indexOf("--allowedTools") + 1]).toBe(
+      "Read(//tmp/suite/**),Edit(//tmp/suite/**)",
+    );
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe(
+      "Bash,NotebookEdit,WebFetch,WebSearch,Read(//repo/**),Edit(//repo/**),Read(//repo/.worktrees/b1/**),Edit(//repo/.worktrees/b1/**)",
+    );
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(args).not.toContain("bypassPermissions");
+    expect(args).not.toContain("--add-dir");
+  });
+
   it("lets a read-only call write only to its scratch directory", () => {
     const args = adapter.buildArgs(req(z.object({}), { scratchDir: "/runs/r1/scratch/F-1/" }));
     expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash,Write");

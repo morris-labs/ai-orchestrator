@@ -50,9 +50,14 @@ export const RoleOutputSchema = z
   .strict();
 export type RoleOutput = z.infer<typeof RoleOutputSchema>;
 
-/** What a role's agent can change: nothing, or the files that match its path globs. */
+/**
+ * What a role's agent can change: nothing, the files that match its path
+ * globs, or, for `confined`, only the files of the folder the step gives it,
+ * outside the repository: such an agent can't read the repository at all.
+ */
 export const RolePermissionSchema = z.discriminatedUnion("access", [
   z.object({ access: z.literal("read-only") }).strict(),
+  z.object({ access: z.literal("confined") }).strict(),
   z
     .object({
       access: z.literal("write"),

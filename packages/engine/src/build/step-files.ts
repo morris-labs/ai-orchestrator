@@ -7,12 +7,13 @@ import type { Escalation, EscalationKind } from "@aio/contracts";
 
 /**
  * The escalation kinds of the build steps whose seat changes files: the
- * Contracts step, tests first, the review run's fixer, and the release
- * ready step's UI check and final gate fix.
+ * Contracts step, tests first, the brief tests' fix calls, the review run's
+ * fixer, and the release ready step's UI check and final gate fix.
  */
 export const STEP_OWN_KINDS: ReadonlySet<EscalationKind> = new Set<EscalationKind>([
   "contracts",
   "tests_first",
+  "brief_tests",
   "review",
   "release_ready",
 ]);

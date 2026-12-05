@@ -19,6 +19,7 @@ export const buildStepLabel: Record<BuildStep, string> = {
   tests_first: "Tests first",
   tasks: "Tasks",
   integrate: "Integrate",
+  brief_tests: "Brief tests",
   harden: "Harden",
   simplify: "Simplify",
   review: "Review",

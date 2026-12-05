@@ -233,12 +233,14 @@ describe("a one-task build", () => {
     });
     tail.child.kill("SIGTERM");
     const steps = new Set(seen.map((e) => (e.build as { step: string }).step));
-    // A one-task build is small, so it passes the Contracts step without a call.
+    // A one-task build is small, so it passes the Contracts step without a call,
+    // and its plan has no owner's criteria, so the brief tests skip.
     expect([...steps]).toEqual([
       "preflight",
       "contracts",
       "tests_first",
       "tasks",
+      "brief_tests",
       "review",
       "release_ready",
     ]);

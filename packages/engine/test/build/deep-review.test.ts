@@ -196,6 +196,15 @@ describe("the build review run's intent", () => {
     expect(text).toMatch(/derived/i);
   });
 
+  it("ends with the brief tests' trace, so reviewers spend on what no test covers", () => {
+    const trace = "Behavior tests that an agent wrote from the owner's brief pass.";
+    const text = buildReviewIntent(plan, trace);
+    expect(text.indexOf(trace)).toBeGreaterThan(
+      text.indexOf("AC1: The cart reports the sum of its item prices."),
+    );
+    expect(buildReviewIntent(plan)).not.toContain("Behavior tests");
+  });
+
   it("reaches the run's request and its reviewers", async () => {
     const { run, prompts } = await reviewRun(
       cartPlan({ ownerCriteria: [{ id: "1", text: "The total counts every item." }] }),

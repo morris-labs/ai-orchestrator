@@ -27,6 +27,7 @@ import { runProcess } from "./process.js";
 import {
   AdapterError,
   TEAM_TOKEN_ENV,
+  unconfinedMessage,
   type CliRequest,
   type CliResult,
   type CliLimitInfo,
@@ -113,6 +114,10 @@ export class CodexAdapter extends CliAdapter {
 
   /** The arguments for one call; the prompt goes on stdin through the `-` positional. */
   buildArgs(req: CliRequest<unknown>, schemaFile: string): string[] {
+    // Codex's sandboxes limit writes, never reads.
+    if (req.tools === "confined") {
+      throw new AdapterError(this.vendor, "unavailable", unconfinedMessage(this.vendor));
+    }
     const args = ["exec"];
     // A read-only call with a scratch directory runs in that directory, so
     // under Codex's own sandbox `workspace-write` makes the scratch directory

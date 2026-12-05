@@ -214,6 +214,27 @@ describe("the Developer role", () => {
   });
 });
 
+describe("the Brief tester role", () => {
+  it("is confined: it writes only in its own folder and has no repository paths", async () => {
+    const role = await loadRole("brief-tester", tempDir("aio-roles-repo-"));
+    expect(role.permission).toEqual({ access: "confined" });
+    expect(role.placement.vendor).toBe("claude");
+    const folder: RoleTask = {
+      id: "brief-tests",
+      title: "Brief tests",
+      description: "Write the suite.",
+      repoPath: "/tmp/aio-brief-tests-1",
+      branch: "none",
+      ownedFiles: [],
+      criteria: [],
+    };
+    expect(writablePaths(role, folder)).toEqual([]);
+    expect(rolePrompt(role, folder)).toContain(
+      "Work only in your folder, /tmp/aio-brief-tests-1: read and change only the files in it.",
+    );
+  });
+});
+
 describe("the shipped library's answer schemas", () => {
   /** Every description in `schema`, by its path. */
   function descriptions(node: unknown, path = ""): Array<[string, string]> {

@@ -20,6 +20,7 @@ import { copilotTokenProblem } from "../process/env.js";
 import { runProcess } from "./process.js";
 import {
   AdapterError,
+  unconfinedMessage,
   type CliRequest,
   type CliResult,
   type CliLimitInfo,
@@ -127,6 +128,10 @@ export class CopilotAdapter extends CliAdapter {
    * under `-p`, so a file is the only other way in.
    */
   buildArgs(req: CliRequest<unknown>, promptFile: string, sessionId: string): string[] {
+    // Copilot's shell tool reads any path, and its path rules don't stop it.
+    if (req.tools === "confined") {
+      throw new AdapterError(this.vendor, "unavailable", unconfinedMessage(this.vendor));
+    }
     const args: string[] = [
       "-p",
       `Read the file ${promptFile} and follow the instructions in it exactly. Its last part says how to format your answer.`,

@@ -28,6 +28,7 @@ import { EngineError } from "../api/core-interface.js";
 import { runningEngineVersion } from "../main/version.js";
 import type { BuildContext } from "./context.js";
 import { pathMatcher } from "./paths.js";
+import { reopenBriefTests } from "./steps/brief-tests.js";
 import { reopenContracts } from "./steps/contracts.js";
 import { RELEASE_FILES, reopenReleaseReady } from "./steps/release-ready.js";
 import { reopenReview } from "./steps/review.js";
@@ -52,6 +53,7 @@ const REOPEN: Partial<Record<EscalationKind, Reopen>> = {
   review: reopenReview,
   release_ready: reopenReleaseReady,
   tests_first: reopenTestsFirst,
+  brief_tests: reopenBriefTests,
 };
 
 function refuse(message: string): never {

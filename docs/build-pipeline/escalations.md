@@ -38,8 +38,9 @@ The file holds the following fields:
 | `preflight` | A setup command of the plan fails, or a test, type check, or lint command of the plan can't run, at preflight or when the engine runs the setup again after a container restart. The details hold each command's output tail. Resolve a hand repair with `retry --setup "COMMAND"`, so that the next restart replays it. | Project manager |
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
+| `brief_tests` | The Brief tester's suite fails the engine's checks in three rounds, the Test engineer doesn't fill the adapter in two rounds, or the build still fails a brief test after two Developer fix calls; a retry gives as many again. Or the Developer disputes a brief test: the owner decides, with `retry` to keep the test, or `clarify` with a reading that the Brief tester applies. See [Brief tests](design.md#brief-tests). | Project manager; owner for a disputed test |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
-| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the final gate still fails after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
+| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
@@ -200,8 +201,11 @@ escalation:
 - `tests_first`: the Test engineer may change the files from the next
   round on, such as a test helper outside the test paths. The test lock
   covers the files the Test engineer changes.
-- `release_ready`: the UI check's Test engineer and the final gate's
-  Developer fix calls may change the files.
+- `brief_tests`: the Developer fix calls for failing brief tests may change
+  the files.
+- `release_ready`: the UI check's Test engineer, and the Developer fix calls
+  of the final gate and of the brief tests' second run, may change the
+  files.
 - `review`: the fixer of the next review run that the step starts may
   change the files, such as a helper that a confirmed finding's fix needs
   and that no task owns. The fixer's task context lists them. A retry of a

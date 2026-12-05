@@ -657,6 +657,12 @@ export const BuildPlanSchema = z
      */
     questionsPerTask: z.number().int().min(0).max(100).optional(),
     /**
+     * `false` skips the brief tests step: no agent writes behavior tests from
+     * the owner's criteria before the review. Absent means the step runs for
+     * a plan with owner's criteria.
+     */
+    briefTests: z.boolean().optional(),
+    /**
      * The planning questions that the Project manager answered with the
      * Analyst's recommended answer instead of asking the owner. Absent
      * means none.
@@ -922,6 +928,13 @@ export const EscalationKindSchema = z.enum([
    * in every round, or revised tests that fail it after the coverage check.
    */
   "tests_first",
+  /**
+   * The brief tests can't make the build review ready: the test author's
+   * suite fails the engine's checks, the build still fails a brief test
+   * after the Developer's fix calls, or the Developer disputes a brief test,
+   * which the owner decides.
+   */
+  "brief_tests",
   /**
    * The build can't become release ready: a criterion without a passing
    * test, no recorded push answer, or a pull request whose checks don't pass.

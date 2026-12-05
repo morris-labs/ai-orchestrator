@@ -10,8 +10,8 @@ how the engine seats them, see the [build pipeline design](design.md).
 The engine reads roles from two places, in this order:
 
 1. The role library, which ships with the engine. It holds the Analyst,
-   Architect, Developer, Test engineer, Coverage checker, and Debugger
-   roles.
+   Architect, Developer, Test engineer, Coverage checker, Brief tester, and
+   Debugger roles.
 2. The repository's `.aio/team/` directory.
 
 A repository role replaces the library role of the same name, so you can
@@ -118,6 +118,12 @@ The `permission` object takes one of the following forms:
 - `access: write` with `paths`: the agent changes only the files that match
   the repository-relative globs in `paths`, at least one. The `{owned}` glob
   stands for the task's owned files.
+- `access: confined`: the agent works in a folder outside the repository
+  that its step gives it, and can read and change only that folder. Its
+  call has no shell, team chat, or session, and denies the repository, the
+  build worktree, and the build directory. Only a seat on a vendor whose CLI
+  enforces that, Claude, can take a confined role. The Brief tester is one;
+  see [Brief tests](design.md#brief-tests).
 
 The following example lets an agent change its task's owned files and the
 changelog:

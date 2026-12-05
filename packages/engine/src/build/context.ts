@@ -41,8 +41,8 @@ import {
 import type { AdapterOutput, Clock, CommandRunner, EventDraft, EventSink } from "../core.js";
 import type { FindingFilter, Logger, PushOptions } from "../api/core-interface.js";
 import { UnknownRoleError, type RoleTask } from "./roles/index.js";
-import { SeatPlacements, type PlaceOptions } from "./placements/index.js";
-import { seatCallSpec } from "./seat-call.js";
+import { PlacementError, SeatPlacements, type PlaceOptions } from "./placements/index.js";
+import { CONFINING_VENDORS, seatCallSpec } from "./seat-call.js";
 import { callPatchStart, recordCallPatch, type CallPatchStart } from "./call-patch.js";
 import { loadSpecialties, type SpecialtyPack, type SpecialtySources } from "./specialties/index.js";
 import type { TeamBus, TeamChannel } from "../team/index.js";
@@ -157,6 +157,18 @@ export interface SeatCall {
    * from: message turns can commit while the call waits for the seat.
    */
   started?: () => Promise<void>;
+}
+
+/** What a step asks a confined seat to do, in a folder outside the repository. */
+export interface ConfinedCall {
+  seat: RoleName;
+  /** Unique in the build; a finished call with this key is never made again. */
+  key: string;
+  step: BuildStep;
+  /** The task; its `repoPath` must be `folder`. */
+  task: RoleTask;
+  /** The only folder the agent can read and change. */
+  folder: string;
 }
 
 /** A seat call that `SeatCall.proceed` stopped before it started. */
@@ -710,6 +722,11 @@ export class BuildContext {
    */
   callSeat(input: SeatCall): Promise<AgentOutcome<Record<string, unknown>>> {
     const role = this.role(input.seat);
+    if (role.permission.access === "confined") {
+      throw new Error(
+        `The ${input.seat} seat is confined to a folder outside the repository: call it with callConfined().`,
+      );
+    }
     const packs = input.specialties ?? [];
     const taskIds = input.taskIds ?? [input.task.id];
     return this.worktreeLock.outside((reclaim) =>
@@ -782,6 +799,39 @@ export class BuildContext {
         return outcome;
       },
       taskIds,
+    );
+  }
+
+  /**
+   * Starts a fresh agent in a confined seat, in `input.folder`, and returns
+   * its answer. The agent reads and changes only that folder: its call
+   * denies the repository, the build worktree, and the build directory as
+   * well. It gets no team chat, no session that a message could resume, and
+   * no decision log, since each of those can carry the code. A seat placed
+   * on a vendor that can't confine an agent throws `PlacementError`.
+   */
+  async callConfined(input: ConfinedCall): Promise<AgentOutcome<Record<string, unknown>>> {
+    const role = this.role(input.seat);
+    if (role.permission.access !== "confined") {
+      throw new Error(`The ${input.seat} seat isn't confined: its role file must say so.`);
+    }
+    const placement = this.seats.place(input.seat);
+    if (!CONFINING_VENDORS.includes(placement.vendor)) {
+      throw new PlacementError(
+        `The ${input.seat} seat must not read the code, and the ${placement.vendor} CLI can't keep it from reading the repository. Place it on ${CONFINING_VENDORS.join(" or ")}.`,
+      );
+    }
+    return this.calls.call<Record<string, unknown>>(
+      seatCallSpec(role, placement, {
+        seat: input.seat,
+        key: input.key,
+        step: input.step,
+        task: { ...input.task, ...this.ownerCriteria(), repoPath: input.folder },
+        repoPath: input.folder,
+        scratchDir: input.folder,
+        hiddenDirs: [...new Set([this.state.repoPath, this.worktree.path, this.store.path()])],
+        timeoutMinutes: this.timeoutMinutes(role),
+      }),
     );
   }
 
