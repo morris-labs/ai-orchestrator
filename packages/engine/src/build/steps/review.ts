@@ -328,6 +328,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       ...(settings.roundCap !== undefined ? { roundCap: settings.roundCap } : {}),
       ...(flows.length > 0 ? { flowReviews: flows } : {}),
       ...(deriveFlows !== undefined ? { deriveFlows } : {}),
+      ...(settings.yieldRules ? { yieldRules: settings.yieldRules } : {}),
       intent: { source: "build", text: buildReviewIntent(ctx.plan) },
       build: {
         buildId: ctx.state.id,

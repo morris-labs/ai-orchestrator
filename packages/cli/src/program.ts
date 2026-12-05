@@ -14,6 +14,8 @@ import {
   RunStopAfterSchema,
   FlowReviewSchema,
   RUN_DERIVED_FLOWS_CAPABILITY,
+  YIELD_RULE_NAMES,
+  type YieldRulesInput,
   RUN_CONCURRENCY_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
   RUN_INTENT_CAPABILITY,
@@ -228,6 +230,30 @@ function budgetOptions(command: Command, what: string): Command {
       `${what} minutes since the run started, waits included.`,
       positiveNumber,
     );
+}
+
+/**
+ * The yield rules that `--yield-rules-off` names, each turned off: a
+ * comma-separated list of rule names, or `all`.
+ */
+function yieldRulesOff(list: string | undefined): YieldRulesInput | undefined {
+  if (list === undefined) return undefined;
+  const names = list
+    .split(",")
+    .map((n) => n.trim())
+    .filter((n) => n !== "");
+  const off = names.includes("all") ? [...YIELD_RULE_NAMES] : names;
+  const rules: YieldRulesInput = {};
+  for (const name of off) {
+    const rule = YIELD_RULE_NAMES.find((r) => r === name);
+    if (!rule) {
+      throw new UsageError(
+        `There is no yield rule ${name}. Name one or more of ${YIELD_RULE_NAMES.join(", ")}, or all.`,
+      );
+    }
+    rules[rule] = false;
+  }
+  return rules;
 }
 
 /** The budget the `--budget-*` options name, or `undefined` for none. */
@@ -1458,6 +1484,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     )
     .option("--no-derive-flows", "Don't derive flow reviewers from shared state.")
     .option(
+      "--yield-rules-off <rules>",
+      `Turn off yield rules, which are on by default: a comma-separated list of ${YIELD_RULE_NAMES.join(", ")}, or all.`,
+    )
+    .option(
       "--intent <text>",
       "Give reviewers and disprovers what the change is meant to do, such as the owner's brief. It ranks above the change's own comments and tests.",
     )
@@ -1552,6 +1582,8 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       // The file is on this machine, whichever machine runs the review.
       const flowReviews = o.flows === undefined ? undefined : readFlowsFile(absolute(o.flows));
       const intent = intentOf(o, absolute);
+      // Turning a rule off needs no capability: an older engine has none.
+      const yieldRules = yieldRulesOff(o.yieldRulesOff as string | undefined);
       // An older server drops `concurrency` and runs at its defaults,
       // drops `singleVendor` and can move a call to another vendor, and
       // drops `flowReviews` and reviews without the flows, so
@@ -1617,6 +1649,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(flowReviews ? { flowReviews } : {}),
           ...(intent ? { intent } : {}),
           ...(o.deriveFlows !== undefined ? { deriveFlows: o.deriveFlows as boolean } : {}),
+          ...(yieldRules ? { yieldRules } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

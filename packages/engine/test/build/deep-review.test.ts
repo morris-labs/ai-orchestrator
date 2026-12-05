@@ -119,6 +119,13 @@ describe("the build review run's settings", () => {
     expect(run?.request.deriveFlows).toBe(false);
     expect(prompts.some((p) => p.includes('"Cart total" flow'))).toBe(false);
   });
+
+  it("passes the yield rules the plan turns off to the run, and none otherwise", async () => {
+    const off = await reviewRun(largePlan({ review: { yieldRules: { continuations: false } } }));
+    expect(off.run?.request.yieldRules).toEqual({ continuations: false });
+    const plain = await reviewRun(largePlan());
+    expect(plain.run?.request.yieldRules).toBeUndefined();
+  });
 });
 
 describe("the milestone flow reviews", () => {

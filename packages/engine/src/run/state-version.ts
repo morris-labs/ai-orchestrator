@@ -44,6 +44,7 @@ const stateAdaptations: readonly StateAdaptation[] = [
     // strip of their fields, intent questions, and answers.
     state: (state) => state,
   },
+  { state: yieldRulesOff },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 
@@ -76,6 +77,24 @@ function liftBuildFlowReviews(state: Record<string, unknown>): Record<string, un
   }
   const { flowReviews, ...build } = request.build;
   return { ...state, request: { ...request, flowReviews, build } };
+}
+
+/**
+ * Version 6 to 7: adds the request's `yieldRules`. A new run has every rule
+ * on unless it turns one off, but a run saved before the rules started
+ * without them, so it resumes with every rule off and keeps the reviews,
+ * continuations, sweep, and verification calls it started with.
+ */
+function yieldRulesOff(state: Record<string, unknown>): Record<string, unknown> {
+  const request = state.request;
+  if (!isRecord(request) || "yieldRules" in request) return state;
+  return {
+    ...state,
+    request: {
+      ...request,
+      yieldRules: { lowYieldGroups: false, continuations: false, sweep: false, batchVerify: false },
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
