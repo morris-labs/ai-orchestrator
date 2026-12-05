@@ -1,11 +1,17 @@
 import path from "node:path";
 import { UpgradeService } from "../../src/setup/upgrade.js";
-import { RunIdSchema, projectContainerName, serverRoutes } from "@aio/contracts";
+import {
+  RUN_FLOW_REVIEWS_CAPABILITY,
+  RunIdSchema,
+  projectContainerName,
+  serverRoutes,
+} from "@aio/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { sessionValue } from "../../src/api/auth.js";
 import { failureOf } from "../../src/api/server.js";
 import { HOLD_EDITS_MESSAGE } from "../../src/api/handlers.js";
+import { LINK_CAPABILITIES } from "../../src/hub/protocol.js";
 import {
   AUTH,
   FakeEngine,
@@ -766,6 +772,22 @@ describe("review routes", () => {
     // The request goes out through delivery, which waits while the session shows a dialog.
     await h.deps.sessionMessages.idle?.();
     expect(h.core.calls).toContain(`deliver:${box.id}:${HOLD_EDITS_MESSAGE.slice(0, 20)}`);
+  });
+
+  it("passes a stand-alone request's flow reviewers to the engine", async () => {
+    const flowReviews = [
+      { id: "M1", title: "Sign-in", files: ["src/auth/**"], brief: "Check sign-in." },
+    ];
+    const res = await h.server.app.inject({
+      method: "POST",
+      url: `${V1}/runs`,
+      headers: AUTH,
+      payload: { projectId: "example-app-1a2b3c4d", repoPath: "/work/example-app", flowReviews },
+    });
+    expect(res.statusCode).toBe(201);
+    const sent = h.engine.calls.find((c) => c.key === "engine.runs.create");
+    expect((sent?.input.body as { flowReviews: unknown }).flowReviews).toEqual(flowReviews);
+    expect(LINK_CAPABILITIES).toContain(RUN_FLOW_REVIEWS_CAPABILITY);
   });
 
   it("passes other projects' token samples into a preview", async () => {

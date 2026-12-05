@@ -50,7 +50,7 @@ describe("the build review run's settings", () => {
   it("keeps a small build's run at the standard depth with no flow reviewer", async () => {
     const { run, prompts } = await reviewRun(cartPlan());
     expect(run?.request).toMatchObject({ depth: "standard", modelTier: "auto", roundCap: 2 });
-    expect(run?.request.build?.flowReviews).toBeUndefined();
+    expect(run?.request.flowReviews).toBeUndefined();
     expect(prompts.some((p) => p.includes("flow"))).toBe(false);
   });
 
@@ -64,9 +64,10 @@ describe("the build review run's settings", () => {
       roundCap: 5,
       verifyFloor: "nit",
     });
-    expect(run?.request.build?.flowReviews).toEqual([
+    expect(run?.request.flowReviews).toEqual([
       expect.objectContaining({ id: "M1", title: "Cart total" }),
     ]);
+    expect(run?.request.build).not.toHaveProperty("flowReviews");
     expect(run?.tasks?.map((t) => t.label)).toContain("Review flow M1");
     const flow = prompts.find((p) => p.includes('Review the "Cart total" flow'));
     expect(flow).toBeDefined();
@@ -109,7 +110,7 @@ describe("the build review run's settings", () => {
       largePlan({ review: { depth: "standard", modelTier: "auto", flowReviews: false } }),
     );
     expect(run?.request).toMatchObject({ depth: "standard", modelTier: "auto", roundCap: 2 });
-    expect(run?.request.build?.flowReviews).toBeUndefined();
+    expect(run?.request.flowReviews).toBeUndefined();
     expect(prompts.some((p) => p.includes('"Cart total" flow'))).toBe(false);
   });
 });

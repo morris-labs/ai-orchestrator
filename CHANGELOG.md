@@ -6,6 +6,23 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A stand-alone review run can carry flow reviewers without a build. The run
+  request has a top-level `flowReviews` field, and `aio review start --flows
+  FILE` reads the flows from a JSON file. The server lists the
+  `runs.flow-reviews.v1` capability, and the command refuses `--flows` for a
+  server without it.
+
+### Changed
+
+- The run request's `flowReviews` field moves out of the `build` option to
+  the top level, and a build's review run sets it there. The saved run state
+  goes to version 3: a state adaptation moves a saved build run's flows to
+  the top level, so the run resumes with them. The server moves them the
+  same way when it reads its stored records of runs. An engine before this change
+  refuses to resume a version 3 run.
+
 ### Fixed
 
 - A read-only review run stops after its first round. It used to start

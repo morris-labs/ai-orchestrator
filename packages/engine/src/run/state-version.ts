@@ -18,6 +18,7 @@ const stateAdaptations: readonly StateAdaptation[] = [
     state: (state) => state,
     findings: (findings) => findings.map(adaptLegacyFinding),
   },
+  { state: liftBuildFlowReviews },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 
@@ -37,6 +38,23 @@ export class NewerRunStateError extends Error {
     const view = RunStateSchema.safeParse({ ...saved, status: "paused", error: this.message });
     this.stoppedState = view.success ? view.data : undefined;
   }
+}
+
+/**
+ * Version 2 to 3: moves a build run's flow reviewers from the request's
+ * `build.flowReviews` field to the request's own `flowReviews` field.
+ */
+function liftBuildFlowReviews(state: Record<string, unknown>): Record<string, unknown> {
+  const request = state.request;
+  if (!isRecord(request) || !isRecord(request.build) || !("flowReviews" in request.build)) {
+    return state;
+  }
+  const { flowReviews, ...build } = request.build;
+  return { ...state, request: { ...request, flowReviews, build } };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Check the version before interpreting any fields from a newer engine. */
