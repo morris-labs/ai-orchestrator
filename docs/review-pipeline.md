@@ -847,7 +847,8 @@ flows. The command refuses the option for such a server. A build run saved
 at state version 2 or earlier keeps its flows in the `build` option's
 `flowReviews` field. When the engine loads such a run, the version 3 state
 adaptation moves the flows to the request's own `flowReviews` field, so the
-run resumes with its flows. For more information, see
+run resumes with its flows. The server moves them the same way when it reads
+its stored record of such a run. For more information, see
 [Saved review run compatibility](run-state-compatibility.md).
 
 ## Verification floor

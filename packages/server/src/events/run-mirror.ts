@@ -22,6 +22,24 @@ export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
   "waiting_decision",
 ];
 
+/**
+ * Parses a stored run record. A record that an engine before state version 3
+ * sent keeps a build run's flow reviewers in `request.build.flowReviews`, a
+ * field the run state schema drops, so this moves them to the request's own
+ * `flowReviews` first. Flows already at the top level win.
+ */
+function storedRun(json: string): RunState {
+  const saved = JSON.parse(json) as Record<string, unknown>;
+  const request = saved.request as Record<string, unknown> | undefined;
+  const build = request?.build as Record<string, unknown> | undefined;
+  if (!request || !build || build.flowReviews === undefined) return RunStateSchema.parse(saved);
+  const { flowReviews, ...rest } = build;
+  return RunStateSchema.parse({
+    ...saved,
+    request: { ...request, flowReviews: request.flowReviews ?? flowReviews, build: rest },
+  });
+}
+
 export class RunMirror {
   /** `db` comes from `openDatabase()`, whose migrations create its tables. */
   constructor(private readonly db: SqlDatabase) {}
@@ -107,7 +125,7 @@ export class RunMirror {
   get(runId: string): RunState | undefined {
     const row = this.db.prepare("SELECT json FROM svc_runs WHERE id = ?").get(runId) as
       { json: string } | undefined;
-    return row ? RunStateSchema.parse(JSON.parse(row.json)) : undefined;
+    return row ? storedRun(row.json) : undefined;
   }
 
   list(query: { projectId?: string; boxId?: string; status?: RunStatus } = {}): RunState[] {
@@ -127,7 +145,7 @@ export class RunMirror {
     }
     const sql = `SELECT json FROM svc_runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC`;
     return (this.db.prepare(sql).all(...params) as { json: string }[]).map((r) =>
-      RunStateSchema.parse(JSON.parse(r.json)),
+      storedRun(r.json),
     );
   }
 

@@ -19,7 +19,8 @@ section's heading must have the form `## [X.Y.Z]`.
 - The run request's `flowReviews` field moves out of the `build` option to
   the top level, and a build's review run sets it there. The saved run state
   goes to version 3: a state adaptation moves a saved build run's flows to
-  the top level, so the run resumes with them. An engine before this change
+  the top level, so the run resumes with them. The server moves them the
+  same way when it reads its stored records of runs. An engine before this change
   refuses to resume a version 3 run.
 
 ## [3.10.0] - 2026-12-03
