@@ -174,10 +174,16 @@ describe("RunView", () => {
       stopReason: "clean",
       decision: null,
     };
+    const base = coverageOf(run.id);
     const coverage = {
-      ...coverageOf(run.id),
+      ...base,
       outcome: "clean_withheld" as const,
       cleanWithheld: ["1 file group had no reviewer that finished."],
+      candidates: {
+        ...base.candidates,
+        evidence: { executed: 1, staticScript: 1, reading: 2 },
+        scriptChecks: { total: 3, reproduced: 1, clean: 1, failed: 0, notRun: 1 },
+      },
     };
     renderWithStore(<RunView runId={RUN_ID} />, {
       ...handlers(run),
@@ -193,6 +199,11 @@ describe("RunView", () => {
       within(region).getByText("1 file group had no reviewer that finished."),
     ).toBeInTheDocument();
     expect(within(region).getByText(/^Runtime: /)).toBeInTheDocument();
+    expect(
+      within(region).getByText(
+        "Evidence: 4 verdicts: 1 executed check (25%), 1 static script (25%), 2 code reading (50%). Script reruns: 1 reproduced the flaw, 1 ran clean, 0 failed, and 1 didn't run.",
+      ),
+    ).toBeInTheDocument();
     expect(within(region).getByRole("table", { name: "Reviewed" })).toHaveTextContent(
       "Full review",
     );

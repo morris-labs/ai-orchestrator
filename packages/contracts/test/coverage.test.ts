@@ -166,7 +166,7 @@ describe("coverageLines", () => {
       "Skipped:",
       "- 1 agent call failed: Review G03.",
       "Candidates: 5 raised, 1 merged, 4 findings in 1 cluster with 1 member; 3 verified: 1 confirmed, 0 fixed, 2 disproved, 0 waived; 1 below the floor, 0 unverified, 0 intent questions, 0 follow-ups.",
-      "Evidence: 3 verdicts: 1 executed (33%), 0 static script (0%), 2 reading (67%).",
+      "Evidence: 3 verdicts: 1 executed check (33%), 0 static script (0%), 2 code reading (67%).",
       "Script reruns: 3: 1 reproduced the flaw, 1 ran clean, 0 failed, and 1 didn't run.",
       "Not checked:",
       "- Runtime: the configuration, data, services, and deployment.",

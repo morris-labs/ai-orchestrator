@@ -389,6 +389,27 @@ const OUTCOME_LABELS: Record<CoverageStatement["outcome"], string> = {
  * run withholds the word, what each round reviewed, the flows, what the run
  * skipped, its candidates, and what it didn't check.
  */
+/**
+ * What the run's verdicts rest on, with each kind's share, and what the
+ * engine's reruns of the disprovers' scripts did. Nothing without verdicts.
+ */
+function EvidenceLine({ candidates: c }: { candidates: CoverageStatement["candidates"] }) {
+  const e = c.evidence;
+  const total = e.executed + e.staticScript + e.reading;
+  if (total === 0) return null;
+  const share = (n: number) => `${Math.round((100 * n) / total)}%`;
+  const sc = c.scriptChecks;
+  const reruns =
+    sc.total > 0
+      ? ` Script reruns: ${sc.reproduced} reproduced the flaw, ${sc.clean} ran clean, ${sc.failed} failed, and ${sc.notRun} didn't run.`
+      : "";
+  return (
+    <p className="small">
+      {`Evidence: ${total} ${total === 1 ? "verdict" : "verdicts"}: ${e.executed} executed check (${share(e.executed)}), ${e.staticScript} static script (${share(e.staticScript)}), ${e.reading} code reading (${share(e.reading)}).${reruns}`}
+    </p>
+  );
+}
+
 export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
   const c = coverage.candidates;
   return (
@@ -462,6 +483,7 @@ export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
         {c.fixed} fixed), {c.disproved} disproved, {c.belowFloor} below the floor, {c.unverified}{" "}
         unverified, {c.intentQuestions} intent questions.
       </p>
+      <EvidenceLine candidates={c} />
       {coverage.skipped.length > 0 ? (
         <>
           <h4>Skipped</h4>

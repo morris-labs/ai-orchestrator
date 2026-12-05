@@ -417,7 +417,7 @@ export function coverageLines(s: CoverageStatement): string[] {
   if (verdicts > 0) {
     const share = (n: number) => `${Math.round((100 * n) / verdicts)}%`;
     out.push(
-      `Evidence: ${count(verdicts, "verdict")}: ${e.executed} executed (${share(e.executed)}), ${e.staticScript} static script (${share(e.staticScript)}), ${e.reading} reading (${share(e.reading)}).`,
+      `Evidence: ${count(verdicts, "verdict")}: ${e.executed} executed check (${share(e.executed)}), ${e.staticScript} static script (${share(e.staticScript)}), ${e.reading} code reading (${share(e.reading)}).`,
     );
   }
   const sc = c.scriptChecks;
