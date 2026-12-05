@@ -1,5 +1,6 @@
 // Flow reviewers: a run's first round can add reviewers that read by feature
 // flow, each with an explicit file list and a brief, beside the file groups.
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FileGroup, FlowReview, Vendor } from "@aio/contracts";
@@ -8,8 +9,9 @@ import type { VendorAdapter } from "../../src/core.js";
 import { FLOW_REVIEW_RULE, finderPrompt } from "../../src/prompts/templates.js";
 import { RunStore } from "../../src/run/store.js";
 import { planFlowReviews } from "../../src/state/profiles.js";
-import { runFind } from "../../src/state/steps.js";
+import { computeGroups, deriveRunFlows, runFind } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
+import { buildSampleRepo } from "./scenario.js";
 
 function group(id: string, files: string[]): FileGroup {
   return {
@@ -184,5 +186,105 @@ describe("a stand-alone run's flow reviewers", () => {
     const loaded = await store.loadState();
     expect(loaded.request.flowReviews).toEqual([signIn]);
     expect(loaded.request.build).not.toHaveProperty("flowReviews");
+  });
+});
+
+/** The sample repository with a feature commit where two files write one table. */
+function sharedTableRepo(): string {
+  const repo = buildSampleRepo();
+  writeFileSync(join(repo, "shop/returns.py"), 'DB.execute("DELETE FROM orders WHERE id = ?")\n');
+  writeFileSync(
+    join(repo, "shop/edits.py"),
+    'DB.execute("UPDATE orders SET qty = ? WHERE id = ?")\n',
+  );
+  const git = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      repo,
+      "-c",
+      "user.name=Sample Author",
+      "-c",
+      "user.email=author@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ]);
+  git("add", "-A");
+  git("commit", "-q", "-m", "Add returns and edits");
+  return repo;
+}
+
+describe("derived flows", () => {
+  const reviewer = (prompts: string[]) =>
+    adapter("claude", {
+      review: ({ prompt }) => {
+        prompts.push(prompt);
+        return { findings: [], ledger: [] };
+      },
+    });
+
+  async function derive(request: Record<string, unknown> = {}) {
+    const prompts: string[] = [];
+    const harness = await makeRun({
+      repo: sharedTableRepo(),
+      adapters: { claude: reviewer(prompts) },
+      request,
+    });
+    const { ctx } = harness;
+    const groups = await computeGroups(ctx);
+    await deriveRunFlows(ctx, groups);
+    ctx.state.round = 1;
+    ctx.state.roles.reviewer = ["claude"];
+    await runFind(ctx, groups);
+    const flowPrompts = prompts.filter((p) => p.includes(FLOW_REVIEW_RULE));
+    return { ...harness, flowPrompts };
+  }
+
+  it("review a table that two changed files write, with no build and no flows in the request", async () => {
+    const { ctx, events, flowPrompts } = await derive();
+    expect(ctx.state.derivedFlows?.flows.map((f) => [f.id, f.writers])).toEqual([
+      ["state-orders", ["shop/edits.py", "shop/returns.py"]],
+    ]);
+    expect(flowPrompts).toHaveLength(1);
+    expect(flowPrompts[0]).toContain('Review the "Shared state: orders" flow');
+    expect(flowPrompts[0]).toContain("Find behavior that breaks when two features meet");
+    const handoff = events.ofType("handoff").find((e) => e.artifact === "flows");
+    expect(handoff).toMatchObject({
+      from: { stage: "group" },
+      to: { stage: "find" },
+      count: 1,
+      file: "flows.json",
+    });
+    const saved = await ctx.store.readJson<{ flows: unknown[] }>("flows.json");
+    expect(saved?.flows).toHaveLength(1);
+  });
+
+  it("stay off when the request turns them off", async () => {
+    const { ctx, flowPrompts } = await derive({ deriveFlows: false });
+    expect(ctx.state.derivedFlows).toBeUndefined();
+    expect(flowPrompts).toEqual([]);
+  });
+
+  it("give way to the request's own flows unless the request asks for both", async () => {
+    const own = flow("M1", ["shop/**"]);
+    const only = await derive({ flowReviews: [own] });
+    expect(only.ctx.state.derivedFlows).toBeUndefined();
+    expect(only.flowPrompts.map((p) => p.includes("Flow M1"))).toEqual([true]);
+
+    const both = await derive({ flowReviews: [own], deriveFlows: true });
+    expect(both.ctx.state.derivedFlows?.flows.map((f) => f.id)).toEqual(["state-orders"]);
+    expect(both.flowPrompts).toHaveLength(2);
+  });
+
+  it("record why a change got none", async () => {
+    // The sample repository's own feature commit writes no shared state.
+    const { ctx } = await makeRun({ adapters: { claude: reviewer([]) } });
+    await deriveRunFlows(ctx, await computeGroups(ctx));
+    expect(ctx.state.derivedFlows).toEqual({
+      flows: [],
+      notes: [
+        "Found no shared state: no table, model, or state module that two or more changed source files write.",
+      ],
+    });
   });
 });

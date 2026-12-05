@@ -364,6 +364,51 @@ const TASK_STATE_LABELS: Record<TaskRow["state"], string> = {
   "planned later": "… Planned later",
 };
 
+/**
+ * The flow reviewers the run derived from shared state for its first round,
+ * and the notes on why it derived none or left some out.
+ */
+function DerivedFlowList({ derived }: { derived: NonNullable<RunState["derivedFlows"]> }) {
+  return (
+    <section className="card" aria-label="Derived flows">
+      <h3>Derived flows</h3>
+      <p className="muted small">
+        Each flow follows shared state that two or more changed files write, and reviews where those
+        features meet in the first round.
+      </p>
+      {derived.flows.length > 0 ? (
+        <div className="ab-table-wrap">
+          <table className="ab-table" aria-label="Derived flows">
+            <thead>
+              <tr>
+                <th scope="col">Flow</th>
+                <th scope="col">Shared state</th>
+                <th scope="col">Writers</th>
+                <th scope="col">Files</th>
+              </tr>
+            </thead>
+            <tbody>
+              {derived.flows.map((f) => (
+                <tr key={f.id}>
+                  <td>{f.id}</td>
+                  <td>{f.entities.map((e) => `${e.name} ${e.kind}`).join(", ")}</td>
+                  <td>{f.writers.join(", ")}</td>
+                  <td className="ab-num">{f.files.length}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {derived.notes.map((note, i) => (
+        <p key={i} className="muted small">
+          {note}
+        </p>
+      ))}
+    </section>
+  );
+}
+
 /** Every task of the run in pipeline order, with what remains and each call's effort. */
 export function TaskList({ run }: { run: RunState }) {
   const rows = taskRows(run);
@@ -786,6 +831,8 @@ export function RunView({ runId }: { runId: string }) {
           </table>
         </section>
       ) : null}
+
+      {run.derivedFlows ? <DerivedFlowList derived={run.derivedFlows} /> : null}
 
       <TaskList run={run} />
 
