@@ -6,6 +6,38 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Yield rules move a review run's spend to where findings come from. At the
+  `thorough` depth, a group whose files are all tests, config, or docs gets
+  one reviewer at the medium tier at most, with one focused question for each
+  kind of file in place of the full brief. A group that the policy lists in
+  `riskPaths` or `tierPaths` keeps the full review.
+- A reviewer makes continuation calls only when its first pass found a
+  product bug at P3 or above. The round's `find.json` file records each
+  reviewer's continuation count and, when the rule stopped it, the reason.
+- At the `thorough` depth, a group's P3 and nit clusters share batched
+  disprover calls, so the shared code is read and cached once. P1 and P2
+  clusters keep a call each with the full disprover prompt.
+- The run request's `yieldRules` field and the build plan's
+  `review.yieldRules` field turn rules off by name: `lowYieldGroups`,
+  `continuations`, `sweep`, and `batchVerify`. `aio review start` takes
+  `--yield-rules-off` with a comma-separated list of names, or `all`.
+- The `tools/replay/yield-replay.mjs` script replays the yield rules over a
+  saved run with no model calls and reports the calls and weighted tokens
+  they save and the confirmed findings they would lose. Over the saved
+  thorough T4 run, the continuation and sweep rules save 185 of 702 calls and
+  22.7M of 94.8M weighted tokens, and lose no confirmed P1 or P2 finding.
+
+### Changed
+
+- The pattern sweep takes only confirmed P1 and P2 product bugs as patterns.
+  A sweep with none makes no call, and the round's `sweep.json` file records
+  why.
+- Saved run state goes to version 7, which adds the request's `yieldRules`
+  field. A run saved at version 6 or earlier resumes with every yield rule
+  off, so it keeps the calls it started with.
+
 ## [3.12.0] - 2026-12-05
 
 ### Added
