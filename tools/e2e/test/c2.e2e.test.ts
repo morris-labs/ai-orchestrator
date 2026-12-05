@@ -108,13 +108,14 @@ describe("C2: server and engine talk", () => {
   let runId = "";
 
   it("runs a review from the CLI to a clean finish and streams the events", async () => {
-    // Round summaries for three rounds, then the run-finished notification.
-    const tail = tailEvents(["--types", "notification", "--count", "4"], cliEnv);
+    // A read-only run changes nothing, so it stops after one round: the round
+    // summary, then the run-finished notification.
+    const tail = tailEvents(["--types", "notification", "--count", "2"], cliEnv);
     await tail.connected;
 
     runId = await startReview();
     const run = await waitForStatus(runId, ["finished"]);
-    expect(run).toMatchObject({ status: "finished", stage: "done", stopReason: "clean" });
+    expect(run).toMatchObject({ status: "finished", stage: "done", stopReason: "clean", round: 1 });
 
     const status = await runCli(["review", "status", runId], cliEnv);
     expect(status.code).toBe(0);
@@ -133,7 +134,8 @@ describe("C2: server and engine talk", () => {
 
     expect(await tail.exited).toBe(0);
     const notes = tail.lines().filter((l) => l.type === "notification");
-    expect(notes).toHaveLength(4);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatchObject({ kind: "round_summary", runId, title: "Round 1 finished" });
     expect(notes.at(-1)).toMatchObject({ kind: "run_finished", runId, source: "server" });
   });
 
