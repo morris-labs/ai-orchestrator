@@ -3,7 +3,7 @@
 // directory, and emits handoff events with counts.
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import {
   adaptLegacyFinding,
   VENDOR_ROLES,

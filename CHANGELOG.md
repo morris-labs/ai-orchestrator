@@ -6,6 +6,44 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Each verdict records what it rests on in the finding's `evidenceKind`
+  field: `executed` (a rerun check that ran the changed code), `static-script`
+  (a rerun script that only reads source text), or `reading`. The coverage
+  statement, `aio review findings`, `aio-box-review`, the exports, and the
+  Review app's findings and coverage panel show the kind and each kind's
+  share of the verdicts. Saved runs move to state version 8; older findings
+  read their kind from `verification`.
+- For a finding whose impact is a runtime behavior, the disprover prompt asks
+  for an executed check, written before the verdict so that it fails when
+  the claimed failure happens. The engine reruns it behind a confirmation or
+  a disproof, and a check that contradicts the disprover leaves the finding
+  pending.
+- A disproof that rules the behavior intended must cite the statement of
+  intent, an ADR, or code or docs at the base, and the engine checks that the
+  quote is there. Without such a citation, the finding becomes an intent
+  question for a person.
+- `review-bench run --engine` starts a benchmark run on a box's own engine,
+  without `aio` or the host server, with the same bounds.
+
+### Changed
+
+- The engine reruns a disprover's script in a checkout that can run the
+  project's code: it runs the policy's `setup` commands once for each side
+  and commit, or links the dependency folders installed in the checkout
+  under review. A rerun that the checkout's setup, a missing script, or a
+  missing dependency kept from running counts as not run, never as evidence.
+- The coverage statement counts script reruns as reproduced (exit status 1),
+  ran clean, failed, or not run. It counted a reproduction as a failure.
+- A `misleading_message` product bug that only unusual input, timing, or an
+  operator reaches is a nit, not P3, as the precision audit measured.
+
+### Fixed
+
+- `review-bench run` says why when it can't start `aio`, instead of exiting
+  with status 1 and no message.
+
 ## [3.14.0] - 2026-12-05
 
 ### Added

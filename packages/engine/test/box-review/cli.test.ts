@@ -267,7 +267,9 @@ describe("boxReviewMain", () => {
     expect(r.stdout).toContain(
       `Run ${RUN} finished: no confirmed findings left in what the run checked.`,
     );
-    expect(r.stdout).toContain("F-0001 P1 fixed (static script) src/mailer.ts:120-134 Retry loop never gives up");
+    expect(r.stdout).toContain(
+      "F-0001 P1 fixed (static script) src/mailer.ts:120-134 Retry loop never gives up",
+    );
     expect(r.stdout).toContain("F-0003 P1 confirmed");
     expect(r.stdout).not.toContain("F-0002");
   });
