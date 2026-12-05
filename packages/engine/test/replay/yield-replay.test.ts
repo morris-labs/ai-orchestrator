@@ -43,17 +43,19 @@ function savedRun(): string {
   const nit = raw("The test name is vague", "tests/orders.test.ts", "nit");
   const late = raw("The refund test checks nothing", "tests/orders.test.ts", "P3");
   const swept = raw("Refund totals skip tax", "src/tax.ts", "P3");
+  const vague = raw("The test name is vague in the tax test", "tests/tax.test.ts", "nit");
   call("find-G01-claude", [bug]);
   call("find-G01-claude-more1", [more]);
   call("find-G02-claude", [nit]);
   call("find-G02-claude-more1", [late]);
-  call("sweep", [swept]);
+  call("sweep", [swept, vague]);
   const findings = [
     saved("F-0001", bug, "confirmed"),
     saved("F-0002", more, "confirmed"),
     saved("F-0003", nit, "confirmed"),
     saved("F-0004", late, "confirmed"),
     saved("F-0005", swept, "confirmed", "sweep"),
+    saved("F-0006", vague, "confirmed", "sweep"),
   ];
   for (const f of findings) call(`verify-${f.id}`, []);
   writeFileSync(join(dir, "findings.json"), JSON.stringify({ stateVersion: 6, findings }));
@@ -78,20 +80,21 @@ describe("the yield replay", () => {
       encoding: "utf8",
     });
     const report = JSON.parse(out);
-    expect(report.calls).toBe(10);
-    expect(report.weightedTokens).toBe(10 * WEIGHTED);
+    expect(report.calls).toBe(11);
+    expect(report.weightedTokens).toBe(11 * WEIGHTED);
     expect(report.rule1.groups).toEqual(["G02"]);
     // G01's first pass found a product bug, so only G02's continuation goes.
     expect(report.rule2.skippedTasks).toEqual(["G02-claude"]);
     expect(report.rule2.callsSaved).toBe(1);
-    expect(report.rule3.patternsAfter).toEqual(["F-0002"]);
+    // F-0001 and F-0002 stay patterns; the nit and the lost test gap don't.
+    expect(report.rule3.patternsAfter).toBe(2);
+    // The refund sweep finding follows F-0001 and stays; the vague-name one
+    // follows the nit F-0003 and goes.
+    expect(report.rule3.sweepFindingsLost).toEqual({ "nit confirmed": 1 });
     expect(report.dropped.findings).toBe(2);
     expect(report.dropped.verifyCallsSaved).toBe(2);
     expect(report.dropped.confirmedP1P2Lost).toEqual([]);
-    expect(report.dropped.confirmedProductBugsLost).toEqual({
-      continuation: [],
-      sweep: ["F-0005"],
-    });
+    expect(report.dropped.confirmedProductBugsLost).toEqual({ continuation: [], sweep: [] });
     expect(report.callsSaved).toBe(3);
     expect(report.weightedSaved).toBe(3 * WEIGHTED);
     expect(report.keys).toEqual({ "F-0002": "kept" });

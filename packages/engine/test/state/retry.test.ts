@@ -326,8 +326,6 @@ describe("a floor on confirmed findings", () => {
   it("sends them to the fixer again when the floor is removed", async () => {
     const { run, ctx, seen } = await withConfirmed();
     ctx.state.request.verifyFloor = "P2";
-    // The sweep's own yield rule would keep the P3 out of its patterns.
-    ctx.state.request.yieldRules = { batchVerify: false, sweep: false };
     await run.retry({ verifyFloor: "all" });
     await run.settled();
     expect(seen.fix).toContain("F-0004");

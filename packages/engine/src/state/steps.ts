@@ -2150,7 +2150,7 @@ export async function runSweep(
       f.history.some((h) => h.verdict === "confirmed" && h.round === ctx.round),
   );
   // The sweep spends a whole-diff call on each pattern's other instances, so
-  // it takes only the patterns worth that: P1 and P2 product bugs.
+  // it takes only the patterns worth that: product bugs at P3 or above.
   const patterns = yieldRules(ctx.state.request).sweep
     ? confirmed.filter(isSweepPattern)
     : confirmed;
@@ -2159,7 +2159,7 @@ export async function runSweep(
     const reason =
       n === 0
         ? "This round confirmed no finding, so the sweep had no pattern."
-        : `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "not" : "none"} a P1 or P2 product bug, so the sweep had no pattern (yield rules).`;
+        : `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "not" : "none"} a product bug at P3 or above, so the sweep had no pattern (yield rules).`;
     await ctx.store.writeJson(file, { skipped: true, reason });
     return null;
   }

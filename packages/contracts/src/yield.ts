@@ -21,7 +21,7 @@ export const YieldRulesSchema = z
      * product bug at P3 or above.
      */
     continuations: z.boolean().optional(),
-    /** The pattern sweep takes only confirmed P1 and P2 product bugs as patterns. */
+    /** The pattern sweep takes only confirmed product bugs at P3 or above as patterns. */
     sweep: z.boolean().optional(),
     /**
      * At the thorough depth, the disprover checks a group's P3 and nit

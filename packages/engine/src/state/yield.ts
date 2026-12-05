@@ -121,12 +121,13 @@ export function continuationSkipReason(findings: readonly VendorFinding[]): stri
 }
 
 /**
- * True for a confirmed finding that the sweep takes as a pattern: a P1 or
- * P2 product bug. A finding without severity fields counts by its severity.
+ * True for a confirmed finding that the sweep takes as a pattern: a product
+ * bug at P3 or above. Test gaps, maintainability, docs, and nits stay out. A
+ * finding without severity fields counts by its severity.
  */
 export function isSweepPattern(f: Pick<Finding, "severity" | "severityFields">): boolean {
   const kind = f.severityFields?.kind ?? "product_bug";
-  return kind === "product_bug" && (f.severity === "P1" || f.severity === "P2");
+  return kind === "product_bug" && AT_LEAST_P3.has(f.severity);
 }
 
 /**

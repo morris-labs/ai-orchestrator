@@ -136,16 +136,17 @@ const finding = (
 });
 
 describe("isSweepPattern", () => {
-  it("takes P1 and P2 product bugs, and P1 and P2 findings without fields", () => {
+  it("takes product bugs at P3 or above, and findings without fields at P3 or above", () => {
     expect(isSweepPattern(finding("P1", "product_bug"))).toBe(true);
     expect(isSweepPattern(finding("P2", "product_bug"))).toBe(true);
-    expect(isSweepPattern(finding("P2"))).toBe(true);
+    expect(isSweepPattern(finding("P3", "product_bug"))).toBe(true);
+    expect(isSweepPattern(finding("P3"))).toBe(true);
   });
 
-  it("leaves out P3 and nit findings and every kind other than a product bug", () => {
-    expect(isSweepPattern(finding("P3", "product_bug"))).toBe(false);
+  it("leaves out nits and every kind other than a product bug", () => {
     expect(isSweepPattern(finding("nit"))).toBe(false);
-    expect(isSweepPattern(finding("P2", "test_gap"))).toBe(false);
+    expect(isSweepPattern(finding("nit", "product_bug"))).toBe(false);
+    expect(isSweepPattern(finding("P3", "test_gap"))).toBe(false);
   });
 });
 

@@ -18,9 +18,10 @@
 //    ledger follow-ups) found no product bug at P3 or above makes no "more"
 //    call. The findings that only those calls raised are lost, and so are
 //    their disprover calls.
-// 3. sweep: the sweep takes only confirmed P1 and P2 product bugs as
-//    patterns. The replay can't tell which sweep findings a sweep over fewer
-//    patterns would still raise, so it counts every sweep finding as at risk.
+// 3. sweep: the sweep takes only confirmed product bugs at P3 or above as
+//    patterns. A sweep finding doesn't name its pattern, so the replay links
+//    each one to the most similar pattern by title and failure case, and
+//    counts it as lost when that pattern is no longer a pattern.
 // 4. batchVerify (estimate): a group's P3 and nit findings that remain share
 //    one disprover call when there are two or more of them.
 //
@@ -37,6 +38,7 @@ const engineDist = resolve(here, "../../packages/engine/dist");
 const contractsDist = resolve(here, "../../packages/contracts/dist");
 const { continuationSkipReason, isSweepPattern, lowYieldKinds, yieldKind, batchesAtThorough } =
   await import(join(engineDist, "state/yield.js"));
+const { textSimilarity } = await import(join(engineDist, "merge/fingerprint.js"));
 const { DEFAULT_POLICY, weightedTokens } = await import(join(contractsDist, "index.js"));
 
 const args = process.argv.slice(2);
@@ -174,15 +176,31 @@ const sweepCall = calls.find((c) => c.key === "sweep");
 const confirmedThisRound = findings.filter(
   (f) => f.verdict === "confirmed" && f.origin !== "sweep",
 );
-const sweepPatterns = confirmedThisRound.filter((f) =>
-  isSweepPattern({ severity: f.severity, severityFields: { kind: kindOf(f) } }),
+const lostByContinuation = new Set(inferred.lost.map((f) => f.id));
+const sweepPatterns = confirmedThisRound.filter(
+  (f) =>
+    !lostByContinuation.has(f.id) &&
+    isSweepPattern({ severity: f.severity, severityFields: { kind: kindOf(f) } }),
 );
+const kept = new Set(sweepPatterns.map((f) => f.id));
+const textOf = (f) => `${f.title} ${f.failureCase ?? ""}`;
+/** The pattern most like a sweep finding, which the replay takes as its source. */
+const sourceOf = (f) => {
+  let best = null;
+  let score = -1;
+  for (const p of confirmedThisRound) {
+    const s = textSimilarity(textOf(f), textOf(p));
+    if (s > score) [best, score] = [p, s];
+  }
+  return best;
+};
 const sweepFindings = findings.filter((f) => f.origin === "sweep");
+const sweepLost = sweepFindings.filter((f) => !kept.has(sourceOf(f)?.id));
 
 // Findings the rules drop, and what verifying them cost.
 const dropped = new Map();
 for (const f of inferred.lost) dropped.set(f.id, "continuation");
-for (const f of sweepFindings) if (!dropped.has(f.id)) dropped.set(f.id, "sweep");
+for (const f of sweepLost) if (!dropped.has(f.id)) dropped.set(f.id, "sweep");
 const droppedFindings = [...dropped.keys()].map((id) => byId.get(id));
 const droppedVerify = verifyCost(droppedFindings);
 
@@ -259,9 +277,10 @@ const report = {
   },
   rule3: {
     patternsBefore: confirmedThisRound.length,
-    patternsAfter: sweepPatterns.map((f) => f.id),
+    patternsAfter: sweepPatterns.length,
     sweepCallWeighted: Math.round(sweepCall?.weighted ?? 0),
-    sweepFindingsAtRisk: count(sweepFindings),
+    sweepFindings: count(sweepFindings),
+    sweepFindingsLost: count(sweepLost),
   },
   dropped: {
     findings: droppedFindings.length,
@@ -328,15 +347,13 @@ out.push(
   `  Severity alone: ${severityOnly.skipped.length} reviewers skip; ${severityOnly.skippedKeys.size} calls and ${M(report.rule2.severityOnly.findWeightedSaved)} saved; ${severityOnly.lost.length} findings lost ${JSON.stringify(count(severityOnly.lost))}.`,
 );
 out.push("");
-out.push("Rule 3, the sweep takes P1 and P2 product bugs as patterns:");
-out.push(
-  `  Patterns: ${confirmedThisRound.length} before, ${sweepPatterns.length} after (${sweepPatterns.map((f) => f.id).join(", ") || "none"}).`,
-);
+out.push("Rule 3, the sweep takes product bugs at P3 or above as patterns:");
+out.push(`  Patterns: ${confirmedThisRound.length} before, ${sweepPatterns.length} after.`);
 out.push(
   `  The sweep call cost ${M(sweepCall?.weighted ?? 0)}; a sweep over ${sweepPatterns.length} patterns still runs, so the replay doesn't count it as saved.`,
 );
 out.push(
-  `  Sweep findings at risk: ${sweepFindings.length} ${JSON.stringify(count(sweepFindings))}.`,
+  `  Sweep findings whose most similar pattern is dropped: ${sweepLost.length} of ${sweepFindings.length} ${JSON.stringify(count(sweepLost))}.`,
 );
 out.push("");
 out.push("Findings rules 2 and 3 drop, and their disprover calls:");

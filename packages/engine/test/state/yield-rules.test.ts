@@ -208,36 +208,36 @@ async function sweep(
 }
 
 describe("the sweep", () => {
-  const p2 = { title: "Totals fail for every cart", reach: "default_path", kind: "product_bug" };
   const p3 = {
     title: "Totals skip refunds",
     reach: "unusual_input_or_timing",
     kind: "product_bug",
   };
+  const nit = { title: "Totals log twice", reach: "default_path", kind: "maintainability" };
   const gap = { title: "The total test checks nothing", reach: "default_path", kind: "test_gap" };
 
-  it("takes only P1 and P2 product bugs as patterns", async () => {
-    const { prompts } = await sweep([p2, p3, gap]);
+  it("takes only product bugs at P3 or above as patterns", async () => {
+    const { prompts } = await sweep([p3, nit, gap]);
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain(p2.title);
-    expect(prompts[0]).not.toContain(p3.title);
+    expect(prompts[0]).toContain(p3.title);
+    expect(prompts[0]).not.toContain(nit.title);
     expect(prompts[0]).not.toContain(gap.title);
   });
 
-  it("is skipped, with the reason saved, when no P1 or P2 product bug was confirmed", async () => {
-    const { prompts, out, saved } = await sweep([p3, gap]);
+  it("is skipped, with the reason saved, when no product bug at P3 or above was confirmed", async () => {
+    const { prompts, out, saved } = await sweep([nit, gap]);
     expect(prompts).toHaveLength(0);
     expect(out).toBeNull();
     expect(saved).toEqual({
       skipped: true,
       reason:
-        "This round confirmed 2 findings, none a P1 or P2 product bug, so the sweep had no pattern (yield rules).",
+        "This round confirmed 2 findings, none a product bug at P3 or above, so the sweep had no pattern (yield rules).",
     });
   });
 
   it("takes every confirmed finding when the request turns the rule off", async () => {
-    const { prompts } = await sweep([p3, gap], { yieldRules: { sweep: false } });
-    expect(prompts[0]).toContain(p3.title);
+    const { prompts } = await sweep([nit, gap], { yieldRules: { sweep: false } });
+    expect(prompts[0]).toContain(nit.title);
     expect(prompts[0]).toContain(gap.title);
   });
 });

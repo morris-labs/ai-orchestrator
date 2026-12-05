@@ -883,7 +883,7 @@ of them.
    build output to `.gitignore`, or the next run refuses the dirty tree.
 1. **Confirm**: a reviewer from a vendor other than the fixer checks the fix
    diff for incomplete fixes and regressions.
-1. **Sweep**: turns each confirmed P1 or P2 product bug into a pattern and
+1. **Sweep**: turns each confirmed product bug at P3 or above into a pattern and
    searches the whole diff for other instances. See [Yield rules](#yield-rules).
 
 ### Cluster step
@@ -1105,8 +1105,8 @@ because flows from shared state cross the milestones. A build plan whose
 A deep review spends most of its tokens where it finds the least. In one
 measured thorough run, groups of only tests, config, and docs took about half
 of the group find and verify cost and produced no P2 finding, continuations
-ran on most groups, and a sweep of more than 300 patterns raised no finding
-above P3. The yield rules move that spend to where findings come from. Each
+ran on most groups, and a sweep of more than 300 patterns, nits and test
+gaps included, raised no finding above P3. The yield rules move that spend to where findings come from. Each
 rule is on unless the run turns it off:
 
 - **`lowYieldGroups`**: at the `thorough` depth, a group whose files are all
@@ -1131,8 +1131,8 @@ rule is on unless the run turns it off:
   its severity. The round's `find.json` file records each reviewer's
   `continuation` field with its call count, and with `skipped`, the reason,
   when the rule stopped it.
-- **`sweep`**: the sweep takes only confirmed P1 and P2 product bugs as
-  patterns. With none, the sweep makes no call, and the round's `sweep.json`
+- **`sweep`**: the sweep takes only confirmed product bugs at P3 or above as
+  patterns. Test gaps, maintainability and docs findings, and nits stay out. With none, the sweep makes no call, and the round's `sweep.json`
   file records `skipped` with the reason.
 - **`batchVerify`**: at the `thorough` depth, a group's P3 and nit clusters
   share batched disprover calls, and P1 and P2 clusters keep a call each. A
@@ -1181,7 +1181,9 @@ file. The script reports the calls and weighted tokens that the
 `lowYieldGroups` rule moves to the medium tier, an estimate for the
 `batchVerify` rule, and each confirmed finding the rules would lose. Pass
 `--key` with finding IDs to report whether each one survives, and `--json`
-for a machine-readable report.
+for a machine-readable report. A sweep finding doesn't name its pattern, so
+the script links each one to the most similar pattern and counts it as lost
+when that pattern is no longer a pattern.
 
 ## Severity
 

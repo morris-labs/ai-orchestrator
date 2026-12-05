@@ -26,12 +26,14 @@ section's heading must have the form `## [X.Y.Z]`.
 - The `tools/replay/yield-replay.mjs` script replays the yield rules over a
   saved run with no model calls and reports the calls and weighted tokens
   they save and the confirmed findings they would lose. Over the saved
-  thorough T4 run, the continuation and sweep rules save 185 of 702 calls and
-  22.7M of 94.8M weighted tokens, and lose no confirmed P1 or P2 finding.
+  thorough T4 run, the continuation and sweep rules save 170 of 702 calls and
+  20.8M of 94.8M weighted tokens, and lose no confirmed P1, P2, or P3
+  product bug.
 
 ### Changed
 
-- The pattern sweep takes only confirmed P1 and P2 product bugs as patterns.
+- The pattern sweep takes only confirmed product bugs at P3 or above as
+  patterns, not test gaps, maintainability and docs findings, or nits.
   A sweep with none makes no call, and the round's `sweep.json` file records
   why.
 - Saved run state goes to version 7, which adds the request's `yieldRules`
