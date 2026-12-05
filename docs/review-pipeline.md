@@ -721,10 +721,9 @@ of them.
    diff hunk, and continues in the same session until it finds nothing new.
    Reviewers, disprovers, confirmers, and sweepers read a checkout of the
    tip that the engine owns, not your checkout, so you can keep working
-   while they run. A build's review run can add flow reviewers to the first
-   round: each reads one milestone's files as a feature flow, and the task
-   list names it `Review flow M1`. See
-   [Build review](build-pipeline/design.md#build-review).
+   while they run. A run can add flow reviewers to the first round: each
+   reads one feature flow's files, and the task list names it
+   `Review flow M1`. See [Flow reviewers](#flow-reviewers).
 1. **Merge**: removes duplicate findings, and records the overlap rate
    between reviewers. Two findings are duplicates when they have the same
    fingerprint, or when their lines overlap or sit within 3 lines of each
@@ -791,6 +790,63 @@ The root causes appear in these places:
 - The findings exports. The JSON export has a top-level `rootCauses` field, and
   the Markdown and HTML exports have a **Root causes** section before the
   findings.
+
+### Flow reviewers
+
+A flow reviewer reads by feature flow instead of by file group. It reviews
+the changed lines of its flow's files in the run's first round, beside the
+file group reviewers, and its findings go through verification like any
+other. A build's review run gets one flow reviewer for each milestone. For
+more information, see [Build review](build-pipeline/design.md#build-review).
+
+To add flow reviewers to a stand-alone run, write the flows to a JSON file and
+pass the file to the `aio review start` command:
+
+```bash
+aio review start --box BOX_ID --flows FLOWS_FILE
+
+```
+
+Replace the following:
+
+- `BOX_ID`: the ID of the box whose branch the run reviews
+- `FLOWS_FILE`: the path of the JSON file on this machine
+
+The file holds a list of flows. Each flow has the following fields:
+
+- `id`: a short ID of letters, digits, hyphens, and underscores, such as
+  `M1`. The task list names the reviewer `Review flow ID`.
+- `title`: the flow's name, which the reviewer's prompt quotes.
+- `files`: the flow's files, as repository paths or globs.
+- `brief`: what the flow does and what to check, which the reviewer's prompt
+  carries.
+
+The following file adds one flow:
+
+```json
+[
+  {
+    "id": "M1",
+    "title": "Sign-in",
+    "files": ["src/auth/**", "test/auth.test.ts"],
+    "brief": "Sign-in issues a session after a PIN check. Check that a locked account can't sign in."
+  }
+]
+
+```
+
+In a `runs.create` request to the server API, set the `flowReviews` field to
+the same list. A flow that covers no changed file gets no reviewer.
+Lockfiles and generated, vendored, and minified files stay out of a flow,
+because the file group reviewers read them. When a flow's diff is too large
+for one prompt, the flow reviewer reads it with `git diff` instead.
+
+The `--flows` option needs a server that lists the `runs.flow-reviews.v1`
+capability, because an older server drops the field and reviews without the
+flows. The command refuses the option for such a server. A run saved by an
+older engine keeps its flows in the `build` option's `flowReviews` field.
+The engine and the server move them to the request's own `flowReviews` field
+when they load the run, so the run resumes with its flows.
 
 ## Verification floor
 

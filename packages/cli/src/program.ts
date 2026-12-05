@@ -10,7 +10,9 @@ import {
   DecisionOptionSchema,
   EffortSchema,
   LOCAL_MACHINE_ID,
+  FlowReviewSchema,
   RUN_CONCURRENCY_CAPABILITY,
+  RUN_FLOW_REVIEWS_CAPABILITY,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
@@ -35,6 +37,7 @@ import {
   type Ceiling,
   type ContainerInfo,
   type Finding,
+  type FlowReview,
   type HostOs,
   type Job,
   type Machine,
@@ -101,6 +104,29 @@ export interface CliDeps {
 
 /** A usage problem the CLI reports with exit code 2. */
 export class UsageError extends Error {}
+
+/**
+ * Reads the `--flows` file of `aio review start`: a JSON list of flow
+ * reviewers, each with an `id`, a `title`, its `files` as paths or globs,
+ * and a `brief`. Refuses a file that can't be read or isn't such a list.
+ */
+function readFlowsFile(file: string): FlowReview[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new UsageError(`Can't read the flows file ${file}: ${(err as Error).message}`);
+  }
+  const parsed = FlowReviewSchema.array().min(1).safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue && issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+    throw new UsageError(
+      `The flows file ${file} isn't a JSON list of flows${where}: ${issue?.message ?? "invalid"}.`,
+    );
+  }
+  return parsed.data;
+}
 
 const BOX_TARGET_HELP =
   "The box ID, or MACHINE/BOX for a box on another machine, where MACHINE is a machine ID or name from aio machines list.";
@@ -1328,6 +1354,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "--root-causes",
       "End the run with one cheap call that groups confirmed findings by root cause and suggests a fix order.",
     )
+    .option(
+      "--flows <file>",
+      "Add flow reviewers to the first round from a JSON file: a list of flows, each with an id, a title, its files as paths or globs, and a brief.",
+    )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1404,13 +1434,17 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (!projectId || !repoPath) {
         throw new UsageError("Give --box, or both --project and --repo.");
       }
-      // An older server drops `concurrency` and runs at its defaults, and
-      // drops `singleVendor` and can move a call to another vendor, so
+      // The file is on this machine, whichever machine runs the review.
+      const flowReviews = o.flows === undefined ? undefined : readFlowsFile(absolute(o.flows));
+      // An older server drops `concurrency` and runs at its defaults,
+      // drops `singleVendor` and can move a call to another vendor, and
+      // drops `flowReviews` and reviews without the flows, so
       // refuse the flag rather than start a run that ignores it. This
       // covers this machine's own server too, which might predate the CLI.
       const needs: [string, string][] = [];
       if (o.concurrency !== undefined) needs.push(["--concurrency", RUN_CONCURRENCY_CAPABILITY]);
       if (single) needs.push(["--vendor", RUN_SINGLE_VENDOR_CAPABILITY]);
+      if (flowReviews) needs.push(["--flows", RUN_FLOW_REVIEWS_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1457,6 +1491,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           excludePaths: o.exclude,
           ...(o.rootCauses ? { rootCauses: true } : {}),
           ...(o.copilotReview ? { copilotReview: true } : {}),
+          ...(flowReviews ? { flowReviews } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

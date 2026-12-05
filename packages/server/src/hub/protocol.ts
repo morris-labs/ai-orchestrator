@@ -9,6 +9,7 @@
 import {
   MachineRoleSchema,
   RUN_CONCURRENCY_CAPABILITY,
+  RUN_FLOW_REVIEWS_CAPABILITY,
   RUN_SINGLE_VENDOR_CAPABILITY,
 } from "@aio/contracts";
 import { z } from "zod";
@@ -35,6 +36,7 @@ export const LINK_CAPABILITIES: readonly string[] = [
   "health.v1",
   RUN_CONCURRENCY_CAPABILITY,
   RUN_SINGLE_VENDOR_CAPABILITY,
+  RUN_FLOW_REVIEWS_CAPABILITY,
 ];
 
 /**

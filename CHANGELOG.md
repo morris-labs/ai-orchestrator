@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A stand-alone review run can carry flow reviewers without a build. The run
+  request has a top-level `flowReviews` field, and `aio review start --flows
+  FILE` reads the flows from a JSON file. The server lists the
+  `runs.flow-reviews.v1` capability, and the command refuses `--flows` for a
+  server without it.
+
+### Changed
+
+- The run request's `flowReviews` field moves out of the `build` option to
+  the top level, and a build's review run sets it there. A saved run or a
+  mirrored run that keeps its flows in the `build` option still loads and
+  resumes: parsing moves the flows to the top level.
+
 ## [3.10.0] - 2026-12-03
 
 ### Added
