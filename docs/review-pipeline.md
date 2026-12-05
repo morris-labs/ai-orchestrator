@@ -907,8 +907,9 @@ flaw and its reports can't get different verdicts. The step works as follows:
   disprover says describes another flaw, or that it can't judge, leaves the
   cluster and gets a disprover call of its own, in rank order and under the
   budget. Only a member that the answer leaves out takes the representative's
-  verdict, and its evidence says so. The engine reads member verdicts from
-  the saved call, so a resumed stage applies them too.
+  verdict, and its evidence says so. The plan records the key of the call
+  that answered each representative, and the engine reads member verdicts
+  from that saved call, so a resumed stage applies them too.
 - **Rank order**: representatives go to disprovers by severity, then by the
   number of reports in the cluster, then by ID. When a budget ends the stage,
   the clusters left pending are the least important ones.

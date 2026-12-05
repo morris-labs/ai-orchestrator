@@ -474,3 +474,39 @@ describe("triage of a cluster below the floor", () => {
     expect(ctx.findings[1]?.floorBypassReason).toBeDefined();
   });
 });
+
+describe("the call that answered a representative", () => {
+  it("is recorded in the plan, and a resumed stage reads member verdicts from it", async () => {
+    const refused = () => {
+      throw new Error("This content was flagged for possible cybersecurity risk.");
+    };
+    let answers = 0;
+    const handler = memberAnswers({ "F-0002": "disproved" });
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", { verify: refused }),
+        codex: adapter("codex", {}),
+        claude: adapter("claude", {
+          verify: (request) => {
+            answers += 1;
+            return handler(request);
+          },
+        }),
+      },
+      (id) => emptyCart(id, 1),
+    );
+    const file = ctx.store.roundFile(1, "verify");
+    await verifyPending(ctx, file);
+    const plan = await ctx.store.readJson<{ answeredBy?: Record<string, string> }>(
+      file.replace(/\.json$/, "-batches.json"),
+    );
+    expect(plan?.answeredBy?.["F-0001"]).toBe("verify-F-0001-claude");
+    const member = ctx.findings[1] as Finding;
+    expect(member.evidence).toContain("verify-F-0001-claude");
+    member.verdict = "pending";
+    member.history = member.history.filter((h) => h.verdict !== "disproved");
+    await verifyPending(ctx, file);
+    expect(answers).toBe(1);
+    expect(member.verdict).toBe("disproved");
+  });
+});

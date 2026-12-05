@@ -973,10 +973,14 @@ async function callWithRefusalFallback<T>(
   ctx: RunContext,
   spec: AgentCallSpec,
   subject: string,
+  /** Called with the key of the call that answered. */
+  onAnswer?: (key: string) => Promise<void>,
 ): Promise<AgentOutcome<T>> {
   let refused: SafetyRefused;
   try {
-    return await ctx.callAgent<T>(spec);
+    const out = await ctx.callAgent<T>(spec);
+    await onAnswer?.(spec.key);
+    return out;
   } catch (error) {
     if (!(error instanceof SafetyRefused)) throw error;
     refused = error;
@@ -1003,6 +1007,7 @@ async function callWithRefusalFallback<T>(
   for (const attempt of attempts) {
     try {
       const out = await ctx.callAgent<T>(attempt);
+      await onAnswer?.(attempt.key);
       if (out.vendor === "claude") {
         await addNotice(
           ctx,
@@ -1040,6 +1045,12 @@ export interface VerifyBatchPlan {
    * each is checked on its own. Absent when none.
    */
   split?: string[];
+  /**
+   * The key of the call that answered each representative, by its id, so a
+   * resumed stage reads its members' verdicts from that call. Absent in plans
+   * saved before it.
+   */
+  answeredBy?: Record<string, string>;
 }
 
 function planFile(stageFile: string): string {
@@ -1367,7 +1378,9 @@ async function savedAnswer(
   plan: VerifyBatchPlan,
   id: string,
 ): Promise<{ key: string; outcome: AgentOutcome<unknown>; answer: VerifyOutput } | null> {
-  for (const key of verifyCallKeys(plan, id)) {
+  const recorded = plan.answeredBy?.[id];
+  const keys = [...(recorded ? [recorded] : []), ...verifyCallKeys(plan, id)];
+  for (const key of keys) {
     const outcome = await ctx.savedCall<VerifyOutput | VerifyBatchOutput>(key);
     if (!outcome) continue;
     const output = outcome.output;
@@ -1485,6 +1498,14 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       const member = rep === f.id ? ctx.findingById(id) : undefined;
       return member?.verdict === "pending" ? [member] : [];
     });
+  // Saves are chained, so parallel calls never write the plan at once.
+  let saving = Promise.resolve();
+  /** Records the key of the call that answered `ids`, before their verdicts apply. */
+  const answeredBy = (ids: readonly string[]) => (key: string) => {
+    plan.answeredBy = { ...plan.answeredBy, ...Object.fromEntries(ids.map((id) => [id, key])) };
+    saving = saving.then(() => ctx.store.writeJson(planFile(stageFile), plan));
+    return saving;
+  };
   const reviewRange = await ctx.ensureReviewRange();
   const repoPath = pending.length > 0 ? await readOnlyRepo(ctx) : ctx.state.request.repoPath;
   const base = reviewRange.branchPointCheckout;
@@ -1599,6 +1620,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
               ...(ctx.state.request.crossVendor ? { avoid: avoidFor(f) } : {}),
             },
             `finding ${f.id}`,
+            answeredBy([f.id]),
           );
           return {
             vendor: out.vendor,
@@ -1671,6 +1693,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
           ...(ctx.state.request.crossVendor ? { avoid: avoidFor(first) } : {}),
         },
         `the findings ${findings.map((f) => f.id).join(", ")}`,
+        answeredBy(findings.map((f) => f.id)),
       );
     } catch (error) {
       if (!(error instanceof RefusalFallbackFailed)) throw error;
