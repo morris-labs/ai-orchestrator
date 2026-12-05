@@ -14,6 +14,7 @@ import {
   SecretRefSchema,
   parseConfig,
   patchUsageWatch,
+  patchContainerResources,
   type GlobalSettings,
   type GlobalSettingsPatch,
   type ModelCache,
@@ -185,6 +186,11 @@ export class SettingsService {
       const watch = patchUsageWatch(next.usageWatch, p.usageWatch);
       if (watch === undefined) delete next.usageWatch;
       else next.usageWatch = watch;
+    }
+    if (p.containerResources !== undefined) {
+      const resources = patchContainerResources(next.containerResources, p.containerResources);
+      if (resources === undefined) delete next.containerResources;
+      else next.containerResources = resources;
     }
     if (p.role !== undefined) next.role = p.role;
     if (p.accountsMode !== undefined) next.accountsMode = p.accountsMode;

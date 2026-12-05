@@ -99,6 +99,13 @@ contents:
     file_info:
       mode: 0644
 
+  # The low-weight system slice for project containers and image builds
+  # (packaging/systemd/aio.slice).
+  - src: root/usr/lib/systemd/system/aio.slice
+    dst: /usr/lib/systemd/system/aio.slice
+    file_info:
+      mode: 0644
+
   # The apps' web bundles, which the server serves at /boxes/ and /review/.
   - src: root/usr/share/ai-orchestrator/web
     dst: /usr/share/ai-orchestrator/web

@@ -36,6 +36,7 @@ import {
   sessionsDirFor,
   type HostEnv,
 } from "../records/env.js";
+import type { ContainerResourceLimits } from "./resources.js";
 import { STARTUP_GRACE_SEC, STATE_MOUNT, sharedKeeperCommand } from "./scripts.js";
 import { ENGINE_TOKEN_FILE_NAME, prepareStateDir } from "./state.js";
 import type { ContainerCreateSpec } from "./types.js";
@@ -115,6 +116,8 @@ export interface LaunchInput {
   accounts?: { claudeDirs: readonly string[] };
   /** The broker transport; absent means the Unix socket. */
   broker?: BrokerLaunch;
+  /** CPU, I/O and memory limits; absent means Docker's defaults. */
+  resources?: ContainerResourceLimits;
 }
 
 /** What the launch needs to know about the host, gathered by `prepareLaunchHost()`. */
@@ -429,6 +432,7 @@ export function buildLaunchSpec(
     tty: true,
     openStdin: true,
     autoRemove: true,
+    ...(input.resources ? { resources: input.resources } : {}),
   };
 }
 
@@ -477,6 +481,16 @@ export function toDockerRunArgs(
   args.push("--name", spec.name, "--user", spec.user);
   for (const cap of spec.capDrop ?? []) args.push("--cap-drop", cap);
   for (const host of spec.extraHosts ?? []) args.push("--add-host", host);
+  const r = spec.resources;
+  if (r) {
+    if (r.cgroupParent) args.push("--cgroup-parent", r.cgroupParent);
+    args.push("--cpu-shares", String(r.cpuShares));
+    if (r.blkioWeight !== undefined) args.push("--blkio-weight", String(r.blkioWeight));
+    if (r.cpusetCpus !== undefined) args.push("--cpuset-cpus", r.cpusetCpus);
+    args.push("--cpus", String(r.nanoCpus / 1e9));
+    if (r.memory !== undefined) args.push("--memory", `${r.memory}b`);
+    if (r.memorySwap !== undefined) args.push("--memory-swap", `${r.memorySwap}b`);
+  }
   for (const e of spec.env) {
     const name = e.slice(0, e.indexOf("="));
     args.push("-e", mask && !shown.has(name) ? `${name}=***` : e);

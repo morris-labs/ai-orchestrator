@@ -6,6 +6,9 @@ import {
   ACCOUNT_DIR_ENV,
   ACCOUNT_SIGN_IN_COMMAND,
   AccountSeedReportSchema,
+  DEFAULT_CPU_PERCENT,
+  DEFAULT_CPU_SHARES,
+  DEFAULT_IO_WEIGHT,
   DEFAULT_SEED_ACCOUNT_NAME,
   DecisionOptionSchema,
   EffortSchema,
@@ -2195,6 +2198,68 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
             .join("")}`,
       );
     });
+
+  /**
+   * An option value that is a whole number from `min`, or `default`.
+   * Commander replaces a parser's `null`, so `default` stays a string here.
+   */
+  const intOrDefault = (min: number) => (value: string) => {
+    if (value === "default") return value;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min)
+      throw new InvalidArgumentError(`Use a whole number from ${min}, or default.`);
+    return n;
+  };
+  const orNull = <T>(value: T | "default"): T | null => (value === "default" ? null : value);
+  program
+    .command("resources")
+    .description(
+      "Show or change the CPU, I/O and memory limits of project containers. Running containers follow a change at once, except a new cgroup parent or a lifted memory cap, which need a restart.",
+    )
+    .option("--threads <n>", "CPU threads the containers run on; 0 means all.", intOrDefault(0))
+    .option("--cpu-percent <n>", "The share of those threads one container uses.", intOrDefault(1))
+    .option("--cpu-shares <n>", "Docker's relative CPU weight.", intOrDefault(2))
+    .option("--io-weight <n>", "Docker's relative I/O weight; 0 for none.", intOrDefault(0))
+    .option("--memory <mib>", "A memory cap per container, in MiB.", intOrDefault(64))
+    .option("--cgroup-parent <name>", 'A cgroup parent; "" for Docker\'s default, or default.')
+    .addHelpText("after", "\nPass default to any option to go back to its default.\n")
+    .action(
+      async (o: {
+        threads?: number | "default";
+        cpuPercent?: number | "default";
+        cpuShares?: number | "default";
+        ioWeight?: number | "default";
+        memory?: number | "default";
+        cgroupParent?: string;
+      }) => {
+        const patch: Record<string, number | string | null> = {};
+        if (o.threads !== undefined) patch.threads = orNull(o.threads);
+        if (o.cpuPercent !== undefined) patch.cpuPercent = orNull(o.cpuPercent);
+        if (o.cpuShares !== undefined) patch.cpuShares = orNull(o.cpuShares);
+        if (o.ioWeight !== undefined) patch.ioWeight = orNull(o.ioWeight);
+        if (o.memory !== undefined) patch.memoryMiB = orNull(o.memory);
+        if (o.cgroupParent !== undefined) patch.cgroupParent = orNull(o.cgroupParent);
+        const c = client();
+        const settings =
+          Object.keys(patch).length === 0
+            ? await c.call("settings.get")
+            : await c.call("settings.patch", { body: { containerResources: patch } });
+        const r = settings.containerResources ?? {};
+        const show = (value: number | string | undefined, fallback: string, unit = "") =>
+          value === undefined ? `${fallback} (default)` : `${value === "" ? '""' : value}${unit}`;
+        print({ containerResources: r }, () =>
+          [
+            `threads: ${show(r.threads, "host threads minus a reserve")}`,
+            `cpu percent: ${show(r.cpuPercent, String(DEFAULT_CPU_PERCENT))}`,
+            `cpu shares: ${show(r.cpuShares, String(DEFAULT_CPU_SHARES))}`,
+            `io weight: ${show(r.ioWeight, String(DEFAULT_IO_WEIGHT))}`,
+            `memory cap: ${show(r.memoryMiB, "none", " MiB")}`,
+            `cgroup parent: ${show(r.cgroupParent, "aio.slice when installed")}`,
+            "",
+          ].join("\n"),
+        );
+      },
+    );
 
   program
     .command("transcripts")

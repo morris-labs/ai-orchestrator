@@ -1922,6 +1922,35 @@ describe("accounts", () => {
     expect(await cli(["accounts", "mode", "host"])).toBe(2);
   });
 
+  it("shows the container resource settings with their defaults", async () => {
+    server.on("GET /api/v1/settings", {
+      body: parseConfig({ containerResources: { threads: 16, memoryMiB: 8192 } }),
+    });
+    expect(await cli(["resources"])).toBe(0);
+    expect(out).toContain("threads: 16");
+    expect(out).toContain("cpu percent: 75 (default)");
+    expect(out).toContain("memory cap: 8192 MiB");
+  });
+
+  it("changes the container resource settings, and clears one with default", async () => {
+    server.on("PATCH /api/v1/settings", { body: parseConfig({}) });
+    const code = await cli([
+      "resources",
+      "--threads",
+      "16",
+      "--cpu-percent",
+      "75",
+      "--memory",
+      "default",
+    ]);
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    expect(last()?.body).toEqual({
+      containerResources: { threads: 16, cpuPercent: 75, memoryMiB: null },
+    });
+    expect(await cli(["resources", "--cpu-percent", "x"])).toBe(2);
+  });
+
   it("sets the accounts mode through the settings", async () => {
     server.on("PATCH /api/v1/settings", {
       status: 400,

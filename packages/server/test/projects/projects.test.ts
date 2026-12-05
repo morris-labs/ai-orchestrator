@@ -301,6 +301,70 @@ describe("ProjectService", () => {
     expect(h.docker.callsOf("createContainer")).toHaveLength(0);
   });
 
+  it("creates the container with the resource limits the settings ask for", async () => {
+    const h = makeHarness();
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    // 8 threads leave a reserve of 2, one whole core; 6 threads at 75%.
+    expect(h.docker.containers.get(r.container)!.spec.resources).toEqual({
+      cpuShares: 256,
+      blkioWeight: 100,
+      cpusetCpus: "1-3,5-7",
+      nanoCpus: 4_500_000_000,
+    });
+  });
+
+  it("puts the container in the package's slice when the host has it", async () => {
+    const h = makeHarness({ resourceHost: { topology: [[0], [1]], cgroupParent: "aio.slice" } });
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    expect(h.docker.containers.get(r.container)!.spec.resources?.cgroupParent).toBe("aio.slice");
+    expect(await h.core.projects.staleDifferences(p)).toEqual([]);
+    h.core.settings.patch({ containerResources: { cgroupParent: "" } });
+    expect(await h.core.projects.staleDifferences(p)).toEqual([
+      "cgroup parent aio.slice -> Docker's default",
+    ]);
+  });
+
+  it("applies changed resource settings to running containers", async () => {
+    const h = makeHarness();
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    h.core.settings.patch({
+      containerResources: { threads: 4, cpuPercent: 50, memoryMiB: 4096 },
+    });
+    await h.core.projects.resourcesApplied();
+    const calls = h.docker.callsOf("updateContainer");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args).toEqual([
+      r.container,
+      {
+        cpuShares: 256,
+        blkioWeight: 100,
+        cpusetCpus: "2-3,6-7",
+        nanoCpus: 2_000_000_000,
+        memory: 4096 * 1024 * 1024,
+        memorySwap: 8192 * 1024 * 1024,
+      },
+    ]);
+    expect(await h.core.projects.staleDifferences(p)).toEqual([]);
+    // Docker can't lift a memory cap in place, so the container needs a restart.
+    h.core.settings.patch({ containerResources: { memoryMiB: null } });
+    await h.core.projects.resourcesApplied();
+    expect(await h.core.projects.staleDifferences(p)).toEqual(["memory cap 4096 MiB -> none"]);
+  });
+
+  it("refuses resource settings out of range", () => {
+    const h = makeHarness();
+    expect(() => h.core.settings.patch({ containerResources: { cpuPercent: 0 } })).toThrow();
+    expect(() => h.core.settings.patch({ containerResources: { ioWeight: 5 } })).toThrow();
+    h.core.settings.patch({ containerResources: { threads: 2 } });
+    h.core.settings.patch({ containerResources: { cpuPercent: 50 } });
+    expect(h.core.settings.get().containerResources).toEqual({ threads: 2, cpuPercent: 50 });
+    h.core.settings.patch({ containerResources: null });
+    expect(h.core.settings.get().containerResources).toBeUndefined();
+  });
+
   it("reports a container whose sudo policy differs from the settings as stale", async () => {
     const h = makeHarness();
     const p = h.core.projects.ensureForRoot(h.dir("app"));

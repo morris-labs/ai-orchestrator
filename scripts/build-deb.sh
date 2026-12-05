@@ -10,6 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+lower_priority "$0" "$@"
 
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/dist"
@@ -30,6 +31,10 @@ Options:
   -h, --help     Show this help.
 
 Environment:
+  AIO_LOW_PRIORITY      0 builds at normal priority. Default: the build
+                             runs at low CPU and I/O priority (a systemd
+                             user scope, nice and ionice), so the desktop
+                             stays responsive.
   AIO_ALLOW_NODE_MAJOR  Build with this Node.js major version instead
                              of $REQUIRED_NODE_MAJOR. The server's native modules then
                              won't load on the Node.js 22 the package
@@ -135,6 +140,9 @@ for app in boxes review; do
 done
 
 install -m 0644 "$UNIT" "$R/usr/lib/systemd/user/"
+# The low-weight slice for project containers and image builds.
+mkdir -p "$R/usr/lib/systemd/system"
+install -m 0644 "$ROOT/packaging/systemd/aio.slice" "$R/usr/lib/systemd/system/"
 install -m 0644 "$ROOT/packaging/ufw/aio-hub" "$R/etc/ufw/applications.d/"
 install -m 0644 "$ROOT/packaging/ufw/aio-hub-gui" "$R/etc/ufw/applications.d/"
 

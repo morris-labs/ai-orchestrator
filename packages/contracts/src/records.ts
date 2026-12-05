@@ -103,6 +103,7 @@ import { DEFAULT_PROMPT_TEMPLATES } from "./prompts.js";
 import { isUncPath, type HostOs } from "./containerPaths.js";
 import { BrokerTransportSettingSchema } from "./broker.js";
 import { UsageWatchPatchSchema, UsageWatchSchema } from "./usage-watch.js";
+import { ContainerResourcesPatchSchema, ContainerResourcesSchema } from "./container-resources.js";
 
 /** Every shared container name and box id starts with this prefix. */
 export const CONTAINER_PREFIX = "aio-agent-";
@@ -779,6 +780,11 @@ export const GlobalSettingsSchema = z
     nodeGrants: z.record(z.string().min(1), NodeGrantSchema).optional(),
     /** The usage watcher's alert thresholds. Absent means `DEFAULT_USAGE_WATCH`. */
     usageWatch: UsageWatchSchema.optional(),
+    /**
+     * CPU, I/O and memory controls for project containers. Absent means the
+     * defaults; see `ContainerResourcesSchema`.
+     */
+    containerResources: ContainerResourcesSchema.optional(),
   })
   .strict();
 export type GlobalSettings = z.infer<typeof GlobalSettingsSchema>;
@@ -915,6 +921,11 @@ export const GlobalSettingsPatchSchema = z
     nodeGrants: z.record(z.string().min(1), NodeGrantSchema).nullable(),
     /** Only the windows and fields it names change; `null` goes back to the defaults. */
     usageWatch: UsageWatchPatchSchema.nullable(),
+    /**
+     * Only the fields it names change; `null` goes back to the defaults. The
+     * server applies the change to running containers where Docker can.
+     */
+    containerResources: ContainerResourcesPatchSchema.nullable(),
     /**
      * Applies to containers created afterward; `null` goes back to `auto`.
      */

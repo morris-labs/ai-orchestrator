@@ -110,6 +110,59 @@ describe("createBody", () => {
     expect(body.Env).toEqual(["AIO_BROKER_URL=http://host.docker.internal:41500"]);
   });
 
+  it("sets the resource limits in the host config", () => {
+    const body = createBody({
+      ...base,
+      resources: {
+        cgroupParent: "aio.slice",
+        cpuShares: 256,
+        blkioWeight: 100,
+        cpusetCpus: "2-15,18-31",
+        nanoCpus: 21_000_000_000,
+        memory: 1024 ** 3,
+        memorySwap: 2 * 1024 ** 3,
+      },
+    });
+    expect(body.HostConfig).toMatchObject({
+      CgroupParent: "aio.slice",
+      CpuShares: 256,
+      BlkioWeight: 100,
+      CpusetCpus: "2-15,18-31",
+      NanoCpus: 21_000_000_000,
+      Memory: 1024 ** 3,
+      MemorySwap: 2 * 1024 ** 3,
+    });
+  });
+
+  it("updates a running container's limits, without the cgroup parent", async () => {
+    let sent: unknown;
+    const docker = {
+      getContainer: () => ({
+        update: async (opts: unknown) => {
+          sent = opts;
+          return { Warnings: [] };
+        },
+      }),
+    };
+    await new DockerodeClient(docker as unknown as Docker).updateContainer("c1", {
+      cgroupParent: "aio.slice",
+      cpuShares: 256,
+      cpusetCpus: "0-3",
+      nanoCpus: 3_000_000_000,
+    });
+    expect(sent).toEqual({ CpuShares: 256, CpusetCpus: "0-3", NanoCpus: 3_000_000_000 });
+  });
+
+  it("reads the engine's cgroup driver and CPU count", async () => {
+    const docker = {
+      info: async () => ({ OperatingSystem: "Ubuntu", CgroupDriver: "systemd", NCPU: 32 }),
+    };
+    expect(await new DockerodeClient(docker as unknown as Docker).info()).toMatchObject({
+      cgroupDriver: "systemd",
+      ncpu: 32,
+    });
+  });
+
   it("reads the engine's /info fields", async () => {
     const docker = {
       info: async () => ({

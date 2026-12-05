@@ -511,6 +511,9 @@ export class SetupService {
       ...process.env,
       AIO_DATA_DIR: dataDirOf({ home: this.opts.home, dataDir: this.opts.dataDir }),
       BUILDKIT_PROGRESS: "plain",
+      // Nice and ionice only: a systemd scope would move the build out of
+      // aio-server.service, which would then not stop it with the server.
+      AIO_LOW_PRIORITY: "nice",
     };
     return this.opts.jobs.start({ kind: "image_build", command: commandLine(argv) }, (io) =>
       processJob(io, this.opts.runner.spawn(argv[0] as string, argv.slice(1), { pty: true, env })),

@@ -231,6 +231,27 @@ describe("buildLaunchSpec", () => {
     }
   });
 
+  it("prints the resource limits as docker run options", () => {
+    const spec = buildLaunchSpec(
+      env,
+      {
+        ...input,
+        resources: {
+          cgroupParent: "aio.slice",
+          cpuShares: 256,
+          blkioWeight: 100,
+          cpusetCpus: "2-15,18-31",
+          nanoCpus: 21_000_000_000,
+        },
+      },
+      { accountLinkTargets: [], hasGitconfig: false },
+    );
+    const line = toDockerRunArgs(spec).join(" ");
+    expect(line).toContain(
+      "--cgroup-parent aio.slice --cpu-shares 256 --blkio-weight 100 --cpuset-cpus 2-15,18-31 --cpus 21",
+    );
+  });
+
   it("prints a docker run line with secrets masked", () => {
     const built = buildLaunchSpec(env, input, { accountLinkTargets: [], hasGitconfig: false });
     // A spec carries no secret value, but a masked line stays safe if one ever does.

@@ -5,8 +5,15 @@
 # older than seven days. With --update-cli, it updates them to their latest
 # versions: the script leaves a request in the server's data directory,
 # which the server's upgrade reads after the package install restarts it.
+#
+# The build runs at low CPU and I/O priority, so the desktop stays
+# responsive; set AIO_LOW_PRIORITY=0 to build at normal priority. See
+# docs/resources.md.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+lower_priority "$0" "$@"
 UPDATE_CLI=0
 case "${1:-}" in
   --update-cli) UPDATE_CLI=1; shift ;;

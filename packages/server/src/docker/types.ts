@@ -2,6 +2,7 @@
 // the Engine API; `MemoryDocker` implements it in memory for tests.
 import type { ApiErrorCode } from "@aio/contracts";
 import { ApiError } from "../records/errors.js";
+import type { ContainerResourceLimits } from "./resources.js";
 
 /** A container as `GET /containers/json` lists it. */
 export interface ContainerSummary {
@@ -35,6 +36,12 @@ export interface ContainerInspect {
   portBindings: Record<string, { hostIp: string; hostPort: string }[]>;
   sizeRw?: number;
   sizeRootFs?: number;
+  /**
+   * The resource limits the container runs with: the cgroup parent (empty
+   * for Docker's default) and the memory cap (0 for none). Absent when the
+   * client doesn't read them.
+   */
+  resources?: { cgroupParent: string; memory: number };
 }
 
 /** The body of `POST /containers/create`, as the core builds it. */
@@ -56,6 +63,8 @@ export interface ContainerCreateSpec {
   tty: boolean;
   openStdin: boolean;
   autoRemove: boolean;
+  /** CPU, I/O and memory limits; see `planContainerResources`. */
+  resources?: ContainerResourceLimits;
 }
 
 export interface ExecOptions {
@@ -88,6 +97,10 @@ export interface DockerEngineInfo {
   /** The engine's host name, `docker-desktop` under Docker Desktop. */
   name: string;
   labels: string[];
+  /** `systemd` or `cgroupfs`, when the engine reports it. */
+  cgroupDriver?: string;
+  /** The CPUs the engine sees, when it reports them. */
+  ncpu?: number;
 }
 
 /** A one-shot stats sample: the raw counters the CPU delta needs. */
@@ -181,6 +194,12 @@ export interface DockerClient {
   /** Creates a container and returns its id. */
   createContainer(spec: ContainerCreateSpec): Promise<string>;
   startContainer(id: string): Promise<void>;
+  /**
+   * Changes a running container's limits, as `docker update` does. Docker
+   * can't move a container to another cgroup parent, so the client leaves
+   * that out. Optional, so a test double can leave it out.
+   */
+  updateContainer?(nameOrId: string, resources: ContainerResourceLimits): Promise<void>;
   /** Stops a container; a missing or stopped container is not an error. */
   stopContainer(nameOrId: string, timeoutS?: number): Promise<void>;
   /** Removes a container; a missing container is not an error. */

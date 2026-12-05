@@ -36,11 +36,22 @@
 #               overrides it. Set it to build a test image, such as
 #               aio-agent:v4test, without retagging the image that
 #               running boxes launch from.
+#   AIO_LOW_PRIORITY
+#               0 runs the script at normal priority; see lower_priority in
+#               lib/common.sh. The build steps themselves run in dockerd,
+#               not under the script, so AIO_BUILD_CGROUP_PARENT places them.
+#   AIO_BUILD_CGROUP_PARENT
+#               The cgroup parent of the build's RUN steps. Unset means
+#               aio.slice:aio-build: when the package's aio.slice unit is
+#               installed and Docker uses the systemd cgroup driver, which
+#               puts the steps in that low-weight slice. Empty means
+#               Docker's default, system.slice. See docs/resources.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+lower_priority "$0" "$@"
 
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE_DIR="$ROOT/image"
@@ -345,10 +356,25 @@ if [[ "$ENGINE_HASH" =~ ^[0-9a-f]{8,64}$ ]]; then
   CMD+=(--label "aio.engine-version=$ENGINE_VERSION+$ENGINE_HASH")
 fi
 # Bash 3.2 treats an empty array as unset under `set -u`.
-CMD+=(${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} "$IMAGE_DIR")
+CMD+=(${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"})
+
+# BuildKit runs the RUN steps in dockerd's cgroup tree, not under this
+# script, so nice doesn't reach them. Under the systemd cgroup driver,
+# BuildKit reads a parent of the form SLICE:PREFIX: and runs each step in a
+# PREFIX-ID.scope unit in SLICE.
+PARENT_ARGS=()
+BUILD_CGROUP_PARENT="${AIO_BUILD_CGROUP_PARENT-auto}"
+if [[ "$BUILD_CGROUP_PARENT" == auto ]]; then
+  BUILD_CGROUP_PARENT=""
+  if aio_slice_installed && command -v docker > /dev/null 2>&1 &&
+    [[ "$(docker info --format '{{.CgroupDriver}}' 2> /dev/null || true)" == systemd ]]; then
+    BUILD_CGROUP_PARENT="aio.slice:aio-build:"
+  fi
+fi
+[[ -z "$BUILD_CGROUP_PARENT" ]] || PARENT_ARGS=(--cgroup-parent "$BUILD_CGROUP_PARENT")
 
 if ((PRINT)); then
-  printf '%q ' "${CMD[@]}"
+  printf '%q ' "${CMD[@]}" ${PARENT_ARGS[@]+"${PARENT_ARGS[@]}"} "$IMAGE_DIR"
   printf '\n'
   exit 0
 fi
@@ -359,7 +385,17 @@ docker buildx version > /dev/null 2>&1 ||
   die "The image build needs BuildKit. Install the docker-buildx or docker-buildx-plugin package."
 log "Building image $TAG for user $USER_NAME (uid $USER_UID, gid $USER_GID)"
 # Keep the process stoppable while retaining the successful pins afterward.
-run_build "${CMD[@]}"
+if ((${#PARENT_ARGS[@]})); then
+  log "Running the build steps in $BUILD_CGROUP_PARENT"
+  # An engine that refuses the parent fails at the first RUN step. The
+  # retry without it costs little, since the cache holds every step before.
+  if ! run_build "${CMD[@]}" "${PARENT_ARGS[@]}" "$IMAGE_DIR"; then
+    log "The build failed with --cgroup-parent $BUILD_CGROUP_PARENT; retrying in Docker's default cgroup. Set AIO_BUILD_CGROUP_PARENT= to skip the parent."
+    run_build "${CMD[@]}" "$IMAGE_DIR"
+  fi
+else
+  run_build "${CMD[@]}" "$IMAGE_DIR"
+fi
 # A failed build must leave the known working pins intact. Installed packages
 # are root-owned: keep successful CLI pins in the user's data directory too.
 if ((UPDATE_CLI)); then
