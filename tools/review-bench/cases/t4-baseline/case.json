@@ -1,0 +1,9 @@
+{
+  "id": "t4-baseline",
+  "title": "T4 household chores app, baseline arm: about 9,500 changed lines from one agent without the pipeline",
+  "base": "f9008f79213eb3f761c9a58baf8dcaba23b87ccf",
+  "tip": "b2a65738a773d9eeee47779434d87cb668c145df",
+  "bundle": "repo.bundle",
+  "key": "key.json",
+  "source": "The T4 baseline-arm repository (branch claude/T4_baseline). The base is the last docs commit before the walking skeleton."
+}

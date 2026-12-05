@@ -1,0 +1,3 @@
+# Case bundles: rebuild them with `review-bench bundle`. They hold the source
+# repositories' full history, author identities included.
+cases/*/repo.bundle

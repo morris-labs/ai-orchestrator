@@ -1,0 +1,215 @@
+# Review benchmark
+
+The review benchmark measures whether a change to the review pipeline helps.
+It has three parts:
+
+- **Cases**: frozen repositories with a known base and tip, each with an
+  answer key of real bugs.
+- **Scorer**: reads a finished run folder and reports recall, ranks, severity
+  accuracy, findings outside the key, and cost. It makes no model calls.
+- **Runner**: starts a bounded review run of a case through `aio review start`.
+  It refuses to start without a budget.
+
+## Cases
+
+The benchmark has the following cases, in the `cases` folder:
+
+| Case | Repository | Base | Tip | Key entries |
+| :--- | :--- | :--- | :--- | ---: |
+| `t4-pipeline` | T4 household chores app, built by the build pipeline | `6d16c7d7` | `8569c71c` | 15 |
+| `t4-baseline` | T4 household chores app, built by one agent | `f9008f79` | `b2a65738` | 12 |
+
+Each case folder holds the following files:
+
+- `case.json`: the case's ID, base commit, tip commit, and file names.
+- `key.json`: the answer key.
+- `repo.bundle`: the repository as a Git bundle. Git ignores this file; see
+  [Rebuild the bundles](#rebuild-the-bundles).
+
+The base is the last commit before the reviewed code, so the range holds only
+the build's work.
+
+## Answer keys
+
+Each entry in a `key.json` file describes one bug:
+
+- `id`: `K-NN` for `t4-pipeline`, `Q-NN` for `t4-baseline`.
+- `title`: the failure, in one line.
+- `files` and `symbol`: where the bug is.
+- `severity`: the lowest label that a review must give the bug: `P1`, `P2`,
+  `P3`, or `nit`.
+- `sources`: where the bug comes from: the blind bug hunt and its reproducer,
+  the held-out acceptance suite, the T4 criteria, or a confirmed finding of a
+  saved run.
+- `confirm`: present when a person must confirm the entry before it counts.
+  The scorer reports these entries apart, as the `settled` recall leaves them
+  out.
+- `match`: the hints that the scorer uses to match findings.
+
+### How matching works
+
+A finding matches a key entry when all the following are true:
+
+1. The finding's file equals, or ends with, one of the paths in `match.files`.
+1. Every keyword group in `match.all` hits the finding's title, symbol, or
+   failure case. A group hits when at least one of its terms occurs, with case
+   ignored. A term written as `/PATTERN/` is a regular expression.
+1. No term in `match.none` hits the same text.
+
+The `match.symbols` and `match.lines` hints help a person check a match; they
+don't decide one. A finding can match more than one entry.
+
+To override the automatic matches for a run, write a labels file that maps a
+finding ID to the key entry IDs that it reports, and pass it with `--labels`.
+An empty list means that the finding reports no entry:
+
+```json
+{ "F-0497": ["K-08"], "F-0021": [] }
+```
+
+## Before you begin
+
+Build the workspace in the repository root:
+
+```bash
+corepack pnpm install --frozen-lockfile
+corepack pnpm build
+
+```
+
+## Score a run
+
+To score a finished run folder against a case, run the following command in
+the repository root:
+
+```bash
+node tools/review-bench/dist/main.js score --case CASE_ID RUN_DIR
+
+```
+
+Replace the following:
+
+- `CASE_ID`: the case, `t4-pipeline` or `t4-baseline`.
+- `RUN_DIR`: the run folder, `PROJECT_ROOT/.aio/runs/RUN_ID`, which holds the
+  `findings.json` file, the `events.jsonl` file, and the `rounds` folder.
+
+To get the report as JSON, add `--json`. To score against a key file outside
+the cases, use `--key FILE` in place of `--case`.
+
+The report gives the following values:
+
+- **Recall**: key entries found, by the key's severity, over all entries, and
+  over the `settled` entries that need no confirmation. An entry is *found*
+  when a matched finding is confirmed or fixed, *raised* when a matched
+  finding is only pending, *disproved* when every matched finding is
+  disproved, and *missed* when no finding matches.
+- **Ranks**: for each entry, the place of its first matched finding in the
+  verify order, and of its first confirmed match in the final list. A cluster
+  member counts at its representative's place. The verify order is the order
+  of the verify batches since v3.12.0, or the order of the verify results in
+  an older run. The final list holds the confirmed representatives by
+  severity, then by ID, as the Review app shows them. The summary gives the
+  found entries in the top 10 and the rank of the last one.
+- **Severity accuracy**: for each found entry, whether its strongest
+  confirmed severity reaches the key's minimum.
+- **Confirmed outside the key**: confirmed findings that match no entry, for a
+  precision review.
+- **Cost**: weighted tokens, which count a cache read at 0.1 of a fresh input
+  token, as the run budget does; calls by role, round, and kind; failed
+  calls; wall minutes from the first event to the last; and the agent calls'
+  own minutes.
+
+### Reference score
+
+The W5 deep review of `t4-pipeline` (thorough depth, all large tier, verify
+floor `nit`, round 1 plus a cancelled round 2) scores as follows:
+
+- Recall: 10 of 15 entries, 8 of 11 settled entries, 3 of 6 at `P2`.
+- Found: Undo returns 500 after an edit (K-01), Undo restores a stale
+  assignee (K-02), and the HEAD request auth bypass (K-04), among others.
+- Disproved: changing N on an after-completion chore (K-06, finding
+  F-0201).
+- Missed: K-05, K-11, K-12, and K-13.
+- Ranks: one key bug in the final list's top 10. K-01 ranks 70th and K-02
+  ranks 103rd of 354, both at `P3`, under the key's `P2`.
+- Cost: 122,457,160 weighted tokens in 869 calls, 96,605,468 of them in
+  round 1.
+
+## Start a benchmark run
+
+The runner checks the case out of its bundle and starts a review through
+`aio review start`. The run is read-only, has a round cap of 1, and reviews
+the case's exact range. The runner refuses to start without at least one
+budget limit, and refuses extra options that would lift these bounds.
+
+**Caution**: A benchmark run makes paid model calls up to its budget.
+
+To measure the find stage of `t4-pipeline` only, run the following command in
+the repository root:
+
+```bash
+node tools/review-bench/dist/main.js run --case t4-pipeline \
+    --project PROJECT_ID \
+    --budget-tokens 6000000 --budget-calls 60 --budget-minutes 90 \
+    --stop-after find \
+    -- --depth standard
+
+```
+
+Replace `PROJECT_ID` with the aio project that runs the review, such as the
+project of this repository.
+
+The runner prints the checkout folder and the run ID. By default, the
+checkout goes to `.aio/bench/CASE_ID-TIMESTAMP` in the current folder, which
+the project's container can read. To choose another folder, add
+`--work-dir DIR`. To see the `aio` command without a checkout or a run, add
+`--dry-run`.
+
+The following options are useful:
+
+- `--stop-after find` or `--stop-after verify`: ends the run after that stage.
+  With `find`, the candidates stay pending, and the scorer reports them as
+  raised.
+- `--intent-file FILE`: gives reviewers the owner's brief.
+- Options after `--` go to `aio review start` unchanged, such as `--depth`,
+  `--tier`, `--verify-floor`, and `--no-derive-flows`.
+
+When the run finishes, score it:
+
+```bash
+node tools/review-bench/dist/main.js score --case t4-pipeline \
+    PROJECT_ROOT/.aio/runs/RUN_ID
+
+```
+
+Replace the following:
+
+- `PROJECT_ROOT`: the root folder of the project that ran the review.
+- `RUN_ID`: the run ID that the runner printed.
+
+To compare variants, decide the rule before the runs. For example, adopt a
+change when, on both cases, the key bugs in the top 10 don't drop and weighted
+tokens fall by 30% or more. Run each variant at least three times before you
+trust a difference of one bug.
+
+## Rebuild the bundles
+
+The bundles hold the source repositories' full history up to the tip,
+author identities included, so Git ignores them. To rebuild a bundle from its
+source repository, run the following command in the repository root:
+
+```bash
+node tools/review-bench/dist/main.js bundle --case CASE_ID --source SOURCE_REPO
+
+```
+
+Replace the following:
+
+- `CASE_ID`: the case, `t4-pipeline` or `t4-baseline`.
+- `SOURCE_REPO`: the path of a clone that holds the case's base and tip
+  commits.
+
+The command only reads the source repository. It copies the two commits to a
+temporary repository, names them `bench-base` and `bench-tip`, and writes and
+verifies the bundle. A checkout from the bundle checks that both branches
+match the commits in the `case.json` file.

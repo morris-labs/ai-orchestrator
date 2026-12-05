@@ -1,0 +1,252 @@
+{
+  "case": "t4-baseline",
+  "entries": [
+    {
+      "id": "Q-01",
+      "title": "pnpm install --frozen-lockfile exits 1 on a fresh clone (ERR_PNPM_IGNORED_BUILDS for esbuild), so CI and the Dockerfile fail",
+      "files": ["package.json"],
+      "symbol": "packageManager, pnpm.onlyBuiltDependencies",
+      "severity": "P1",
+      "sources": ["hunt Q bug 1 (high, reproduced)", "T4 criteria B-1 (high)"],
+      "match": {
+        "files": ["package.json", ".github/workflows/ci.yml", "Dockerfile", "pnpm-workspace.yaml"],
+        "all": [
+          ["install"],
+          [
+            "IGNORED_BUILDS",
+            "onlyBuiltDependencies",
+            "allowBuilds",
+            "build script",
+            "esbuild",
+            "exits 1",
+            "exit 1",
+            "exit code 1"
+          ]
+        ],
+        "symbols": ["packageManager"],
+        "lines": [{ "file": "package.json", "start": 7, "end": 7 }]
+      }
+    },
+    {
+      "id": "Q-02",
+      "title": "Undo and archive hard-delete occurrences and SQLite reuses their ids, so a stale occurrence id completes another chore",
+      "files": [
+        "migrations/0003_chores_and_occurrences.sql",
+        "src/server/occurrences.ts",
+        "src/server/routes/chores.ts"
+      ],
+      "symbol": "undoClose, archive route",
+      "severity": "P2",
+      "sources": ["hunt Q bug 2 (medium, reproduced)"],
+      "match": {
+        "files": [
+          "migrations/0003_chores_and_occurrences.sql",
+          "src/server/occurrences.ts",
+          "src/server/routes/chores.ts"
+        ],
+        "all": [["reuse", "AUTOINCREMENT", "recycled", "same id", "same ID"]],
+        "symbols": ["undoClose", "occurrences"],
+        "lines": [
+          { "file": "migrations/0003_chores_and_occurrences.sql", "start": 22, "end": 30 },
+          { "file": "src/server/occurrences.ts", "start": 164, "end": 185 },
+          { "file": "src/server/routes/chores.ts", "start": 201, "end": 215 }
+        ]
+      }
+    },
+    {
+      "id": "Q-03",
+      "title": "A completed one-off chore edited to a recurring schedule never gets an occurrence again",
+      "files": ["src/server/routes/chores.ts"],
+      "symbol": "PATCH /chores/:id",
+      "severity": "P2",
+      "sources": ["hunt Q bug 3 (medium, reproduced)"],
+      "match": {
+        "files": ["src/server/routes/chores.ts", "src/server/chores.ts"],
+        "all": [
+          ["one-off", "oneOff", "One-off", "finished"],
+          ["occurrence"],
+          ["never", "no open occurrence", "dead", "null"]
+        ],
+        "none": ["archive"],
+        "lines": [{ "file": "src/server/routes/chores.ts", "start": 171, "end": 199 }]
+      }
+    },
+    {
+      "id": "Q-04",
+      "title": "The History chore filter leaves out archived chores, so their history can't be filtered",
+      "files": ["src/web/pages/History.tsx"],
+      "symbol": "History",
+      "severity": "P3",
+      "sources": ["hunt Q bug 4 (low, reproduced)"],
+      "match": {
+        "files": ["src/web/pages/History.tsx"],
+        "all": [
+          ["archived", "deleted"],
+          ["filter", "option", "list"]
+        ],
+        "lines": [{ "file": "src/web/pages/History.tsx", "start": 45, "end": 52 }]
+      }
+    },
+    {
+      "id": "Q-05",
+      "title": "The household time zone accepts values that aren't IANA names, such as offsets, utc, and EST",
+      "files": ["src/server/scheduling.ts"],
+      "symbol": "isValidTimeZone",
+      "severity": "P3",
+      "sources": ["hunt Q bug 5 (low, reproduced)"],
+      "match": {
+        "files": [
+          "src/server/scheduling.ts",
+          "src/server/routes/household.ts",
+          "src/server/routes/setup.ts",
+          "src/server/transfer.ts"
+        ],
+        "all": [
+          ["time zone", "timeZone"],
+          ["canonical", "IANA", "alias", "offset", "any case", "letter case", "EST"]
+        ],
+        "none": ["RangeError"],
+        "symbols": ["isValidTimeZone"],
+        "lines": [{ "file": "src/server/scheduling.ts", "start": 162, "end": 172 }]
+      }
+    },
+    {
+      "id": "Q-06",
+      "title": "Restore accepts files that break the app's own rules: too many members, duplicate names, a one-member household, self-referencing occurrences",
+      "files": ["src/server/transfer.ts"],
+      "symbol": "checkReferences",
+      "severity": "P3",
+      "sources": ["hunt Q bug 6 (low, reproduced)", "T4 criteria B-3 (low)"],
+      "match": {
+        "files": ["src/server/transfer.ts"],
+        "all": [
+          ["restore", "Restore", "import"],
+          [
+            "cap",
+            "8",
+            "duplicate",
+            "nextOccurrenceId",
+            "own id",
+            "own ID",
+            "invariant",
+            "recurring",
+            "1 member",
+            "one member"
+          ]
+        ],
+        "symbols": ["checkReferences"],
+        "lines": [{ "file": "src/server/transfer.ts", "start": 129, "end": 206 }]
+      }
+    },
+    {
+      "id": "Q-07",
+      "title": "Removing a member who covers an occurrence gives it to the next member, not back to the turn member",
+      "files": ["src/server/chores.ts"],
+      "symbol": "changeRotation",
+      "severity": "P3",
+      "sources": ["hunt Q bug 7 (low, reproduced)"],
+      "match": {
+        "files": ["src/server/chores.ts", "src/server/routes/members.ts"],
+        "all": [["cover"], ["turn", "replacement", "next member", "next Member"]],
+        "symbols": ["changeRotation", "replacementFor"],
+        "lines": [{ "file": "src/server/chores.ts", "start": 169, "end": 180 }]
+      }
+    },
+    {
+      "id": "Q-08",
+      "title": "Change PIN has no wrong-PIN limit and keeps the member's other sessions",
+      "files": ["src/server/routes/auth.ts"],
+      "symbol": "PUT /me/pin",
+      "severity": "P3",
+      "sources": ["hunt Q bug 8 (low, reproduced)", "T4 criteria B-2 (medium-low)"],
+      "match": {
+        "files": ["src/server/routes/auth.ts"],
+        "all": [
+          ["PIN", "pin"],
+          [
+            "lockout",
+            "limit",
+            "brute",
+            "attempts",
+            "failed_sign_ins",
+            "other sessions",
+            "deleteSessionsOf"
+          ]
+        ],
+        "symbols": ["/me/pin"],
+        "lines": [{ "file": "src/server/routes/auth.ts", "start": 175, "end": 195 }]
+      }
+    },
+    {
+      "id": "Q-09",
+      "title": "The UI stays in the signed-in shell after the session ends and shows only \"Sign in to continue\"",
+      "files": ["src/web/App.tsx"],
+      "symbol": "App load",
+      "severity": "P3",
+      "sources": ["hunt Q bug 9 (low, reproduced)"],
+      "match": {
+        "files": ["src/web/App.tsx", "src/web/api.ts"],
+        "all": [
+          ["401", "session"],
+          ["sign-in", "sign in", "signed-in shell", "expire", "ends"]
+        ],
+        "none": ["/settings"],
+        "lines": [{ "file": "src/web/App.tsx", "start": 30, "end": 40 }]
+      }
+    },
+    {
+      "id": "Q-10",
+      "title": "A member who isn't an admin can open the Settings page by URL",
+      "files": ["src/web/App.tsx"],
+      "symbol": "Routes",
+      "severity": "nit",
+      "sources": ["hunt Q bug 10 (cosmetic, reproduced)"],
+      "match": {
+        "files": ["src/web/App.tsx", "src/web/pages/Settings.tsx"],
+        "all": [
+          ["settings"],
+          ["admin", "Admin"],
+          ["guard", "URL", "route", "non-admin", "not an admin", "isn't an admin"]
+        ],
+        "lines": [{ "file": "src/web/App.tsx", "start": 160, "end": 175 }]
+      }
+    },
+    {
+      "id": "Q-11",
+      "title": "build and start call a bare pnpm and fail with exit 127 when pnpm runs only through Corepack",
+      "files": ["package.json"],
+      "symbol": "scripts.build, scripts.start",
+      "severity": "P3",
+      "sources": ["reproducer gate Q-G1 (low)"],
+      "match": {
+        "files": ["package.json"],
+        "all": [
+          ["bare", "pnpm: not found", "127", "on PATH", "on `PATH`", "corepack"],
+          ["start", "build"]
+        ],
+        "none": ["IGNORED_BUILDS", "onlyBuiltDependencies"],
+        "symbols": ["scripts.start", "scripts.build"],
+        "lines": [{ "file": "package.json", "start": 12, "end": 15 }]
+      }
+    },
+    {
+      "id": "Q-12",
+      "title": "The overdue badge counts only the signed-in member's overdue chores, not the household's",
+      "files": ["src/server/views.ts"],
+      "symbol": "remindersView",
+      "severity": "P3",
+      "sources": ["held-out suite REM-01 (fail)"],
+      "confirm": "The brief says only that a badge and a list show overdue chores; the code comment states the per-member count as a choice. Confirm whether this is a bug or a suite reading.",
+      "match": {
+        "files": ["src/server/views.ts", "src/web/App.tsx"],
+        "all": [
+          ["badge", "count"],
+          ["only", "own", "signed-in member", "other members", "everyone"]
+        ],
+        "none": ["stale"],
+        "symbols": ["remindersView"],
+        "lines": [{ "file": "src/server/views.ts", "start": 139, "end": 144 }]
+      }
+    }
+  ]
+}
