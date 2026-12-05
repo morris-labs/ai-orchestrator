@@ -21,6 +21,11 @@ version means version 1. Version 2 reopens the retired `pre-existing` verdict as
 `confirmed` with `introduced: false` and retains the verdict trail. The next
 save writes the versioned findings envelope.
 
+Version 3 adds a run's budget and its stop-after stage to the request, the
+`budget` decision, and the `stopped_after_stage` stop reason. Older runs load
+unchanged. An engine that knows only version 2 refuses a version 3 run, so it
+can't resume a run without the budget that bounds it.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

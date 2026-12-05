@@ -30,6 +30,23 @@ describe("saved state compatibility", () => {
     });
   }
 
+  it("keeps a version 3 run's budget when it loads", async () => {
+    const { repo, deps, run } = await makeRun({ request: { readOnly: true } });
+    const saved = JSON.parse(readFileSync(join(fixtures, "v3.json"), "utf8"));
+    const store = new RunStore(repo, run.id);
+    await store.writeJson("state.json", {
+      ...saved,
+      id: run.id,
+      request: { ...saved.request, repoPath: repo },
+    });
+    const loaded = await RunController.load(run.id, { projectRoot: repo }, deps);
+    expect(loaded.state.request.budget).toEqual({
+      weightedTokens: 50_000_000,
+      calls: 1000,
+      minutes: 600,
+    });
+  });
+
   it("continues a saved run's lease and agent ids through the shared call core", async () => {
     const { repo, deps, run } = await makeRun({ request: { readOnly: true } });
     const saved = JSON.parse(readFileSync(join(fixtures, "v2.json"), "utf8"));

@@ -28,6 +28,10 @@ section's heading must have the form `## [X.Y.Z]`.
 - A run request takes `stopAfter: "find"` or `"verify"`, and the same CLIs
   take `--stop-after STAGE`, which ends the run after that stage of round 1
   with the stop reason `stopped_after_stage`.
+- Saved review runs move to state version 3, which holds the budget, the
+  stop-after stage, and the `budget` decision. Older runs load unchanged; an
+  engine that knows only version 2 refuses a version 3 run rather than
+  resume it without its budget.
 - Servers list the `runs.budget.v1` link capability, and `aio review start`
   refuses the budget options for a server without it.
 
@@ -42,6 +46,10 @@ section's heading must have the form `## [X.Y.Z]`.
   own after a usage-window reset once at most; at the next wait it stops at a
   `ceiling` decision for a person. A run could resume at every reset and spend
   several usage windows unattended.
+- A read-only review run stops after its first round. It used to start
+  further rounds, up to its round cap, that reviewed nothing new, because a
+  read-only run never changes the code. At the `thorough` depth, a clean run
+  also had to wait for a second clean round.
 
 ## [3.10.0] - 2026-12-03
 

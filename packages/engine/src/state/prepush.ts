@@ -245,9 +245,11 @@ export async function endRound(ctx: RunContext): Promise<StopReason | null> {
   await ctx.persist();
   await ctx.emitRun(summary);
 
-  // At `standard`, nothing changed after a clean round, so one is enough.
+  // At `standard`, nothing changed after a clean round, so one is enough. A
+  // read-only run changes nothing at all, so its first round is its last.
+  const readOnly = ctx.state.request.readOnly;
   const cleanNeeded = runDepth(ctx.state.request) === "standard" ? 1 : 2;
-  if (ctx.eng.cleanRounds >= cleanNeeded && openFindings(ctx).length === 0) {
+  if ((readOnly || ctx.eng.cleanRounds >= cleanNeeded) && openFindings(ctx).length === 0) {
     // Findings below the floor don't hold the run open, but nothing checked
     // or fixed them, so the run can't call itself clean.
     if (ctx.findings.some((f) => f.verdict === "pending" && f.followUpReason !== undefined)) {
@@ -257,7 +259,7 @@ export async function endRound(ctx: RunContext): Promise<StopReason | null> {
       ? "clean_above_floor"
       : "clean";
   }
-  if (ctx.round >= ctx.state.request.roundCap) return "round_cap";
+  if (readOnly || ctx.round >= ctx.state.request.roundCap) return "round_cap";
   return null;
 }
 

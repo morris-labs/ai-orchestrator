@@ -18,6 +18,14 @@ const stateAdaptations: readonly StateAdaptation[] = [
     state: (state) => state,
     findings: (findings) => findings.map(adaptLegacyFinding),
   },
+  {
+    // Version 3 adds the request's `budget` and `stopAfter`, the `budget`
+    // decision, and the `stopped_after_stage` stop reason. An older run has
+    // none of them, so it loads unchanged. The step exists so that an engine
+    // that knows only version 2 refuses a run with a budget instead of
+    // dropping the budget and resuming the run without it.
+    state: (state) => state,
+  },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 
