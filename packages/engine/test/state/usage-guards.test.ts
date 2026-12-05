@@ -73,6 +73,11 @@ describe("the run budget", () => {
     expect(state.status).toBe("waiting_decision");
     expect(state.decision).toMatchObject({ kind: "budget", options: ["resume", "cancel"] });
     expect(state.decision?.message).toMatch(/3 of 3 calls/);
+    expect(state.decision?.budget).toMatchObject({
+      limits: { calls: 3 },
+      spent: { calls: 3 },
+    });
+    expect(state.decision?.budget?.projected).toBeUndefined();
     expect(agentCalls(scenario)).toBe(3);
   });
 
@@ -123,6 +128,11 @@ describe("the verify projection", () => {
     expect(state.stage).toBe("verify");
     expect(state.decision?.kind).toBe("budget");
     expect(state.decision?.message).toMatch(/verifying \d+ candidates/);
+    expect(state.decision?.budget).toMatchObject({
+      limits: { calls: 12 },
+      spent: { calls: 8 },
+      projected: { candidates: 6, calls: 6 },
+    });
     expect(scenario.count("verify")).toBe(0);
     expect(run.findings.length).toBeGreaterThan(0);
     expect(run.findings.every((f) => f.verdict === "pending")).toBe(true);

@@ -36,6 +36,15 @@ export interface Spend {
   minutes: number;
 }
 
+/** `spend` with whole weighted tokens and minutes to a tenth, for a decision. */
+function roundSpend(spend: Spend): Spend {
+  return {
+    weightedTokens: Math.round(spend.weightedTokens),
+    calls: spend.calls,
+    minutes: Math.round(spend.minutes * 10) / 10,
+  };
+}
+
 function amount(n: number): string {
   return Math.round(n).toLocaleString("en-US");
 }
@@ -57,11 +66,16 @@ export function reachedLimits(budget: RunBudget | undefined, spend: Spend): stri
 }
 
 /** The decision a run stops at when it reaches a limit of its budget. */
-export function budgetDecision(reached: readonly string[]): DecisionNeeded {
+export function budgetDecision(
+  reached: readonly string[],
+  budget: RunBudget,
+  spend: Spend,
+): DecisionNeeded {
   return new DecisionNeeded({
     kind: "budget",
     findingIds: [],
     options: ["resume", "cancel"],
+    budget: { limits: { ...budget }, spent: roundSpend(spend) },
     message: `The run reached its budget: it spent ${reached.join(", and ")}. It keeps the findings it has. Raise the budget and resume, or cancel.`,
   });
 }
@@ -141,6 +155,15 @@ export function projectionDecision(
     kind: "budget",
     findingIds: [],
     options: ["resume", "cancel"],
+    budget: {
+      limits: { ...budget },
+      spent: roundSpend(spend),
+      projected: {
+        candidates: projection.candidates,
+        weightedTokens: Math.round(projection.weightedTokens),
+        calls: projection.calls,
+      },
+    },
     message: `The find stage raised ${projection.candidates} candidates, and verifying ${projection.candidates} candidates would bring the run to ${over.join(", and ")}, at about ${amount(projection.perCandidate)} weighted tokens per candidate${projection.measured ? " as this run's calls measured" : ", a starting figure"}. It has spent ${amount(spend.weightedTokens)} weighted tokens and ${spend.calls} calls. Raise the budget and resume, resume to verify until the budget ends, or cancel.`,
   });
 }

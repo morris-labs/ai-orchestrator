@@ -618,12 +618,40 @@ export type StopReason = z.infer<typeof StopReasonSchema>;
 export const DecisionOptionSchema = z.enum(["resume", "resume_waive", "cancel"]);
 export type DecisionOption = z.infer<typeof DecisionOptionSchema>;
 
+/**
+ * What a `budget` decision shows a person: the run's limits, what it spent,
+ * and, after the find stage, what verifying its candidates would cost.
+ */
+export const DecisionBudgetSchema = z.object({
+  limits: z.object({
+    weightedTokens: z.number().int().positive().optional(),
+    calls: z.number().int().positive().optional(),
+    minutes: z.number().positive().optional(),
+  }),
+  spent: z.object({
+    weightedTokens: z.number().nonnegative(),
+    calls: z.number().int().nonnegative(),
+    minutes: z.number().nonnegative(),
+  }),
+  /** The verify projection that stopped the run. Absent when a limit did. */
+  projected: z
+    .object({
+      candidates: z.number().int().nonnegative(),
+      weightedTokens: z.number().nonnegative(),
+      calls: z.number().int().nonnegative(),
+    })
+    .optional(),
+});
+export type DecisionBudget = z.infer<typeof DecisionBudgetSchema>;
+
 /** Why a run waits for a person, and what the person can choose. */
 export const DecisionSchema = z.object({
   kind: z.enum(["oscillation", "round_cap", "ceiling", "gate_failed", "push_blocked", "budget"]),
   findingIds: z.array(z.string().min(1)),
   options: z.array(DecisionOptionSchema).min(1),
   message: z.string(),
+  /** With a `budget` decision: the spend against each limit. */
+  budget: DecisionBudgetSchema.optional(),
 });
 export type Decision = z.infer<typeof DecisionSchema>;
 

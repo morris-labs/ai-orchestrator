@@ -590,9 +590,14 @@ the run measured it.
 
 ### Answer a budget decision
 
-To raise the budget and go on, answer the decision with the limits that
-replace the run's. A limit you leave out keeps its value. Run the following
-command:
+The run view in **AI Orchestrator Review** shows a `budget` decision's spend
+against each limit, and after a verify projection, what verifying the
+candidates adds. To raise the budget and go on, enter a higher value for one
+or more limits and click **Raise the budget and resume**. A limit you leave
+empty keeps its value.
+
+From a terminal, answer the decision with the limits that replace the run's.
+Run the following command:
 
 ```bash
 aio review decide RUN_ID resume --budget-tokens 5000000

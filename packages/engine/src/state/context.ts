@@ -202,8 +202,10 @@ export class RunContext {
       },
       commits: { head: () => this.git.head(), resetKeep: (sha) => this.git.resetKeep(sha) },
       admit: async () => {
-        const reached = reachedLimits(this.state.request.budget, this.spend());
-        if (reached.length > 0) throw budgetDecision(reached);
+        const budget = this.state.request.budget;
+        const spend = this.spend();
+        const reached = reachedLimits(budget, spend);
+        if (budget && reached.length > 0) throw budgetDecision(reached, budget, spend);
         this.eng.spend.calls += 1;
       },
       autoResume: async (until) => {

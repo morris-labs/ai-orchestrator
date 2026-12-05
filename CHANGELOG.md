@@ -16,6 +16,10 @@ section's heading must have the form `## [X.Y.Z]`.
   discounted weight. `aio review start`, `aio-box-review start`, and
   `aio-drive review start` take `--budget-tokens`, `--budget-calls`, and
   `--budget-minutes`.
+- The Review app shows a `budget` decision's spend against each limit, and
+  what verifying the candidates adds after a projection, and lets you raise
+  the budget and resume. The decision carries the figures as its `budget`
+  field.
 - After the find stage, a run with a budget projects the verify cost from
   the candidate count, priced at the run's own average weighted tokens per
   disprover call, or per reviewer call before any disprover call, and stops

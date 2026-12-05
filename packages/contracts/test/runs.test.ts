@@ -636,6 +636,22 @@ describe("the run budget and the stop-after option", () => {
       decision: { kind: "budget", findingIds: [], options: ["resume", "cancel"], message: "m" },
     });
     expect(state.decision?.kind).toBe("budget");
+    const detailed = RunStateSchema.parse({
+      ...runState,
+      status: "waiting_decision",
+      decision: {
+        kind: "budget",
+        findingIds: [],
+        options: ["resume", "cancel"],
+        message: "m",
+        budget: {
+          limits: { calls: 12 },
+          spent: { weightedTokens: 15_200, calls: 8, minutes: 3.5 },
+          projected: { candidates: 6, weightedTokens: 11_400, calls: 6 },
+        },
+      },
+    });
+    expect(detailed.decision?.budget?.projected?.candidates).toBe(6);
     expect(
       RunStateSchema.parse({ ...runState, stopReason: "stopped_after_stage" }).stopReason,
     ).toBe("stopped_after_stage");
