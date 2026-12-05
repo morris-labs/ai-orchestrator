@@ -3,6 +3,7 @@
 // tells the owner about each direct message an agent of a build sends them.
 import { randomUUID } from "node:crypto";
 import {
+  stopReasonText,
   NotificationSchema,
   type AioEvent,
   type BuildSummary,
@@ -114,8 +115,8 @@ export class Notifier {
             kind: ready ? "ready_to_push" : "run_finished",
             title: ready ? "Branch is ready to push" : "Run finished",
             body: ready
-              ? `The review of ${label} found nothing left to fix.`
-              : `The run on ${label} stopped: ${run.stopReason ?? "finished"}.`,
+              ? `The review of ${label} confirmed nothing left to fix in what it checked.`
+              : `The run on ${label} stopped: ${run.stopReason ? stopReasonText(run.stopReason) : "finished"}.`,
             runId: run.id,
             boxId: run.boxId ?? null,
             severity: "info",

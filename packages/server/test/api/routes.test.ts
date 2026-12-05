@@ -373,6 +373,7 @@ const cases: Case[] = [
   { key: "runs.push", method: "POST", url: `${R}/push`, body: {}, status: 200 },
   { key: "runs.groups", method: "GET", url: `${R}/groups`, status: 200 },
   { key: "runs.rounds", method: "GET", url: `${R}/rounds`, status: 200 },
+  { key: "runs.coverage", method: "GET", url: `${R}/coverage`, status: 200 },
   { key: "findings.list", method: "GET", url: `${R}/findings?round=1`, status: 200 },
   { key: "findings.get", method: "GET", url: `${R}/findings/F-0001`, status: 200 },
   {

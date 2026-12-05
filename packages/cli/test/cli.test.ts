@@ -16,6 +16,7 @@ import {
   PROJECT_ID,
   RUN,
   boxView,
+  coverageStatement,
   engine,
   finding,
   imageStatus,
@@ -1037,6 +1038,30 @@ describe("review", () => {
     expect(out).toContain("codex 2/4");
   });
 
+  it("qualifies a clean stop and prints what the run checked", async () => {
+    server.on(`GET /api/v1/runs/${RUN}`, {
+      body: { ...runState, status: "finished", stopReason: "clean" },
+    });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, { body: { rounds: [] } });
+    server.on(`GET /api/v1/runs/${RUN}/coverage`, { body: coverageStatement });
+    expect(await cli(["review", "status", RUN])).toBe(0);
+    expect(out).toMatch(
+      /Stop reason:\s+no confirmed findings left in what the run checked \(clean\)/,
+    );
+    expect(out).toContain(`Coverage:\n  ${coverageStatement.summary}\n`);
+    expect(out).toContain("  Not checked:\n  - Runtime:");
+    out = "";
+    expect(await cli(["--json", "review", "status", RUN])).toBe(0);
+    expect(JSON.parse(out).coverage.outcome).toBe("clean");
+  });
+
+  it("shows a run without a coverage statement from an older server", async () => {
+    server.on(`GET /api/v1/runs/${RUN}`, { body: runState });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, { body: { rounds: [] } });
+    expect(await cli(["review", "status", RUN])).toBe(0);
+    expect(out).not.toContain("Coverage:");
+  });
+
   it("shows the effective reviewer effort by vendor", async () => {
     const task = {
       round: 1,
@@ -1249,6 +1274,47 @@ describe("review", () => {
     expect(await cli(["review", "answer", RUN, "F-0001", "maybe"])).toBe(2);
   });
 
+  it("ranks findings by severity and reach, with a cluster as one row", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/coverage`, { body: coverageStatement });
+    server.on(`GET /api/v1/runs/${RUN}/findings`, {
+      body: {
+        findings: [
+          { ...finding, id: "F-0001", severity: "P3" },
+          {
+            ...finding,
+            id: "F-0002",
+            severity: "P2",
+            severityFields: {
+              impact: "request_fails",
+              reach: "unusual_input_or_timing",
+              kind: "product_bug",
+            },
+          },
+          {
+            ...finding,
+            id: "F-0003",
+            severity: "P2",
+            severityFields: { impact: "request_fails", reach: "default_path", kind: "product_bug" },
+          },
+          { ...finding, id: "F-0004", severity: "P3", duplicateOf: "F-0001" },
+        ],
+      },
+    });
+    await cli(["review", "findings", RUN]);
+    expect(out.split("\n")[0]).toBe(coverageStatement.summary);
+    const ids = [...out.matchAll(/^(F-\d{4})/gm)].map((m) => m[1]);
+    expect(ids).toEqual(["F-0003", "F-0002", "F-0001"]);
+    expect(out).toMatch(/^F-0001 .*\(also F-0004\)/m);
+    out = "";
+    await cli(["--json", "review", "findings", RUN]);
+    expect(JSON.parse(out).findings.map((f: { id: string }) => f.id)).toEqual([
+      "F-0001",
+      "F-0002",
+      "F-0003",
+      "F-0004",
+    ]);
+  });
+
   it("lists findings with filters", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, { body: { findings: [finding] } });
     await cli(["review", "findings", RUN, "--severity", "P1", "--round", "2"]);
@@ -1362,8 +1428,12 @@ describe("review on other machines", () => {
     server.on(`GET ${proxy("m1", `/runs/${RUN}`)}`, { body: runState });
     server.on(`GET ${proxy("m1", `/runs/${RUN}/rounds`)}`, { body: { rounds: [] } });
     expect(await cli(["--machine", "build-server", "review", "status", RUN])).toBe(0);
-    expect(routed().slice(-2).sort()).toEqual(
-      [proxy("m1", `/runs/${RUN}`), proxy("m1", `/runs/${RUN}/rounds`)].sort(),
+    expect(routed().slice(-3).sort()).toEqual(
+      [
+        proxy("m1", `/runs/${RUN}`),
+        proxy("m1", `/runs/${RUN}/coverage`),
+        proxy("m1", `/runs/${RUN}/rounds`),
+      ].sort(),
     );
 
     // `local` is this machine, with the plain routes.

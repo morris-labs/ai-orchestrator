@@ -344,10 +344,15 @@ function ExportBar({ run, findings }: { run: RunState; findings: readonly Findin
         }
       };
       await Promise.all(Array.from({ length: EXPORT_CONCURRENCY }, worker));
+      // The coverage statement is extra: a server without it exports the findings alone.
+      const coverage = await api
+        .call("runs.coverage", { params: { runId: run.id } })
+        .catch(() => null);
       const text = renderExport(format, {
         run,
         findings: out,
         exportedAt: new Date().toISOString(),
+        coverage,
       });
       saveFile(exportFileName(run, format), text, EXPORT_FORMATS[format].mime);
     } catch (err) {
@@ -545,6 +550,7 @@ export function Findings({ runId, findingId }: { runId: string | null; findingId
                   <span className="finding-title">{f.title}</span>
                   <span className="muted small">
                     {f.id} · round {f.round} · {f.verdict}
+                    {f.duplicateOf ? ` (same flaw as ${f.duplicateOf})` : ""}
                     {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
                     {f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""} ·{" "}
                     {findingVendors(f)

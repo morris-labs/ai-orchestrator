@@ -2,8 +2,11 @@
 // another agent to read, and a single HTML file that works like the findings
 // screen with no server behind it.
 import {
+  coverageLines,
   introducedLabel,
+  rankFindings,
   severityDispute,
+  type CoverageStatement,
   type Finding,
   type RootCause,
   type RunState,
@@ -31,7 +34,12 @@ export interface FindingsExport {
   findings: readonly ExportedFinding[];
   /** When the export was made, as an ISO time. */
   exportedAt: string;
+  /** What the run checked. Absent when the server has no coverage statement. */
+  coverage?: CoverageStatement | null;
 }
+
+/** The most items the Markdown export leads with. */
+export const TOP_FINDINGS = 10;
 
 export type ExportFormat = "json" | "markdown" | "html";
 
@@ -110,6 +118,7 @@ export function findingsJson(e: FindingsExport): string {
       run: e.run,
       // Also inside `run`; repeated here so a reader finds it next to the findings.
       rootCauses: e.run.rootCauses ?? null,
+      coverage: e.coverage ?? null,
       findings: ordered(e.findings).map((f) => ({
         ...f.finding,
         introducedLabel: introducedLabel(f.finding.introduced),
@@ -143,6 +152,28 @@ export function findingsMarkdown(e: FindingsExport): string {
     `- Exported: ${e.exportedAt}`,
     `- ${counts(e.findings)}`,
   ];
+  if (e.coverage) {
+    out.push(
+      "",
+      "## Coverage",
+      "",
+      ...coverageLines(e.coverage).map((l) => (l.startsWith("- ") ? `  ${l}` : `- ${l}`)),
+    );
+  }
+  const top = rankFindings(
+    e.findings
+      .map((x) => x.finding)
+      .filter((f) => f.verdict !== "disproved" && f.verdict !== "waived"),
+  ).slice(0, TOP_FINDINGS);
+  if (top.length > 0) {
+    out.push("", "## Top findings", "");
+    top.forEach(({ finding: f, members, reporters }, i) => {
+      const also = members.length > 0 ? ` (also ${members.map((m) => m.id).join(", ")})` : "";
+      out.push(
+        `${i + 1}. ${f.id} [${f.severity}] ${f.title}${also}: ${verdictText(f)}, ${reporters} ${reporters === 1 ? "report" : "reports"}, \`${location(f)}\``,
+      );
+    });
+  }
   if (run.rootCauses) {
     out.push("", "## Root causes", "");
     const causes = rootCauses(run);
@@ -432,6 +463,11 @@ export function findingsHtml(e: FindingsExport): string {
               .join("")}</ol>`
       }${run.rootCauses.rationale ? `<p class="muted small">${escapeHtml(run.rootCauses.rationale)}</p>` : ""}</section>`
     : "";
+  const coverageHtml = e.coverage
+    ? `<section class="card" aria-label="Coverage"><h3>Coverage</h3><ul>${coverageLines(e.coverage)
+        .map((l) => `<li>${escapeHtml(l.replace(/^- /, ""))}</li>`)
+        .join("")}</ul></section>`
+    : "";
   const field = (id: string, label: string) =>
     `<label class="field" for="${id}"><span class="field-label">${label}</span><select id="${id}"></select></label>`;
   return `<!DOCTYPE html>
@@ -447,6 +483,7 @@ export function findingsHtml(e: FindingsExport): string {
 <div class="screen">
 <h2>${escapeHtml(title)}</h2>
 <div class="muted small run-facts">${facts.map((f) => `<div>${escapeHtml(f)}</div>`).join("")}${pr ? `<div><a href="${escapeHtml(pr)}" target="_blank" rel="noreferrer">${escapeHtml(pr)}</a></div>` : ""}</div>
+${coverageHtml}
 ${causesHtml}
 <div class="filter-row">${field("f-round", "Round")}${field("f-vendor", "Vendor")}${field("f-severity", "Severity")}${field("f-verdict", "Verdict")}</div>
 <div class="split">

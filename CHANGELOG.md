@@ -6,6 +6,41 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review run reports a coverage statement instead of a bare "clean". The
+  engine computes it from the run's own files with no model call: the depth,
+  profile, and tiers and models per role; the file groups that full,
+  focused-question, and whole-diff reviewers finished, and the groups that no
+  reviewer finished, with the reason; the coverage ledger's hunks; the flows
+  and the shared state they followed; the work that yield rules, caps, the
+  budget, a stop-after stage, failed calls, or a cancel skipped; the
+  candidates raised, merged, clustered, verified, and left without a verdict;
+  the disprovers' script checks by whether the engine's rerun passed, failed,
+  or didn't run; and what no part of the run checked, such as behavior and
+  runtime. The statement says a script ran the change only when its rerun
+  passed.
+- The statement withholds "clean" from a run that ended clean when a file
+  group had no reviewer that finished, files share state and no flow
+  reviewer ran, a change of 2,000 changed lines or more raised no candidate,
+  or a P1 or P2 finding has no verdict.
+- The `GET /api/v1/runs/RUN_ID/coverage` route returns the statement, and
+  the hub relays it for other machines. `aio review status RUN_ID` prints it,
+  `aio review findings RUN_ID` leads with its summary, `aio-box-review` and
+  `aio-drive review` print it with the run's result, the Review app's run
+  view has a **Coverage** section, the findings exports include it, and a
+  build's pull request description has a **Review coverage** section.
+
+### Changed
+
+- Screens, the CLI, `aio-box-review`, and notifications describe a stop
+  reason in words, so a clean stop reads "no confirmed findings left in what
+  the run checked". The stop reason values in the API don't change.
+- The CLI, `aio-box-review`, the Review app's findings list, and the exports
+  rank findings by severity, then reach, then the number of reports, and
+  show a cluster as one item under its representative. The Markdown export
+  leads with the top 10 items.
+
 ## [3.13.0] - 2026-12-05
 
 ### Added

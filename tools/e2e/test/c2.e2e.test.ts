@@ -119,7 +119,11 @@ describe("C2: server and engine talk", () => {
 
     const status = await runCli(["review", "status", runId], cliEnv);
     expect(status.code).toBe(0);
-    expect(status.stdout).toMatch(/Stop reason:\s+clean/);
+    expect(status.stdout).toMatch(
+      /Stop reason:\s+no confirmed findings left in what the run checked \(clean\)/,
+    );
+    // The server relays the engine's coverage statement.
+    expect(status.stdout).toMatch(/Coverage:\n {2}Reviewed \d+ of \d+ file groups? /);
 
     const { findings } = await cliJson<{ findings: Finding[] }>(
       ["review", "findings", runId],

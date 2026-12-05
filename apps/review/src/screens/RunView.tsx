@@ -3,6 +3,9 @@
 // live agents, and cost per round.
 import {
   runDepth,
+  stopReasonText,
+  type CoverageReviewerKind,
+  type CoverageStatement,
   type Decision,
   type DecisionOption,
   type FileGroup,
@@ -368,6 +371,117 @@ const TASK_STATE_LABELS: Record<TaskRow["state"], string> = {
  * The flow reviewers the run derived from shared state for its first round,
  * and the notes on why it derived none or left some out.
  */
+const REVIEWER_KIND_LABELS: Record<CoverageReviewerKind, string> = {
+  full: "Full review",
+  question: "Focused question (tests, config, or docs)",
+  whole_diff: "Whole-diff reviewer",
+};
+
+const OUTCOME_LABELS: Record<CoverageStatement["outcome"], string> = {
+  clean: "No confirmed findings in what the run checked",
+  clean_withheld: "Ended clean, but not called clean",
+  findings: "Findings for a person",
+  incomplete: "Incomplete",
+};
+
+/**
+ * What the run checked, in place of a bare "clean": the summary, why the
+ * run withholds the word, what each round reviewed, the flows, what the run
+ * skipped, its candidates, and what it didn't check.
+ */
+export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
+  const c = coverage.candidates;
+  return (
+    <section className="card" aria-label="Coverage">
+      <h3>Coverage: {OUTCOME_LABELS[coverage.outcome]}</h3>
+      <p>{coverage.summary}</p>
+      {coverage.cleanWithheld.length > 0 ? (
+        <div className="banner banner-warning">
+          <strong>Not called clean</strong>
+          <ul>
+            {coverage.cleanWithheld.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div className="ab-table-wrap">
+        <table className="ab-table" aria-label="Reviewed">
+          <thead>
+            <tr>
+              <th scope="col">Round</th>
+              <th scope="col">Reviewer</th>
+              <th scope="col">Groups</th>
+              <th scope="col">Files</th>
+              <th scope="col">Changed lines</th>
+            </tr>
+          </thead>
+          <tbody>
+            {coverage.rounds.flatMap((r) => [
+              ...r.reviewed.map((k) => (
+                <tr key={`${r.round}-${k.kind}`}>
+                  <td>{r.round}</td>
+                  <td>{REVIEWER_KIND_LABELS[k.kind]}</td>
+                  <td className="ab-num">{k.groups}</td>
+                  <td className="ab-num">{k.files}</td>
+                  <td className="ab-num">{k.lines.toLocaleString()}</td>
+                </tr>
+              )),
+              ...r.unreviewed.map((u) => (
+                <tr key={`${r.round}-${u.groupId}`}>
+                  <td>{r.round}</td>
+                  <td>
+                    Not reviewed: {u.groupId}. {u.reason}
+                  </td>
+                  <td className="ab-num">1</td>
+                  <td className="ab-num">{u.files}</td>
+                  <td className="ab-num">{u.lines.toLocaleString()}</td>
+                </tr>
+              )),
+            ])}
+          </tbody>
+        </table>
+      </div>
+      {coverage.flows.length > 0 ? (
+        <p className="small">
+          Flows:{" "}
+          {coverage.flows
+            .map(
+              (f) =>
+                `${f.id} (${f.title}${f.ran ? "" : ", didn't run"}${f.diffOmitted ? ", read the diff with Git" : ""})`,
+            )
+            .join(", ")}
+          .
+        </p>
+      ) : (
+        <p className="small">Flows: none ran.</p>
+      )}
+      <p className="small">
+        Candidates: {c.raised} raised, {c.findings} findings after the merge
+        {c.clusters > 0 ? ` in ${c.clusters} clusters` : ""}; {c.confirmed + c.fixed} confirmed (
+        {c.fixed} fixed), {c.disproved} disproved, {c.belowFloor} below the floor, {c.unverified}{" "}
+        unverified, {c.intentQuestions} intent questions.
+      </p>
+      {coverage.skipped.length > 0 ? (
+        <>
+          <h4>Skipped</h4>
+          <ul className="small">
+            {coverage.skipped.map((k, i) => (
+              <li key={i}>{k.reason}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      <h4>Not checked</h4>
+      <ul className="small">
+        {coverage.notChecked.map((n, i) => (
+          <li key={i}>{n}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function DerivedFlowList({ derived }: { derived: NonNullable<RunState["derivedFlows"]> }) {
   return (
     <section className="card" aria-label="Derived flows">
@@ -485,6 +599,7 @@ export function RunView({ runId }: { runId: string }) {
   const [run, setRun] = useState<RunState | null>(null);
   const [rounds, setRounds] = useState<RoundSummary[]>([]);
   const [groups, setGroups] = useState<FileGroup[]>([]);
+  const [coverage, setCoverage] = useState<CoverageStatement | null>(null);
   const [decisionFindings, setDecisionFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -507,6 +622,22 @@ export function RunView({ runId }: { runId: string }) {
       live = false;
     };
   }, [api, runId, round, resets]);
+
+  // The coverage statement is extra detail too: a server without it, or a
+  // failed read, leaves it out. It changes when the run moves on.
+  const status = run?.status;
+  const stage = run?.stage;
+  useEffect(() => {
+    if (round === undefined) return;
+    let live = true;
+    api.call("runs.coverage", { params: { runId } }).then(
+      (c) => live && setCoverage(c),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, runId, round, status, stage, resets]);
 
   // The newest run state seen from either REST or the event stream. Kept in
   // a ref so a late response can be compared without a state updater.
@@ -660,9 +791,7 @@ export function RunView({ runId }: { runId: string }) {
       </header>
       <ErrorBanner error={error} />
       <StageStepper run={run} />
-      {run.stopReason ? (
-        <p className="muted">Stopped: {run.stopReason.replace(/_/g, " ")}.</p>
-      ) : null}
+      {run.stopReason ? <p className="muted">Stopped: {stopReasonText(run.stopReason)}.</p> : null}
       {run.error ? <p className="banner banner-error">✕ {run.error}</p> : null}
       {(run.notices ?? []).map((notice, i) => (
         <p key={i} className="banner banner-warning">
@@ -831,6 +960,8 @@ export function RunView({ runId }: { runId: string }) {
           </table>
         </section>
       ) : null}
+
+      {coverage ? <CoveragePanel coverage={coverage} /> : null}
 
       {run.derivedFlows ? <DerivedFlowList derived={run.derivedFlows} /> : null}
 

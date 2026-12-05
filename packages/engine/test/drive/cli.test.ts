@@ -390,7 +390,9 @@ describe("aio-drive", () => {
     });
     const waited = await run(["review", "start", GRANTED, "--box", TARGET, "--wait"], b);
     expect(waited.code).toBe(0);
-    expect(waited.stdout).toContain(`Run ${RUN} finished: clean.`);
+    expect(waited.stdout).toContain(
+      `Run ${RUN} finished: no confirmed findings left in what the run checked.`,
+    );
     const status = await run(["review", "status", RUN, "--json"], b);
     expect(JSON.parse(status.stdout).run.id).toBe(RUN);
     expect(b.requests.at(-1)!.url).toBe(`/v1/drive/review/runs/${RUN}?boxId=${DRIVER}`);

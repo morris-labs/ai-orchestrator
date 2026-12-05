@@ -62,6 +62,7 @@ const RUN_PROXY_KEYS = [
   "runs.push",
   "runs.groups",
   "runs.rounds",
+  "runs.coverage",
   "findings.list",
   "findings.get",
   "findings.waive",

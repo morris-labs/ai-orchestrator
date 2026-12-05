@@ -239,7 +239,13 @@ command takes these options:
 - `--no-wait` to print the run's ID and return. To wait for that run later,
   run `aio-box-review status RUN_ID --wait`, where `RUN_ID` is the printed
   ID.
-- `--json` to print the run and its findings as JSON.
+- `--json` to print the run, its findings, and its coverage statement as
+  JSON.
+
+The printed result pairs the run's stop reason with its coverage statement,
+which says what the run checked and what it didn't. The confirmed findings
+follow in rank order, with a cluster on one line. For more information, see
+[Coverage statement](review-pipeline.md#coverage-statement).
 
 The server limits each request to the box's own project and branch:
 
