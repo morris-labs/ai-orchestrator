@@ -21,6 +21,7 @@ import type {
   FindingOrigin,
   Hunk,
   RoundSummary,
+  RunState,
   Stage,
   Vendor,
   VendorFinding,
@@ -37,6 +38,7 @@ import type {
 } from "../core.js";
 import { compareGate, formatRegressions, runGate, type GateRun } from "../gate/gate.js";
 import { hasExclusions } from "../group/exclude.js";
+import { deriveFlows, isFlowSource, type FlowSource } from "../group/flows.js";
 import { roleTier, strongestGroupTier } from "../group/tier.js";
 import {
   hunksForFinding,
@@ -338,6 +340,59 @@ export async function computeGroups(ctx: RunContext): Promise<FileGroup[]> {
   return range.groups;
 }
 
+/** The largest file, in characters, that flow derivation reads. */
+const FLOW_SOURCE_MAX_CHARS = 1_000_000;
+/** Files that flow derivation reads from Git at once. */
+const FLOW_SOURCE_READS = 16;
+
+/**
+ * True when the run derives flows from shared state: as the request's
+ * `deriveFlows` says, or, when it says nothing, only when the request names
+ * no flows of its own.
+ */
+export function derivesFlows(request: RunState["request"]): boolean {
+  return request.deriveFlows ?? (request.flowReviews ?? []).length === 0;
+}
+
+/**
+ * Derives the first round's flow reviewers from shared state, in code with
+ * no model call, and records them in `RunState.derivedFlows` and the
+ * `flows.json` file. Runs once, when the run first groups its files.
+ */
+export async function deriveRunFlows(ctx: RunContext, groups: readonly FileGroup[]): Promise<void> {
+  if (ctx.state.derivedFlows || !derivesFlows(ctx.state.request)) return;
+  const read = tipReader(ctx);
+  const paths = [...new Set(groups.flatMap((g) => g.files))].filter(isFlowSource);
+  const sources: FlowSource[] = [];
+  for (let i = 0; i < paths.length; i += FLOW_SOURCE_READS) {
+    const batch = paths.slice(i, i + FLOW_SOURCE_READS);
+    const contents = await Promise.all(batch.map((path) => read(path)));
+    batch.forEach((path, j) => {
+      const content = contents[j];
+      if (content && content.length <= FLOW_SOURCE_MAX_CHARS) sources.push({ path, content });
+    });
+  }
+  const derived = deriveFlows(sources);
+  // A request's own flow keeps its ID.
+  const taken = new Set((ctx.state.request.flowReviews ?? []).map((f) => f.id));
+  derived.flows = derived.flows.filter((f) => !taken.has(f.id));
+  ctx.state.derivedFlows = derived;
+  await ctx.store.writeJson("flows.json", derived);
+  await ctx.persist();
+  ctx.deps.log?.info?.("Derived flow reviewers from shared state", {
+    runId: ctx.state.id,
+    flows: derived.flows.map((f) => f.id),
+    notes: derived.notes,
+  });
+  await ctx.handoff(
+    { stage: "group" },
+    { stage: "find" },
+    "flows",
+    derived.flows.length,
+    "flows.json",
+  );
+}
+
 /**
  * The tier of a call that covers `files`, or all of `groups` when `files` is
  * absent. Absent when the run doesn't use tiers. Group ids change from round
@@ -600,7 +655,10 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
   const file = ctx.store.roundFile(ctx.round, "find");
   const saved = await ctx.store.readJson<FindOutput>(file);
   if (saved) return saved;
-  const flows = ctx.round === 1 ? (ctx.state.request.flowReviews ?? []) : [];
+  const flows =
+    ctx.round === 1
+      ? [...(ctx.state.request.flowReviews ?? []), ...(ctx.state.derivedFlows?.flows ?? [])]
+      : [];
   const tasks = [
     ...planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
       depth: runDepth(ctx.state.request),

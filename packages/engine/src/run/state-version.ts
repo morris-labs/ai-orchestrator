@@ -28,12 +28,20 @@ const stateAdaptations: readonly StateAdaptation[] = [
     state: (state) => state,
   },
   {
-    // Version 5 adds the request's `intent`, the findings' `severityFields`
-    // and `intentQuestion`, and the history's `severityChange`. An older run
-    // and its findings load unchanged: a finding without fields keeps its
-    // label. The step exists so that an engine that knows only version 4
-    // refuses a run whose findings it would strip of their fields and
-    // intent questions.
+    // Version 5 adds the request's `deriveFlows` and the run's
+    // `derivedFlows`. An older run has neither, so it loads unchanged and
+    // keeps the flows it started with. The step exists so that an engine
+    // that knows only version 4 refuses a run that turned derived flows off,
+    // or that holds flows it derived, instead of dropping the fields.
+    state: (state) => state,
+  },
+  {
+    // Version 6 adds the request's `intent`, the findings' `severityFields`
+    // and `intentQuestion`, and the history's `severityChange` and
+    // `intentAnswer`. An older run and its findings load unchanged: a
+    // finding without fields keeps its label. The step exists so that an
+    // engine that knows only version 5 refuses a run whose findings it would
+    // strip of their fields, intent questions, and answers.
     state: (state) => state,
   },
 ];

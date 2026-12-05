@@ -48,15 +48,31 @@ describe("saved state compatibility", () => {
     });
   });
 
-  it("keeps a version 5 run's intent when it loads", () => {
+  it("keeps a version 5 run's derived flows and its choice to derive them", () => {
     const saved = JSON.parse(readFileSync(join(fixtures, "v5.json"), "utf8"));
+    const state = adaptRunState(saved);
+    expect(state.request.deriveFlows).toBe(true);
+    expect(state.derivedFlows?.flows.map((f) => [f.id, f.writers])).toEqual([
+      ["state-orders", ["shop/inventory.py", "shop/pricing.py"]],
+    ]);
+  });
+
+  it("loads a version 4 run, which predates derived flows, without them", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v4.json"), "utf8"));
+    const state = adaptRunState(saved);
+    expect(state.derivedFlows).toBeUndefined();
+    expect(state.request.deriveFlows).toBeUndefined();
+  });
+
+  it("keeps a version 6 run's intent when it loads", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v6.json"), "utf8"));
     expect(adaptRunState(saved).request.intent).toEqual({
       source: "owner",
       text: "The cart total is the sum of the item prices, after the discount code.",
     });
   });
 
-  it("loads version 4 findings without severity fields, and keeps version 5 fields", () => {
+  it("loads version 4 findings without severity fields, and keeps version 6 fields", () => {
     const old = {
       id: "F-0001",
       fingerprint: "fp",
@@ -88,7 +104,7 @@ describe("saved state compatibility", () => {
       to: "P2",
       fields: [{ field: "kind", from: "test_gap", to: "product_bug", reason: "The 500 ships." }],
     };
-    const [v5] = adaptFindings(
+    const [v6] = adaptFindings(
       [
         {
           ...old,
@@ -102,14 +118,24 @@ describe("saved state compatibility", () => {
               actor: { kind: "agent", role: "disprover" },
               severityChange: change,
             },
+            {
+              time: "2026-12-05T10:00:00.000Z",
+              verdict: "confirmed",
+              actor: { kind: "human" },
+              intentAnswer: { answer: "not_intended", note: "Count from the last completion." },
+            },
           ],
         },
       ],
-      5,
+      6,
     );
-    expect(v5?.severityFields).toEqual(fields);
-    expect(v5?.intentQuestion).toBe("Which rule is meant?");
-    expect(v5?.history[0]?.severityChange).toEqual(change);
+    expect(v6?.severityFields).toEqual(fields);
+    expect(v6?.intentQuestion).toBe("Which rule is meant?");
+    expect(v6?.history[0]?.severityChange).toEqual(change);
+    expect(v6?.history[1]?.intentAnswer).toEqual({
+      answer: "not_intended",
+      note: "Count from the last completion.",
+    });
   });
 
   it("moves a version 2 run's flow reviewers out of its build option without changing the input", () => {

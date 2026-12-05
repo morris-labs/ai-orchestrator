@@ -827,7 +827,9 @@ of them.
    tip that the engine owns, not your checkout, so you can keep working
    while they run. A run can add flow reviewers to the first round: each
    reads one feature flow's files, and the task list names it
-   `Review flow M1`. See [Flow reviewers](#flow-reviewers).
+   `Review flow M1`. When the group stage finds shared state that two or
+   more changed files write, it derives a flow reviewer for it. See
+   [Flow reviewers](#flow-reviewers).
 1. **Merge**: removes duplicate findings, and records the overlap rate
    between reviewers. Two findings are duplicates when they have the same
    fingerprint, or when their lines overlap or sit within 3 lines of each
@@ -954,6 +956,66 @@ adaptation moves the flows to the request's own `flowReviews` field, so the
 run resumes with its flows. The server moves them the same way when it reads
 its stored record of such a run. For more information, see
 [Saved review run compatibility](run-state-compatibility.md).
+
+### Derived flows
+
+The bugs that matter most often sit between features: one feature reverts a
+row that another feature changed after it, or one path skips a rule that
+another keeps. To find them in every review, the engine derives flow
+reviewers from shared state when it groups the run's first round. It makes no
+model call and needs no build plan.
+
+The engine reads each changed source file at the tip and finds the shared
+state that the file writes or reads. Tests, docs, lockfiles, and generated
+files don't count. The engine finds the following kinds of state:
+
+- **Tables**: SQL statements in any language's strings, such as
+  `INSERT INTO`, `UPDATE ... SET`, and `DELETE FROM`, and the Kysely, Knex,
+  and Drizzle query builders.
+- **Models**: Prisma, Mongoose, Django, and Active Record calls that create,
+  update, or delete records.
+- **Collections**: MongoDB `collection("NAME")` calls.
+- **State modules**: a changed file whose path names state, such as a store,
+  slice, context, session, or repository module. A file that imports a
+  setter from it, such as `setFilter` or `reset_mode`, writes it.
+
+Each entity that two or more changed files write gets one flow. The flow
+holds the entity's writers, the changed file that defines it, such as the
+migration with its `CREATE TABLE` statement, and the changed files that read
+it. The flow's brief names the entities and lists each writer with what it
+does, such as `deletes from occurrences`. The brief tells the reviewer to
+find behavior that breaks when two features meet: an order of two writers'
+operations that breaks a third's assumption, a writer that skips a
+constraint the schema enforces, and a reader that shows a half-done state.
+
+The engine ranks entities by how many changed files touch them. An entity
+whose writers all sit in a higher-ranked flow joins that flow instead of
+getting its own, so a set of tables that the same features change gets one
+reviewer. A run derives at most 6 flows, and a flow holds at most 16 files,
+writers first. A flow whose diff is too large for one prompt reads it with
+`git diff`, like any flow.
+
+The run records what it derived in its state's `derivedFlows` field, in the
+`flows.json` file in the run directory, and in a `handoff` event from the
+group stage to the find stage with the artifact `flows`. When the run finds
+no shared state, or a cap leaves something out, the field's `notes` list
+says so, and the run has no derived flows. The `aio review status RUN_ID`
+command lists each derived flow and note. Replace `RUN_ID` with the ID of
+the run. In the Review app, the run view's **Derived flows** card shows each
+flow's ID, shared state, writers, and file count, and the notes.
+
+A run derives flows when its request names no `flowReviews`. To control
+derived flows, set the request's `deriveFlows` field:
+
+- `false`: the run never derives flows. With `aio review start`, pass
+  `--no-derive-flows`.
+- `true`: the run derives flows beside the request's own flows. With
+  `aio review start`, pass `--derive-flows` with `--flows`. The option needs
+  a server that lists the `runs.derived-flows.v1` capability.
+
+A build's review run with milestone flows sets `deriveFlows` to `true`,
+because flows from shared state cross the milestones. A build plan whose
+`review` field sets `flowReviews` to `false` sets `deriveFlows` to `false`.
 
 ## Severity
 

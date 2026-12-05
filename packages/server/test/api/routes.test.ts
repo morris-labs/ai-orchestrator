@@ -1,6 +1,7 @@
 import path from "node:path";
 import { UpgradeService } from "../../src/setup/upgrade.js";
 import {
+  RUN_DERIVED_FLOWS_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
   RunIdSchema,
   projectContainerName,
@@ -795,6 +796,7 @@ describe("review routes", () => {
     const sent = h.engine.calls.find((c) => c.key === "engine.runs.create");
     expect((sent?.input.body as { flowReviews: unknown }).flowReviews).toEqual(flowReviews);
     expect(LINK_CAPABILITIES).toContain(RUN_FLOW_REVIEWS_CAPABILITY);
+    expect(LINK_CAPABILITIES).toContain(RUN_DERIVED_FLOWS_CAPABILITY);
   });
 
   it("passes other projects' token samples into a preview", async () => {

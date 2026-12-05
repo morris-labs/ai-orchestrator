@@ -29,10 +29,7 @@
       "calls": 1000,
       "minutes": 600
     },
-    "intent": {
-      "source": "owner",
-      "text": "The cart total is the sum of the item prices, after the discount code."
-    }
+    "deriveFlows": true
   },
   "status": "paused",
   "stage": "preflight",
@@ -48,5 +45,24 @@
   "decision": null,
   "createdAt": "2026-12-05T09:00:00.000Z",
   "updatedAt": "2026-12-05T09:00:00.000Z",
-  "stateVersion": 5
+  "stateVersion": 5,
+  "derivedFlows": {
+    "flows": [
+      {
+        "id": "state-orders",
+        "title": "Shared state: orders",
+        "files": ["shop/inventory.py", "shop/pricing.py"],
+        "brief": "This flow follows shared state that several features change: the orders table, which 2 changed files write. Find behavior that breaks when two features meet.\n\nWriters:\n- shop/inventory.py: deletes from orders\n- shop/pricing.py: updates orders",
+        "entities": [
+          {
+            "kind": "table",
+            "name": "orders"
+          }
+        ],
+        "writers": ["shop/inventory.py", "shop/pricing.py"],
+        "readers": []
+      }
+    ],
+    "notes": []
+  }
 }

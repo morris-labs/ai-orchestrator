@@ -197,6 +197,36 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).not.toHaveProperty("flowReviews");
   });
 
+  it("turns derived flows off with --no-derive-flows, which any server honours", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--no-derive-flows"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ deriveFlows: false });
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("deriveFlows");
+  });
+
+  it("asks for derived flows beside a flows file only from a server that derives them", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = [
+      "review",
+      "start",
+      "--project",
+      PROJECT_ID,
+      "--repo",
+      "/srv/site",
+      "--derive-flows",
+    ];
+    expect(await cli(args)).toBe(2);
+    expect(err).toContain("too old to set --derive-flows");
+    expect(calls()).toEqual([]);
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.derived-flows.v1"] }] },
+    });
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ deriveFlows: true });
+  });
+
   it("refuses a flows file that isn't a list of flows, and a server too old for flows", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site", "--flows"];
