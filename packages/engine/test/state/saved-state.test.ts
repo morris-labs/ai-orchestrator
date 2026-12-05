@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { RunStore } from "../../src/run/store.js";
-import { adaptRunState } from "../../src/run/state-version.js";
+import { adaptFindings, adaptRunState } from "../../src/run/state-version.js";
 import { RunController } from "../../src/state/controller.js";
 import { makeRun } from "./harness.js";
 
@@ -62,6 +62,80 @@ describe("saved state compatibility", () => {
     const state = adaptRunState(saved);
     expect(state.derivedFlows).toBeUndefined();
     expect(state.request.deriveFlows).toBeUndefined();
+  });
+
+  it("keeps a version 6 run's intent when it loads", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v6.json"), "utf8"));
+    expect(adaptRunState(saved).request.intent).toEqual({
+      source: "owner",
+      text: "The cart total is the sum of the item prices, after the discount code.",
+    });
+  });
+
+  it("loads version 4 findings without severity fields, and keeps version 6 fields", () => {
+    const old = {
+      id: "F-0001",
+      fingerprint: "fp",
+      severity: "P3",
+      title: "Undo after an edit returns 500",
+      file: "src/undo.ts",
+      lines: [97, 105],
+      failureCase: "Complete, edit, Undo.",
+      category: "correctness",
+      introduced: true,
+      reportedBy: "claude-opus",
+      alsoReportedBy: [],
+      verdict: "confirmed",
+      verification: "code-reading",
+      evidence: "Rare edge case.",
+      runId: "01JB0000000000000000000001",
+      round: 1,
+      groupId: "G01",
+      hunkIds: [],
+      origin: "reviewer",
+      history: [],
+    };
+    const [v4] = adaptFindings([old], 4);
+    expect(v4?.severity).toBe("P3");
+    expect(v4).not.toHaveProperty("severityFields");
+    const fields = { impact: "request_fails", reach: "ordinary_sequence", kind: "product_bug" };
+    const change = {
+      from: "P2",
+      to: "P2",
+      fields: [{ field: "kind", from: "test_gap", to: "product_bug", reason: "The 500 ships." }],
+    };
+    const [v6] = adaptFindings(
+      [
+        {
+          ...old,
+          severity: "P2",
+          severityFields: fields,
+          intentQuestion: "Which rule is meant?",
+          history: [
+            {
+              time: "2026-12-05T09:00:00.000Z",
+              verdict: "confirmed",
+              actor: { kind: "agent", role: "disprover" },
+              severityChange: change,
+            },
+            {
+              time: "2026-12-05T10:00:00.000Z",
+              verdict: "confirmed",
+              actor: { kind: "human" },
+              intentAnswer: { answer: "not_intended", note: "Count from the last completion." },
+            },
+          ],
+        },
+      ],
+      6,
+    );
+    expect(v6?.severityFields).toEqual(fields);
+    expect(v6?.intentQuestion).toBe("Which rule is meant?");
+    expect(v6?.history[0]?.severityChange).toEqual(change);
+    expect(v6?.history[1]?.intentAnswer).toEqual({
+      answer: "not_intended",
+      note: "Count from the last completion.",
+    });
   });
 
   it("moves a version 2 run's flow reviewers out of its build option without changing the input", () => {

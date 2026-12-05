@@ -257,6 +257,12 @@ describe("parseDriveArgs", () => {
     expect(() =>
       parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--budget-minutes", "-1"]),
     ).toThrow(/--budget-minutes/);
+    expect(
+      parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--intent", "Keep the date."]),
+    ).toMatchObject({ request: { intent: { source: "owner", text: "Keep the date." } } });
+    expect(
+      parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--intent-pr"]),
+    ).toMatchObject({ request: { intent: { source: "pull_request" } } });
     expect(parseDriveArgs(["review", "start", GRANTED, "--box", TARGET])).toMatchObject({
       request: { projectId: GRANTED, targetBox: TARGET },
       wait: false,

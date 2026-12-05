@@ -4,6 +4,7 @@ import {
   FindingSchema,
   VendorFindingSchema,
   fromVendorFinding,
+  severityDispute,
 } from "../src/index.js";
 import { RUN, finding, prCommentFinding } from "./fixtures.js";
 import { roundTrip } from "./helpers.js";
@@ -106,5 +107,125 @@ describe("findings", () => {
     });
     expect(converted.symbol).toBe("clampRange");
     expect(roundTrip(FindingSchema, { ...finding, symbol: "send" }).symbol).toBe("send");
+  });
+
+  describe("severity fields", () => {
+    const base = {
+      title: "Undo after an edit returns 500",
+      file: "src/undo.ts",
+      lines: [97, 105],
+      failure_case: "Complete, edit, then Undo: the insert breaks UNIQUE and the request fails.",
+      category: "error-handling",
+      introduced: true,
+    };
+    const ctx = {
+      id: "F-0001",
+      fingerprint: "abc",
+      reportedBy: "claude-opus",
+      runId: RUN,
+      round: 1,
+      groupId: "G-01",
+    };
+
+    it("computes the severity from the fields, over any label the vendor sent", () => {
+      const raw = VendorFindingSchema.parse({
+        ...base,
+        severity: "P3",
+        impact: "request_fails",
+        reach: "ordinary_sequence",
+        kind: "product_bug",
+      });
+      expect(raw.severity).toBe("P2");
+      const converted = fromVendorFinding(raw, ctx);
+      expect(converted.severity).toBe("P2");
+      expect(converted.severityFields).toEqual({
+        impact: "request_fails",
+        reach: "ordinary_sequence",
+        kind: "product_bug",
+      });
+    });
+
+    it("keeps a vendor's label when it sends no fields, as older replies do", () => {
+      const converted = fromVendorFinding(
+        VendorFindingSchema.parse({ ...base, severity: "P3" }),
+        ctx,
+      );
+      expect(converted.severity).toBe("P3");
+      expect(converted).not.toHaveProperty("severityFields");
+    });
+
+    it("refuses a finding with neither a label nor the fields", () => {
+      expect(VendorFindingSchema.safeParse(base).success).toBe(false);
+      expect(
+        VendorFindingSchema.safeParse({ ...base, impact: "request_fails", kind: "product_bug" })
+          .success,
+      ).toBe(false);
+    });
+
+    it("refuses a value outside a field's list, such as rare", () => {
+      expect(
+        VendorFindingSchema.safeParse({
+          ...base,
+          impact: "request_fails",
+          reach: "rare",
+          kind: "product_bug",
+        }).success,
+      ).toBe(false);
+    });
+
+    it("stores the fields, an intent question, and a field change in the history", () => {
+      const stored = {
+        ...finding,
+        severityFields: { impact: "wrong_result", reach: "ordinary_sequence", kind: "product_bug" },
+        intentQuestion:
+          "The brief counts N days from the last completion; the code counts from today.",
+        history: [
+          ...finding.history,
+          {
+            time: "2026-12-05T10:00:00.000Z",
+            verdict: "pending",
+            actor: { kind: "agent", vendor: "codex", role: "disprover" },
+            severityChange: {
+              from: "P2",
+              to: "P3",
+              fields: [
+                {
+                  field: "reach",
+                  from: "ordinary_sequence",
+                  to: "unusual_input_or_timing",
+                  reason: "Needs a clock step backwards.",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      expect(roundTrip(FindingSchema, stored)).toEqual(stored);
+    });
+  });
+
+  describe("severityDispute", () => {
+    const entry = (from: string, to: string) => ({
+      time: "2026-12-05T09:00:00.000Z",
+      verdict: "confirmed",
+      actor: { kind: "agent", role: "disprover" },
+      severityChange: { from, to, fields: [] },
+    });
+
+    it("names a P1 or P2 that a disprover lowered", () => {
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P2", "P3")] })),
+      ).toEqual({ from: "P2", to: "P3" });
+    });
+
+    it("is null when the severity rose, or started below P2", () => {
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P3", "P2")] })),
+      ).toBeNull();
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P3", "nit")] })),
+      ).toBeNull();
+      expect(severityDispute(FindingSchema.parse(finding))).toBeNull();
+    });
   });
 });

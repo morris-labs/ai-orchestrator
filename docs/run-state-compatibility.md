@@ -36,6 +36,12 @@ Older runs load unchanged and derive no flows when they resume past the group
 stage. An engine that knows only version 4 refuses a version 5 run, so it
 can't drop a run's choice to turn derived flows off.
 
+Version 6 adds the request's `intent`, the findings' `severityFields` and
+`intentQuestion` fields, and the history entries' `severityChange` and
+`intentAnswer` fields. Older runs and findings load unchanged: a finding
+without fields keeps its label. An engine that knows only version 5 refuses a version 6 run, so it
+can't strip the fields and intent questions from its findings.
+
 The cluster step before verify adds the `clusters`, `clustered`, `split`, and
 `answeredBy` fields to a round's `verify-batches.json` and
 `sweep-verify-batches.json` files, and records each member's representative

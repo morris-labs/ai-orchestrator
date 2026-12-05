@@ -242,6 +242,44 @@ describe("--machine", () => {
     expect(calls()).toEqual([]);
   });
 
+  it("sends the owner's intent from text, a file, or the pull request", async () => {
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.intent.v1"] }] },
+    });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--intent", "Count from the last completion."])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      intent: { source: "owner", text: "Count from the last completion." },
+    });
+    const file = path.join(home, "brief.md");
+    writeFileSync(file, "# Brief\n\nThe PIN takes 4 to 12 digits.\n");
+    expect(await cli([...args, "--intent-file", file])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      intent: { source: "owner", text: "# Brief\n\nThe PIN takes 4 to 12 digits.\n" },
+    });
+    expect(await cli([...args, "--intent-pr", "--pr", "7"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      intent: { source: "pull_request" },
+      prNumber: 7,
+    });
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("intent");
+  });
+
+  it("refuses two intent sources, an empty file, and a server too old for intent", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--intent", "A", "--intent-pr"])).toBe(2);
+    expect(err).toContain("one of --intent, --intent-file, and --intent-pr");
+    const empty = path.join(home, "empty.md");
+    writeFileSync(empty, "  \n");
+    expect(await cli([...args, "--intent-file", empty])).toBe(2);
+    expect(await cli([...args, "--intent", "Keep it."])).toBe(2);
+    expect(err).toContain("too old to set --intent");
+    expect(calls()).toEqual([]);
+  });
+
   it("refuses --concurrency when this machine's own server can't honour it", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["--project", PROJECT_ID, "--repo", "/srv/site", "--concurrency", "2"];

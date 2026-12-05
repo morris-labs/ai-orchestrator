@@ -111,7 +111,7 @@ import {
   BuildStateSchema,
   EscalationResolveSchema,
 } from "./builds.js";
-import { FindingSchema, SeveritySchema, VerdictSchema } from "./findings.js";
+import { FindingSchema, IntentAnswerSchema, SeveritySchema, VerdictSchema } from "./findings.js";
 import {
   EnrollmentCodeSchema,
   GuiClientListSchema,
@@ -1169,6 +1169,15 @@ function reviewRoutes<const P extends string, B extends z.ZodTypeAny, V extends 
       path: `${runs}/:runId/findings/:findingId/waive`,
       summary: "Waive a finding.",
       body: z.object({ reason: z.string().min(1) }),
+      response: FindingSchema,
+      errors: runErrors,
+    }),
+    "findings.answerIntent": http({
+      method: "POST",
+      path: `${runs}/:runId/findings/:findingId/intent-answer`,
+      summary:
+        "Answer a finding's intent question: intended disproves it, and not_intended confirms it.",
+      body: IntentAnswerSchema,
       response: FindingSchema,
       errors: runErrors,
     }),

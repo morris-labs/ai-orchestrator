@@ -6,6 +6,16 @@
 // `fromVendorFinding()`, and everything after that point uses `Finding`.
 import { z } from "zod";
 import { CommitShaSchema, IsoDateTimeSchema, RunIdSchema, VendorSchema } from "./common.js";
+import {
+  FindingKindSchema,
+  GainSchema,
+  ImpactSchema,
+  ReachSchema,
+  SeverityFieldChangeSchema,
+  SeverityFieldsSchema,
+  severityFromFields,
+  type SeverityFields,
+} from "./severity.js";
 
 export const SeveritySchema = z.enum(["P1", "P2", "P3", "nit"]);
 export type Severity = z.infer<typeof SeveritySchema>;
@@ -59,6 +69,30 @@ export type Actor = z.infer<typeof ActorSchema>;
 /** Verdicts retained in audit records, including retired values. */
 export const FindingHistoryVerdictSchema = z.union([VerdictSchema, z.literal("pre-existing")]);
 
+/**
+ * A severity change in a finding's trail: the label before and after, and
+ * each field a disprover changed with its reason.
+ */
+export const SeverityChangeSchema = z.object({
+  from: SeveritySchema,
+  to: SeveritySchema,
+  fields: z.array(SeverityFieldChangeSchema),
+});
+export type SeverityChange = z.infer<typeof SeverityChangeSchema>;
+
+/**
+ * A person's answer to a finding's intent question. `intended`: the code
+ * does what is meant, so the finding is disproved. `not_intended`: it
+ * doesn't, so the finding is confirmed and, in a run that fixes, goes to
+ * the fixer.
+ */
+export const IntentAnswerSchema = z.object({
+  answer: z.enum(["intended", "not_intended"]),
+  /** Why, in the person's words, for the finding's history. */
+  note: z.string().trim().min(1).max(4000).optional(),
+});
+export type IntentAnswer = z.infer<typeof IntentAnswerSchema>;
+
 /** One verdict change in a finding's trail. */
 export const FindingHistoryEntrySchema = z.object({
   time: IsoDateTimeSchema,
@@ -67,6 +101,10 @@ export const FindingHistoryEntrySchema = z.object({
   actor: ActorSchema,
   evidence: z.string().optional(),
   round: z.number().int().positive().optional(),
+  /** The severity change the entry made, when it made one. */
+  severityChange: SeverityChangeSchema.optional(),
+  /** The person's answer to an intent question, on the entry it decided. */
+  intentAnswer: IntentAnswerSchema.optional(),
 });
 export type FindingHistoryEntry = z.infer<typeof FindingHistoryEntrySchema>;
 
@@ -90,7 +128,14 @@ const findingFields = {
   id: z.string().regex(/^F-\d{4,}$/),
   /** SHA-1 of the file, the symbol, and the normalized title. */
   fingerprint: z.string().min(1),
+  /**
+   * Computed from `severityFields` by `severityFromFields` when the finding
+   * has them. Otherwise the reporter's label, as on an imported pull request
+   * comment or a finding stored before the fields existed.
+   */
   severity: SeveritySchema,
+  /** The fields that decide `severity`. Absent on imports and older findings. */
+  severityFields: SeverityFieldsSchema.optional(),
   title: z.string().min(1),
   /** `null` only for a `pr_comment` or `check_run` finding with no location. */
   file: z.string().min(1).nullable(),
@@ -134,6 +179,13 @@ const findingFields = {
    * refused or failed. It doesn't hold the run open. A retry checks it again.
    */
   followUpReason: z.string().optional(),
+  /**
+   * The question for a person when the code and its own tests or comments
+   * agree, but a higher source of intent, such as the owner's brief, says
+   * otherwise. The finding stays pending and waits for a person, like a
+   * follow-up; no disprover settles it. Absent otherwise.
+   */
+  intentQuestion: z.string().min(1).optional(),
   /**
    * Why a confirmed finding doesn't go to the fixer. `below_verify_floor`:
    * its severity is below the run's verification floor. Absent otherwise and
@@ -221,6 +273,37 @@ export function adaptLegacyFinding(value: unknown): Finding {
   });
 }
 
+/**
+ * The first time a disprover lowered a P1 or P2 finding, as `from` and
+ * `to`, or `null`. Screens show such a finding as "severity disputed", so
+ * a person reads it beside the findings that kept their rank.
+ */
+export function severityDispute(
+  f: Pick<Finding, "history">,
+): { from: Severity; to: Severity } | null {
+  for (const entry of f.history) {
+    const change = entry.severityChange;
+    if (!change || (change.from !== "P1" && change.from !== "P2")) continue;
+    if (SEVERITY_ORDER.indexOf(change.to) > SEVERITY_ORDER.indexOf(change.from)) {
+      return { from: change.from, to: change.to };
+    }
+  }
+  return null;
+}
+
+/**
+ * True when a pending finding waits for a person: no vendor would check it
+ * (`followUpReason`), or it asks a question about intent (`intentQuestion`).
+ * Such a finding doesn't hold a run open, and no disprover checks it again.
+ */
+export function waitsForPerson(
+  f: Pick<Finding, "verdict" | "followUpReason" | "intentQuestion">,
+): boolean {
+  return (
+    f.verdict === "pending" && (f.followUpReason !== undefined || f.intentQuestion !== undefined)
+  );
+}
+
 /** A finding with defaults for the lists, `verification`, `evidence`, and `origin`. Outputs a `Finding`. */
 export const FindingInputSchema = z
   .object({
@@ -234,24 +317,67 @@ export const FindingInputSchema = z
   })
   .superRefine(checkLocation);
 
-/** The JSON a reviewer returns, exactly as in design.md. */
-export const VendorFindingSchema = z.object({
-  id: z.string().optional(),
-  fingerprint: z.string().optional(),
-  severity: SeveritySchema,
-  title: z.string().min(1),
-  file: z.string().min(1),
-  /** The enclosing symbol; part of the fingerprint when present. */
-  symbol: z.string().min(1).optional(),
-  lines: LinesSchema,
-  failure_case: z.string(),
-  category: z.string().min(1),
-  introduced: z.boolean(),
-  reported_by: z.string().min(1).optional(),
-  verdict: VerdictSchema.default("pending"),
-  verification: VerificationSchema.optional(),
-  evidence: z.string().optional(),
-});
+/**
+ * The JSON a reviewer returns, as in design.md, with the severity fields.
+ * A reviewer sends `impact`, `reach`, `kind`, and for an access finding
+ * `gain`; the schema computes `severity` from them and keeps them in
+ * `severity_fields`. A reply without the fields, such as an older one, sends
+ * `severity` itself.
+ */
+export const VendorFindingSchema = z
+  .object({
+    id: z.string().optional(),
+    fingerprint: z.string().optional(),
+    severity: SeveritySchema.optional(),
+    impact: ImpactSchema.optional(),
+    reach: ReachSchema.optional(),
+    gain: GainSchema.optional(),
+    kind: FindingKindSchema.optional(),
+    title: z.string().min(1),
+    file: z.string().min(1),
+    /** The enclosing symbol; part of the fingerprint when present. */
+    symbol: z.string().min(1).optional(),
+    lines: LinesSchema,
+    failure_case: z.string(),
+    category: z.string().min(1),
+    introduced: z.boolean(),
+    reported_by: z.string().min(1).optional(),
+    verdict: VerdictSchema.default("pending"),
+    verification: VerificationSchema.optional(),
+    evidence: z.string().optional(),
+  })
+  .superRefine((f, ctx) => {
+    const named = [f.impact, f.reach, f.kind].filter((v) => v !== undefined).length;
+    if (named > 0 && named < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["impact"],
+        message: "A finding with severity fields needs impact, reach, and kind.",
+      });
+    } else if (named === 0 && f.severity === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["severity"],
+        message: "A finding needs impact, reach, and kind, or a severity.",
+      });
+    }
+  })
+  .transform(({ impact, reach, gain, kind, severity, ...rest }) => {
+    if (impact === undefined || reach === undefined || kind === undefined) {
+      const out: typeof rest & { severity: Severity; severity_fields?: SeverityFields } = {
+        ...rest,
+        severity: severity as Severity,
+      };
+      return out;
+    }
+    const fields: SeverityFields = {
+      impact,
+      reach,
+      kind,
+      ...(gain !== undefined && impact === "access_without_authorization" ? { gain } : {}),
+    };
+    return { ...rest, severity: severityFromFields(fields), severity_fields: fields };
+  });
 export type VendorFinding = z.infer<typeof VendorFindingSchema>;
 
 /** Fields the engine supplies when it accepts a vendor finding into a run. */
@@ -307,6 +433,7 @@ export function fromVendorFinding(raw: VendorFinding, ctx: FindingContext): Find
     id: ctx.id,
     fingerprint: ctx.fingerprint,
     severity: raw.severity,
+    ...(raw.severity_fields === undefined ? {} : { severityFields: raw.severity_fields }),
     title: raw.title,
     file: raw.file,
     ...(raw.symbol === undefined ? {} : { symbol: raw.symbol }),

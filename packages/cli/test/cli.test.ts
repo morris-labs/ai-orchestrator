@@ -1204,6 +1204,51 @@ describe("review", () => {
     expect(out).toContain("not sent to the fixer: below floor");
   });
 
+  it("labels an intent question and a disputed severity", async () => {
+    const lowered = {
+      time: "2026-12-05T09:00:00.000Z",
+      verdict: "confirmed",
+      actor: { kind: "agent", role: "disprover" },
+      severityChange: {
+        from: "P2",
+        to: "P3",
+        fields: [
+          {
+            field: "reach",
+            from: "ordinary_sequence",
+            to: "unusual_input_or_timing",
+            reason: "Needs a clock step.",
+          },
+        ],
+      },
+    };
+    server.on(`GET /api/v1/runs/${RUN}/findings`, {
+      body: {
+        findings: [
+          { ...finding, id: "F-0001", verdict: "pending", intentQuestion: "Which rule is meant?" },
+          { ...finding, id: "F-0002", verdict: "confirmed", severity: "P3", history: [lowered] },
+        ],
+      },
+    });
+    await cli(["review", "findings", RUN]);
+    expect(out).toContain("pending (intent question)");
+    expect(out).toContain("confirmed (severity disputed: P2 to P3)");
+  });
+
+  it("answers an intent question as intended or not intended, with a note", async () => {
+    server.on(`POST /api/v1/runs/${RUN}/findings/F-0001/intent-answer`, {
+      body: { ...finding, verdict: "confirmed" },
+    });
+    expect(
+      await cli(["review", "answer", RUN, "F-0001", "not-intended", "--note", "Count from it."]),
+    ).toBe(0);
+    expect(last()?.body).toEqual({ answer: "not_intended", note: "Count from it." });
+    expect(out).toContain("F-0001 is confirmed.");
+    expect(await cli(["review", "answer", RUN, "F-0001", "intended"])).toBe(0);
+    expect(last()?.body).toEqual({ answer: "intended" });
+    expect(await cli(["review", "answer", RUN, "F-0001", "maybe"])).toBe(2);
+  });
+
   it("lists findings with filters", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, { body: { findings: [finding] } });
     await cli(["review", "findings", RUN, "--severity", "P1", "--round", "2"]);

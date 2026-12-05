@@ -16,6 +16,9 @@ import {
   RUN_DERIVED_FLOWS_CAPABILITY,
   RUN_CONCURRENCY_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
+  RUN_INTENT_CAPABILITY,
+  runIntentFromFlags,
+  severityDispute,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
@@ -131,6 +134,36 @@ function readFlowsFile(file: string): FlowReview[] {
     );
   }
   return parsed.data;
+}
+
+/** The run's intent from `--intent`, `--intent-file`, or `--intent-pr`. */
+function intentOf(
+  o: { intent?: string; intentFile?: string; intentPr?: boolean },
+  absolute: (p: string) => string,
+) {
+  let fileText: string | undefined;
+  if (o.intentFile !== undefined) {
+    const file = absolute(o.intentFile);
+    try {
+      fileText = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      throw new UsageError(`Can't read the intent file ${file}: ${(err as Error).message}`);
+    }
+  }
+  try {
+    return runIntentFromFlags({ text: o.intent, fileText, pr: o.intentPr });
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+}
+
+/** The intent option a command line used, for messages. */
+function intentFlag(o: { intent?: string; intentFile?: string }): string {
+  return o.intent !== undefined
+    ? "--intent"
+    : o.intentFile !== undefined
+      ? "--intent-file"
+      : "--intent-pr";
 }
 
 const BOX_TARGET_HELP =
@@ -520,21 +553,29 @@ function runDetail(r: RunState): string {
   ]);
 }
 
+/** The verdict, with the disputed severity when a disprover lowered a P1 or P2. */
+function disputedVerdict(f: Finding): string {
+  const dispute = severityDispute(f);
+  return dispute ? `${f.verdict} (severity disputed: ${dispute.from} to ${dispute.to})` : f.verdict;
+}
+
 function findingRows(findings: Finding[]) {
   return table(
     ["ID", "SEV", "VERDICT", "ROUND", "LOCATION", "TITLE"],
     findings.map((f) => [
       f.id,
       f.severity,
-      f.followUpReason
-        ? `${f.verdict} (needs follow-up)`
-        : f.unverifiedReason
-          ? `${f.verdict} (not verified: below floor)`
-          : f.fixHeldReason
-            ? `${f.verdict} (not sent to the fixer: below floor)`
-            : f.floorBypassReason
-              ? `${f.verdict} (triage: sent to the fixer)`
-              : f.verdict,
+      f.intentQuestion
+        ? `${f.verdict} (intent question)`
+        : f.followUpReason
+          ? `${f.verdict} (needs follow-up)`
+          : f.unverifiedReason
+            ? `${f.verdict} (not verified: below floor)`
+            : f.fixHeldReason
+              ? `${f.verdict} (not sent to the fixer: below floor)`
+              : f.floorBypassReason
+                ? `${f.verdict} (triage: sent to the fixer)`
+                : disputedVerdict(f),
       f.round,
       f.file ? (f.lines ? `${f.file}:${f.lines[0]}-${f.lines[1]}` : f.file) : null,
       f.title,
@@ -1416,6 +1457,15 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "Derive flow reviewers from shared state beside the flows of --flows: one for each table, model, or state module that two or more changed files write. Without --flows, a run derives them by default.",
     )
     .option("--no-derive-flows", "Don't derive flow reviewers from shared state.")
+    .option(
+      "--intent <text>",
+      "Give reviewers and disprovers what the change is meant to do, such as the owner's brief. It ranks above the change's own comments and tests.",
+    )
+    .option("--intent-file <file>", "Read the statement of intent from this file.")
+    .option(
+      "--intent-pr",
+      "Use the pull request's title and description as the statement of intent: the one --pr names, or the tip branch's open pull request.",
+    )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1501,6 +1551,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       }
       // The file is on this machine, whichever machine runs the review.
       const flowReviews = o.flows === undefined ? undefined : readFlowsFile(absolute(o.flows));
+      const intent = intentOf(o, absolute);
       // An older server drops `concurrency` and runs at its defaults,
       // drops `singleVendor` and can move a call to another vendor, and
       // drops `flowReviews` and reviews without the flows, so
@@ -1513,6 +1564,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (budget) needs.push([budgetFlag(o), RUN_BUDGET_CAPABILITY]);
       if (o.stopAfter !== undefined) needs.push(["--stop-after", RUN_BUDGET_CAPABILITY]);
       if (flowReviews) needs.push(["--flows", RUN_FLOW_REVIEWS_CAPABILITY]);
+      if (intent) needs.push([intentFlag(o), RUN_INTENT_CAPABILITY]);
       if (o.deriveFlows === true) needs.push(["--derive-flows", RUN_DERIVED_FLOWS_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
@@ -1563,6 +1615,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(budget ? { budget } : {}),
           ...(o.stopAfter !== undefined ? { stopAfter: o.stopAfter as RunStopAfter } : {}),
           ...(flowReviews ? { flowReviews } : {}),
+          ...(intent ? { intent } : {}),
           ...(o.deriveFlows !== undefined ? { deriveFlows: o.deriveFlows as boolean } : {}),
         },
       });
@@ -1807,6 +1860,30 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
         query: { verdict: o.verdict as "pending", severity: o.severity as "P1", round: o.round },
       });
       print(r, () => findingRows(r.findings));
+    });
+
+  review
+    .command("answer")
+    .description(
+      "Answer a finding's intent question: intended disproves it, and not-intended confirms it, so a run that fixes sends it to the fixer.",
+    )
+    .argument("<runId>")
+    .argument("<findingId>")
+    .argument(
+      "<answer>",
+      "intended or not-intended.",
+      choice(["intended", "not-intended"] as const),
+    )
+    .option("--note <text>", "Why, for the finding's history.")
+    .action(async (runId: string, findingId: string, answer: string, o: { note?: string }) => {
+      const f = await client().call("findings.answerIntent", {
+        params: { runId, findingId },
+        body: {
+          answer: answer === "intended" ? "intended" : "not_intended",
+          ...(o.note !== undefined ? { note: o.note } : {}),
+        },
+      });
+      print(f, () => `${f.id} is ${f.verdict}.\n`);
     });
 
   const decide = review

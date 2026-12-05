@@ -6,6 +6,7 @@ import {
   type Actor,
   type AgentRole,
   type Finding,
+  type FindingHistoryEntry,
   type ModelTier,
   type PolicyFile,
   type Role,
@@ -479,6 +480,7 @@ export class RunContext {
     actor: Actor,
     evidence: string,
     patch: Partial<Finding> = {},
+    entry: Pick<FindingHistoryEntry, "severityChange" | "intentAnswer"> = {},
   ): Promise<void> {
     const previous = finding.verdict;
     Object.assign(finding, patch, { verdict });
@@ -491,6 +493,8 @@ export class RunContext {
       actor,
       evidence: evidence || undefined,
       round: Math.max(1, this.round),
+      ...(entry.severityChange ? { severityChange: entry.severityChange } : {}),
+      ...(entry.intentAnswer ? { intentAnswer: entry.intentAnswer } : {}),
     });
     await this.persist();
     await this.emit({

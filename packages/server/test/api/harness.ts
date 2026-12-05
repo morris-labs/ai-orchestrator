@@ -229,6 +229,7 @@ export function defaultEngine(): FakeEngine {
       "engine.findings.list": (i) => (runFor(i), { findings: [finding] }),
       "engine.findings.get": (i) => (runFor(i), { finding, diff: null, fixDiff: null }),
       "engine.findings.waive": (i) => (runFor(i), finding),
+      "engine.findings.answerIntent": (i) => (runFor(i), finding),
     },
   );
 }

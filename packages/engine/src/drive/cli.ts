@@ -18,7 +18,13 @@ import {
   type DriveJob,
   type RunState,
 } from "@aio/contracts";
-import { budgetArg, formatResult } from "../box-review/cli.js";
+import {
+  budgetArg,
+  formatResult,
+  intentArg,
+  intentOf,
+  type IntentFlags,
+} from "../box-review/cli.js";
 import { BrokerClient, BrokerError, type BrokerClientErrorCode } from "../secrets/broker-client.js";
 
 export const DRIVE_USAGE = `Usage:
@@ -34,6 +40,7 @@ export const DRIVE_USAGE = `Usage:
                 [--tip BRANCH] [--exact-base] [--read-only] [--profile PROFILE]
                 [--depth DEPTH] [--vendor VENDOR] [--budget-tokens N]
                 [--budget-calls N] [--budget-minutes N] [--stop-after STAGE]
+                [--intent TEXT | --intent-file FILE | --intent-pr]
                 [--wait] [--json]
   aio-drive review status RUN_ID [--wait] [--json]
   aio-drive help
@@ -90,6 +97,12 @@ Options:
                           it starts.
   --stop-after STAGE      find or verify: end the run after this stage of
                           round 1.
+  --intent TEXT           What the change is meant to do, such as the
+                          owner's brief. Reviewers and disprovers rank it
+                          above the change's own comments and tests.
+  --intent-file FILE      Read the statement of intent from FILE.
+  --intent-pr             Use the open pull request's title and description
+                          as the statement of intent.
   --wait                  Wait until the run ends.
   --no-wait               Print the job and return without waiting.
   --json                  Print the server's answer as JSON.
@@ -293,6 +306,7 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
       if (sub === "start") {
         const request: Omit<BrokerDriveReviewStartRequest, "boxId"> = { projectId: "" };
         let wait = false;
+        const intent: IntentFlags = {};
         const args = new Args("review start", more).each((name, value) => {
           if (name === "--repo") request.repo = value();
           else if (name === "--box") request.targetBox = value();
@@ -308,9 +322,12 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
             request.vendor = choice(name, VendorSchema, value(), "claude, codex, or copilot");
           else if (name === "--wait") wait = true;
           else if (budgetArg(request, name, value)) return true;
+          else if (intentArg(intent, name, value)) return true;
           else return jsonOnly(name);
           return true;
         });
+        const parsedIntent = intentOf(intent);
+        if (parsedIntent) request.intent = parsedIntent;
         request.projectId = args.exactly("a project ID")[0]!;
         if (request.repo === undefined && request.targetBox === undefined) {
           throw new Error("review start needs --repo or --box.");

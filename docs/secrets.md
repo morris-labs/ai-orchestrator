@@ -233,6 +233,9 @@ command takes these options:
   the run at a `budget` decision at that limit, and `--stop-after STAGE` to
   end it after the `find` or `verify` stage of round 1. See
   [Run budget](review-pipeline.md#run-budget).
+- `--intent TEXT`, `--intent-file FILE`, or `--intent-pr` to give reviewers
+  and disprovers what the change is meant to do. See
+  [Intent](review-pipeline.md#intent).
 - `--no-wait` to print the run's ID and return. To wait for that run later,
   run `aio-box-review status RUN_ID --wait`, where `RUN_ID` is the printed
   ID.

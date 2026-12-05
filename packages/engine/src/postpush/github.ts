@@ -13,6 +13,10 @@ export interface PrInfo {
   author?: string;
   /** True when the head branch is in a fork, not in this repository. */
   crossRepository?: boolean;
+  /** The title, when the client read it. */
+  title?: string;
+  /** The description, when the client read it. */
+  body?: string;
 }
 
 export interface PrReview {
@@ -104,7 +108,8 @@ export function isCopilotLogin(login: string): boolean {
   );
 }
 
-const PR_FIELDS = "number,url,headRefName,baseRefName,headRefOid,state,author,isCrossRepository";
+const PR_FIELDS =
+  "number,url,headRefName,baseRefName,headRefOid,state,author,isCrossRepository,title,body";
 
 interface RawPr {
   number: number;
@@ -115,6 +120,8 @@ interface RawPr {
   state: PrInfo["state"];
   author?: { login?: string } | null;
   isCrossRepository?: boolean;
+  title?: string;
+  body?: string;
 }
 
 function toPr(raw: RawPr): PrInfo {
@@ -127,6 +134,8 @@ function toPr(raw: RawPr): PrInfo {
     state: raw.state,
     ...(raw.author?.login ? { author: raw.author.login } : {}),
     ...(raw.isCrossRepository === undefined ? {} : { crossRepository: raw.isCrossRepository }),
+    ...(typeof raw.title === "string" ? { title: raw.title } : {}),
+    ...(typeof raw.body === "string" ? { body: raw.body } : {}),
   };
 }
 

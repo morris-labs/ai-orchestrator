@@ -26,6 +26,39 @@ section's heading must have the form `## [X.Y.Z]`.
   server that lists the `runs.derived-flows.v1` capability. A build run with
   milestone flows adds derived flows; a plan that turns flow reviewers off
   turns both off.
+- Reviewers describe each finding with structured severity fields,
+  `impact`, `reach`, `kind`, and for an access finding `gain`, each a closed
+  list with no value for rare. A table in the contracts computes `P1` to
+  `nit` from them, so a 500 or a wrong result that ordinary product actions
+  reach ranks `P2`, and a silent revert of a saved edit ranks `P1`. The
+  `standard` depth's P1 and P2 bar uses the same table.
+- A disprover changes a severity field only through `severityChanges` with
+  the evidence for the new value. The engine recomputes the label and keeps
+  each change, with its reason, in the finding's history as
+  `severityChange`. `aio review findings`, `aio-box-review`, the Findings
+  screen, and the findings exports label a lowered `P1` or `P2` as severity
+  disputed.
+- A review run request takes an optional `intent`: the owner's text, the
+  pull request's title and description, which the engine reads when the run
+  starts, or a build plan's owner criteria, spec, and derived criteria,
+  which a build's review run sets. Reviewers, the sweep, and disprovers
+  rank it above documents at the base and derived criteria, and never count
+  tests or comments from the same change as evidence of intent.
+- A disprover answers `intent_question` when the code and its own tests
+  agree against a higher source of intent. The finding stays pending with an
+  `intentQuestion` for a person, doesn't hold the run open, and appears in a
+  build's pull request under **Review intent questions**.
+- A person answers an intent question with `aio review answer RUN_ID
+  FINDING_ID intended|not-intended [--note TEXT]`, the Findings screen's
+  **Intended** and **Not intended** buttons, or the `findings.answerIntent`
+  route. `intended` disproves the finding and `not-intended` confirms it; a
+  finished run that fixes goes back to its fix stage. The history entry
+  keeps the answer as `intentAnswer`. A run that ends with unanswered intent
+  questions names them in a notice.
+- `aio review start`, `aio-box-review start`, and `aio-drive review start`
+  take `--intent TEXT`, `--intent-file FILE`, and `--intent-pr`. Servers list
+  the `runs.intent.v1` capability, and `aio review start` refuses the options
+  for a server without it.
 - The verify stage clusters findings before any disprover call, so one call
   checks each flaw. Deterministic keys link reports in one file and one
   category at lines within 5 lines whose claims are alike, by word weights
@@ -44,12 +77,23 @@ section's heading must have the form `## [X.Y.Z]`.
   `verify-batches.json` file, and a replay script,
   `tools/replay/cluster-replay.mjs`, measures the keys on a saved run with no
   model call.
+- A cluster member's verdict follows the same intent and severity rules as
+  its representative's. The members section of a disprover prompt carries the
+  intent ranking and the rule against disproving a report because the
+  change's own tests or comments specify the behavior. A member can get
+  `intent_question` with a `question`, which leaves it pending for a person,
+  and `severityChanges`, which apply only with a reason.
 
 ### Changed
 
-- Saved review runs move to state version 5. Older runs load unchanged; an
-  older engine refuses a version 5 run.
-- Disprovers check cluster representatives in rank order: by severity, then
+- Saved review runs move to state version 5 for derived flows. Older runs
+  load unchanged; an older engine refuses a version 5 run.
+- Saved run state goes to version 6 for the intent and severity fields.
+  Older runs and findings load unchanged, and a finding without fields keeps
+  its label.
+- The related-findings consistency rule covers verdicts, not severity.
+- Disprovers check cluster representatives in rank order: by the severity
+  that the severity fields compute, then
   by the number of reports, then by ID. A budget that ends the stage leaves
   the least important clusters pending.
 - The verify projection counts one disprover call per cluster instead of per

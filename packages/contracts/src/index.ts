@@ -3,6 +3,7 @@ export * from "./common.js";
 export * from "./prompts.js";
 export * from "./records.js";
 export * from "./findings.js";
+export * from "./severity.js";
 export * from "./runs.js";
 export * from "./tasks.js";
 export * from "./build-events.js";

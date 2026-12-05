@@ -156,6 +156,14 @@ describe("box review through the broker", () => {
     });
   });
 
+  it("passes the owner's intent to the run", async () => {
+    const { h, socket } = await setup();
+    const intent = { source: "owner", text: "Count N days from the last completion." };
+    const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, { boxId: box.id, intent });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({ intent });
+  });
+
   it("refuses another branch", async () => {
     const { h, socket } = await setup();
     const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {

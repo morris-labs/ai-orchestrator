@@ -382,6 +382,13 @@ const cases: Case[] = [
     body: { reason: "ok" },
     status: 200,
   },
+  {
+    key: "findings.answerIntent",
+    method: "POST",
+    url: `${R}/findings/F-0001/intent-answer`,
+    body: { answer: "intended" },
+    status: 200,
+  },
   { key: "usage.samples", method: "GET", url: `${V1}/usage/samples?vendor=claude`, status: 200 },
   { key: "usage.get", method: "GET", url: `${V1}/usage`, status: 200 },
   {

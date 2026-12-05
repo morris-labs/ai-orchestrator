@@ -146,7 +146,7 @@ describe("RunStore", () => {
   it("records the current state version when saving a run", async () => {
     const store = new RunStore(tmp(), RUN_ID);
     await store.saveState(state());
-    expect(JSON.parse(readFileSync(store.path("state.json"), "utf8")).stateVersion).toBe(5);
+    expect(JSON.parse(readFileSync(store.path("state.json"), "utf8")).stateVersion).toBe(6);
   });
 
   it("keeps the run under .aio/runs/<id>", () => {

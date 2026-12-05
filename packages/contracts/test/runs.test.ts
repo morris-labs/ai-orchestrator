@@ -21,6 +21,7 @@ import {
   runDepth,
   singleVendorRoles,
   wantsCopilotReview,
+  INTENT_TEXT_LIMIT,
 } from "../src/index.js";
 import {
   BUILD,
@@ -710,5 +711,41 @@ describe("flow reviews", () => {
     const stored = RunStateSchema.parse({ ...runState, request: create });
     expect(stored.request.flowReviews).toEqual([flow]);
     expect(RunStateSchema.parse(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+  });
+});
+
+describe("the intent option", () => {
+  it("is absent unless a request names it", () => {
+    expect(RunRequestSchema.parse(runRequest)).not.toHaveProperty("intent");
+  });
+
+  it("carries the owner's text to the engine and the stored run", () => {
+    const intent = {
+      source: "owner",
+      text: "The schedule counts N days from the last completion.",
+    };
+    const parsed = RunRequestSchema.parse({ ...runRequest, intent });
+    expect(parsed.intent).toEqual(intent);
+    const create = EngineRunCreateSchema.parse({ ...parsed, runId: RUN });
+    expect(create.intent).toEqual(intent);
+    const stored = RunStateSchema.parse({ ...runState, request: create });
+    expect(RunStateSchema.parse(JSON.parse(JSON.stringify(stored))).request.intent).toEqual(intent);
+  });
+
+  it("lets a pull request source come without text, which the engine reads", () => {
+    expect(
+      RunRequestSchema.parse({ ...runRequest, intent: { source: "pull_request" } }).intent,
+    ).toEqual({ source: "pull_request" });
+  });
+
+  it("refuses an owner or build source without text, and text past the limit", () => {
+    for (const intent of [
+      { source: "owner" },
+      { source: "build", text: "   " },
+      { source: "owner", text: "x".repeat(INTENT_TEXT_LIMIT + 1) },
+      { source: "issue", text: "Fix it." },
+    ]) {
+      expect(RunRequestSchema.safeParse({ ...runRequest, intent }).success).toBe(false);
+    }
   });
 });

@@ -650,7 +650,7 @@ describe("rounds at the standard depth", () => {
     expect(second.join("\n")).toContain("FIXED_BY_THE_FIXER");
     expect(second.join("\n")).toContain("only what the fixer changed");
     expect(second.join("\n")).not.toContain("diff --git a/shop/cart.py");
-    expect(reviews[0]).toContain("Report only P1 and P2");
+    expect(reviews[0]).toContain("the severity table ranks P1 or P2");
     expect(reviews[0]).toContain("no cap on the number of findings");
   });
 

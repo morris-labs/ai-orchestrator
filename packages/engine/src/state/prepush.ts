@@ -1,7 +1,7 @@
 // The pre-push state machine (design.md, "Pre-push pipeline"). Each stage
 // reads the files the previous stage wrote, so the driver can start at any
 // stage after a crash, a pause, or a decision.
-import { belowVerifyFloor, runDepth } from "@aio/contracts";
+import { belowVerifyFloor, runDepth, waitsForPerson } from "@aio/contracts";
 import type {
   Finding,
   Role,
@@ -43,9 +43,11 @@ import {
   warnLeftovers,
   type MergeOutput,
 } from "./steps.js";
+import { resolveRunIntent } from "./intent.js";
 
 /** Runs the preflight: the baseline of the policy's tests and lint. */
 export async function stagePreflight(ctx: RunContext): Promise<void> {
+  await resolveRunIntent(ctx);
   let preflight = await ctx.store.readJson<{ baseline: unknown }>("preflight.json");
   if (!preflight) {
     const baseline = await runGate(ctx.policy, {
@@ -254,7 +256,7 @@ export async function endRound(ctx: RunContext): Promise<StopReason | null> {
   if ((readOnly || ctx.eng.cleanRounds >= cleanNeeded) && openFindings(ctx).length === 0) {
     // Findings below the floor don't hold the run open, but nothing checked
     // or fixed them, so the run can't call itself clean.
-    if (ctx.findings.some((f) => f.verdict === "pending" && f.followUpReason !== undefined)) {
+    if (ctx.findings.some(waitsForPerson)) {
       return "clean_with_followups";
     }
     return belowFloorPending(ctx).length > 0 || heldByFloor(ctx).length > 0
@@ -278,7 +280,7 @@ export function openFindings(ctx: RunContext): Finding[] {
   return ctx.findings.filter(
     (f) =>
       (f.verdict === "pending" &&
-        f.followUpReason === undefined &&
+        !waitsForPerson(f) &&
         !belowVerifyFloor(f, ctx.state.request.verifyFloor)) ||
       (fixes &&
         f.verdict === "confirmed" &&
@@ -301,6 +303,14 @@ export async function finish(ctx: RunContext, reason: StopReason): Promise<void>
   const held = heldByFloor(ctx).length;
   if (held > 0) {
     const notice = `${held} confirmed ${held === 1 ? "finding" : "findings"} below the ${ctx.state.request.verifyFloor} verification floor didn't go to the fixer.`;
+    if (!ctx.state.notices?.includes(notice)) {
+      ctx.state.notices = [...(ctx.state.notices ?? []), notice];
+    }
+  }
+  const questions = ctx.findings.filter((f) => f.verdict === "pending" && f.intentQuestion);
+  if (questions.length > 0) {
+    const n = questions.length;
+    const notice = `The run waits for a person to answer ${n} intent ${n === 1 ? "question" : "questions"}: ${questions.map((f) => f.id).join(", ")}. Answer each with aio review answer RUN_ID FINDING_ID intended or not-intended, or on the Findings screen.`;
     if (!ctx.state.notices?.includes(notice)) {
       ctx.state.notices = [...(ctx.state.notices ?? []), notice];
     }

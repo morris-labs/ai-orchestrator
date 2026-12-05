@@ -232,6 +232,24 @@ describe("the representative and the rank order", () => {
   });
 });
 
+describe("the rank order and severity fields", () => {
+  it("ranks a finding by the label its severity fields compute, not a stale label", () => {
+    const stale = {
+      ...make(80, { title: "a", failure: "a", severity: "P3" }),
+      severityFields: {
+        impact: "stored_data_lost_or_corrupted",
+        reach: "ordinary_sequence",
+        kind: "product_bug",
+      } as const,
+    };
+    const p2 = make(81, { title: "b", failure: "b", severity: "P2" });
+    expect(rankRepresentatives([p2, stale], new Map()).map((f) => f.id)).toEqual([
+      "F-0080",
+      "F-0081",
+    ]);
+  });
+});
+
 describe("the cluster call's chunks", () => {
   it("sends every finding once, keeps likely duplicates together, and stays under the limit", () => {
     const many = Array.from({ length: 2 * CLUSTER_CALL_LIMIT }, (_, i) =>

@@ -70,6 +70,42 @@ describe("Findings", () => {
     await waitFor(() => expect(within(detail).queryByRole("button", { name: "Waive" })).toBeNull());
   });
 
+  it("answers an intent question as not intended, with a note", async () => {
+    const question = "The brief counts from the last completion; the code counts from today.";
+    const asked = findings.map((f) =>
+      f.id === "F-0007" ? { ...f, verdict: "pending" as const, intentQuestion: question } : f,
+    );
+    const { server } = renderWithStore(<Findings runId={RUN_ID} findingId="F-0007" />, {
+      ...handlers(),
+      "findings.list": () => ({ findings: asked }),
+      "findings.get": (c: { params: Record<string, string> }) => ({
+        finding: asked.find((f) => f.id === c.params.findingId)!,
+        diff: null,
+        fixDiff: null,
+      }),
+      "findings.answerIntent": (c: { params: Record<string, string> }) => ({
+        ...asked.find((f) => f.id === c.params.findingId)!,
+        intentQuestion: undefined,
+        verdict: "confirmed",
+      }),
+    });
+    const detail = await screen.findByRole("article", { name: "Finding F-0007" });
+    expect(within(detail).getAllByText(question, { exact: false }).length).toBeGreaterThan(0);
+    fireEvent.change(within(detail).getByLabelText("Note on the answer"), {
+      target: { value: "Count from the last completion." },
+    });
+    fireEvent.click(within(detail).getByRole("button", { name: "Not intended" }));
+    await waitFor(() =>
+      expect(server.callsTo("findings.answerIntent")[0]?.body).toEqual({
+        answer: "not_intended",
+        note: "Count from the last completion.",
+      }),
+    );
+    await waitFor(() =>
+      expect(within(detail).queryByRole("button", { name: "Intended" })).toBeNull(),
+    );
+  });
+
   it("adds findings that arrive on the stream", async () => {
     const { store } = renderWithStore(<Findings runId={RUN_ID} findingId={null} />, {
       ...handlers(),

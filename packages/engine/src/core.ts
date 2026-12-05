@@ -9,6 +9,7 @@
 // vendor for exactly these shapes.
 import {
   EventSchema,
+  SeverityChangeRequestSchema,
   SeveritySchema,
   VendorFindingSchema,
   type AioEvent,
@@ -193,18 +194,27 @@ export type SweepOutput = z.infer<typeof SweepOutputSchema>;
 /**
  * A disprover's answer for one finding. `unverified` means the disprover
  * couldn't check the finding, such as when its tools failed; the finding
- * stays pending and is verified again in the next round.
+ * stays pending and is verified again in the next round. `intent_question`
+ * means the code and its own tests or comments agree, but a higher source
+ * of intent says otherwise; the finding waits for a person with `question`.
  */
 export const VerifyOutputSchema = z.object({
-  verdict: z.enum(["confirmed", "disproved", "unverified"]),
+  verdict: z.enum(["confirmed", "disproved", "unverified", "intent_question"]),
+  /** With `intent_question`: what a person must decide, naming both sources. */
+  question: z.string().optional(),
+  /**
+   * Severity field changes, each with the evidence for the new value. The
+   * engine applies a change only with a reason, and recomputes the label.
+   */
+  severityChanges: z.array(SeverityChangeRequestSchema).optional(),
   verification: z.enum(["script", "code-reading"]),
   evidence: z.string(),
   /** Whether the flaw exists in the base worktree too, by the agent's reading. */
   presentAtBase: z.boolean().default(false),
   /**
-   * The severity the disprover gives a confirmed finding against the
-   * severity anchors. The engine applies it in place of the reporter's.
-   * Absent keeps the reporter's severity.
+   * The label the disprover gives a confirmed finding that has no severity
+   * fields, such as an imported pull request comment. The engine ignores it
+   * on a finding with fields, whose label only `severityChanges` can move.
    */
   severity: SeveritySchema.optional(),
   /**
@@ -229,14 +239,19 @@ export const VerifyOutputSchema = z.object({
   /**
    * A verdict for each other report in the finding's cluster: `differs` when
    * the report describes another flaw, so the engine checks it on its own.
-   * A member the answer leaves out takes the finding's verdict.
+   * A member's verdict follows the finding's rules: `intent_question` with
+   * `question` leaves it pending for a person, and `severityChanges` with
+   * reasons move its fields. A member the answer leaves out takes the
+   * finding's verdict.
    */
   members: z
     .array(
       z.object({
         id: z.string().min(1),
-        verdict: z.enum(["confirmed", "disproved", "unverified", "differs"]),
+        verdict: z.enum(["confirmed", "disproved", "unverified", "differs", "intent_question"]),
         evidence: z.string().default(""),
+        question: z.string().optional(),
+        severityChanges: z.array(SeverityChangeRequestSchema).optional(),
       }),
     )
     .optional(),

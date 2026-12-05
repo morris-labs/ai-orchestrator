@@ -1,11 +1,12 @@
 // The `aio-box-review` command against a stand-in for the broker's review
 // routes, which answers like the server: a run of the box's own branch, and
 // refusals for another branch.
+import { writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RunRequestSchema, type Finding, type RunState } from "@aio/contracts";
-import { boxReviewMain, parseBoxReviewArgs } from "../../src/box-review/cli.js";
+import { boxReviewMain, formatResult, parseBoxReviewArgs } from "../../src/box-review/cli.js";
 import { tempDir } from "../tmp.js";
 
 const PROJECT = "example-app-1a2b3c4d";
@@ -203,6 +204,26 @@ describe("parseBoxReviewArgs", () => {
     expect(parseBoxReviewArgs(["--help"])).toEqual({ kind: "help" });
   });
 
+  it("reads the statement of intent from text, a file, or the pull request", () => {
+    const file = path.join(tempDir("aio-intent-"), "brief.md");
+    writeFileSync(file, "The PIN takes 4 to 12 digits.\n");
+    expect(parseBoxReviewArgs(["start", "--intent", "Keep the last completion."])).toMatchObject({
+      request: { intent: { source: "owner", text: "Keep the last completion." } },
+    });
+    expect(parseBoxReviewArgs(["start", "--intent-file", file])).toMatchObject({
+      request: { intent: { source: "owner", text: "The PIN takes 4 to 12 digits.\n" } },
+    });
+    expect(parseBoxReviewArgs(["start", "--intent-pr"])).toMatchObject({
+      request: { intent: { source: "pull_request" } },
+    });
+    expect(() => parseBoxReviewArgs(["start", "--intent", "A", "--intent-pr"])).toThrow(
+      /only one of --intent/,
+    );
+    expect(() => parseBoxReviewArgs(["start", "--intent-file", `${file}.missing`])).toThrow(
+      /intent file/,
+    );
+  });
+
   it.each([
     [[]],
     [["start", "--depth", "deep"]],
@@ -246,6 +267,22 @@ describe("boxReviewMain", () => {
     expect(r.stdout).toContain("F-0001 P1 fixed src/mailer.ts:120-134 Retry loop never gives up");
     expect(r.stdout).toContain("F-0003 P1 confirmed");
     expect(r.stdout).not.toContain("F-0002");
+  });
+
+  it("prints the intent questions that wait for a person", () => {
+    const text = formatResult({
+      run: runState({ status: "finished", stage: "done", stopReason: "clean_with_followups" }),
+      findings: [
+        {
+          ...finding("F-0004", "pending", "Due date ignores the last completion"),
+          intentQuestion: "The brief counts from the last completion. Which is meant?",
+        },
+      ],
+    });
+    expect(text).toContain("Intent questions for a person: 1.");
+    expect(text).toContain(
+      "F-0004 P1 src/mailer.ts:120-134 Due date ignores the last completion: The brief counts from the last completion. Which is meant?",
+    );
   });
 
   it("prints the run and findings as JSON", async () => {

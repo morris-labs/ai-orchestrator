@@ -21,6 +21,7 @@ import {
   estimateRunTokens,
   resolveReviewEffort,
   runDepth,
+  type IntentAnswer,
 } from "@aio/contracts";
 import {
   ACTIVE_RUN_STATUSES,
@@ -528,6 +529,14 @@ export class EngineRunManager implements RunManager {
       throw new EngineError("not_found", `Run ${runId} has no finding ${findingId}.`);
     }
     return run.waive(findingId, reason);
+  }
+
+  async answerIntent(runId: string, findingId: string, answer: IntentAnswer): Promise<Finding> {
+    const run = await this.require(runId);
+    if (!run.findings.some((f) => f.id === findingId)) {
+      throw new EngineError("not_found", `Run ${runId} has no finding ${findingId}.`);
+    }
+    return run.answerIntent(findingId, answer);
   }
 
   /** Every `usage.sample` the project's runs recorded, oldest first. */

@@ -32,6 +32,7 @@ import {
 import { commitUrl } from "./runModel.js";
 import {
   EXPORT_FORMATS,
+  disputeText,
   exportFileName,
   renderExport,
   type ExportedFinding,
@@ -55,6 +56,7 @@ function FindingDetail({
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   // A change to this finding while its detail loads wins over the answer.
   const [buffer] = useState(() => new EventBuffer<Finding>());
@@ -107,6 +109,22 @@ function FindingDetail({
       setBusy(false);
     }
   }
+  async function answerIntent(answer: "intended" | "not_intended") {
+    setBusy(true);
+    try {
+      const updated = await api.call("findings.answerIntent", {
+        params: { runId, findingId: f.id },
+        body: { answer, ...(note.trim() !== "" ? { note: note.trim() } : {}) },
+      });
+      setDetail((d) => (d ? { ...d, finding: updated } : d));
+      onChanged(updated);
+      setNote("");
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <article className="card finding-detail" aria-label={`Finding ${f.id}`}>
       <ErrorBanner error={error} />
@@ -131,6 +149,8 @@ function FindingDetail({
           {f.verification ? ` (${f.verification})` : ""}
           {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
           {f.followUpReason ? " (needs follow-up: no vendor would check it)" : ""}
+          {f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : ""}
+          {disputeText(f)}
           {f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""}
           {f.floorBypassReason ? ` (below the floor: ${f.floorBypassReason})` : ""}
         </dd>
@@ -204,6 +224,26 @@ function FindingDetail({
           ))}
         </ol>
       )}
+      {f.verdict === "pending" && f.intentQuestion ? (
+        <div className="intent-answer">
+          <p>
+            <strong>Intent question:</strong> {f.intentQuestion}
+          </p>
+          <p className="muted small">
+            Intended disproves the finding. Not intended confirms it, and a run that fixes sends it
+            to the fixer.
+          </p>
+          <Field label="Note on the answer">
+            <input value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          <button type="button" disabled={busy} onClick={() => void answerIntent("intended")}>
+            Intended
+          </button>
+          <button type="button" disabled={busy} onClick={() => void answerIntent("not_intended")}>
+            Not intended
+          </button>
+        </div>
+      ) : null}
       {canWaive(f) ? (
         <div className="waive">
           <Field label="Reason for waiving">

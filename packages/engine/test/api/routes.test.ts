@@ -207,6 +207,16 @@ const cases: Record<string, Case> = {
     body: { reason: "Accepted risk" },
     check: () => expect(runs.waive).toHaveBeenCalledWith(RUN, finding.id, "Accepted risk"),
   },
+  "engine.findings.answerIntent": {
+    method: "POST",
+    url: `${base}/${RUN}/findings/${finding.id}/intent-answer`,
+    body: { answer: "not_intended", note: "Count from the last completion." },
+    check: () =>
+      expect(runs.answerIntent).toHaveBeenCalledWith(RUN, finding.id, {
+        answer: "not_intended",
+        note: "Count from the last completion.",
+      }),
+  },
   "engine.usage.samples": {
     method: "GET",
     url: "/api/v1/usage/samples?vendor=claude",

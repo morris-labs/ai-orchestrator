@@ -4,7 +4,7 @@
 // free; a cheap cluster call that reads only titles, failure cases, and
 // locations finds the rest. Pure and deterministic, so a plan can be saved
 // and resumed.
-import type { Finding, Severity } from "@aio/contracts";
+import { severityFromFields, type Finding, type Severity } from "@aio/contracts";
 import type { ClusterOutput } from "../core.js";
 import { linesNear } from "../merge/merge.js";
 
@@ -188,11 +188,19 @@ function reports(f: Finding): number {
   return 1 + f.alsoReportedBy.length;
 }
 
+/**
+ * The label a finding ranks by: the one its severity fields compute, so a
+ * stale label can't move it, or its own label when it has no fields.
+ */
+function rankLabel(f: Finding): Severity {
+  return f.severityFields ? severityFromFields(f.severityFields) : f.severity;
+}
+
 /** Sorts findings most important first: by severity, then by reports, then by id. */
 function byRank(extra: ReadonlyMap<string, number>): (a: Finding, b: Finding) => number {
   const reach = (f: Finding) => reports(f) + (extra.get(f.id) ?? 0);
   return (a, b) =>
-    SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+    SEVERITY_RANK[rankLabel(a)] - SEVERITY_RANK[rankLabel(b)] ||
     reach(b) - reach(a) ||
     a.id.localeCompare(b.id);
 }

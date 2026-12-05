@@ -3,8 +3,10 @@
 // confirmed findings. The server takes the project from the container's
 // broker socket or token and the box from `AIO_BOX_ID`, which it sets in
 // every box session, and refuses another project's box or another branch.
+import { readFileSync } from "node:fs";
 import {
   BUILD_SOCKET_ENV,
+  runIntentFromFlags,
   ProfileSchema,
   RunDepthSchema,
   RunStopAfterSchema,
@@ -13,6 +15,7 @@ import {
   type BrokerReviewStartRequest,
   type Finding,
   type RunBudget,
+  type RunIntent,
   type RunState,
   type RunStopAfter,
 } from "@aio/contracts";
@@ -23,6 +26,7 @@ export const BOX_REVIEW_USAGE = `Usage:
                        [--profile PROFILE] [--depth DEPTH] [--vendor VENDOR]
                        [--budget-tokens N] [--budget-calls N]
                        [--budget-minutes N] [--stop-after STAGE]
+                       [--intent TEXT | --intent-file FILE | --intent-pr]
                        [--no-wait] [--json]
   aio-box-review status RUN_ID [--wait] [--json]
   aio-box-review help
@@ -57,6 +61,13 @@ Options:
   --stop-after STAGE
                     find or verify: end the run after this stage of
                     round 1.
+  --intent TEXT     What the change is meant to do, such as the owner's
+                    brief. Reviewers and disprovers rank it above the
+                    change's own comments and tests.
+  --intent-file FILE
+                    Read the statement of intent from FILE.
+  --intent-pr       Use the open pull request's title and description as
+                    the statement of intent.
   --no-wait         Print the run's ID and return without waiting.
   --json            Print the run and its findings as JSON.
 
@@ -111,6 +122,7 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
   const positional: string[] = [];
   let wait = first === "start";
   let json = false;
+  const intent: IntentFlags = {};
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!;
     const value = (): string => {
@@ -141,11 +153,14 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
       if (!parsed.success) throw new Error(`--vendor takes claude, codex, or copilot, not ${v}.`);
       request.vendor = parsed.data;
     } else if (first === "start" && budgetArg(request, arg, value)) continue;
+    else if (first === "start" && intentArg(intent, arg, value)) continue;
     else if (arg.startsWith("--")) throw new Error(`${first} doesn't take ${arg}.`);
     else positional.push(arg);
   }
   if (first === "start") {
     if (positional.length > 0) throw new Error("start takes no arguments, only options.");
+    const parsed = intentOf(intent);
+    if (parsed) request.intent = parsed;
     return { kind: "start", request, wait, json };
   }
   if (positional.length !== 1) throw new Error("status needs one run ID.");
@@ -178,6 +193,13 @@ export function formatResult({ run, findings }: BrokerReviewRunResponse): string
   lines.push(`Confirmed findings: ${reported.length}.`);
   for (const f of reported) {
     lines.push(`  ${f.id} ${f.severity} ${f.verdict}${location(f)} ${f.title}`);
+  }
+  const questions = findings.filter((f) => f.verdict === "pending" && f.intentQuestion);
+  if (questions.length > 0) {
+    lines.push(`Intent questions for a person: ${questions.length}.`);
+    for (const f of questions) {
+      lines.push(`  ${f.id} ${f.severity}${location(f)} ${f.title}: ${f.intentQuestion ?? ""}`);
+    }
   }
   return `${lines.join("\n")}\n`;
 }
@@ -222,6 +244,39 @@ export function budgetArg(
   if (!parsed.success) throw new Error(`--stop-after takes find or verify, not ${v}.`);
   request.stopAfter = parsed.data;
   return true;
+}
+
+/** The intent options as given, before `intentOf` checks them. */
+export interface IntentFlags {
+  text?: string;
+  fileText?: string;
+  pr?: boolean;
+}
+
+/**
+ * Reads `--intent TEXT`, `--intent-file FILE`, or `--intent-pr` into
+ * `flags`, reading the file at once. Returns false for any other option.
+ * `aio-drive review start` takes them too.
+ */
+export function intentArg(flags: IntentFlags, arg: string, value: () => string): boolean {
+  if (arg === "--intent") flags.text = value();
+  else if (arg === "--intent-pr") flags.pr = true;
+  else if (arg === "--intent-file") {
+    const file = value();
+    try {
+      flags.fileText = readFileSync(file, "utf8");
+    } catch (err) {
+      throw new Error(`Can't read the intent file ${file}: ${(err as Error).message}`, {
+        cause: err,
+      });
+    }
+  } else return false;
+  return true;
+}
+
+/** The run's intent from the options `intentArg` read; throws on a usage error. */
+export function intentOf(flags: IntentFlags): RunIntent | undefined {
+  return runIntentFromFlags(flags);
 }
 
 const timer = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

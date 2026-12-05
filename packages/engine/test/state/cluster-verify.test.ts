@@ -1,6 +1,12 @@
 // The verify stage with the cluster step: one disprover call per cluster, in
 // rank order, the cluster call, the floor, and resume.
-import { FindingInputSchema, type Finding, type Severity, type Vendor } from "@aio/contracts";
+import {
+  FindingInputSchema,
+  waitsForPerson,
+  type Finding,
+  type Severity,
+  type Vendor,
+} from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { EngineDeps, VendorAdapter } from "../../src/core.js";
 import { triageBelowFloor, verifyPending } from "../../src/state/steps.js";
@@ -508,5 +514,114 @@ describe("the call that answered a representative", () => {
     await verifyPending(ctx, file);
     expect(answers).toBe(1);
     expect(member.verdict).toBe("disproved");
+  });
+});
+
+describe("member verdicts and the intent and severity rules", () => {
+  const question =
+    "The README says an empty cart averages to 0; the change's test expects an error.";
+
+  it("keeps a member that gets an intent question pending with its question", async () => {
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verify: () => ({
+            ...confirmed,
+            members: [
+              {
+                id: "F-0002",
+                verdict: "intent_question",
+                question,
+                evidence: "The change's own test expects the error; the README says 0.",
+              },
+            ],
+          }),
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1),
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    const [rep, asked, omitted] = ctx.findings as [Finding, Finding, Finding];
+    expect(rep.verdict).toBe("confirmed");
+    expect(asked.verdict).toBe("pending");
+    expect(asked.intentQuestion).toBe(question);
+    expect(waitsForPerson(asked)).toBe(true);
+    expect(omitted.verdict).toBe("confirmed");
+    // A second pass doesn't give the member its representative's verdict.
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(asked.verdict).toBe("pending");
+    expect(asked.intentQuestion).toBe(question);
+  });
+
+  it("applies a member's severity change only with a reason, and records it", async () => {
+    const fields = { impact: "wrong_result", reach: "ordinary_sequence", kind: "product_bug" };
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verify: () => ({
+            ...confirmed,
+            members: [
+              {
+                id: "F-0002",
+                verdict: "confirmed",
+                evidence: "The division raises for an empty cart.",
+                severityChanges: [
+                  {
+                    field: "impact",
+                    value: "request_fails",
+                    reason: "Checkout raises ZeroDivisionError and the request fails.",
+                  },
+                ],
+              },
+              {
+                id: "F-0003",
+                verdict: "confirmed",
+                evidence: "The division raises for an empty cart.",
+                severityChanges: [{ field: "reach", value: "unusual_input_or_timing", reason: "" }],
+              },
+            ],
+          }),
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) =>
+        emptyCart(id, 1).map((f) => ({
+          ...f,
+          severity: "P2" as const,
+          severityFields: fields as Finding["severityFields"],
+        })),
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    const [, changed, refused] = ctx.findings as [Finding, Finding, Finding];
+    expect(changed.verdict).toBe("confirmed");
+    expect(changed.severityFields?.impact).toBe("request_fails");
+    expect(changed.history.at(-1)?.severityChange?.fields[0]).toMatchObject({
+      field: "impact",
+      to: "request_fails",
+    });
+    expect(refused.verdict).toBe("confirmed");
+    expect(refused.severityFields?.reach).toBe("ordinary_sequence");
+    expect(refused.history.at(-1)?.severityChange).toBeUndefined();
+  });
+
+  it("gives the members section the intent statement and the same rules", async () => {
+    const prompts: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", { verify: memberAnswers({}, prompts) }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1),
+      { intent: { source: "owner", text: "An empty cart averages to 0." } },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    const start = prompts[0]!.indexOf("## Other reports of the same flaw");
+    const end = prompts[0]!.indexOf("\n## ", start + 1);
+    const members = prompts[0]!.slice(start, end);
+    expect(prompts[0]).toContain("An empty cart averages to 0.");
+    expect(members).toContain("intent_question");
+    expect(members).toContain("severityChanges");
+    expect(members).toMatch(/tests, docstrings, or comments in the change/);
   });
 });

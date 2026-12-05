@@ -144,3 +144,44 @@ describe("findings export", () => {
     location.hash = "";
   });
 });
+
+describe("intent questions and disputed severity in the exports", () => {
+  it("label an intent question with its question and a lowered P2 as disputed", () => {
+    const [first, second] = demoFindings();
+    const data: FindingsExport = {
+      run,
+      exportedAt: "2026-01-02T03:04:05.000Z",
+      findings: [
+        {
+          finding: {
+            ...first!,
+            verdict: "pending",
+            intentQuestion: "The brief counts from the last completion. Which is meant?",
+          },
+          diff: null,
+          fixDiff: null,
+        },
+        {
+          finding: {
+            ...second!,
+            verdict: "confirmed",
+            severity: "P3",
+            history: [
+              {
+                time: "2026-01-02T03:04:05.000Z",
+                verdict: "confirmed",
+                actor: { kind: "agent", role: "disprover" },
+                severityChange: { from: "P2", to: "P3", fields: [] },
+              },
+            ],
+          },
+          diff: null,
+          fixDiff: null,
+        },
+      ],
+    };
+    const md = findingsMarkdown(data);
+    expect(md).toContain("intent question: The brief counts from the last completion.");
+    expect(md).toContain("severity disputed: P2 to P3");
+  });
+});
