@@ -323,6 +323,41 @@ export type RunStopAfter = z.infer<typeof RunStopAfterSchema>;
  */
 export const RUN_BUDGET_CAPABILITY = "runs.budget.v1";
 
+/** The most characters a run request's intent text can hold. */
+export const INTENT_TEXT_LIMIT = 20_000;
+
+/**
+ * Where a run's statement of intent comes from. `owner`: text the owner
+ * gave, such as a brief or a file. `pull_request`: the open pull request's
+ * title and description, which the engine reads when the run starts.
+ * `build`: the build plan's owner criteria, spec, and derived criteria.
+ */
+export const RunIntentSourceSchema = z.enum(["owner", "pull_request", "build"]);
+export type RunIntentSource = z.infer<typeof RunIntentSourceSchema>;
+
+/**
+ * What the change is meant to do, in words that rank above the code's own
+ * comments and tests. Reviewers and disprovers read it. Text is required
+ * except from a pull request, whose text the engine reads.
+ */
+export const RunIntentSchema = z
+  .object({
+    source: RunIntentSourceSchema,
+    text: z.string().max(INTENT_TEXT_LIMIT).optional(),
+  })
+  .refine((i) => i.source === "pull_request" || (i.text ?? "").trim() !== "", {
+    message: "An owner or build intent needs text.",
+    path: ["text"],
+  });
+export type RunIntent = z.infer<typeof RunIntentSchema>;
+
+/**
+ * The link capability of a server that forwards a run request's `intent`.
+ * An older server drops the field, so a client sends it only to a server
+ * that lists this.
+ */
+export const RUN_INTENT_CAPABILITY = "runs.intent.v1";
+
 /** A run request with every default resolved, as `RunState.request` stores it. */
 export const ResolvedRunRequestSchema = z.object({
   projectId: z.string().min(1),
@@ -420,6 +455,11 @@ export const ResolvedRunRequestSchema = z.object({
    * run can name them as well as a build's run. Absent means none.
    */
   flowReviews: z.array(FlowReviewSchema).optional(),
+  /**
+   * What the change is meant to do. Reviewers and disprovers rank it above
+   * code comments and tests. Absent means the run has no statement of intent.
+   */
+  intent: RunIntentSchema.optional(),
   /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.

@@ -11,6 +11,7 @@ import {
   resolveReviewEffort,
   runDepth,
   taskLabel,
+  waitsForPerson,
 } from "@aio/contracts";
 import type {
   AgentRole,
@@ -78,6 +79,7 @@ import {
   verifyFinding,
   type VerifyResult,
 } from "../verify/verify.js";
+import { disproverSeverity } from "../verify/severity.js";
 import {
   EngineCheckout,
   removeCheckout,
@@ -469,6 +471,7 @@ async function runReviewTask(
     standard,
     fixDiffOnly,
     ...(flow ? { flow: { title: flow.review.title, brief: flow.review.brief } } : {}),
+    intent: ctx.state.request.intent,
   };
   let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
@@ -1101,8 +1104,12 @@ async function followPrimaries(
     const primary = ctx.findingById(primaryId);
     if (!finding || !primary || finding.verdict !== "pending") continue;
     if (primary.verdict === "pending") {
-      if (primary.followUpReason && !finding.followUpReason) {
-        finding.followUpReason = primary.followUpReason;
+      const copy =
+        (primary.followUpReason && !finding.followUpReason) ||
+        (primary.intentQuestion && !finding.intentQuestion);
+      if (copy) {
+        if (primary.followUpReason) finding.followUpReason ??= primary.followUpReason;
+        if (primary.intentQuestion) finding.intentQuestion ??= primary.intentQuestion;
         await ctx.emit({
           type: "finding.changed",
           runId: ctx.state.id,
@@ -1171,8 +1178,7 @@ function asApplied(result: VerifyResult, finding: Finding): VerifyResult {
 export async function verifyCandidates(ctx: RunContext): Promise<Finding[]> {
   await syncFloorLabels(ctx);
   return ctx.findings.filter(
-    (f) =>
-      f.verdict === "pending" && f.unverifiedReason === undefined && f.followUpReason === undefined,
+    (f) => f.verdict === "pending" && f.unverifiedReason === undefined && !waitsForPerson(f),
   );
 }
 
@@ -1228,6 +1234,12 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       };
     }
     const d = result.decision;
+    const actor = {
+      kind: "agent" as const,
+      vendor: result.vendor,
+      model: result.model,
+      role: "disprover",
+    };
     if (d.verdict === "unverified") {
       // The finding stays pending: the run can't stop clean, and the next
       // round verifies it again.
@@ -1237,24 +1249,35 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
         vendor: result.vendor,
         evidence: d.evidence.slice(0, 500),
       });
+    } else if (d.verdict === "intent_question") {
+      // The code and its own tests agree, and a higher source of intent
+      // says otherwise: a person decides, so the finding stays pending
+      // without holding the run open, and no disprover checks it again.
+      const severity = disproverSeverity(finding, d);
+      const question = d.question ?? "";
+      await ctx.setVerdict(
+        finding,
+        "pending",
+        actor,
+        [`Intent question: ${question}`, d.evidence, ...severity.notes].join("\n").trim(),
+        { intentQuestion: question, ...severity.patch },
+        severity.change ? { severityChange: severity.change } : {},
+      );
     } else {
-      const rerank =
-        d.verdict === "confirmed" && d.severity !== undefined && d.severity !== finding.severity
-          ? d.severity
-          : null;
-      const evidence = rerank
-        ? `${d.evidence}\nThe disprover ranked it ${rerank} against the severity anchors; the reporter said ${finding.severity}.`
-        : d.evidence;
+      const severity =
+        d.verdict === "confirmed" ? disproverSeverity(finding, d) : { patch: {}, notes: [] };
+      const change = "change" in severity ? severity.change : undefined;
       await ctx.setVerdict(
         finding,
         d.verdict,
-        { kind: "agent", vendor: result.vendor, model: result.model, role: "disprover" },
-        evidence,
+        actor,
+        [d.evidence, ...severity.notes].join("\n"),
         {
           verification: d.verification,
           introduced: d.introduced,
-          ...(rerank ? { severity: rerank } : {}),
+          ...severity.patch,
         },
+        change ? { severityChange: change } : {},
       );
     }
     return asApplied(result, finding);
@@ -1271,6 +1294,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       result = await verifyFinding(finding, vendor, {
         ...deps(finding.id),
         related: relatedFindings([finding], ctx.findings),
+        intent: ctx.state.request.intent,
         ...(runDepth(ctx.state.request) === "standard" ? { standard: true } : {}),
         scratchDirFor: (id) => ctx.store.scratchDir(id),
         timeoutMs: ctx.timeouts.disprover,
@@ -1325,6 +1349,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     const files = [...new Set(findings.flatMap((f) => (f.file ? [f.file] : [])))];
     const prompt = batchDisproverPrompt({
       range: verificationRange,
+      intent: ctx.state.request.intent,
       findings,
       related: relatedFindings(findings, ctx.findings),
       scratchDir,
@@ -1458,8 +1483,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   if (ctx.state.request.readOnly || runDepth(ctx.state.request) !== "standard") return 0;
   const triaged = new Set(ctx.eng.triaged);
   const unasked = belowFloorPending(ctx).filter(
-    (f) =>
-      f.severity === "P3" && !isExternal(f) && f.followUpReason === undefined && !triaged.has(f.id),
+    (f) => f.severity === "P3" && !isExternal(f) && !waitsForPerson(f) && !triaged.has(f.id),
   );
   if (unasked.length === 0) return 0;
   // Saved before any call, so a resumed stage keeps the same call keys.
@@ -1599,6 +1623,7 @@ export async function runSweep(
     range: { ...reviewRange.promptRange, repoPath },
     patterns,
     policySection: policyPromptSection(ctx.policy),
+    intent: ctx.state.request.intent,
   };
   // A large diff can push the prompt past a model's context limit, so the
   // sweeper reads it from a file instead. The check measures the whole

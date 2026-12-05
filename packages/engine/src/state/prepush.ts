@@ -1,7 +1,7 @@
 // The pre-push state machine (design.md, "Pre-push pipeline"). Each stage
 // reads the files the previous stage wrote, so the driver can start at any
 // stage after a crash, a pause, or a decision.
-import { belowVerifyFloor, runDepth } from "@aio/contracts";
+import { belowVerifyFloor, runDepth, waitsForPerson } from "@aio/contracts";
 import type {
   Finding,
   Role,
@@ -252,7 +252,7 @@ export async function endRound(ctx: RunContext): Promise<StopReason | null> {
   if ((readOnly || ctx.eng.cleanRounds >= cleanNeeded) && openFindings(ctx).length === 0) {
     // Findings below the floor don't hold the run open, but nothing checked
     // or fixed them, so the run can't call itself clean.
-    if (ctx.findings.some((f) => f.verdict === "pending" && f.followUpReason !== undefined)) {
+    if (ctx.findings.some(waitsForPerson)) {
       return "clean_with_followups";
     }
     return belowFloorPending(ctx).length > 0 || heldByFloor(ctx).length > 0
@@ -276,7 +276,7 @@ export function openFindings(ctx: RunContext): Finding[] {
   return ctx.findings.filter(
     (f) =>
       (f.verdict === "pending" &&
-        f.followUpReason === undefined &&
+        !waitsForPerson(f) &&
         !belowVerifyFloor(f, ctx.state.request.verifyFloor)) ||
       (fixes &&
         f.verdict === "confirmed" &&

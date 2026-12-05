@@ -171,6 +171,36 @@ describe("merge", () => {
     expect(moreSevere("nit", "P3")).toBe("P3");
   });
 
+  it("takes the fields of the more severe duplicate with its label", () => {
+    const testGap = {
+      ...raw("Bad check"),
+      severity: "P3" as const,
+      severity_fields: {
+        impact: "request_fails" as const,
+        reach: "ordinary_sequence" as const,
+        kind: "test_gap" as const,
+      },
+    };
+    const bug = {
+      ...raw("Bad check"),
+      severity: "P2" as const,
+      severity_fields: { ...testGap.severity_fields, kind: "product_bug" as const },
+    };
+    const result = mergeCandidates(
+      [],
+      [cand(testGap, "codex-gpt"), cand(bug, "copilot-auto")],
+      ctx(),
+    );
+    expect(result.findings[0]?.severity).toBe("P2");
+    expect(result.findings[0]?.severityFields?.kind).toBe("product_bug");
+    const weaker = mergeCandidates(
+      [],
+      [cand(bug, "codex-gpt"), cand(testGap, "copilot-auto")],
+      ctx(),
+    );
+    expect(weaker.findings[0]?.severityFields?.kind).toBe("product_bug");
+  });
+
   it("compares issues", () => {
     expect(linesOverlap([1, 5], [5, 9])).toBe(true);
     expect(linesOverlap([1, 4], [5, 9])).toBe(false);

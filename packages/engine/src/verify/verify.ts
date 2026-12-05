@@ -4,7 +4,15 @@
 import { lstat, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { Finding, PolicyFile, Profile, RoleAssignment, Vendor } from "@aio/contracts";
+import type {
+  Finding,
+  PolicyFile,
+  Profile,
+  RoleAssignment,
+  RunIntent,
+  SeverityChangeRequest,
+  Vendor,
+} from "@aio/contracts";
 import { VENDOR_ROLES } from "@aio/contracts";
 import type { AdapterRequest, CommandRunner, VerifyOutput } from "../core.js";
 import { policyPromptSection } from "../policy/rules.js";
@@ -261,8 +269,13 @@ export interface VerdictDecision {
   /**
    * `unverified`: the disprover couldn't check the finding. The engine
    * leaves the finding pending, so it is verified again in the next round.
+   * `intent_question`: the finding waits for a person with `question`.
    */
-  verdict: "confirmed" | "disproved" | "unverified";
+  verdict: "confirmed" | "disproved" | "unverified" | "intent_question";
+  /** With `intent_question`: what a person must decide. */
+  question?: string;
+  /** The disprover's severity field changes, on a confirmed finding or an intent question. */
+  severityChanges?: SeverityChangeRequest[];
   verification: "script" | "code-reading";
   /** `null` when the run has no base, so whether the flaw is new is unknown. */
   introduced: boolean | null;
@@ -347,6 +360,29 @@ export function decideVerdict(
 ): VerdictDecision {
   const parts = [output.evidence.trim()];
   const newFlaw = noBase ? null : true;
+  const changes = output.severityChanges?.length ? { severityChanges: output.severityChanges } : {};
+  if (output.verdict === "intent_question") {
+    const question = output.question?.trim() ?? "";
+    if (question === "") {
+      parts.push(
+        "The disprover asked about intent but gave no question, so the engine leaves the finding pending.",
+      );
+      return {
+        verdict: "unverified",
+        verification: output.verification,
+        introduced: newFlaw,
+        evidence: parts.join("\n").trim(),
+      };
+    }
+    return {
+      verdict: "intent_question",
+      question,
+      verification: output.verification,
+      introduced: newFlaw,
+      evidence: parts.join("\n"),
+      ...changes,
+    };
+  }
   if (output.verdict === "unverified") {
     return {
       verdict: "unverified",
@@ -410,6 +446,7 @@ export function decideVerdict(
       introduced: false,
       evidence: parts.join("\n"),
       ...(output.severity ? { severity: output.severity } : {}),
+      ...changes,
     };
   }
   return {
@@ -418,6 +455,7 @@ export function decideVerdict(
     introduced: newFlaw,
     evidence: parts.join("\n"),
     ...(output.severity ? { severity: output.severity } : {}),
+    ...changes,
   };
 }
 
@@ -426,6 +464,8 @@ export interface VerifyDeps {
   standard?: boolean;
   /** Findings at the same or nearby lines, which the prompt lists for consistent verdicts. */
   related?: readonly Finding[];
+  /** What the change is meant to do (`RunRequest.intent`). */
+  intent?: RunIntent | undefined;
   runner: CommandRunner;
   range: RangeInfo;
   policy: PolicyFile;
@@ -488,6 +528,7 @@ export async function verifyFinding(
     baseWorktree: baseDir,
     policySection: policyPromptSection(deps.policy, finding.file ? [finding.file] : undefined),
     ...(deps.related ? { related: deps.related } : {}),
+    intent: deps.intent,
   });
   const answer = await deps.callDisprover(vendor, finding, {
     prompt,

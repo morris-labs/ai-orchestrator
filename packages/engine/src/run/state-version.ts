@@ -27,6 +27,15 @@ const stateAdaptations: readonly StateAdaptation[] = [
     // dropping the budget and resuming the run without it.
     state: (state) => state,
   },
+  {
+    // Version 5 adds the request's `intent`, the findings' `severityFields`
+    // and `intentQuestion`, and the history's `severityChange`. An older run
+    // and its findings load unchanged: a finding without fields keeps its
+    // label. The step exists so that an engine that knows only version 4
+    // refuses a run whose findings it would strip of their fields and
+    // intent questions.
+    state: (state) => state,
+  },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 

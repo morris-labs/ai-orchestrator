@@ -1,11 +1,43 @@
 // The JSON shapes the prompts ask each vendor to return. They mirror the
 // output schemas in `core.ts` and the vendor finding in the contracts.
 
+import {
+  FindingKindSchema,
+  GainSchema,
+  ImpactSchema,
+  ReachSchema,
+  SEVERITY_FIELD_NAMES,
+} from "@aio/contracts";
+
+/** The severity fields a reviewer returns in place of a label; the engine computes the label. */
+const SEVERITY_FIELD_PROPERTIES = {
+  impact: { enum: ImpactSchema.options, description: "What goes wrong." },
+  reach: {
+    enum: ReachSchema.options,
+    description: "Who can make it happen, with what steps. Not how often.",
+  },
+  gain: {
+    enum: GainSchema.options,
+    description: "Only for access_without_authorization: what the caller gets.",
+  },
+  kind: { enum: FindingKindSchema.options },
+} as const;
+
 const FINDING_SCHEMA = {
   type: "object",
-  required: ["severity", "title", "file", "lines", "failure_case", "category", "introduced"],
+  required: [
+    "impact",
+    "reach",
+    "kind",
+    "title",
+    "file",
+    "lines",
+    "failure_case",
+    "category",
+    "introduced",
+  ],
   properties: {
-    severity: { enum: ["P1", "P2", "P3", "nit"] },
+    ...SEVERITY_FIELD_PROPERTIES,
     title: { type: "string", description: "One-line descriptive title." },
     file: { type: "string", description: "Path relative to the repository root." },
     symbol: {
@@ -67,9 +99,27 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
   required: ["verdict", "verification", "evidence", "presentAtBase", "script"],
   properties: {
     verdict: {
-      enum: ["confirmed", "disproved", "unverified"],
+      enum: ["confirmed", "disproved", "unverified", "intent_question"],
       description:
-        "unverified when your tools failed and the code alone doesn't settle the finding.",
+        "unverified when your tools failed and the code alone doesn't settle the finding. intent_question when the code and its own tests or comments agree but a higher source of intent says otherwise.",
+    },
+    question: {
+      type: "string",
+      description: "With intent_question only: what a person must decide, quoting both sources.",
+    },
+    severityChanges: {
+      type: "array",
+      description:
+        "Severity field changes, each with the evidence for the new value. Omit to keep the fields.",
+      items: {
+        type: "object",
+        required: ["field", "value", "reason"],
+        properties: {
+          field: { enum: SEVERITY_FIELD_NAMES },
+          value: { type: "string", description: "One of the field's values." },
+          reason: { type: "string", description: "The evidence for the new value." },
+        },
+      },
     },
     verification: { enum: ["script", "code-reading"] },
     evidence: { type: "string", description: "What you ran or read, and what it showed." },
@@ -80,7 +130,7 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
     severity: {
       enum: ["P1", "P2", "P3", "nit"],
       description:
-        "For a confirmed finding only: its severity by the severity anchors, when it differs from the reported one. Omit to keep the reported severity.",
+        "Only for a confirmed finding shown without severity fields: its severity, when it differs from the reported one. Omit otherwise.",
     },
     script: {
       anyOf: [
