@@ -437,3 +437,12 @@ describe("CopilotAdapter", () => {
     expect(count("x")).toBe(0);
   });
 });
+
+describe("CopilotAdapter with a confined call", () => {
+  it("refuses it: the CLI can't keep the agent from reading outside its folder", () => {
+    const adapter = new CopilotAdapter();
+    expect(() =>
+      adapter.buildArgs({ ...base, tools: "confined" }, "/tmp/x/prompt.md", "sid"),
+    ).toThrow(/can't confine/);
+  });
+});

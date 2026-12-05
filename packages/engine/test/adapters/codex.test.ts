@@ -321,3 +321,12 @@ describe("codexSubagentTokens", () => {
     expect(codexSubagentTokens(sessions, "nobody", since)).toBeUndefined();
   });
 });
+
+describe("CodexAdapter with a confined call", () => {
+  it("refuses it: the CLI can't keep the agent from reading outside its folder", () => {
+    const adapter = new CodexAdapter();
+    expect(() => adapter.buildArgs({ ...base, tools: "confined" }, "/s.json")).toThrow(
+      /can't confine/,
+    );
+  });
+});

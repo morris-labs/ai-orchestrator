@@ -26,7 +26,8 @@ Resolve anything the frozen plan already covers, with
 | A task needs a file that the plan left out of its owned files, such as an `unowned_files` escalation, or a gate that put back its changes to a file no unfinished task owns | `retry --own FILE,FILE` or `clarify --note "WHY" --own FILE` |
 | A `contracts` escalation that names existing files the Contracts step can't change, such as a route catalog test that needs a case for a new route | `retry --own FILE,FILE`; the step may change them, test paths included, from its next attempt on |
 | A `release_ready` final gate escalation whose summary says that the base branch already had a failure | CI fails on it too, so the build isn't release ready: `retry`, with `--own FILE` for a file the fix calls can't change. When the build can't fix it, such as a test that fails only in the box, hand it to the owner, who accepts it with `retry --owner --changes scope` |
-| A `tests_first`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
+| A `brief_tests` escalation whose suite, adapter, or fix calls ran out of rounds | Read the round or run file that `details` names. `retry` gives the seat as many rounds again; `clarify --note "THE ANSWER"` adds your note for the Brief tester. A brief test that fails because the code misses the owner's words needs a code fix, not a changed test |
+| A `tests_first`, `brief_tests`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
 | An `unowned_files` escalation for files that the task doesn't need | `clarify --note "WHY"` |
 | The build's review run waits for a decision (`review`) | `decide --decision resume`, `resume_waive --waive F-1,F-2`, or `cancel` |
 | The answer changes the acceptance criteria, the scope, or the milestones | ask the owner first; then `retry --owner --changes criteria,scope` with their answer |
@@ -65,13 +66,18 @@ the `SKILL.md` file); the resolution then runs, and the build continues.
 ### Level `owner`: the owner decides
 
 `missing_secret`, `missing_service`, a test fix that changes what a
-criterion means, the push answer of `release_ready`, and every escalation
-you handed up. Tell the owner the summary and the choice in plain words,
+criterion means, a brief test that the Developer disputes (`brief_tests`
+at the owner level), the push answer of `release_ready`, and every
+escalation you handed up. Tell the owner the summary and the choice in plain words,
 then relay the owner's answer word for word:
 
 - `aio-build resolve SLUG EN retry --owner --note "THE OWNER'S ANSWER"`
 - Accept a criterion change: add `--changes criteria`.
 - Push answer: `aio-build resolve SLUG EN retry --owner --push yes|no`.
+- Disputed brief test: ask whether the test reads the brief right. To keep
+  it, run `aio-build resolve SLUG EN retry --owner`. To change it, run
+  `aio-build resolve SLUG EN clarify --owner --note "THE OWNER'S READING"`,
+  and the Brief tester amends the suite to match.
 
 A missing secret or service gets fixed by the owner, never worked around:
 name the secret, and point the owner to the box's **Secrets (project)**

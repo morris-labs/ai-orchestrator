@@ -1,6 +1,6 @@
 // The `aio-build` command, over a real build socket with a fake build manager.
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUILD_SOCKET_ROUTES } from "@aio/contracts";
 import { EngineError } from "../../src/api/core-interface.js";
@@ -383,6 +383,20 @@ describe("aio-build", () => {
     expect(builds.plan.mock.calls[0]![0]).toMatchObject({ seat: "analyst", base: "v1.2.0" });
     expect((await run(["meet", "cart-total", briefFile, "--base", "v1.2.0"])).code).toBe(0);
     expect(builds.meet.mock.calls[0]![0]).toMatchObject({ base: "v1.2.0" });
+  });
+
+  it("sends the owner's brief from a file, word for word", async () => {
+    const { builds, briefFile, run } = await world();
+    const ownerFile = join(dirname(briefFile), "owner-brief.md");
+    writeFileSync(ownerFile, "Shoppers see one total.\n");
+    expect(
+      (await run(["plan", "cart-total", "analyst", briefFile, "--owner-brief", ownerFile])).code,
+    ).toBe(0);
+    expect(builds.plan.mock.calls[0]![0]).toMatchObject({
+      ownerBrief: "Shoppers see one total.\n",
+    });
+    expect((await run(["plan", "cart-total", "analyst", briefFile])).code).toBe(0);
+    expect(builds.plan.mock.calls[1]![0]).not.toHaveProperty("ownerBrief");
   });
 
   it("takes an issue as a link", async () => {

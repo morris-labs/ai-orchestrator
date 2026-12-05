@@ -100,6 +100,8 @@ export const BuildPlanningSchema = z.object({
   checkout: z.string().min(1).optional(),
   /** The GitHub issue the build starts from, or `null`. */
   issue: BuildIssueSchema.nullable(),
+  /** The owner's brief, word for word, from a planning request's `ownerBrief`. Absent before one. */
+  ownerBrief: z.string().min(1).optional(),
   calls: z.array(PlanningCallSchema),
   /** The frozen versions of the build plan, oldest first. */
   frozen: z.array(FrozenPlanSchema),
@@ -147,6 +149,12 @@ export const BuildSeatRequestSchema = z
     brief: z.string().min(1),
     /** The GitHub issue the build starts from. Only the build's first planning request can set it. */
     issue: BuildIssueSchema.optional(),
+    /**
+     * The owner's brief, word for word, such as the request the owner
+     * wrote. The build plan keeps it, and the Brief tester reads it. A later
+     * request replaces it.
+     */
+    ownerBrief: z.string().min(1).optional(),
     /**
      * Runs every planning seat, from this call on, and the build on this one
      * vendor: the planning record's `singleVendor`. Once set, it can't

@@ -57,7 +57,8 @@ export interface RoleTask {
  * gets none.
  */
 export function writablePaths(role: RoleDefinition, task: RoleTask): string[] {
-  if (role.permission.access === "read-only") return [];
+  // A confined role writes only in its own folder, outside the repository.
+  if (role.permission.access !== "write") return [];
   const paths = role.permission.paths.flatMap((glob) =>
     glob === OWNED_FILES ? [...task.ownedFiles] : [glob],
   );
@@ -75,6 +76,9 @@ function list(items: readonly string[] | undefined): string {
 function permissionRule(role: RoleDefinition, task: RoleTask): string {
   if (role.permission.access === "read-only") {
     return "Don't change, create, or delete any file.";
+  }
+  if (role.permission.access === "confined") {
+    return `Work only in your folder, ${task.repoPath}: read and change only the files in it. You have no shell, and the engine runs every command.`;
   }
   return `Change only these files: ${writablePaths(role, task).join(", ")}.`;
 }

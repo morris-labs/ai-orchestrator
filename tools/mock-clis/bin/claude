@@ -72,7 +72,11 @@ const prompt = positionals[0] ?? readStdin();
 const model = flags["--model"] ?? "claude-opus-5-5";
 const sessionId = flags["--resume"] ?? flags["-r"] ?? flags["--session-id"] ?? newId();
 const stream = flags["--output-format"] === "stream-json";
-const readOnly = flags["--permission-mode"] === "dontAsk" || flags["--permission-mode"] === "plan";
+const allowedTools = (flags["--allowedTools"] ?? flags["--allowed-tools"] ?? "").split(",");
+// A confined call allows edits under its working folder only, and writes there.
+const confined = allowedTools.includes(`Edit(/${process.cwd().replace(/\/+$/, "")}/**)`);
+const askless = flags["--permission-mode"] === "dontAsk" || flags["--permission-mode"] === "plan";
+const readOnly = askless && !confined;
 
 const scenario = loadScenario("claude");
 const picked = pickResponse("claude", scenario, prompt);
@@ -83,10 +87,9 @@ const mcpServers = mcpConfig
   ? (JSON.parse(mcpConfig.trim().startsWith("{") ? mcpConfig : readFileSync(mcpConfig, "utf8"))
       .mcpServers ?? {})
   : {};
-const allowedTools = (flags["--allowedTools"] ?? flags["--allowed-tools"] ?? "").split(",");
 // In `dontAsk` mode, Claude Code denies every tool that no allow rule covers.
 const busAllowed = (server, tool) =>
-  readOnly && !allowedTools.includes(`mcp__${server}__${tool}`)
+  askless && !allowedTools.includes(`mcp__${server}__${tool}`)
     ? `Permission to use mcp__${server}__${tool} has been denied.`
     : null;
 const busResults = picked?.response.error

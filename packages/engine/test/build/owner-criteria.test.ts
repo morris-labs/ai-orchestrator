@@ -297,7 +297,7 @@ describe("the build seats and the owner's criteria", () => {
   it("lets the review fixer fix a finding that a derived criterion's locked test blocks, and relocks the test", async () => {
     const world = await buildWorld({
       review: true,
-      steps: BUILD_PIPELINE.filter((s) => s !== "release_ready"),
+      steps: BUILD_PIPELINE.filter((s) => s !== "release_ready" && s !== "brief_tests"),
       // Tests first locks the existing cart test, as a Test engineer would.
       handlers: {
         tests_first: async (ctx) => {

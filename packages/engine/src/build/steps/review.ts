@@ -34,6 +34,7 @@ import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText } from "../owner-criteria.js";
+import { briefTestsIntent } from "./brief-tests.js";
 import { stepGrants } from "../step-files.js";
 import {
   amendLock,
@@ -270,8 +271,10 @@ export function milestoneFlowReviews(plan: BuildPlan): FlowReview[] {
  * first, in the owner's words, then the spec, then the derived acceptance
  * criteria, which rank lowest. Reviewers and disprovers rank it above the
  * code's own comments and tests, which the build wrote in the same change.
+ * `briefTests`, the brief tests' trace, comes last: it tells the reviewers
+ * what behavior tests already cover.
  */
-export function buildReviewIntent(plan: BuildPlan): string {
+export function buildReviewIntent(plan: BuildPlan, briefTests = ""): string {
   const lines = [`The build "${plan.title}".`];
   const owner = ownerCriteriaText(plan.ownerCriteria);
   if (owner !== "") lines.push("", "Owner's criteria:", owner);
@@ -291,6 +294,7 @@ export function buildReviewIntent(plan: BuildPlan): string {
     "Derived acceptance criteria, which the planning team wrote from the above and which rank below it:",
     ...plan.criteria.map((c) => `- ${c.id}: ${c.text}`),
   );
+  if (briefTests !== "") lines.push("", briefTests);
   const text = lines.join("\n");
   return text.length > INTENT_TEXT_LIMIT
     ? `${text.slice(0, INTENT_TEXT_LIMIT - 40)}\n[cut at the intent limit]`
@@ -329,7 +333,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       ...(flows.length > 0 ? { flowReviews: flows } : {}),
       ...(deriveFlows !== undefined ? { deriveFlows } : {}),
       ...(settings.yieldRules ? { yieldRules: settings.yieldRules } : {}),
-      intent: { source: "build", text: buildReviewIntent(ctx.plan) },
+      intent: { source: "build", text: buildReviewIntent(ctx.plan, await briefTestsIntent(ctx)) },
       build: {
         buildId: ctx.state.id,
         fixer: {

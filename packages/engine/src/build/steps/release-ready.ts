@@ -8,6 +8,9 @@
 //    pass its gate commands from an empty clone, and each `command`
 //    criterion's proof must pass there. A failure goes to a Developer fix
 //    call, as the final gate's does, and escalates past `FRESH_CLONE_FIXES`.
+//    Then the brief tests run again on the final branch, after the review's
+//    fixes (`release/brief-tests.json`, see `briefTestsGate()`), with the
+//    same Developer fix path.
 // 1. The criteria trace (`release/trace.json`): every test and UI check
 //    criterion needs a locked test that passes in the worktree. A test
 //    criterion's locked test passed the red check in tests first. Tests
@@ -95,18 +98,14 @@ import type { ListedTest } from "../red-check.js";
 import { runListedTest } from "../test-command.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
 import { stepGrants } from "../step-files.js";
-import {
-  checkLock,
-  lockFiles,
-  readTestLock,
-  relockReformatted,
-  writeTestLock,
-} from "../test-lock.js";
+import { readTestLock } from "../test-lock.js";
+import { developerFix } from "../fix-call.js";
 import { reportProjectManagerUsage, type TranscriptUsage } from "../pm-usage.js";
 import { seatStepTable, usageBySeatAndStep, type SeatStepUsage } from "../usage-history.js";
-import { CLEAN_REVIEW, REVIEW_FIXER_SEAT, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
+import { CLEAN_REVIEW, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
 import type { StepCapabilities, StepOutcome } from "./types.js";
 import { reopenUiCheck, runUiCheck, uncheckedUiCriteria } from "./ui-check.js";
+import { briefTestsGate, briefTestsLine, reopenBriefTestsGate } from "./brief-tests.js";
 
 /** The seat that writes the record. */
 export const SCRIBE = "scribe";
@@ -789,57 +788,6 @@ async function fixFinalGate(
 }
 
 /**
- * A Developer fix call of the release ready step, such as for the final gate
- * or the fresh-clone check: puts back each change outside the Developer's
- * paths and each locked test it changed beyond formatting, commits the rest
- * with `message`, and locks the locked tests it reformatted.
- */
-async function developerFix(
-  ctx: BuildContext,
-  task: RoleTask,
-  key: string,
-  n: number,
-  message: string,
-): Promise<void> {
-  const lock = await readTestLock(ctx.store);
-  const paths = writablePaths(ctx.role(REVIEW_FIXER_SEAT), task);
-  let start = await ctx.worktree.head();
-  await ctx.callSeat({
-    seat: REVIEW_FIXER_SEAT,
-    key,
-    step: "release_ready",
-    task,
-    kind: "final-gate-fix",
-    // Message turns can commit while the call waits for the seat.
-    started: async () => {
-      start = await ctx.worktree.head();
-    },
-  });
-  await ctx.calls.checkpoint();
-  const outside = outsideWritable(await ctx.worktree.changedSince(start), paths);
-  if (outside.length > 0) await ctx.worktree.restorePaths(start, outside);
-  const check = lock ? await checkLock(ctx.worktree, lock) : null;
-  if (lock && check && !check.passed) await ctx.worktree.restorePaths(lock.commit, check.changed);
-  const commit = (await ctx.worktree.dirty())
-    ? await ctx.worktree.commitAll(message)
-    : await ctx.worktree.head();
-  const reformatted = check?.reformatted ?? [];
-  if (lock && reformatted.length > 0) {
-    const at = new Date(ctx.services.clock.now()).toISOString();
-    const files = await lockFiles(ctx.worktree, reformatted);
-    await writeTestLock(
-      ctx.store,
-      relockReformatted(
-        lock,
-        commit,
-        files,
-        files.map((f) => ({ taskId: task.id, attempt: n, test: f.path, commit, at })),
-      ),
-    );
-  }
-}
-
-/**
  * Runs the final gate, or returns its saved record when it already passed.
  * A failure goes to a Developer fix call and the gate runs again, up to
  * `FINAL_GATE_FIXES` calls. Returns `null` when the step escalated.
@@ -1022,6 +970,7 @@ function digest(
   nits: readonly Finding[] = [],
   usage: readonly SeatStepUsage[] = [],
   fresh: FreshCloneRecord | null = null,
+  brief = "",
 ): string {
   const owner = ownerChecks(ctx);
   return [
@@ -1044,6 +993,7 @@ function digest(
         ]),
     `- Owner checks for the owner: ${owner.map((c) => c.id).join(", ") || "none"}.`,
     freshCloneLine(fresh),
+    ...(brief !== "" ? [brief] : []),
     `- Known failing tests: ${knownFailingLines(baseline, gate).length}. Fixed tests: ${knownFailingLines(baseline, gate, true).length}. Flaky tests: ${baseline.flaky.length}.`,
     `- Record: ${scribe.commit ? `commit \`${scribe.commit.slice(0, 12)}\`` : "no record changes"}.`,
     `- Pull request title: ${scribe.title}`,
@@ -1078,12 +1028,14 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
   // engine from before the check saved has gone past it, so it skips it.
   let fresh: FreshCloneRecord | null = null;
   if (!trace || (await ctx.store.readJson(ctx.store.path(FRESH_CLONE_FILES.record)))) {
-    fresh = await freshCloneGate(ctx, (task, key, n) =>
-      developerFix(ctx, task, key, n, "fix: make the build work from a fresh clone"),
-    );
+    fresh = await freshCloneGate(ctx, async (task, key, n) => {
+      await developerFix(ctx, task, key, n, "fix: make the build work from a fresh clone");
+    });
     if (!fresh) return "wait";
     await ctx.calls.checkpoint();
   }
+  // The review's fixes came after the brief tests passed, so they run again.
+  if (!(await briefTestsGate(ctx))) return "wait";
   // The single-session flow locks no tests, so it has no criteria to trace.
   if (!trace && singleSession(ctx)) {
     trace = { passed: true, criteria: [] };
@@ -1177,6 +1129,7 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
       await reviewNits(ctx),
       await usageBySeatAndStep(ctx),
       fresh,
+      await briefTestsLine(ctx),
     ),
   );
   ctx.state.note = `Release ready. The digest is in ${RELEASE_FILES.digest}.`;
@@ -1206,6 +1159,7 @@ export async function reopenReleaseReady(
   // A final gate or a fresh-clone check that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
   await nextFreshCloneFixRound(ctx);
+  await reopenBriefTestsGate(ctx);
   // A UI check that escalated gets new rounds.
   if (!(await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace)))) {
     await reopenUiCheck(ctx);

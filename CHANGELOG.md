@@ -8,6 +8,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Added
 
+- A build runs a brief tests step after its tasks and before its review.
+  The Brief tester, a new role, writes black-box behavior tests from the
+  owner's criteria without seeing the code, and traces each test to the
+  brief lines it checks. The engine refuses a suite that leaves an owner's
+  criterion without a test, cites lines that don't hold its criterion, or
+  has a test that passes against the build base while its adapter is
+  unfilled. The Test engineer fills the adapter from the app, and the build
+  must pass the suite before its review. A failing test goes to Developer
+  fix calls; a test that the Developer disputes goes to the owner as a
+  `brief_tests` escalation, and the test stays until the owner decides.
+- The release ready step runs the brief tests again on the final branch,
+  and the review run's intent and the release ready digest list what they
+  cover.
+- A role can take `access: confined`: its agent works in a folder outside
+  the repository, with no shell, and can't read the repository, the build
+  worktree, or the build directory. Only the Claude adapter takes a
+  confined call; the Codex and Copilot adapters refuse one.
+- The `aio-build plan` command takes `--owner-brief FILE`: the owner's
+  request, word for word. The build plan keeps it in its `ownerBrief`
+  field, every planning seat reads it, and the Brief tester gets it with
+  numbered lines after the owner's criteria. Every criterion still needs a
+  test; a line of the owner's brief that no criterion states is optional to
+  cover, and a test can cite it without naming a criterion. A test's brief
+  lines can be a list, such as `L5, L11-12`.
+- The build plan's `briefTests` field set to `false` skips the brief tests.
+  The plan-approval check refuses a plan that places the Brief tester on a
+  vendor that can't confine it.
 - A review run reports a coverage statement instead of a bare "clean". The
   engine computes it from the run's own files with no model call: the depth,
   profile, and tiers and models per role; the file groups that full,

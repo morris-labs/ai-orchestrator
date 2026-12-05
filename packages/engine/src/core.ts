@@ -70,8 +70,11 @@ export interface CommandRunner {
 // ---------------------------------------------------------------------------
 // Vendor adapters
 
-/** What the agent may do in the repository. */
-export type ToolPolicy = "read-only" | "write";
+/**
+ * What the agent may do in the repository. `confined` reads and writes only
+ * in `repoPath`, with no shell, and can't read `hiddenDirs`: see `ToolAccess`.
+ */
+export type ToolPolicy = "read-only" | "write" | "confined";
 
 export interface AdapterRequest {
   /** The full prompt, from `src/prompts`. */
@@ -83,6 +86,8 @@ export interface AdapterRequest {
   /** Directory where the agent may write scratch files even when read-only. */
   scratchDir?: string;
   toolPolicy: ToolPolicy;
+  /** With `toolPolicy` `confined`: folders that the agent must not read. */
+  hiddenDirs?: string[];
   timeoutMs: number;
   /** A model name for the vendor's CLI, or absent for the vendor's default. */
   model?: string;

@@ -40,6 +40,11 @@ export const BuildStepSchema = z.enum([
   "tests_first",
   "tasks",
   "integrate",
+  /**
+   * Brief tests: an agent that never saw the code writes behavior tests from
+   * the owner's brief, and the build passes them before its review.
+   */
+  "brief_tests",
   "harden",
   "simplify",
   "review",

@@ -105,6 +105,34 @@ export function claudeReadOnlyPolicy(scratchDir?: string): {
   };
 }
 
+/** Tools a confined Claude call gets: no shell, so every read goes through a path rule. */
+export const CLAUDE_CONFINED_TOOLS = ["Read", "Grep", "Glob", "Write", "Edit"];
+
+/** Denied for a confined call besides its hidden folders. */
+export const CLAUDE_CONFINED_DENIED = ["Bash", "NotebookEdit", "WebFetch", "WebSearch"];
+
+/**
+ * The tool lists for a confined call: reads and edits allowed only under
+ * `cwd`, and the hidden folders denied as well. `dontAsk` denies every call
+ * that no allow rule covers, and a deny wins over an allow. `Read(...)`
+ * rules also apply to `Grep` and `Glob`. A path that starts with `//` is
+ * absolute.
+ */
+export function claudeConfinedPolicy(
+  cwd: string,
+  hiddenDirs: readonly string[] = [],
+): { tools: string[]; allowed: string[]; disallowed: string[] } {
+  const rule = (dir: string) => `/${dir.replace(/\/+$/, "")}/**`;
+  return {
+    tools: CLAUDE_CONFINED_TOOLS,
+    allowed: [`Read(${rule(cwd)})`, `Edit(${rule(cwd)})`],
+    disallowed: [
+      ...CLAUDE_CONFINED_DENIED,
+      ...hiddenDirs.flatMap((dir) => [`Read(${rule(dir)})`, `Edit(${rule(dir)})`]),
+    ],
+  };
+}
+
 export interface ClaudeAdapterOptions extends CliAdapterOptions {
   /**
    * Pass `--bare`, which skips hooks, plugins, and CLAUDE.md discovery. It
@@ -195,14 +223,31 @@ export class ClaudeAdapter extends CliAdapter {
     if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd));
     if (req.sessionId) args.push("--resume", req.sessionId);
     if (req.systemPrompt) args.push("--append-system-prompt", req.systemPrompt);
-    for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
+    // A confined call reads nothing outside its working folder.
+    if (req.tools !== "confined") for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
     args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
     // The bus comes from the config file only: `--strict-mcp-config` keeps
     // out every other MCP server, and the token stays off the command line.
-    const team = req.team && files.mcpConfig ? teamToolNames(req.team) : [];
+    const team =
+      req.team && files.mcpConfig && req.tools !== "confined" ? teamToolNames(req.team) : [];
     if (team.length > 0)
       args.push("--mcp-config", files.mcpConfig as string, "--strict-mcp-config");
-    if (req.tools === "read-only") {
+    if (req.tools === "confined") {
+      // No team chat either: a message could carry what the folder hides.
+      const policy = claudeConfinedPolicy(req.cwd, req.hiddenDirs);
+      args.push(
+        "--tools",
+        policy.tools.join(","),
+        "--allowedTools",
+        policy.allowed.join(","),
+        "--disallowedTools",
+        policy.disallowed.join(","),
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+      );
+    } else if (req.tools === "read-only") {
       const policy = claudeReadOnlyPolicy(req.scratchDir);
       args.push(
         "--tools",

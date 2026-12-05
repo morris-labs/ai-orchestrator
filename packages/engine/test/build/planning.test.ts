@@ -341,6 +341,19 @@ describe("planning a build", () => {
   });
 });
 
+describe("the owner's brief", () => {
+  it("keeps the owner's brief from planning in the frozen plan, word for word", async () => {
+    const world = await planningWorld();
+    const brief = "# Cart\n\nShoppers see one total.\nEach line counts its quantity.\n";
+    await plan(world, { ownerBrief: brief });
+    expect(
+      BuildPlanningSchema.parse(JSON.parse(world.file(SLUG, "planning.json"))).ownerBrief,
+    ).toBe(brief);
+    const { plan: frozen } = await world.manager.freeze(freeze({ push: true }));
+    expect(frozen.ownerBrief).toBe(brief);
+  });
+});
+
 describe("freezing the build plan", () => {
   it("refuses a freeze without the push answer and says to ask the owner", async () => {
     const world = await planningWorld();

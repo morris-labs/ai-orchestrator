@@ -6,8 +6,17 @@ import type { AgentRole, Effort, UsageSample, Vendor } from "@aio/contracts";
 import type { z } from "zod";
 import type { AdapterMethod, LimitInfo, TeamAttachment } from "../core.js";
 
-/** What the agent may do to the working tree. */
-export type ToolAccess = "read-only" | "write";
+/**
+ * What the agent may do to the working tree: `read-only`, `write`, or
+ * `confined`, which reads and writes only in `cwd`, runs no shell, and can't
+ * read `hiddenDirs`. Only an adapter whose CLI enforces that takes it.
+ */
+export type ToolAccess = "read-only" | "write" | "confined";
+
+/** The message of an adapter that refuses a `confined` call. */
+export function unconfinedMessage(vendor: Vendor): string {
+  return `The ${vendor} CLI can't confine an agent to its working folder: it can read any file in the container. Place the seat on a vendor that can, such as claude.`;
+}
 
 /** One model call. */
 export interface CliRequest<T = unknown> {
@@ -29,6 +38,11 @@ export interface CliRequest<T = unknown> {
    */
   scratchDir?: string;
   tools: ToolAccess;
+  /**
+   * Folders that a `confined` call must not read, such as the repository and
+   * the build worktree. Adapters deny them on top of the confinement.
+   */
+  hiddenDirs?: string[];
   /** A model name or alias. Absent means the CLI's default (automatic for Copilot). */
   model?: string;
   effort?: Effort;

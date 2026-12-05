@@ -4,12 +4,19 @@
 import type { BuildFlow, BuildStep } from "@aio/contracts";
 import { runContracts } from "./contracts.js";
 import { runPreflight } from "./preflight.js";
+import { CAPABILITIES as BRIEF_TESTS, runBriefTests } from "./brief-tests.js";
 import { CAPABILITIES as RELEASE_READY, runReleaseReady } from "./release-ready.js";
 import { runReview } from "./review.js";
 import { CAPABILITIES as TASKS, runTasks } from "./tasks.js";
 import { CAPABILITIES as TESTS_FIRST, runTestsFirst } from "./tests-first.js";
 import type { EngineSteps, StepCapabilities, StepHandler } from "./types.js";
 
+export {
+  BRIEF_TESTER,
+  BRIEF_TEST_FILES,
+  runsBriefTests,
+  type BriefTestsResult,
+} from "./brief-tests.js";
 export {
   CONTRACTS_SEAT,
   contractFiles,
@@ -48,6 +55,7 @@ export const BUILD_PIPELINE: readonly BuildStep[] = [
   "contracts",
   "tests_first",
   "tasks",
+  "brief_tests",
   "review",
   "release_ready",
 ];
@@ -76,6 +84,7 @@ export const STEP_HANDLERS: Partial<Record<BuildStep, StepHandler>> = {
   contracts: runContracts,
   tests_first: runTestsFirst,
   tasks: runTasks,
+  brief_tests: runBriefTests,
   review: runReview,
   release_ready: runReleaseReady,
 };
@@ -88,6 +97,7 @@ export const STEP_HANDLERS: Partial<Record<BuildStep, StepHandler>> = {
 export const STEP_CAPABILITIES: Partial<Record<BuildStep, StepCapabilities>> = {
   tests_first: TESTS_FIRST,
   tasks: TASKS,
+  brief_tests: BRIEF_TESTS,
   release_ready: RELEASE_READY,
 };
 

@@ -173,7 +173,7 @@ wording. The engine enforces that order as follows:
   Architect, and the Critic, and the prompt of every execution seat, list
   the owner's criteria with the precedence statement. The execution seats
   include the Developer, the Test engineer, the Coverage checker, the
-  Debugger, the Scribe, and the review run's fixer.
+  Brief tester, the Debugger, the Scribe, and the review run's fixer.
 - **The Critic checks them:** before the plan freezes, the Critic checks
   each acceptance criterion and each defaulted answer against the owner's
   criteria, and raises each contradiction as a major point.
@@ -229,7 +229,8 @@ Every build seats the core team, scaled by build size.
 | Analyst | Turns the request into a spec | The spec and acceptance criteria |
 | Architect | Designs the structure and splits the work | The architecture, contracts, milestones, and task graph |
 | Critic | Attacks the plan before any code exists | Objections with severities |
-| Test engineer | Writes tests from the criteria before the code exists, then tries to break the integrated code | Tests, fixtures, UI checks, and bug reports |
+| Test engineer | Writes tests from the criteria before the code exists, fills the brief tests' adapter, then tries to break the integrated code | Tests, fixtures, UI checks, adapters, and bug reports |
+| Brief tester | Writes black-box behavior tests from the owner's criteria without seeing the code | A brief test suite outside the repository |
 | Developer | Writes the code for one task, and fixes review findings | Commits on a task branch |
 | Simplifier | Removes bloat without changing behavior | A cleanup commit |
 | Scribe | Writes the record | ADRs, glossary entries, the architecture doc, the walkthrough, changelog entries, and closing records |
@@ -504,20 +505,23 @@ Each milestone runs these steps in order:
    excerpt of the build plan. See [Context pack](#context-pack).
 4. **Integrate.** The engine merges task branches in dependency order and runs
    the full suite.
-5. **Harden.** The Test engineer tries to break the integrated code. Its bug
+5. **Brief tests.** An agent that never saw the code writes behavior tests
+   from the owner's criteria, and the build must pass them before its
+   review. See [Brief tests](#brief-tests).
+6. **Harden.** The Test engineer tries to break the integrated code. Its bug
    reports use the review pipeline's finding schema. Each report includes a
    failing test, which joins the locked tests.
-6. **Simplify.** The Simplifier cleans up, and the tests must stay green.
-7. **Review.** The engine starts a review pipeline run, with the review lenses
+7. **Simplify.** The Simplifier cleans up, and the tests must stay green.
+8. **Review.** The engine starts a review pipeline run, with the review lenses
    of every seated specialist as focus areas. The Developer seat fills the
    fixer role. The run's verification floor is `P3`: a disprover checks every
    cluster above `nit` in rank order, the fixer gets every confirmed finding,
    P3 included, and a `nit` is listed without a disprover call.
-8. **Release ready.** In release train mode, the milestone goes to the
+9. **Release ready.** In release train mode, the milestone goes to the
    post-push loop. In single PR mode, the next milestone starts.
 
-The engine runs the Contracts, Tests first, Tasks, Review, and Release
-ready steps, after preflight. The Integrate, Harden, and Simplify steps
+The engine runs the Contracts, Tests first, Tasks, Brief tests, Review, and
+Release ready steps, after preflight. The Integrate, Harden, and Simplify steps
 join only when a measurement shows a gap that they close; see
 [Delivery phases](#delivery-phases). A single-session build runs fewer
 steps still; see [Flow](#flow).
@@ -537,6 +541,7 @@ join:
 | Tests first | One failing test for the change | Runs | Runs |
 | Tasks | One task | Runs | Runs |
 | Integrate | Skipped | Runs | Runs |
+| Brief tests | Runs | Runs | Runs |
 | Harden | Skipped | Last milestone only | Each milestone |
 | Simplify | Skipped | Last milestone only | Each milestone |
 | Review | Runs | Runs | Runs |
@@ -738,6 +743,112 @@ When the gate fails twice in a row on the same failure fingerprint, the
 engine seats the Debugger, and the Developer applies its diagnosis. After four
 attempts, the task escalates.
 
+### Brief tests
+
+A build's own tests encode its Developers' reading of the brief. In one
+measured build, the code passed its 216 unit tests and 50 end-to-end tests
+and still failed three tests that a person wrote from the brief alone: a PIN
+silently cut to eight digits, and a badge that counted only the user's own
+chores. So after the tasks, and before the review, the build must pass
+behavior tests that an agent wrote from the owner's criteria without
+seeing the code. The step runs in every flow and size, for a plan with
+owner's criteria, unless the plan sets `briefTests` to `false`. A plan
+without owner's criteria skips it, and `brief-tests/result.json` says why.
+
+The step has three parts, and each saves its record under `brief-tests/`
+as it goes, so a restarted engine continues from the last finished part:
+
+1. **The suite.** The engine writes `brief-tests/brief.md`: the owner's
+   criteria, word for word, one numbered line each, and then the owner's
+   brief, word for word, when the plan has one in its `ownerBrief` field.
+   The Project manager gives the owner's brief at planning with
+   `aio-build plan SLUG analyst BRIEF_FILE --owner-brief FILE`. The Brief tester writes
+   a black-box suite from it, in Node.js unless the brief names another
+   product kind: test files, and adapter files whose functions throw an
+   error that starts with `BRIEF_ADAPTER_UNFILLED`. Every app-specific
+   detail, such as a label or a route, goes in the adapter. The engine
+   checks each round, up to three rounds:
+   - Each test names its owner's criteria and the brief lines it checks,
+     such as `L5-6` or `L5, L11-12`. The lines must include a line of each
+     criterion it names, and the test file must name the test's ID. A test
+     that names no criterion must cite a line of the owner's brief: a rule
+     the brief states but no criterion does is optional to cover.
+   - Each owner's criterion has at least one test.
+   - The red check: the engine clones the build base into a temporary
+     folder and runs each test against it with the adapter unfilled. Each
+     test must fail, on an assertion or on the adapter's error, and not on
+     a syntax, import, or load error, a timeout, or a run of no tests. A
+     test that passes there checks nothing about the product.
+
+   A round that passes saves the author's files in `brief-tests/authored/`.
+   Nothing else changes them: the engine puts them back before every run.
+2. **The adapter.** The Test engineer, who sees the app, fills each adapter
+   function in so that it drives the app's real interface, as the held-out
+   suite's scorer does: a browser through Playwright for a web app, the
+   command line for a CLI, or the public API for a library. It may change
+   nothing else; the engine puts back any other change, in the suite or in
+   the worktree. A function that the app has no way to support stays
+   unfilled, and the tests that use it fail: that failure is a finding.
+3. **The run.** The engine runs the suite's setup commands and each test in
+   `brief-tests/suite/`, with `APP_DIR` set to the build worktree. A failing
+   test goes to a Developer fix call, with the test's brief lines, its
+   source, and its output, through the same fix path as the final gate.
+   After two fix calls that leave a test failing, the step raises a
+   `brief_tests` escalation; a retry gives two more fix calls. When every
+   test passes, the engine saves the trace in `brief-tests/result.json`:
+   each owner's criterion with its tests.
+
+The Developer can't change a brief test: the suite lives outside the
+repository. A Developer that believes a test misreads the brief disputes it
+in its report's `dispute` field. The test stays, and the dispute goes to the
+owner as a `brief_tests` escalation at the owner level. The owner's `retry`
+keeps the test, and the Developer's next fix calls hear the ruling. A
+`clarify` with the owner's reading sends the test back to the Brief tester,
+which amends the suite; the amended suite goes through the same checks and
+gets its adapter filled again. A dispute that names an adapter file instead
+sends the adapter back to the Test engineer.
+
+The review run's intent ends with the trace, so the reviewers spend on what
+behavior tests rarely reach: error paths, unlisted methods, time and
+ordering, restored data, and operations across features. The release ready
+step runs the suite again on the final branch, after the review's fixes, and
+its digest names the suite.
+
+#### Why the Brief tester can't read the code
+
+The Brief tester is a confined seat: its role file says `access: confined`.
+The engine enforces the confinement through what the seat can read, not
+only through its prompt:
+
+- The engine copies the brief and the author's own earlier files into a new
+  folder outside the repository, and starts the agent there. The folder
+  never holds the filled adapter, which shows the app.
+- The call has no shell. It may read and edit only that folder: Claude Code
+  runs in `dontAsk` mode, with `Read` and `Edit` allowed under the folder
+  alone, and denied for the repository, the build worktree, and the build
+  directory.
+- The call gets no team chat, no session that a message could resume, and
+  no decision log, since each of those can carry the code.
+
+Only the Claude CLI can confine an agent this way: Codex and Copilot can
+read any file in the container. Their adapters refuse a confined call, and
+the plan-approval check refuses a plan that places the Brief tester on
+another vendor, through `singleVendor` or `placements`. Such a plan can set
+`briefTests` to `false` to build without brief tests.
+
+#### How the brief tests fit with Harden
+
+The brief tests take the first half of the Harden step's design: an agent
+other than the Developer exercises the finished product, and each bug it
+finds becomes a failing test that the Developer fixes before the review.
+The two divide the work by what each can see. The brief tests own
+conformance to the owner's words on ordinary paths, written without the
+code. Harden, when it joins, explores what the brief doesn't list: flows
+across features, unusual orders, bad input, restarts, and restored data,
+with the code and the running app in view. It runs after the brief tests,
+so it starts from a build that passes them, and it reuses their adapter,
+their suite folder, their red check, and their fix path.
+
 ### Build review
 
 The build size sets how deeply the build's review run reads the diff, as
@@ -866,6 +977,11 @@ A milestone or build is release ready when all of the following hold:
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
   criterion's tests passed the UI check.
+- The brief tests pass on the final branch, after the review's fixes. A
+  failure goes to Developer fix calls, as at the brief tests step, and past
+  two of them to a `release_ready` escalation. A test that the Developer
+  disputes there goes to the owner as a `release_ready` escalation, and a
+  retry keeps the test; the suite can't change at this step.
 - The full test suite, type checks, and lint pass, apart from flaky tests.
   CI runs the same commands with no base to compare against, so the final
   gate doesn't excuse a known failing test or a known check failure from

@@ -148,11 +148,12 @@ function sampleProject(): string {
 
 /**
  * The steps a build world runs unless a test asks for others: the build
- * pipeline without tests first, so a scenario about a later step scripts only
- * the seats of that step. Scenarios about tests first pass `BUILD_PIPELINE`.
+ * pipeline without tests first and the brief tests, so a scenario about a
+ * later step scripts only the seats of that step. Scenarios about those
+ * steps pass the steps they need.
  */
 export const WORLD_STEPS: readonly BuildStep[] = BUILD_PIPELINE.filter(
-  (step) => step !== "tests_first",
+  (step) => step !== "tests_first" && step !== "brief_tests",
 );
 
 export interface BuildWorldOptions {
