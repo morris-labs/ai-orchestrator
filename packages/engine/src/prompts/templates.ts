@@ -6,6 +6,7 @@
 // only the disprover prompt carries the precision rules.
 import {
   ACCESS_TABLE,
+  isBehaviorImpact,
   SEVERITY_FIELD_GUIDE,
   SEVERITY_TABLE,
   type Finding,
@@ -169,6 +170,13 @@ export const CONSISTENCY_RULE =
 export const SEVERITY_CHANGE_RULE =
   "When you confirm a finding, check each of its severity fields against what you found. To change one, add a `severityChanges` entry with the field, the new value, and the evidence for that value; the engine recomputes the label and keeps the reason. A change without evidence doesn't apply. That a failure is rare or unlikely is no reason: reach counts the steps. Return `severity` only for a finding shown without fields.";
 
+/**
+ * A disproof that rules the behavior intended needs a source of intent that
+ * the engine can check; without one, the finding goes to a person.
+ */
+export const BY_DESIGN_RULE =
+  "To disprove a finding because the behavior it describes is intended, set `disproofBasis` to `by_design` and give `designCitation`: the statement of intent, an architecture decision record, or code or docs that existed at the base, with the exact words. Code, comments, docstrings, and tests that the change wrote never show intent. Without such a citation, answer `intent_question`. When the failure case can't happen, set `disproofBasis` to `cannot_happen`.";
+
 /** The precision rules. They appear in the disprover prompt and nowhere else. */
 export const PRECISION_RULES = [
   "Zero confirmed findings is an acceptable outcome. Disprove anything you can't support.",
@@ -179,6 +187,7 @@ export const PRECISION_RULES = [
   "A flaw in code the change didn't touch still counts, but say so: report whether it exists at the base.",
   SEVERITY_CHANGE_RULE,
   INTENT_QUESTION_RULE,
+  BY_DESIGN_RULE,
 ];
 
 /** What the `standard` depth asks reviewers for. It doesn't cap the number of findings. */
@@ -204,6 +213,7 @@ const TERSE_PRECISION_RULES = [
   "`disproved` needs positive evidence that the failure can't happen. When tools fail and the code doesn't settle it, answer `unverified`.",
   "Style, naming, and preference aren't defects.",
   "Never disprove because tests or comments in the change specify the behavior. When the code and its own tests agree but a higher source of intent says otherwise, answer `intent_question` with a `question` that quotes both.",
+  "A `disproved` answer sets `disproofBasis`: `cannot_happen`, or `by_design` with `designCitation` quoting the statement of intent, an ADR, or code at the base. Without that citation, answer `intent_question`.",
   "When you confirm, check each severity field. Change one only through `severityChanges` with the evidence for the new value; rare or unlikely is no reason. Return `severity` only for a finding shown without fields.",
   "A flaw in untouched code still counts; set `presentAtBase`.",
   "Assume a trusted owner and machines. Disprove a finding that needs a targeted attack chain, a compromised node, or a hostile container.",
@@ -246,7 +256,30 @@ const NO_BASE_RULE =
  * repository's installed tools fails there and proves nothing.
  */
 const SCRIPT_CHECKOUT_RULE =
-  "The engine reruns the script in a fresh checkout without installed dependencies: no `node_modules`, virtual environment, or build output, so the repository's own test runner, `tsx`, and packages aren't there. Use only the language's runtime and standard library. Node.js runs TypeScript in strip-only mode, which can't load enums, parameter properties, or namespaces; for such code, copy the logic under test into the script, or verify by reading the code.";
+  "The engine reruns the script in a fresh checkout without installed dependencies: no `node_modules`, virtual environment, or build output, so the repository's own test runner, `tsx`, and packages aren't there. Use only the language's runtime and standard library. Node.js runs TypeScript in strip-only mode, which can't load enums, parameter properties, or namespaces; for such code, copy the logic under test into the script, or verify by reading the code. Set `script.runsCode` to true only when the script imports or runs the repository's code.";
+
+/** How the engine's script checkouts get the project's dependencies (`ScriptEnvironment`). */
+export interface ScriptEnvironmentPrompt {
+  kind: "setup" | "linked" | "none";
+  /** With `setup`: the policy's setup commands. */
+  setup: readonly string[];
+}
+
+/** What the rerun checkout holds, by how the script environment prepares it. */
+export function scriptCheckoutRule(environment: ScriptEnvironmentPrompt | undefined): string {
+  if (!environment || environment.kind === "none") return SCRIPT_CHECKOUT_RULE;
+  const how =
+    environment.kind === "setup"
+      ? `after the repository's setup commands ran there (${environment.setup.map((c) => `\`${c}\``).join(", ")})`
+      : "with the dependency folders installed in the checkout under review, such as `node_modules`, linked in";
+  return `The engine reruns the script in a fresh checkout of the same commit, ${how}. Build output isn't there unless the setup made it. So the script can import the changed code, call it, or start the program, and use the repository's own test runner and helpers. Set \`script.runsCode\` to true when it does, and false when it only reads source text. A rerun that can't set up or can't load a dependency counts as not run, never as evidence.`;
+}
+
+/** The rule for a finding whose impact is a runtime behavior: an executed check comes first. */
+export function behaviorRule(ids: readonly string[] | null): string {
+  const which = ids ? `Findings ${ids.join(", ")} claim` : "This finding claims";
+  return `${which} a runtime behavior. Prefer an executed check to reading: a test or script that runs the changed code and drives the failure case. Write it before you decide, so that it exits 1 when the claimed failure happens and 0 when it doesn't, and set \`script.runsCode\` to true. Return it with any verdict. The engine reruns it, and its result decides: a check that reproduces the failure behind a disproof, or runs clean behind a confirmation, leaves the finding pending.`;
+}
 
 /** What a reviewer reads in a whole-project run. */
 const WHOLE_PROJECT_REVIEW =
@@ -649,6 +682,8 @@ export interface DisproverPromptInput {
   intent?: RunIntent | undefined;
   /** The other reports in the finding's cluster, which the disprover answers one by one. */
   members?: readonly Finding[];
+  /** How the rerun checkout gets the project's dependencies. Absent: it has none. */
+  environment?: ScriptEnvironmentPrompt;
 }
 
 const MEMBERS_RULE =
@@ -715,7 +750,7 @@ export function disproverPrompt(input: DisproverPromptInput): string {
           .map((r) => `- ${r}`)
           .join("\n"),
       ),
-      section("How to verify", terseVerifySteps(input).join("\n")),
+      section("How to verify", terseVerifySteps({ ...input, findings: [f] }).join("\n")),
       section("Repository policy", input.policySection),
       terseJsonInstruction(TERSE_VERIFY_SCHEMA),
     ]);
@@ -749,7 +784,8 @@ export function disproverPrompt(input: DisproverPromptInput): string {
             `The repository at the tip is ${input.range.repoPath}. Don't edit it.`,
             `Where you can, write a reproduction script in the scratch directory ${input.scratchDir}, the only place you may write. The script must exit 1 when the flaw reproduces and 0 when it doesn't, must let any other failure exit with a different code, and must take the repository directory as its first argument.`,
             "The engine runs your script against the tip; you might not be able to run it yourself. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content`.",
-            SCRIPT_CHECKOUT_RULE,
+            scriptCheckoutRule(input.environment),
+            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null)] : []),
             "Base your verdict on your own reading too: a script that doesn't run counts for nothing.",
             NO_BASE_RULE,
           ].join("\n")
@@ -758,7 +794,8 @@ export function disproverPrompt(input: DisproverPromptInput): string {
             `A checkout of the branch point (${input.range.baseSha}) is at ${input.baseWorktree}. Don't edit it.`,
             `Where you can, write a reproduction script in the scratch directory ${input.scratchDir}, the only place you may write. The script must exit 1 when the flaw reproduces and 0 when it doesn't, must let any other failure exit with a different code, and must take the repository directory as its first argument, so it runs against both checkouts.`,
             "The engine runs your script against the tip and the base; you might not be able to run it yourself. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content` and the engine writes it.",
-            SCRIPT_CHECKOUT_RULE,
+            scriptCheckoutRule(input.environment),
+            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null)] : []),
             "Base your verdict and `presentAtBase` on your own reading too: a script that doesn't run counts for nothing.",
             "Set `presentAtBase` to true when the same flaw exists in the base checkout.",
           ].join("\n"),
@@ -780,6 +817,8 @@ export interface BatchDisproverPromptInput {
   intent?: RunIntent | undefined;
   /** The other reports in each batch finding's cluster, by the finding's id. */
   members?: ReadonlyMap<string, readonly Finding[]>;
+  /** How the rerun checkout gets the project's dependencies. Absent: it has none. */
+  environment?: ScriptEnvironmentPrompt;
 }
 
 /** One finding's text in a batch prompt. Its length decides when a batch splits. */
@@ -832,13 +871,29 @@ function terseVerifySteps(input: {
   range: RangeInfo;
   scratchDir: string;
   baseWorktree: string | null;
+  findings: readonly Finding[];
+  environment?: ScriptEnvironmentPrompt;
+}): string[] {
+  const behavior = input.findings.filter((f) => isBehaviorImpact(f.severityFields));
+  const executed =
+    behavior.length === 0
+      ? []
+      : [behaviorRule(input.findings.length === 1 ? null : behavior.map((f) => f.id))];
+  return [...terseScriptSteps(input), ...executed];
+}
+
+function terseScriptSteps(input: {
+  range: RangeInfo;
+  scratchDir: string;
+  baseWorktree: string | null;
+  environment?: ScriptEnvironmentPrompt;
 }): string[] {
   if (input.baseWorktree === null) {
     return [
       `Tip: ${input.range.repoPath}. Don't edit it.`,
       `Optional reproduction script: write it in ${input.scratchDir}, the only writable place, with a name unique to the finding. Exit 1 when the flaw reproduces, 0 when it doesn't, any other code otherwise. The first argument is the repository directory.`,
       "The engine runs the script at the tip. Return its path relative to the scratch directory, or `null` for code reading. If you can't write the file, put its text in `script.content`.",
-      SCRIPT_CHECKOUT_RULE,
+      scriptCheckoutRule(input.environment),
       NO_BASE_RULE,
     ];
   }
@@ -846,7 +901,7 @@ function terseVerifySteps(input: {
     `Tip: ${input.range.repoPath}. Branch point (${input.range.baseSha}): ${input.baseWorktree}. Don't edit either.`,
     `Optional reproduction script: write it in ${input.scratchDir}, the only writable place, with a name unique to the finding. Exit 1 when the flaw reproduces, 0 when it doesn't, any other code otherwise. The first argument is the repository directory.`,
     "The engine runs the script at the tip and the base. Return its path relative to the scratch directory, or `null` for code reading. If you can't write the file, put its text in `script.content`.",
-    SCRIPT_CHECKOUT_RULE,
+    scriptCheckoutRule(input.environment),
     "Base the verdict and `presentAtBase` on your own reading too: a script that doesn't run counts for nothing.",
   ];
 }

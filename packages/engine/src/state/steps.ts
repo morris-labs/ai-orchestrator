@@ -8,6 +8,7 @@ import {
   adaptLegacyFinding,
   VENDOR_ROLES,
   belowVerifyFloor,
+  evidenceKindOf,
   resolveReviewEffort,
   runDepth,
   taskLabel,
@@ -95,12 +96,8 @@ import {
   type VerifyResult,
 } from "../verify/verify.js";
 import { disproverSeverity } from "../verify/severity.js";
-import {
-  EngineCheckout,
-  removeCheckout,
-  scriptCheckoutsDir,
-  type CheckoutState,
-} from "./checkout.js";
+import { ScriptEnvironment } from "../verify/environment.js";
+import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
 import {
   AgentFailed,
   chooseCallModel,
@@ -1018,25 +1015,57 @@ function avoidFor(f: Finding): Vendor[] {
   return reporter ? [reporter] : [];
 }
 
+/** The longest a policy setup command can run for a script checkout. */
+const SCRIPT_SETUP_TIMEOUT_MS = 15 * 60_000;
+
+const scriptEnvironments = new WeakMap<RunContext, ScriptEnvironment>();
+
+/**
+ * The run's script environment: how a script checkout gets the dependencies
+ * that let a script run the project's code. Made on first use.
+ */
+export function scriptEnvironment(ctx: RunContext): ScriptEnvironment {
+  let env = scriptEnvironments.get(ctx);
+  if (!env) {
+    env = new ScriptEnvironment({
+      git: ctx.git,
+      shell: ctx.shell,
+      dir: scriptCheckoutsDir(ctx.state.id),
+      sourceRepo: ctx.state.request.repoPath,
+      setup: ctx.policy.setup ?? [],
+      timeoutMs: SCRIPT_SETUP_TIMEOUT_MS,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    });
+    scriptEnvironments.set(ctx, env);
+  }
+  return env;
+}
+
 /**
  * Runs `fn` in a new engine-owned checkout for one run of a reproduction
- * script, and removes the checkout afterwards. A script can write anything
- * there without touching the checkout under review or the checkout that
- * parallel disprovers read.
+ * script, with the dependencies the script environment gives it, and removes
+ * the checkout afterwards. A script can write anything there without
+ * touching the checkout under review or the checkout that parallel
+ * disprovers read. Throws `ScriptEnvironmentError` when the checkout
+ * couldn't be set up.
  */
 async function inScriptCheckout<T>(
   ctx: RunContext,
   name: string,
+  side: "tip" | "base",
   state: CheckoutState,
   fn: (dir: string) => Promise<T>,
 ): Promise<T> {
   if (ctx.cancelled) throw new RunCancelled();
-  const checkout = new EngineCheckout(ctx.git, join(scriptCheckoutsDir(ctx.state.id), name));
-  try {
-    return await fn(await checkout.ensure(state));
-  } finally {
-    await checkout.dispose();
-  }
+  return scriptEnvironment(ctx).inCheckout(name, side, state, fn);
+}
+
+/** What the disprover prompt says about the rerun checkout's dependencies. */
+async function scriptEnvironmentPrompt(
+  ctx: RunContext,
+): Promise<{ kind: "setup" | "linked" | "none"; setup: string[] }> {
+  const env = scriptEnvironment(ctx);
+  return { kind: await env.kind(), setup: env.setupCommands() };
 }
 
 /** Removes the verifier checkout before changing the named base. */
@@ -1048,6 +1077,8 @@ export async function disposeBaseWorktree(ctx: RunContext): Promise<void> {
 export async function disposeCheckouts(ctx: RunContext): Promise<void> {
   await disposeBaseWorktree(ctx);
   await ctx.readOnlyCheckout.dispose();
+  await scriptEnvironments.get(ctx)?.dispose();
+  scriptEnvironments.delete(ctx);
   await removeCheckout(ctx.git, scriptCheckoutsDir(ctx.state.id));
 }
 
@@ -1488,8 +1519,11 @@ async function followPrimaries(
     if (!last || last.actor.kind !== "agent" || last.actor.role !== "disprover") continue;
     const evidence = `The same root cause as ${primary.id}: the disprover call for that finding gave no verdict for this finding, so it takes that finding's verdict. ${primary.evidence}`;
     const verdict = primary.verdict as "confirmed" | "disproved";
+    // A member that takes its representative's verdict rests on the same evidence.
+    const evidenceKind = evidenceKindOf(primary) ?? "reading";
     await ctx.setVerdict(finding, verdict, last.actor, evidence, {
       ...(primary.verification ? { verification: primary.verification } : {}),
+      evidenceKind,
       introduced: primary.introduced,
     });
     out.push(
@@ -1501,6 +1535,7 @@ async function followPrimaries(
           decision: {
             verdict,
             verification: primary.verification === "script" ? "script" : "code-reading",
+            evidenceKind,
             introduced: primary.introduced,
             evidence,
           },
@@ -1685,16 +1720,19 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     baseSha: base?.commit ?? "",
     wholeProject: !base,
   };
+  const environment = pending.length > 0 ? await scriptEnvironmentPrompt(ctx) : undefined;
   const deps = (id: string) => ({
     runner: ctx.deps.runner,
     range: verificationRange,
+    intent: ctx.state.request.intent,
     policy: ctx.policy,
     baseWorktree,
     signal: ctx.signal,
+    ...(environment ? { environment } : {}),
     inScriptCheckout: <T>(side: "tip" | "base", fn: (dir: string) => Promise<T>) => {
       const state = side === "tip" ? reviewRange.tipCheckout : base;
       if (!state) throw new Error("This review range has no branch point.");
-      return inScriptCheckout(ctx, `${id}-${side}`, state, fn);
+      return inScriptCheckout(ctx, `${id}-${side}`, side, state, fn);
     },
   });
   /** Records why nothing can check this finding, so it waits for a person, and the run goes on. */
@@ -1764,6 +1802,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
         [d.evidence, ...severity.notes].join("\n"),
         {
           verification: d.verification,
+          evidenceKind: d.evidenceKind,
           introduced: d.introduced,
           ...severity.patch,
         },
@@ -1842,6 +1881,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     const prompt = batchDisproverPrompt({
       range: verificationRange,
       intent: ctx.state.request.intent,
+      ...(environment ? { environment } : {}),
       findings,
       related: relatedFindings(findings, ctx.findings),
       members: new Map(findings.map((f) => [f.id, membersOf(f)])),

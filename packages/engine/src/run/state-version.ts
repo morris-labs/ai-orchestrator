@@ -45,6 +45,15 @@ const stateAdaptations: readonly StateAdaptation[] = [
     state: (state) => state,
   },
   { state: yieldRulesOff },
+  {
+    // Version 8 adds the findings' `evidenceKind`, and the disprover's
+    // `script.runsCode`, `disproofBasis`, and `designCitation` in saved
+    // calls. Older findings load unchanged: `evidenceKindOf()` reads their
+    // kind from `verification`. The step exists so that an engine that knows
+    // only version 7 refuses a run whose findings it would strip of their
+    // evidence kinds.
+    state: (state) => state,
+  },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 

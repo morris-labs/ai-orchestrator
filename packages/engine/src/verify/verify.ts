@@ -1,23 +1,30 @@
 // Verify stage (design.md, pre-push step 5): a disprover from another vendor
 // tries to disprove each finding, with a reproduction script where it can,
 // and the engine checks whether the flaw exists at the pinned base.
-import { lstat, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type {
-  Finding,
-  PolicyFile,
-  Profile,
-  RoleAssignment,
-  RunIntent,
-  SeverityChangeRequest,
-  Vendor,
+import {
+  isBehaviorImpact,
+  type EvidenceKind,
+  type Finding,
+  type PolicyFile,
+  type Profile,
+  type RoleAssignment,
+  type RunIntent,
+  type SeverityChangeRequest,
+  type Vendor,
 } from "@aio/contracts";
 import { VENDOR_ROLES } from "@aio/contracts";
 import type { AdapterRequest, CommandRunner, VerifyOutput } from "../core.js";
 import { policyPromptSection } from "../policy/rules.js";
-import { disproverPrompt, type RangeInfo } from "../prompts/templates.js";
+import {
+  disproverPrompt,
+  type RangeInfo,
+  type ScriptEnvironmentPrompt,
+} from "../prompts/templates.js";
 import type { Git } from "../range/git.js";
+import { ScriptEnvironmentError } from "./environment.js";
 
 /** The order the engine tries vendors in when it needs another one for a role. */
 export const FALLBACK_ORDER: readonly Vendor[] = ["codex", "copilot", "claude"];
@@ -117,6 +124,11 @@ export interface ScriptRun {
   notStarted?: boolean;
   /** The signal that killed the script, if any. */
   signal?: string | null;
+  /**
+   * Why the rerun checkout couldn't be made ready to run the project's code,
+   * such as a setup command that failed. The script never ran.
+   */
+  environmentError?: string;
 }
 
 /** The exit code a reproduction script uses when the flaw reproduces. */
@@ -149,6 +161,28 @@ export function classifyRun(run: ScriptRun): "reproduced" | "clean" | "failed" {
   if (run.exitCode !== REPRODUCED_EXIT_CODE) return "failed";
   if (PYTHON_ASSERTION.test(run.output.trimEnd())) return "reproduced";
   return SCRIPT_FAILURE_PATTERN.test(run.output) ? "failed" : "reproduced";
+}
+
+/**
+ * Output that says the script couldn't load an installed dependency: the
+ * rerun checkout lacked it, which says nothing about the finding.
+ */
+const MISSING_DEPENDENCY =
+  /Cannot find (?:module|package) ['"][^.'"/][^'"]*['"]|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|cannot load such file/i;
+
+/**
+ * What a rerun of a script shows, for the verdict and the coverage
+ * statement: `reproduced` and `clean` as in `classifyRun()`; `failed` when the
+ * script ran and crashed or misbehaved; `not_run` when it never ran or the
+ * environment kept it from running the code: the checkout couldn't be set
+ * up, the script is missing, or it couldn't load an installed dependency.
+ * Neither `failed` nor `not_run` is evidence about the finding, and
+ * `not_run` isn't evidence about the script either.
+ */
+export function rerunOutcome(run: ScriptRun): "reproduced" | "clean" | "failed" | "not_run" {
+  if (run.environmentError || run.notStarted) return "not_run";
+  if (run.exitCode !== 0 && MISSING_DEPENDENCY.test(run.output)) return "not_run";
+  return classifyRun(run);
 }
 
 function failedRun(message: string): ScriptRun {
@@ -265,6 +299,117 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * Words with which a disprover rules the behavior intended rather than
+ * impossible. Read only when the answer gives no `disproofBasis`.
+ */
+const BY_DESIGN =
+  /\b(?:by design|as designed|(?:is|are|was|looks|seems) (?:intended|intentional|deliberate)|intended (?:behaviou?r|design)|intentional(?:ly)? (?:behaviou?r|design|choice)|working as intended|deliberate (?:design|choice)|documented (?:behaviou?r|contract)|specified behaviou?r|as (?:specified|documented))\b/i;
+
+/** True when a disproof rules the behavior intended, by its basis or its words. */
+export function claimsByDesign(
+  output: Pick<VerifyOutput, "verdict" | "disproofBasis" | "evidence">,
+): boolean {
+  if (output.verdict !== "disproved") return false;
+  if (output.disproofBasis) return output.disproofBasis === "by_design";
+  return BY_DESIGN.test(output.evidence);
+}
+
+/** Lowercase text with single spaces, so a quote matches across line breaks. */
+function normalize(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** The shortest quote that can show intent. */
+const MIN_QUOTE = 12;
+
+/** Where `checkDesignCitation()` looks for a quote. */
+export interface CitationSources {
+  intent?: RunIntent | undefined;
+  /** The checkout at the tip. */
+  tipDir: string;
+  /** The checkout of the base, or `null` when the run has no base. */
+  baseDir: string | null;
+}
+
+/** An architecture decision record by its path. */
+const ADR_PATH = /(?:^|\/)(?:adrs?|decisions?|architecture[-_]decisions?)\/|(?:^|\/)adr[-_]?\d/i;
+
+async function fileText(dir: string, location: string): Promise<string | null> {
+  const path = location.replace(/:\d+(?:-\d+)?$/, "");
+  const full = resolve(dir, path);
+  if (!inside(dir, full)) return null;
+  try {
+    const real = await realpath(full);
+    if (!inside(await realpath(dir), real)) return null;
+    return await readFile(real, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a disproof that rules the behavior intended doesn't count, or `null`
+ * when it does or isn't such a disproof. The disprover must quote the
+ * statement of intent, an architecture decision record, or code or docs that
+ * existed at the base. Tests and comments that the change wrote are part of
+ * the code under review, so they never show intent.
+ */
+export async function checkDesignCitation(
+  output: VerifyOutput,
+  sources: CitationSources,
+): Promise<string | null> {
+  if (!claimsByDesign(output)) return null;
+  const cite = output.designCitation;
+  if (!cite) return "The disproof rules the behavior intended but cites no source of intent.";
+  const quote = normalize(cite.quote);
+  if (quote.length < MIN_QUOTE) return "The disproof's citation quotes too little to check.";
+  switch (cite.source) {
+    case "intent": {
+      const text = sources.intent?.text;
+      if (!text)
+        return "The disproof cites the statement of intent, but the run has no statement of intent.";
+      return normalize(text).includes(quote)
+        ? null
+        : "The quote the disproof cites isn't in the statement of intent.";
+    }
+    case "adr": {
+      if (!ADR_PATH.test(cite.location)) {
+        return `The disproof cites ${cite.location} as an ADR, but it isn't an architecture decision record.`;
+      }
+      const at = sources.baseDir ? [sources.baseDir, sources.tipDir] : [sources.tipDir];
+      for (const dir of at) {
+        const text = await fileText(dir, cite.location);
+        if (text !== null && normalize(text).includes(quote)) return null;
+      }
+      return `The quote the disproof cites isn't in the ADR ${cite.location}.`;
+    }
+    case "base_code": {
+      if (!sources.baseDir) {
+        return "The disproof cites code at the base, but this run has no base.";
+      }
+      const text = await fileText(sources.baseDir, cite.location);
+      if (text === null)
+        return `The file ${cite.location} that the disproof cites isn't at the base.`;
+      return normalize(text).includes(quote)
+        ? null
+        : `The quote the disproof cites isn't in ${cite.location} at the base, so the change wrote it.`;
+    }
+  }
+}
+
+/** What `decideVerdict()` needs to know beyond the answer and the reruns. */
+export interface DecideOptions {
+  /** The finding's impact is a runtime behavior (`isBehaviorImpact()`). */
+  behavior?: boolean;
+  /**
+   * The result of `checkDesignCitation()`. Absent: the engine couldn't check
+   * a citation, so a disproof that rules the behavior intended goes to a
+   * person.
+   */
+  design?: { problem: string | null };
+}
+
 export interface VerdictDecision {
   /**
    * `unverified`: the disprover couldn't check the finding. The engine
@@ -277,6 +422,8 @@ export interface VerdictDecision {
   /** The disprover's severity field changes, on a confirmed finding or an intent question. */
   severityChanges?: SeverityChangeRequest[];
   verification: "script" | "code-reading";
+  /** What the verdict rests on. */
+  evidenceKind: EvidenceKind;
   /** `null` when the run has no base, so whether the flaw is new is unknown. */
   introduced: boolean | null;
   evidence: string;
@@ -288,6 +435,9 @@ export interface VerdictDecision {
 }
 
 function describeRun(where: string, run: ScriptRun): string {
+  if (run.environmentError) {
+    return `Engine rerun at ${where}: not run. ${run.environmentError}`;
+  }
   const how = run.notStarted
     ? "didn't start"
     : run.timedOut
@@ -338,17 +488,38 @@ export function disproofProblem(
   return null;
 }
 
+/** The note for a rerun that isn't evidence: it never ran the script, or couldn't load the code. */
+const NOT_RUN_NOTE =
+  "The rerun didn't run the script in a working checkout, so it is not evidence for or against the finding; the verdict rests on the disprover's code reading.";
+
+/** The question for a person when a disproof calls the behavior intended without grounds. */
+function designQuestion(evidence: string): string {
+  const said = evidence.replace(/\s+/g, " ").trim().slice(0, 400);
+  return `Is this behavior intended? A disprover ruled it intended without a citation from the statement of intent, an ADR, or code at the base: "${said}"`;
+}
+
 /**
  * Combines the disprover's answer with the engine's own script runs. A
  * disprover that couldn't check the finding never disproves it: an
  * `unverified` answer, or a `disproved` one that `disproofProblem()`
- * rejects, makes the finding `unverified`. Only a
- * script that reproduces the flaw at the tip counts as script verification,
- * and only then does the base run count: the label marks the flaw as already in the base when the
- * script reproduces it at the base as well. A script that fails to run at
- * the tip leaves the verdict to the disprover's reading; one that fails to
- * run at the base leaves the finding introduced. A failed run never makes a
- * finding count as already in the base.
+ * rejects, makes the finding `unverified`. A disproof that rules the
+ * behavior intended needs a citation that `checkDesignCitation()` accepts;
+ * without one the finding becomes an `intent_question` for a person.
+ *
+ * Only a script that reproduces the flaw at the tip counts as script
+ * verification, and only then does the base run count: the label marks the
+ * flaw as already in the base when the script reproduces it at the base as
+ * well. A script that fails at the tip leaves the verdict to the disprover's
+ * reading; one that fails at the base leaves the finding introduced. A failed
+ * run never makes a finding count as already in the base, and a run that
+ * the environment kept from running (`rerunOutcome()` `not_run`) is never
+ * evidence either way.
+ *
+ * A script that runs the changed code (`script.runsCode`) is an executed
+ * check, and its result decides against the disprover's word: an executed
+ * check that reproduces the flaw behind a disproof, or that runs clean behind
+ * the confirmation of a behavior finding (`options.behavior`), leaves the
+ * finding `unverified`. `evidenceKind` records what the verdict rests on.
  */
 export function decideVerdict(
   output: VerifyOutput,
@@ -357,27 +528,35 @@ export function decideVerdict(
   toolErrors: readonly string[] = [],
   /** A whole-project run has no base, so `introduced` is unknown (`null`). */
   noBase = false,
+  options: DecideOptions = {},
 ): VerdictDecision {
   const parts = [output.evidence.trim()];
   const newFlaw = noBase ? null : true;
   const changes = output.severityChanges?.length ? { severityChanges: output.severityChanges } : {};
+  const runsCode = output.script?.runsCode === true;
+  const reading = { verification: "code-reading" as const, evidenceKind: "reading" as const };
+  const unverified = (note: string): VerdictDecision => {
+    parts.push(note);
+    return {
+      verdict: "unverified",
+      verification: output.verification,
+      evidenceKind: "reading",
+      introduced: newFlaw,
+      evidence: parts.join("\n").trim(),
+    };
+  };
   if (output.verdict === "intent_question") {
     const question = output.question?.trim() ?? "";
     if (question === "") {
-      parts.push(
+      return unverified(
         "The disprover asked about intent but gave no question, so the engine leaves the finding pending.",
       );
-      return {
-        verdict: "unverified",
-        verification: output.verification,
-        introduced: newFlaw,
-        evidence: parts.join("\n").trim(),
-      };
     }
     return {
       verdict: "intent_question",
       question,
       verification: output.verification,
+      evidenceKind: "reading",
       introduced: newFlaw,
       evidence: parts.join("\n"),
       ...changes,
@@ -387,6 +566,7 @@ export function decideVerdict(
     return {
       verdict: "unverified",
       verification: output.verification,
+      evidenceKind: "reading",
       introduced: newFlaw,
       evidence: parts.join("\n"),
     };
@@ -394,35 +574,67 @@ export function decideVerdict(
   if (output.verdict === "disproved") {
     const problem = disproofProblem(output, toolErrors);
     if (problem) {
-      parts.push(
+      return unverified(
         `${problem} The engine doesn't accept the disproof and leaves the finding pending.`,
       );
-      return {
-        verdict: "unverified",
-        verification: output.verification,
-        introduced: newFlaw,
-        evidence: parts.join("\n").trim(),
-      };
+    }
+    if (claimsByDesign(output)) {
+      const designProblem =
+        options.design?.problem ??
+        (options.design ? null : "The engine couldn't check a citation for this disproof.");
+      if (designProblem) {
+        parts.push(
+          `${designProblem} A disproof that rules the behavior intended needs the statement of intent, an ADR, or code at the base, so the engine asks a person.`,
+        );
+        return {
+          verdict: "intent_question",
+          question: designQuestion(output.evidence),
+          verification: output.verification,
+          evidenceKind: "reading",
+          introduced: newFlaw,
+          evidence: parts.join("\n"),
+        };
+      }
+    }
+    let evidenceKind: EvidenceKind = "reading";
+    if (tip && runsCode) {
+      parts.push(describeRun("tip", tip));
+      const atTip = rerunOutcome(tip);
+      if (atTip === "reproduced") {
+        return unverified(
+          "The disprover's executed check reproduced the flaw at the tip, which contradicts the disproof, so the engine leaves the finding pending.",
+        );
+      }
+      if (atTip === "clean") evidenceKind = "executed";
+      else
+        parts.push(
+          atTip === "not_run"
+            ? NOT_RUN_NOTE
+            : "The executed check failed to run, so the disproof rests on code reading.",
+        );
     }
     return {
       verdict: "disproved",
-      verification: output.verification,
+      verification: evidenceKind === "executed" ? "script" : output.verification,
+      evidenceKind,
       introduced: newFlaw,
       evidence: parts.join("\n"),
     };
   }
   let verification: "script" | "code-reading" = output.verification;
+  let evidenceKind: EvidenceKind = "reading";
   let presentAtBase = !noBase && output.presentAtBase;
   if (tip) {
     parts.push(describeRun("tip", tip));
-    const atTip = classifyRun(tip);
+    const atTip = rerunOutcome(tip);
     if (atTip === "reproduced") {
       verification = "script";
-      const atBase = base ? classifyRun(base) : "failed";
+      evidenceKind = runsCode ? "executed" : "static-script";
+      const atBase = base ? rerunOutcome(base) : "failed";
       if (base) parts.push(describeRun("base", base));
       if (noBase) {
         presentAtBase = false;
-      } else if (atBase === "failed") {
+      } else if (atBase === "failed" || atBase === "not_run") {
         presentAtBase = false;
         parts.push(
           "The script didn't run at the base, so the engine treats the flaw as introduced.",
@@ -430,29 +642,29 @@ export function decideVerdict(
       } else {
         presentAtBase = atBase === "reproduced";
       }
+    } else if (atTip === "clean" && runsCode && options.behavior) {
+      return unverified(
+        "The disprover's executed check ran the code and didn't reproduce the flaw, so the engine doesn't confirm this behavior finding and leaves it pending.",
+      );
     } else {
-      verification = "code-reading";
+      ({ verification, evidenceKind } = reading);
       parts.push(
         atTip === "clean"
           ? "The script didn't reproduce the flaw when the engine reran it, so the verdict rests on code reading."
-          : "The script failed to run, so the verdict rests on the disprover's code reading.",
+          : atTip === "not_run"
+            ? NOT_RUN_NOTE
+            : "The script failed to run, so the verdict rests on the disprover's code reading.",
       );
     }
-  }
-  if (presentAtBase) {
-    return {
-      verdict: "confirmed",
-      verification,
-      introduced: false,
-      evidence: parts.join("\n"),
-      ...(output.severity ? { severity: output.severity } : {}),
-      ...changes,
-    };
+  } else if (verification === "script") {
+    // A script the engine didn't rerun is the disprover's word, not evidence.
+    ({ verification, evidenceKind } = reading);
   }
   return {
     verdict: "confirmed",
     verification,
-    introduced: newFlaw,
+    evidenceKind,
+    introduced: presentAtBase ? false : newFlaw,
     evidence: parts.join("\n"),
     ...(output.severity ? { severity: output.severity } : {}),
     ...changes,
@@ -468,6 +680,8 @@ export interface VerifyDeps {
   intent?: RunIntent | undefined;
   /** The other reports in the finding's cluster, which the disprover answers one by one. */
   members?: readonly Finding[];
+  /** How the rerun checkout gets the project's dependencies, for the prompt. */
+  environment?: ScriptEnvironmentPrompt;
   runner: CommandRunner;
   range: RangeInfo;
   policy: PolicyFile;
@@ -532,6 +746,7 @@ export async function verifyFinding(
     ...(deps.related ? { related: deps.related } : {}),
     intent: deps.intent,
     ...(deps.members ? { members: deps.members } : {}),
+    ...(deps.environment ? { environment: deps.environment } : {}),
   });
   const answer = await deps.callDisprover(vendor, finding, {
     prompt,
@@ -546,8 +761,11 @@ export async function verifyFinding(
 }
 
 /**
- * Turns a disprover's answer for one finding into a result: reruns the
- * reproduction script the answer names, and combines the two.
+ * Turns a disprover's answer for one finding into a result: checks the
+ * citation of a disproof that rules the behavior intended, reruns the
+ * script the answer names, and combines them. A confirmation's script
+ * reruns at the tip, and at the base when it reproduced. A disproof's script
+ * reruns at the tip only when it runs the code, as an executed check.
  */
 export async function judgeAnswer(
   finding: Finding,
@@ -560,18 +778,28 @@ export async function judgeAnswer(
   scratchDir: string,
   deps: Pick<VerifyDeps, "runner" | "signal" | "inScriptCheckout"> & {
     baseWorktree?: Pick<BaseWorktree, "ensure"> | null;
+    /** The checkout the disprover read and the run's intent, for citations. */
+    range?: Pick<RangeInfo, "repoPath">;
+    intent?: RunIntent | undefined;
   },
 ): Promise<VerifyResult> {
   let tipRun: ScriptRun | null = null;
   let baseRun: ScriptRun | null = null;
-  if (answer.output.script && answer.output.verdict === "confirmed") {
-    const script = answer.output.script;
+  const script = answer.output.script;
+  const rerun =
+    script &&
+    (answer.output.verdict === "confirmed" ||
+      (answer.output.verdict === "disproved" && script.runsCode === true));
+  if (script && rerun) {
     const run = async (side: "tip" | "base"): Promise<ScriptRun> => {
       try {
         return await deps.inScriptCheckout(side, (dir) =>
           runReproScript(deps.runner, scratchDir, script, dir, undefined, deps.signal),
         );
       } catch (error) {
+        if (error instanceof ScriptEnvironmentError) {
+          return { ...failedRun(error.message), environmentError: error.message };
+        }
         return failedRun(`The engine couldn't run the script: ${(error as Error).message}`);
       } finally {
         throwIfAborted(deps.signal);
@@ -579,9 +807,24 @@ export async function judgeAnswer(
     };
     tipRun = await run("tip");
     // The base comparison counts only after the script reproduced at the tip.
-    if (deps.baseWorktree !== null && classifyRun(tipRun) === "reproduced") {
+    if (
+      answer.output.verdict === "confirmed" &&
+      deps.baseWorktree !== null &&
+      classifyRun(tipRun) === "reproduced"
+    ) {
       baseRun = await run("base");
     }
+  }
+  let design: DecideOptions["design"];
+  if (claimsByDesign(answer.output)) {
+    const baseDir = deps.baseWorktree ? await deps.baseWorktree.ensure().catch(() => null) : null;
+    design = {
+      problem: await checkDesignCitation(answer.output, {
+        intent: deps.intent,
+        tipDir: deps.range?.repoPath ?? scratchDir,
+        baseDir,
+      }),
+    };
   }
   return {
     findingId: finding.id,
@@ -593,6 +836,10 @@ export async function judgeAnswer(
       baseRun,
       answer.toolErrors ?? [],
       deps.baseWorktree === null,
+      {
+        behavior: isBehaviorImpact(finding.severityFields),
+        ...(design ? { design } : {}),
+      },
     ),
     tipRun,
     baseRun,

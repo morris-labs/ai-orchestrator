@@ -146,9 +146,37 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
               description:
                 "The script's text, when you couldn't write the file. The engine writes it to path.",
             },
+            runsCode: {
+              type: "boolean",
+              description:
+                "True when the script runs the changed code (imports it, calls it, or starts the program); false when it only reads source text.",
+            },
           },
         },
       ],
+    },
+    disproofBasis: {
+      enum: ["cannot_happen", "by_design"],
+      description:
+        "With disproved only: cannot_happen when the failure can't occur; by_design when it occurs and is intended, which needs designCitation.",
+    },
+    designCitation: {
+      type: "object",
+      description:
+        "With a by_design disproof only: the source that makes the behavior intended. The engine checks that quote appears there.",
+      required: ["source", "location", "quote"],
+      properties: {
+        source: {
+          enum: ["intent", "adr", "base_code"],
+          description:
+            "intent: the statement of intent. adr: an architecture decision record. base_code: code or docs at the base checkout.",
+        },
+        location: {
+          type: "string",
+          description: "The file path relative to the repository, or intent.",
+        },
+        quote: { type: "string", description: "The exact words from the source." },
+      },
     },
     members: {
       type: "array",

@@ -19,6 +19,22 @@ export const ImpactSchema = z.enum([
 ]);
 export type Impact = z.infer<typeof ImpactSchema>;
 
+/**
+ * The impacts that a running program shows: a disprover prefers a check that
+ * runs the changed code for these over reading it.
+ */
+export const BEHAVIOR_IMPACTS: readonly Impact[] = [
+  "stored_data_lost_or_corrupted",
+  "access_without_authorization",
+  "request_fails",
+  "wrong_result",
+];
+
+/** True when a finding's impact is a runtime behavior (`BEHAVIOR_IMPACTS`). */
+export function isBehaviorImpact(fields: { impact: Impact } | undefined | null): boolean {
+  return !!fields && BEHAVIOR_IMPACTS.includes(fields.impact);
+}
+
 /** Who can make the failure happen, and with what steps. */
 export const ReachSchema = z.enum([
   "default_path",

@@ -484,6 +484,13 @@ export class RunContext {
   ): Promise<void> {
     const previous = finding.verdict;
     Object.assign(finding, patch, { verdict });
+    // A verdict that names how it was reached and not what it rests on, such
+    // as a triage or a cluster member's, rests on reading unless a script
+    // reproduced it. A pending finding rests on nothing yet.
+    if (verdict === "pending") delete finding.evidenceKind;
+    else if (patch.verification !== undefined && patch.evidenceKind === undefined) {
+      finding.evidenceKind = patch.verification === "script" ? "static-script" : "reading";
+    }
     // A whole-project run has no base, so whether a flaw is new is unknown.
     if (this.state.request.scope === "whole") finding.introduced = null;
     if (evidence) finding.evidence = evidence;

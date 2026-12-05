@@ -196,6 +196,68 @@ describe("disprover prompts' reproduction scripts", () => {
       }
     }
   });
+
+  it("say that a script can run the project's code when the rerun checkout has its dependencies", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    const setup = { kind: "setup" as const, setup: ["pnpm install --frozen-lockfile --offline"] };
+    const linked = { kind: "linked" as const, setup: [] };
+    for (const environment of [setup, linked]) {
+      for (const prompt of [
+        disproverPrompt({ ...base, finding, environment }),
+        disproverPrompt({ ...base, finding, environment, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding], environment }),
+      ]) {
+        expect(prompt).not.toContain("without installed dependencies");
+        expect(prompt).toMatch(/import the changed code/);
+        expect(prompt).toContain("runsCode");
+      }
+    }
+    expect(disproverPrompt({ ...base, finding, environment: setup })).toContain(
+      "pnpm install --frozen-lockfile --offline",
+    );
+  });
+
+  it("ask for an executed check, written before the verdict, for a behavior finding", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    const environment = { kind: "linked" as const, setup: [] };
+    const behavior = {
+      ...finding,
+      severityFields: {
+        impact: "wrong_result" as const,
+        reach: "ordinary_sequence" as const,
+        kind: "product_bug" as const,
+      },
+    };
+    const docs = {
+      ...finding,
+      severityFields: {
+        impact: "misleading_message" as const,
+        reach: "ordinary_sequence" as const,
+        kind: "docs" as const,
+      },
+    };
+    for (const prompt of [
+      disproverPrompt({ ...base, finding: behavior, environment }),
+      disproverPrompt({ ...base, finding: behavior, environment, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [behavior, docs], environment }),
+    ]) {
+      expect(prompt).toMatch(/executed check/);
+      expect(prompt).toMatch(/before you decide/);
+    }
+    expect(disproverPrompt({ ...base, finding: docs, environment })).not.toMatch(/executed check/);
+  });
+
+  it("ask a disproof by design for a citation", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    for (const prompt of [
+      disproverPrompt({ ...base, finding }),
+      disproverPrompt({ ...base, finding, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [finding] }),
+    ]) {
+      expect(prompt).toContain("designCitation");
+      expect(prompt).toContain("by_design");
+    }
+  });
 });
 
 describe("disprover prompts of a whole-project run", () => {
