@@ -1,9 +1,15 @@
 // Flow reviewers: a run's first round can add reviewers that read by feature
 // flow, each with an explicit file list and a brief, beside the file groups.
-import type { FileGroup, FlowReview } from "@aio/contracts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { FileGroup, FlowReview, Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
+import type { VendorAdapter } from "../../src/core.js";
 import { FLOW_REVIEW_RULE, finderPrompt } from "../../src/prompts/templates.js";
+import { RunStore } from "../../src/run/store.js";
 import { planFlowReviews } from "../../src/state/profiles.js";
+import { runFind } from "../../src/state/steps.js";
+import { makeRun } from "./harness.js";
 
 function group(id: string, files: string[]): FileGroup {
   return {
@@ -108,5 +114,75 @@ describe("a flow's files", () => {
       "src/auth/pin.ts",
       "src/auth/routes.ts",
     ]);
+  });
+});
+
+/** A fake adapter whose review and continuation calls go to `review`. */
+function adapter(
+  vendor: Vendor,
+  handlers: { review: (request: { prompt: string }) => unknown },
+): VendorAdapter {
+  const review = async (request: { prompt: string; model?: string }) => ({
+    output: await handlers.review(request),
+    model: request.model ?? vendor,
+    sessionId: "session",
+    tokens: { in: 1, out: 1 },
+    usage: [],
+    premiumRequests: 0,
+    costEstimate: 0,
+  });
+  return {
+    vendor,
+    review,
+    continueReview: review,
+    detectLimit: () => null,
+  } as unknown as VendorAdapter;
+}
+
+/** A build's fixer, as an older engine's saved request carries it. */
+const FIXER = {
+  placement: {
+    seat: "developer",
+    vendor: "claude",
+    tier: "medium",
+    effort: "high",
+    sources: { vendor: "role", tier: "role", effort: "role" },
+    fresh: true,
+  },
+  context: "Task T1.",
+};
+
+describe("a stand-alone run's flow reviewers", () => {
+  const signIn = flow("M1", ["src/auth/**"]);
+  const reviewer = (prompts: string[]) =>
+    adapter("claude", {
+      review: ({ prompt }) => {
+        prompts.push(prompt);
+        return { findings: [], ledger: [] };
+      },
+    });
+
+  it("review the first round from the request's own flows, with no build", async () => {
+    const prompts: string[] = [];
+    const { ctx } = await makeRun({
+      adapters: { claude: reviewer(prompts) },
+      request: { flowReviews: [signIn] },
+    });
+    expect(ctx.state.request.build).toBeUndefined();
+    ctx.state.round = 1;
+    ctx.state.roles.reviewer = ["claude"];
+    await runFind(ctx, groups);
+    expect(prompts.filter((p) => p.includes('Review the "Flow M1" flow'))).toHaveLength(1);
+  });
+
+  it("resume a saved run whose flows sit in its build option", async () => {
+    const { ctx } = await makeRun({ adapters: { claude: reviewer([]) } });
+    const store = new RunStore(ctx.store.projectRoot, ctx.state.id);
+    const build = { buildId: "01M8SGJR43MB3TZKADDSC2T0B8", fixer: FIXER, flowReviews: [signIn] };
+    const saved = { ...ctx.state, request: { ...ctx.state.request, build } };
+    writeFileSync(join(store.dir, "state.json"), JSON.stringify(saved));
+    const loaded = await store.loadState();
+    expect(loaded.request.flowReviews).toEqual([signIn]);
+    expect(loaded.request.build).not.toHaveProperty("flowReviews");
   });
 });

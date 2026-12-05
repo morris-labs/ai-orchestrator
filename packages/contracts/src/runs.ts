@@ -286,8 +286,9 @@ export const BuildRunOptionSchema = z.object({
     })
     .optional(),
   /**
-   * Reviewers that read by feature flow, such as one per milestone, beside
-   * the file group reviewers of the run's first round. Absent means none.
+   * Deprecated: where older engines stored the run's flow reviewers.
+   * Parsing a request or a run state moves it to the request's own
+   * `flowReviews`, so read that field instead. See `liftBuildFlowReviews`.
    */
   flowReviews: z.array(FlowReviewSchema).optional(),
 });
@@ -381,12 +382,42 @@ export const ResolvedRunRequestSchema = z.object({
    */
   singleVendor: VendorSchema.optional(),
   /**
+   * Reviewers that read by feature flow, such as one per build milestone,
+   * beside the file group reviewers of the run's first round. A stand-alone
+   * run can name them as well as a build's run. Absent means none.
+   */
+  flowReviews: z.array(FlowReviewSchema).optional(),
+  /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
    */
   build: BuildRunOptionSchema.optional(),
 });
 export type ResolvedRunRequest = z.infer<typeof ResolvedRunRequestSchema>;
+
+/**
+ * Moves flow reviewers from the `build` option, where older engines
+ * stored them, to the request's own `flowReviews`, so a saved run state or
+ * an older engine request still loads and resumes with its flows. Flows the
+ * request names at the top level win. Parsing again changes nothing.
+ */
+export function liftBuildFlowReviews<
+  T extends {
+    flowReviews?: FlowReview[] | undefined;
+    build?: { flowReviews?: FlowReview[] | undefined } | undefined;
+  },
+>(r: T): T {
+  if (r.build?.flowReviews === undefined) return r;
+  const { flowReviews: legacy, ...build } = r.build;
+  return { ...r, flowReviews: r.flowReviews ?? legacy, build };
+}
+
+/**
+ * The link capability of a server that forwards a run request's
+ * `flowReviews` for a stand-alone run. An older server drops the field, so a
+ * client sends it only to a server that lists this.
+ */
+export const RUN_FLOW_REVIEWS_CAPABILITY = "runs.flow-reviews.v1";
 
 /**
  * The link capability of a server that honours a run request's
@@ -545,7 +576,8 @@ export const EngineRunCreateSchema = RunRequestFieldsSchema.extend({
   runId: RunIdSchema,
 })
   .superRefine(refuseConflictingRequest)
-  .transform(resolveRequest);
+  .transform(resolveRequest)
+  .transform(liftBuildFlowReviews);
 export type EngineRunCreate = z.infer<typeof EngineRunCreateSchema>;
 
 export const StopReasonSchema = z.enum([
@@ -642,7 +674,7 @@ export const RunStateSchema = z.object({
   projectId: z.string().min(1),
   boxId: z.string().min(1).optional(),
   container: z.string().min(1),
-  request: ResolvedRunRequestSchema,
+  request: ResolvedRunRequestSchema.transform(liftBuildFlowReviews),
   status: RunStatusSchema,
   stage: StageSchema,
   /** 0 until the first find stage starts. */

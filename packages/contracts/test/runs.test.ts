@@ -595,3 +595,74 @@ describe("the build option", () => {
     ).toThrow(/seat/);
   });
 });
+
+describe("flow reviews", () => {
+  const flow = { id: "M1", title: "Sign-in", files: ["src/auth/**"], brief: "Check sign-in." };
+  const build = {
+    buildId: BUILD,
+    fixer: {
+      placement: {
+        seat: "developer",
+        vendor: "claude",
+        tier: "medium",
+        effort: "high",
+        sources: { vendor: "role", tier: "role", effort: "role" },
+        fresh: true,
+      },
+      context: "Task T1.",
+    },
+  };
+
+  it("are absent unless a request names them", () => {
+    expect(RunRequestSchema.parse(runRequest)).not.toHaveProperty("flowReviews");
+  });
+
+  it("reach a stand-alone run without a build", () => {
+    const parsed = RunRequestSchema.parse({ ...runRequest, flowReviews: [flow] });
+    expect(parsed.flowReviews).toEqual([flow]);
+    expect(parsed).not.toHaveProperty("build");
+    expect(EngineRunCreateSchema.parse({ ...parsed, runId: RUN }).flowReviews).toEqual([flow]);
+  });
+
+  it("refuse a flow without files or with a bad id", () => {
+    for (const bad of [
+      { ...flow, files: [] },
+      { ...flow, id: "M 1" },
+    ]) {
+      expect(RunRequestSchema.safeParse({ ...runRequest, flowReviews: [bad] }).success).toBe(false);
+    }
+  });
+
+  it("move from the build option of an older engine request to the top level", () => {
+    const create = EngineRunCreateSchema.parse({
+      ...runRequest,
+      runId: RUN,
+      build: { ...build, flowReviews: [flow] },
+    });
+    expect(create.flowReviews).toEqual([flow]);
+    expect(create.build).toEqual(build);
+  });
+
+  it("move from the build option of a saved run state to the top level", () => {
+    const saved = {
+      ...runState,
+      request: { ...runState.request, build: { ...build, flowReviews: [flow] } },
+    };
+    const parsed = RunStateSchema.parse(JSON.parse(JSON.stringify(saved)));
+    expect(parsed.request.flowReviews).toEqual([flow]);
+    expect(parsed.request.build).toEqual(build);
+    expect(RunStateSchema.parse(parsed)).toEqual(parsed);
+  });
+
+  it("keep the top-level flows when a request names both places", () => {
+    const other = { ...flow, id: "M2" };
+    const create = EngineRunCreateSchema.parse({
+      ...runRequest,
+      runId: RUN,
+      flowReviews: [flow],
+      build: { ...build, flowReviews: [other] },
+    });
+    expect(create.flowReviews).toEqual([flow]);
+    expect(create.build).toEqual(build);
+  });
+});

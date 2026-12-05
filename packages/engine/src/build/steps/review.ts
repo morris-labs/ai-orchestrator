@@ -286,8 +286,8 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       depth: settings.depth,
       modelTier: settings.modelTier,
       ...(settings.roundCap !== undefined ? { roundCap: settings.roundCap } : {}),
+      ...(flows.length > 0 ? { flowReviews: flows } : {}),
       build: {
-        ...(flows.length > 0 ? { flowReviews: flows } : {}),
         buildId: ctx.state.id,
         fixer: {
           placement: { ...placement, fresh: session === undefined },
