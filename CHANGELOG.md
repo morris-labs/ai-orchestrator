@@ -6,6 +6,19 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review benchmark in `tools/review-bench`. It freezes two cases, the T4
+  pipeline and baseline apps, as Git bundles with answer keys of 15 and 12
+  bugs from a blind bug hunt, a held-out acceptance suite, and a saved deep
+  run. The `review-bench score` command reads a run folder, with no model
+  calls, and reports recall by severity, the missed and disproved key bugs,
+  each key bug's rank in the verify order and in the final list, severity
+  accuracy, confirmed findings outside the key, and cost in weighted tokens,
+  calls by role, and wall time. The `review-bench run` command starts a
+  read-only, one-round benchmark review through `aio review start` and
+  refuses to start without a budget.
+
 ## [3.12.0] - 2026-12-05
 
 ### Added
