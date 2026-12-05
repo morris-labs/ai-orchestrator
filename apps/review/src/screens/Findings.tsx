@@ -33,6 +33,7 @@ import { commitUrl } from "./runModel.js";
 import {
   EXPORT_FORMATS,
   disputeText,
+  evidenceLabel,
   exportFileName,
   renderExport,
   type ExportedFinding,
@@ -146,7 +147,7 @@ function FindingDetail({
         <dt>Verdict</dt>
         <dd>
           {f.verdict}
-          {f.verification ? ` (${f.verification})` : ""}
+          {evidenceLabel(f)}
           {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
           {f.followUpReason ? " (needs follow-up: no vendor would check it)" : ""}
           {f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : ""}

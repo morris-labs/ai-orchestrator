@@ -1,4 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { evidenceKindOf, evidenceKindText } from "../src/index.js";
+
+describe("evidenceKindOf", () => {
+  it("reads a verdict's evidence kind, and an older finding's from its verification", () => {
+    expect(
+      evidenceKindOf({ verdict: "confirmed", verification: "script", evidenceKind: "executed" }),
+    ).toBe("executed");
+    expect(evidenceKindOf({ verdict: "fixed", verification: "script" })).toBe("static-script");
+    expect(evidenceKindOf({ verdict: "disproved", verification: "code-reading" })).toBe("reading");
+    expect(evidenceKindOf({ verdict: "pending", verification: null })).toBeNull();
+    expect(evidenceKindOf({ verdict: "waived", verification: "script" })).toBeNull();
+    expect(evidenceKindText("static-script")).toBe("static script");
+  });
+});
 import {
   FindingInputSchema,
   FindingSchema,

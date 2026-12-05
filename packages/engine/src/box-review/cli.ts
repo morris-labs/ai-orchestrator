@@ -8,6 +8,8 @@ import {
   BUILD_SOCKET_ENV,
   coverageLines,
   rankFindings,
+  evidenceKindOf,
+  evidenceKindText,
   stopReasonText,
   runIntentFromFlags,
   ProfileSchema,
@@ -206,7 +208,9 @@ export function formatResult({ run, findings, coverage }: BrokerReviewRunRespons
   );
   for (const { finding: f, members } of ranked) {
     const also = members.length > 0 ? ` (also ${members.map((m) => m.id).join(", ")})` : "";
-    lines.push(`  ${f.id} ${f.severity} ${f.verdict}${location(f)} ${f.title}${also}`);
+    const kind = evidenceKindOf(f);
+    const rests = kind ? ` (${evidenceKindText(kind)})` : "";
+    lines.push(`  ${f.id} ${f.severity} ${f.verdict}${rests}${location(f)} ${f.title}${also}`);
   }
   const questions = findings.filter((f) => f.verdict === "pending" && f.intentQuestion);
   if (questions.length > 0) {

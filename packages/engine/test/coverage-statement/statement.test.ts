@@ -228,7 +228,8 @@ describe("buildCoverageStatement", () => {
       clusters: 1,
       clusterMembers: 1,
       verified: 3,
-      scriptChecks: { total: 1, passed: 0, failed: 0, notRun: 1 },
+      scriptChecks: { total: 1, reproduced: 0, clean: 0, failed: 0, notRun: 1 },
+      evidence: { executed: 0, staticScript: 1, reading: 2 },
       confirmed: 0,
       fixed: 2,
       disproved: 1,
@@ -244,7 +245,7 @@ describe("buildCoverageStatement", () => {
     expect(s.cleanWithheld.join(" ")).toMatch(/1 finding at P1 or P2 has no verdict/);
   });
 
-  it("counts script checks by what their reruns did, and never says a failed one ran the change", () => {
+  it("counts script checks by what their reruns did, and never counts the environment as a result", () => {
     const run = (exitCode: number, extra: Record<string, unknown> = {}) => ({
       exitCode,
       timedOut: false,
@@ -268,33 +269,75 @@ describe("buildCoverageStatement", () => {
     const withRuns = (runs: CoverageRecords["rounds"][number]["verify"]) =>
       buildCoverageStatement({ ...base, rounds: [{ ...base.rounds[0]!, verify: runs }] });
 
-    const failed = withRuns([
+    // Exit 1 is how a script says the flaw reproduced; it isn't a failure.
+    const counted = withRuns([
       verify("F-0001", "script", run(1)),
-      verify("F-0002", "script", run(1)),
-      verify("F-0003", "script", run(127, { notStarted: true })),
+      verify("F-0002", "code-reading", run(2)),
+      verify("F-0003", "code-reading", run(127, { notStarted: true })),
       verify("F-0004", "script", null),
-      verify("F-0006", "code-reading", run(0)),
+      verify("F-0005", "code-reading", run(0)),
+      verify("F-0006", "code-reading", run(1, { output: "Error: Cannot find module 'hono'" })),
+      verify(
+        "F-0007",
+        "code-reading",
+        run(127, { notStarted: true, environmentError: "The setup command failed." }),
+      ),
+      verify("F-0008", "code-reading", null),
     ]);
-    expect(failed.candidates.scriptChecks).toEqual({ total: 4, passed: 0, failed: 2, notRun: 2 });
-    const behavior = failed.notChecked.find((n) => n.startsWith("Behavior"));
+    expect(counted.candidates.scriptChecks).toEqual({
+      total: 7,
+      reproduced: 1,
+      clean: 1,
+      failed: 1,
+      notRun: 4,
+    });
+    const behavior = counted.notChecked.find((n) => n.startsWith("Behavior"));
     expect(behavior).toBe(
-      "Behavior: no executed check ran the change for this review. The reruns of 4 script checks failed or didn't run, so every verdict rests on code reading or a static check.",
+      "Behavior: no executed check ran the change for this review; every verdict rests on a static script or code reading.",
     );
 
     // A later record of the same finding replaces the earlier one.
-    const passed = withRuns([
+    const later = withRuns([
       verify("F-0001", "script", run(1)),
-      verify("F-0001", "script", run(0)),
-      verify("F-0002", "script", run(1, { timedOut: true })),
+      verify("F-0001", "code-reading", run(0)),
     ]);
-    expect(passed.candidates.scriptChecks).toEqual({ total: 2, passed: 1, failed: 1, notRun: 0 });
-    expect(passed.notChecked.find((n) => n.startsWith("Behavior"))).toBe(
-      "Behavior: no test ran the change for this review. The rerun of 1 script check passed, so it might have run the changed code; the other verdicts rest on code reading or a static check.",
-    );
+    expect(later.candidates.scriptChecks).toMatchObject({ total: 1, reproduced: 0, clean: 1 });
 
     const none = withRuns([]);
     expect(none.notChecked.find((n) => n.startsWith("Behavior"))).toBe(
       "Behavior: no executed check ran the change for this review; every verdict came from reading code.",
+    );
+  });
+
+  it("gives each evidence kind's share of the verdicts, and says which verdicts ran the code", () => {
+    const s = buildCoverageStatement(
+      records({
+        findings: [
+          finding("F-0001", {
+            verdict: "confirmed",
+            verification: "script",
+            evidenceKind: "executed",
+          }),
+          finding("F-0002", {
+            verdict: "disproved",
+            verification: "script",
+            evidenceKind: "executed",
+          }),
+          finding("F-0003", {
+            verdict: "confirmed",
+            verification: "script",
+            evidenceKind: "static-script",
+          }),
+          // Saved before evidence kinds: a script verification counts as static.
+          finding("F-0004", { verdict: "fixed", verification: "script" }),
+          finding("F-0005", { verdict: "confirmed", verification: "code-reading" }),
+          finding("F-0006", { verdict: "pending", verification: null }),
+        ],
+      }),
+    );
+    expect(s.candidates.evidence).toEqual({ executed: 2, staticScript: 2, reading: 1 });
+    expect(s.notChecked.find((n) => n.startsWith("Behavior"))).toBe(
+      "Behavior: 2 of 5 verdicts rest on an executed check that ran the changed code; the others rest on a static script or code reading. No test suite ran the change for this review.",
     );
   });
 

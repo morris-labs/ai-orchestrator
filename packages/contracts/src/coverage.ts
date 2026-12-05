@@ -124,17 +124,30 @@ export const CoverageCandidatesSchema = z.object({
   /** Findings with a verdict from a disprover, a confirmer, or their cluster. */
   verified: CountSchema,
   /**
-   * The disprovers' script checks, by what the engine's rerun of each at the
-   * tip did: `passed` exited 0; `failed` exited non-zero, timed out, or was
-   * killed; `notRun` never started or has no rerun record. A script check
-   * can be a static check over source text, so only a rerun that passed
-   * might have run the changed code.
+   * The disprovers' scripts, by what the engine's rerun of each at the tip
+   * did: `reproduced` exited 1, the script's sign that the flaw reproduced;
+   * `clean` exited 0; `failed` crashed, timed out, was killed, or exited
+   * with another code; `notRun` never ran, because the script was missing,
+   * the rerun checkout couldn't be set up, or the script couldn't load an
+   * installed dependency. Neither `failed` nor `notRun` is evidence about a
+   * finding.
    */
   scriptChecks: z.object({
     total: CountSchema,
-    passed: CountSchema,
+    reproduced: CountSchema,
+    clean: CountSchema,
     failed: CountSchema,
     notRun: CountSchema,
+  }),
+  /**
+   * What the verdicts (confirmed, fixed, and disproved) rest on, by
+   * `evidenceKindOf()`: an executed check that ran the changed code, a
+   * static script over source text, or reading.
+   */
+  evidence: z.object({
+    executed: CountSchema,
+    staticScript: CountSchema,
+    reading: CountSchema,
   }),
   confirmed: CountSchema,
   fixed: CountSchema,
@@ -399,10 +412,18 @@ export function coverageLines(s: CoverageStatement): string[] {
         : ""
     }; ${c.verified} verified: ${c.confirmed} confirmed, ${c.fixed} fixed, ${c.disproved} disproved, ${c.waived} waived; ${c.belowFloor} below the floor, ${c.unverified} unverified, ${count(c.intentQuestions, "intent question")}, ${count(c.followUps, "follow-up")}.`,
   );
+  const e = c.evidence;
+  const verdicts = e.executed + e.staticScript + e.reading;
+  if (verdicts > 0) {
+    const share = (n: number) => `${Math.round((100 * n) / verdicts)}%`;
+    out.push(
+      `Evidence: ${count(verdicts, "verdict")}: ${e.executed} executed (${share(e.executed)}), ${e.staticScript} static script (${share(e.staticScript)}), ${e.reading} reading (${share(e.reading)}).`,
+    );
+  }
   const sc = c.scriptChecks;
   if (sc.total > 0) {
     out.push(
-      `Script checks: ${sc.total}, with ${sc.passed} ${sc.passed === 1 ? "rerun" : "reruns"} passed, ${sc.failed} failed, and ${sc.notRun} didn't run.`,
+      `Script reruns: ${sc.total}: ${sc.reproduced} reproduced the flaw, ${sc.clean} ran clean, ${sc.failed} failed, and ${sc.notRun} didn't run.`,
     );
   }
   out.push("Not checked:", ...s.notChecked.map((n) => `- ${n}`));

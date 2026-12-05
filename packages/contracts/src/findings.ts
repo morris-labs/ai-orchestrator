@@ -337,6 +337,17 @@ export function evidenceKindOf(
   return null;
 }
 
+const EVIDENCE_KIND_TEXT: Readonly<Record<EvidenceKind, string>> = {
+  executed: "executed check",
+  "static-script": "static script",
+  reading: "code reading",
+};
+
+/** An evidence kind in words, for a person. */
+export function evidenceKindText(kind: EvidenceKind): string {
+  return EVIDENCE_KIND_TEXT[kind];
+}
+
 /** A finding with defaults for the lists, `verification`, `evidence`, and `origin`. Outputs a `Finding`. */
 export const FindingInputSchema = z
   .object({
