@@ -267,7 +267,9 @@ describe("boxReviewMain", () => {
     expect(r.stdout).toContain(
       `Run ${RUN} finished: no confirmed findings left in what the run checked.`,
     );
-    expect(r.stdout).toContain("F-0001 P1 fixed src/mailer.ts:120-134 Retry loop never gives up");
+    expect(r.stdout).toContain(
+      "F-0001 P1 fixed (static script) src/mailer.ts:120-134 Retry loop never gives up",
+    );
     expect(r.stdout).toContain("F-0003 P1 confirmed");
     expect(r.stdout).not.toContain("F-0002");
   });
@@ -291,8 +293,8 @@ describe("boxReviewMain", () => {
     expect(text).toContain("  Not checked:");
     const ranked = lines.filter((l) => /^ {2}F-/.test(l));
     expect(ranked).toEqual([
-      "  F-0002 P1 confirmed src/mailer.ts:120-134 Undo returns 500 after an edit (also F-0003)",
-      "  F-0001 nit confirmed src/mailer.ts:120-134 Typo in a log line",
+      "  F-0002 P1 confirmed (static script) src/mailer.ts:120-134 Undo returns 500 after an edit (also F-0003)",
+      "  F-0001 nit confirmed (static script) src/mailer.ts:120-134 Typo in a log line",
     ]);
     expect(text).toContain("Confirmed findings: 3, in 2 items.");
   });

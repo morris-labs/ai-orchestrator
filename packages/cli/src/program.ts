@@ -21,6 +21,8 @@ import {
   RUN_INTENT_CAPABILITY,
   runIntentFromFlags,
   severityDispute,
+  evidenceKindOf,
+  evidenceKindText,
   coverageLines,
   rankFindings,
   stopReasonText,
@@ -595,7 +597,7 @@ function disputedVerdict(f: Finding): string {
  */
 function findingRows(findings: Finding[]) {
   return table(
-    ["ID", "SEV", "VERDICT", "ROUND", "LOCATION", "TITLE"],
+    ["ID", "SEV", "VERDICT", "EVIDENCE", "ROUND", "LOCATION", "TITLE"],
     rankFindings(findings).map(({ finding: f, members }) => [
       f.id,
       f.severity,
@@ -610,6 +612,7 @@ function findingRows(findings: Finding[]) {
               : f.floorBypassReason
                 ? `${f.verdict} (triage: sent to the fixer)`
                 : disputedVerdict(f),
+      ((kind) => (kind ? evidenceKindText(kind) : null))(evidenceKindOf(f)),
       f.round,
       f.file ? (f.lines ? `${f.file}:${f.lines[0]}-${f.lines[1]}` : f.file) : null,
       members.length > 0 ? `${f.title} (also ${members.map((m) => m.id).join(", ")})` : f.title,

@@ -3,6 +3,8 @@
 // screen with no server behind it.
 import {
   coverageLines,
+  evidenceKindOf,
+  evidenceKindText,
   introducedLabel,
   rankFindings,
   severityDispute,
@@ -77,6 +79,12 @@ function location(f: Finding): string {
   return `${f.file ?? "No location"}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}`;
 }
 
+/** ` (executed check)`: what the verdict rests on, or nothing for a finding without a verdict. */
+export function evidenceLabel(f: Finding): string {
+  const kind = evidenceKindOf(f);
+  return kind ? ` (${evidenceKindText(kind)})` : "";
+}
+
 /** ` (severity disputed: P2 to P3)` when a disprover lowered a P1 or P2, or nothing. */
 export function disputeText(f: Finding): string {
   const dispute = severityDispute(f);
@@ -86,7 +94,7 @@ export function disputeText(f: Finding): string {
 function verdictText(f: Finding): string {
   return [
     f.verdict,
-    f.verification ? ` (${f.verification})` : "",
+    evidenceLabel(f),
     f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : "",
     f.followUpReason ? " (needs follow-up: no vendor would check it)" : "",
     f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : "",

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { evidenceKindOf, type Finding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { RunStore } from "../../src/run/store.js";
@@ -84,6 +85,41 @@ describe("saved state compatibility", () => {
       continuations: false,
       sweep: false,
       batchVerify: false,
+    });
+  });
+
+  it("loads version 7 findings without an evidence kind, and keeps version 8 kinds", () => {
+    const saved = {
+      id: "F-0001",
+      fingerprint: "fp",
+      severity: "P2",
+      title: "Undo after an edit returns 500",
+      file: "src/undo.ts",
+      lines: [97, 105],
+      failureCase: "Complete, edit, Undo.",
+      category: "correctness",
+      introduced: true,
+      reportedBy: "claude-opus",
+      alsoReportedBy: [],
+      verdict: "confirmed",
+      verification: "script",
+      evidence: "Engine rerun at tip: exit 1.",
+      runId: "01JB0000000000000000000001",
+      round: 1,
+      groupId: "G01",
+      hunkIds: [],
+      origin: "reviewer",
+      history: [],
+    };
+    const [v7] = adaptFindings([saved], 7);
+    expect(v7).not.toHaveProperty("evidenceKind");
+    expect(evidenceKindOf(v7 as Finding)).toBe("static-script");
+    const [v8] = adaptFindings([{ ...saved, evidenceKind: "executed" }], 8);
+    expect(v8?.evidenceKind).toBe("executed");
+    const v8State = JSON.parse(readFileSync(join(fixtures, "v8.json"), "utf8"));
+    expect(adaptRunState(v8State).request.yieldRules).toEqual({
+      continuations: false,
+      sweep: true,
     });
   });
 

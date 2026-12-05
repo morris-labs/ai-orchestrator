@@ -51,6 +51,15 @@ a version 7 run, so it can't drop the run's choice of rules. The find stage's
 a skipped sweep's `sweep.json` file adds a `reason` field. Both are optional,
 so older files load unchanged.
 
+Version 8 adds the findings' `evidenceKind` field, and the disprover
+answer's `script.runsCode`, `disproofBasis`, and `designCitation` fields in
+saved calls. Older findings load unchanged, and `evidenceKindOf()` reads
+their kind from `verification`: `script` counts as `static-script`, and
+`code-reading` as `reading`. A script rerun in a round's `verify.json` file
+can carry an `environmentError` field. An engine that knows only version 7
+refuses a version 8 run, so it can't strip the evidence kinds from its
+findings.
+
 The cluster step before verify adds the `clusters`, `clustered`, `split`, and
 `answeredBy` fields to a round's `verify-batches.json` and
 `sweep-verify-batches.json` files, and records each member's representative

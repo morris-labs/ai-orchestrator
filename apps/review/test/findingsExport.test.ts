@@ -182,6 +182,7 @@ describe("intent questions and disputed severity in the exports", () => {
     };
     const md = findingsMarkdown(data);
     expect(md).toContain("intent question: The brief counts from the last completion.");
+    expect(md).toContain("confirmed (code reading)");
     expect(md).toContain("severity disputed: P2 to P3");
   });
 });

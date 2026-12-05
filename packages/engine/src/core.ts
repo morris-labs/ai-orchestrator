@@ -238,9 +238,36 @@ export const VerifyOutputSchema = z.object({
        * engine writes it to `path` when the file doesn't exist.
        */
       content: z.string().min(1).optional(),
+      /**
+       * True when the script runs the changed code: it imports it, calls
+       * it, or starts the program. False or absent when it only inspects
+       * source text. Only a script that runs the code makes executed
+       * evidence.
+       */
+      runsCode: z.boolean().optional(),
     })
     .nullable()
     .default(null),
+  /**
+   * With `disproved`: why the finding is wrong. `cannot_happen`: the failure
+   * case can't occur. `by_design`: it occurs, and it is the intended
+   * behavior, which needs `designCitation`.
+   */
+  disproofBasis: z.enum(["cannot_happen", "by_design"]).optional(),
+  /**
+   * With a `by_design` disproof: the source of intent that makes the behavior
+   * intended. `intent`: the run's statement of intent. `adr`: an
+   * architecture decision record. `base_code`: code or docs that existed at
+   * the base. `quote` must appear in that source; the engine checks it.
+   */
+  designCitation: z
+    .object({
+      source: z.enum(["intent", "adr", "base_code"]),
+      /** A file path, with a line when it helps; `intent` for the statement of intent. */
+      location: z.string(),
+      quote: z.string(),
+    })
+    .optional(),
   /**
    * A verdict for each other report in the finding's cluster: `differs` when
    * the report describes another flaw, so the engine checks it on its own.

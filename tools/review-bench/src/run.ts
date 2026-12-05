@@ -73,3 +73,78 @@ export function planStart(o: StartOptions): string[] {
     ...(o.extra ?? []),
   ];
 }
+
+/** The `aio review start` options that an engine start takes, and the request field each sets. */
+const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
+  "--depth": "depth",
+  "--tier": "modelTier",
+  "--verify-floor": "verifyFloor",
+  "--vendor": "singleVendor",
+};
+
+export interface EngineStartOptions extends StartOptions {
+  /** The run's ID, a ULID that the caller mints. */
+  runId: string;
+  /** The text of `intentFile`, which the caller reads. */
+  intentText?: string;
+}
+
+/**
+ * The body of the engine's `POST /api/v1/runs` that starts the case's run
+ * without the server: the same bounds as `planStart` (read-only, one round,
+ * the case's exact range, and the budget), the run ID, and the statement of
+ * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`, and
+ * `--vendor`. Throws when the budget names no limit or `extra` holds another
+ * option. The engine checks the rest of the request.
+ */
+export function planEngineStart(o: EngineStartOptions): Record<string, unknown> {
+  planStart({ ...o, extra: [] });
+  const options: Record<string, string> = {};
+  const extra = [...(o.extra ?? [])];
+  while (extra.length > 0) {
+    const arg = extra.shift() as string;
+    const eq = arg.indexOf("=");
+    const flag = eq < 0 ? arg : arg.slice(0, eq);
+    if (RESERVED.includes(flag)) {
+      throw new Error(`The runner sets ${flag} itself; leave it out of the extra options.`);
+    }
+    const field = ENGINE_OPTIONS[flag];
+    if (!field) {
+      throw new Error(
+        `With --engine, the extra options take only ${Object.keys(ENGINE_OPTIONS).join(", ")}; ${flag} isn't one.`,
+      );
+    }
+    const value = eq < 0 ? extra.shift() : arg.slice(eq + 1);
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new Error(`${flag} needs a value.`);
+    }
+    options[field] = value;
+  }
+  const b = o.budget;
+  const vendor = options.singleVendor;
+  return {
+    runId: o.runId,
+    projectId: o.project,
+    repoPath: o.workDir,
+    base: o.caseDef.base,
+    exactBase: true,
+    tip: TIP_BRANCH,
+    readOnly: true,
+    roundCap: 1,
+    budget: {
+      ...(b.weightedTokens !== undefined ? { weightedTokens: b.weightedTokens } : {}),
+      ...(b.calls !== undefined ? { calls: b.calls } : {}),
+      ...(b.minutes !== undefined ? { minutes: b.minutes } : {}),
+    },
+    ...(o.stopAfter ? { stopAfter: o.stopAfter } : {}),
+    ...(o.intentText !== undefined ? { intent: { source: "owner", text: o.intentText } } : {}),
+    ...options,
+    // One vendor takes every role, as `aio review start --vendor` sends it.
+    ...(vendor
+      ? {
+          crossVendor: false,
+          roles: { reviewer: [vendor], disprover: vendor, confirmer: vendor, fixer: vendor },
+        }
+      : {}),
+  };
+}

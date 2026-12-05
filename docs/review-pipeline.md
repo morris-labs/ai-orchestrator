@@ -103,7 +103,8 @@ finding. The batches work as follows:
 - **Resume**: the stage saves its batch plan before any call, and each call's key
   comes from the planned finding IDs, so a saved call still answers after a restart.
 - **Scripts**: a verdict can name a reproduction script, which the engine reruns
-  for that finding at the tip and the base.
+  for that finding at the tip and the base. For more information, see
+  [Executed verification](#executed-verification).
 - **Effort**: a batch call asks for medium reasoning effort, and high from 5
   findings, because many checks share one call. Claude and Codex calls take the
   setting, and the log and the tier reason record it. Copilot calls don't.
@@ -849,8 +850,10 @@ of them.
 1. **Verify**: a disprover from another vendor tries to disprove each
    finding, with a reproduction script where it can, and checks whether the
    flaw already exists at the base. The engine reruns each script in a
-   throwaway checkout of the tip and of the base, and stops it when you
-   cancel the run. Verification works as follows:
+   throwaway checkout of the tip and of the base that has the project's
+   dependencies, and stops it when you cancel the run. For more information,
+   see [Executed verification](#executed-verification). Verification works
+   as follows:
    - **Cluster step**: before any call, the engine groups the reports of
      one flaw into a cluster, and a disprover checks only the cluster's
      representative, most important cluster first. See
@@ -1218,8 +1221,13 @@ The following table gives the label of a `product_bug` by impact and reach:
 | `stored_data_lost_or_corrupted` | P1 | P1 | P2 | P3 |
 | `request_fails` | P2 | P2 | P3 | P3 |
 | `wrong_result` | P2 | P2 | P3 | P3 |
-| `misleading_message` | P3 | P3 | P3 | nit |
+| `misleading_message` | P3 | P3 | nit | nit |
 | `no_user_effect` | nit | nit | nit | nit |
+
+A misleading message that only unusual input, timing, or an operator meets
+is a `nit`. The precision audit of a deep review run measured such `P3`
+findings as nits: for example, a partly typed number that shows "Enter N.",
+or a validation error that comes before a conflict error.
 
 The following table gives the label of an `access_without_authorization`
 product bug by gain and reach:
@@ -1340,6 +1348,92 @@ spec, then the derived acceptance criteria.
 The options need a server that lists the `runs.intent.v1` capability,
 because an older server drops the field. `aio review start` refuses them for
 such a server.
+
+## Executed verification
+
+A disprover's verdict rests on one of three kinds of evidence, which the
+engine records in the finding's `evidenceKind` field:
+
+- `executed`: the engine reran a check that runs the changed code, and its
+  result agreed with the verdict.
+- `static-script`: the engine reran a script that only inspects source text,
+  and the script reproduced the flaw.
+- `reading`: the disprover's reading of the code. A verdict whose script
+  didn't reproduce the flaw, failed, or didn't run rests here.
+
+A precision audit of a deep review run found that every `script`
+verification was a static check over source text, and that it was no more
+reliable than reading. So a static script doesn't count as stronger than
+reading, and only an executed check counts as having run the code. A
+finding saved before evidence kinds counts a `script` verification as
+`static-script`.
+
+### Where a script reruns
+
+A disprover writes its script in a scratch directory. The script takes the
+repository directory as its first argument, exits with status 1 when the
+flaw reproduces, exits with status 0 when it doesn't, and exits with another
+status on any other failure. A disprover can't always run the script
+itself, so the engine reruns it in a fresh checkout of the tip, and of the
+base when it reproduced at the tip. The checkout gets the project's
+dependencies in one of the following ways:
+
+- When the [policy file](policy.md) lists `setup` commands, the engine runs
+  them once for each side and commit, in a checkout of its own, and links
+  the dependency folders they installed into each script's checkout.
+- Otherwise, the engine links the dependency folders installed in the
+  checkout under review, such as `node_modules`, `.venv`, and `venv`, into
+  each script's checkout.
+- When neither gives any dependency folder, the script has only the
+  language's runtime and standard library. The disprover prompt says so.
+
+A rerun that the environment keeps from running the code isn't evidence for
+or against the finding. A setup command that fails or times out, a script
+that doesn't exist, and a script that can't load an installed dependency,
+such as `Cannot find module` or `ModuleNotFoundError`, count as not run.
+The finding's evidence names the reason, and the verdict rests on reading.
+
+### Executed checks for behavior findings
+
+A finding whose impact is `request_fails`, `wrong_result`,
+`stored_data_lost_or_corrupted`, or `access_without_authorization` claims a
+runtime behavior. For such a finding, the disprover prompt asks for an
+executed check: a test or script that runs the changed code and drives the
+failure case. The disprover writes it before it decides, so that it fails
+(exits with status 1) when the claimed failure happens, sets
+`script.runsCode` to true, and returns it with any verdict.
+
+The engine reruns an executed check behind a confirmation or a disproof,
+and its result decides as follows:
+
+- A confirmation whose check reproduces the flaw rests on `executed`
+  evidence.
+- A disproof whose check runs clean rests on `executed` evidence.
+- A disproof whose check reproduces the flaw, or the confirmation of a
+  behavior finding whose check runs clean, contradicts the disprover. The
+  finding stays pending, and the evidence says why.
+- A check that fails or doesn't run leaves the verdict on reading.
+
+### Disproofs by design
+
+A disprover that agrees the behavior occurs but rules it intended sets
+`disproofBasis` to `by_design` and cites the source of intent in
+`designCitation`: the run's statement of intent (`intent`), an architecture
+decision record (`adr`), or code or docs that existed at the base
+(`base_code`), with the exact words. The engine checks the citation:
+
+- An `intent` quote must appear in the run's statement of intent.
+- An `adr` citation must name a file under an `adr` or `decisions` folder,
+  or a file named like `adr-0003`, and its quote must appear in that file.
+- A `base_code` quote must appear in the named file in the base checkout,
+  so code or comments that the change wrote don't count.
+
+A disproof by design without a citation that passes the check becomes an
+intent question for a person, as described in [Intent](#intent). When a
+disprover gives no `disproofBasis`, the engine reads the evidence for words
+such as "by design" or "intended behavior". A cluster member's disproof
+can't carry a citation, so one that rules the behavior intended becomes an
+intent question too.
 
 ## Verification floor
 
@@ -1466,16 +1560,19 @@ The statement holds the following:
 - **Candidates**: reports raised, folded by the merge, clustered, verified,
   confirmed, fixed, disproved, waived, below the floor, without a verdict,
   intent questions, and follow-ups.
-- **Script checks**: the disprovers' scripts, counted by what the engine's
-  rerun of each at the tip did: passed (exit status 0), failed (another exit
-  status, a timeout, or a signal), or didn't run. A script can be a static
-  check over source text, and a checkout without the project's dependencies
-  can't run the code, so the statement never says that a script ran the
-  change unless its rerun passed.
+- **Evidence**: the verdicts (confirmed, fixed, and disproved) by what they
+  rest on, with each kind's share: executed check, static script, or code
+  reading. For more information, see
+  [Executed verification](#executed-verification).
+- **Script reruns**: the disprovers' scripts, counted by what the engine's
+  rerun of each at the tip did: reproduced the flaw (exit status 1), ran
+  clean (exit status 0), failed (another exit status, a timeout, or a
+  signal), or didn't run (a missing script, a setup that failed, or a
+  dependency the script couldn't load).
 - **Not checked**: what no part of the run checked, such as behavior,
-  runtime, files outside the diff, and intent when the run had none. When no
-  script check's rerun passed, the statement says that no executed check ran
-  the change.
+  runtime, files outside the diff, and intent when the run had none. The
+  behavior line counts the verdicts that rest on an executed check; with
+  none, it says that no executed check ran the change.
 
 ### When a run isn't called clean
 

@@ -47,6 +47,16 @@ export type Verdict = z.infer<typeof VerdictSchema>;
 export const VerificationSchema = z.enum(["script", "code-reading"]);
 export type Verification = z.infer<typeof VerificationSchema>;
 
+/**
+ * What a verdict rests on. `executed`: the engine reran a check that runs the
+ * changed code, and its result agreed with the verdict. `static-script`: the
+ * engine reran a script that only inspects source text, and it reproduced the
+ * flaw. `reading`: the disprover's reading of the code; a script that didn't
+ * reproduce, failed, or didn't run leaves a verdict here.
+ */
+export const EvidenceKindSchema = z.enum(["executed", "static-script", "reading"]);
+export type EvidenceKind = z.infer<typeof EvidenceKindSchema>;
+
 /** Where a finding came from. Post-push imports use `pr_comment` and `check_run`. */
 export const FindingOriginSchema = z.enum([
   "reviewer",
@@ -205,6 +215,12 @@ const findingFields = {
   verdict: VerdictSchema,
   /** How the verdict was reached. `null` while the verdict is `pending`. */
   verification: VerificationSchema.nullable(),
+  /**
+   * What the verdict rests on. Absent while pending, and on findings stored
+   * before the field existed; `evidenceKindOf()` reads those from
+   * `verification`.
+   */
+  evidenceKind: EvidenceKindSchema.optional(),
   evidence: z.string(),
   runId: RunIdSchema,
   round: z.number().int().positive(),
@@ -302,6 +318,34 @@ export function waitsForPerson(
   return (
     f.verdict === "pending" && (f.followUpReason !== undefined || f.intentQuestion !== undefined)
   );
+}
+
+/**
+ * What a finding's verdict rests on, or `null` when it has no verdict from a
+ * check. A finding stored before evidence kinds counts a `script`
+ * verification as `static-script`: the engine couldn't tell then whether the
+ * script ran the code, and the precision audit found every such script to
+ * be static.
+ */
+export function evidenceKindOf(
+  f: Pick<Finding, "verdict" | "verification" | "evidenceKind">,
+): EvidenceKind | null {
+  if (f.verdict === "pending" || f.verdict === "waived") return null;
+  if (f.evidenceKind) return f.evidenceKind;
+  if (f.verification === "script") return "static-script";
+  if (f.verification === "code-reading") return "reading";
+  return null;
+}
+
+const EVIDENCE_KIND_TEXT: Readonly<Record<EvidenceKind, string>> = {
+  executed: "executed check",
+  "static-script": "static script",
+  reading: "code reading",
+};
+
+/** An evidence kind in words, for a person. */
+export function evidenceKindText(kind: EvidenceKind): string {
+  return EVIDENCE_KIND_TEXT[kind];
 }
 
 /** A finding with defaults for the lists, `verification`, `evidence`, and `origin`. Outputs a `Finding`. */

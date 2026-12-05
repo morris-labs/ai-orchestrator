@@ -3,6 +3,7 @@
 // person reads what the run did instead of a bare "clean". See "Coverage
 // statement" in the `docs/review-pipeline.md` file.
 import {
+  evidenceKindOf,
   runDepth,
   yieldRules,
   YIELD_RULE_NAMES,
@@ -22,6 +23,7 @@ import {
 import { matchesAny, matchesGlob } from "../policy/glob.js";
 import type { FindOutput } from "../state/steps.js";
 import { WHOLE_PROJECT_EXCLUDES } from "@aio/contracts";
+import { rerunOutcome } from "../verify/verify.js";
 
 /** A change at least this large that raises no candidate isn't called clean. */
 export const LARGE_CHANGE_LINES = 2000;
@@ -53,6 +55,8 @@ export interface CoverageVerifyRecord {
     timedOut?: boolean;
     notStarted?: boolean;
     signal?: string | null;
+    output?: string;
+    environmentError?: string;
   } | null;
 }
 
@@ -321,29 +325,54 @@ function flowsOf(records: CoverageRecords): CoverageFlow[] {
 }
 
 /**
- * The script checks of the run, by the latest verification record of each
- * finding. A representative finding whose verdict rests on a script but has
- * no record counts as not run.
+ * The disprovers' scripts, by the engine's rerun at the tip in the latest
+ * verification record of each finding (`rerunOutcome()`). A record whose
+ * verdict rests on a script but has no rerun, and a finding whose verdict
+ * rests on a script but has no record, count as not run.
  */
 function scriptChecksOf(records: CoverageRecords): CoverageCandidates["scriptChecks"] {
   const latest = new Map<string, CoverageVerifyRecord>();
   for (const r of [...records.rounds].sort((a, b) => a.round - b.round)) {
     for (const v of r.verify ?? []) latest.set(v.findingId, v);
   }
-  const out = { total: 0, passed: 0, failed: 0, notRun: 0 };
+  const out = { total: 0, reproduced: 0, clean: 0, failed: 0, notRun: 0 };
   for (const v of latest.values()) {
-    if (v.decision?.verification !== "script") continue;
-    out.total += 1;
     const run = v.tipRun;
-    if (!run || run.notStarted) out.notRun += 1;
-    else if (run.exitCode === 0 && !run.timedOut && !run.signal) out.passed += 1;
-    else out.failed += 1;
+    if (!run) {
+      if (v.decision?.verification !== "script") continue;
+      out.total += 1;
+      out.notRun += 1;
+      continue;
+    }
+    out.total += 1;
+    const outcome = rerunOutcome({
+      exitCode: run.exitCode,
+      timedOut: run.timedOut ?? false,
+      output: run.output ?? "",
+      ...(run.notStarted !== undefined ? { notStarted: run.notStarted } : {}),
+      ...(run.signal !== undefined ? { signal: run.signal } : {}),
+      ...(run.environmentError !== undefined ? { environmentError: run.environmentError } : {}),
+    });
+    if (outcome === "not_run") out.notRun += 1;
+    else out[outcome] += 1;
   }
   for (const f of records.findings) {
     if (f.verification === "script" && !f.duplicateOf && !latest.has(f.id)) {
       out.total += 1;
       out.notRun += 1;
     }
+  }
+  return out;
+}
+
+/** What the run's verdicts rest on (`evidenceKindOf()`). */
+function evidenceOf(findings: readonly Finding[]): CoverageCandidates["evidence"] {
+  const out = { executed: 0, staticScript: 0, reading: 0 };
+  for (const f of findings) {
+    const kind = evidenceKindOf(f);
+    if (kind === "executed") out.executed += 1;
+    else if (kind === "static-script") out.staticScript += 1;
+    else if (kind === "reading") out.reading += 1;
   }
   return out;
 }
@@ -365,6 +394,7 @@ function candidatesOf(records: CoverageRecords): CoverageCandidates {
     clusterMembers: count((f) => f.duplicateOf !== undefined),
     verified: count((f) => ["confirmed", "fixed", "disproved"].includes(f.verdict)),
     scriptChecks: scriptChecksOf(records),
+    evidence: evidenceOf(fs),
     confirmed: count((f) => f.verdict === "confirmed"),
     fixed: count((f) => f.verdict === "fixed"),
     disproved: count((f) => f.verdict === "disproved"),
@@ -513,16 +543,18 @@ function withheldOf(
 }
 
 /**
- * What the run says about behavior. A script check can be a static check
- * over source text, so only a rerun that passed might have run the changed
- * code, and no line claims more than that.
+ * What the run says about behavior. Only a verdict that rests on an executed
+ * check ran the changed code; a static script reads source text, and a rerun
+ * that failed or didn't run is no evidence, so no line claims more.
  */
-function behaviorLine(sc: CoverageCandidates["scriptChecks"]): string {
-  if (sc.passed > 0) {
-    return `Behavior: no test ran the change for this review. The rerun of ${plural(sc.passed, "script check")} passed, so ${sc.passed === 1 ? "it" : "they"} might have run the changed code; the other verdicts rest on code reading or a static check.`;
+function behaviorLine(c: CoverageCandidates): string {
+  const e = c.evidence;
+  const verdicts = e.executed + e.staticScript + e.reading;
+  if (e.executed > 0) {
+    return `Behavior: ${e.executed} of ${plural(verdicts, "verdict")} rest on an executed check that ran the changed code; the others rest on a static script or code reading. No test suite ran the change for this review.`;
   }
-  if (sc.total > 0) {
-    return `Behavior: no executed check ran the change for this review. The reruns of ${plural(sc.total, "script check")} failed or didn't run, so every verdict rests on code reading or a static check.`;
+  if (c.scriptChecks.total > 0 || e.staticScript > 0) {
+    return "Behavior: no executed check ran the change for this review; every verdict rests on a static script or code reading.";
   }
   return "Behavior: no executed check ran the change for this review; every verdict came from reading code.";
 }
@@ -534,7 +566,7 @@ function notCheckedOf(
   candidates: CoverageCandidates,
 ): string[] {
   const out = [
-    behaviorLine(candidates.scriptChecks),
+    behaviorLine(candidates),
     "Runtime: the configuration, data, services, and deployment that the code meets when it runs.",
   ];
   if (state.request.scope !== "whole") {

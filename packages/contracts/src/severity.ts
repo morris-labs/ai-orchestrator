@@ -19,6 +19,22 @@ export const ImpactSchema = z.enum([
 ]);
 export type Impact = z.infer<typeof ImpactSchema>;
 
+/**
+ * The impacts that a running program shows: a disprover prefers a check that
+ * runs the changed code for these over reading it.
+ */
+export const BEHAVIOR_IMPACTS: readonly Impact[] = [
+  "stored_data_lost_or_corrupted",
+  "access_without_authorization",
+  "request_fails",
+  "wrong_result",
+];
+
+/** True when a finding's impact is a runtime behavior (`BEHAVIOR_IMPACTS`). */
+export function isBehaviorImpact(fields: { impact: Impact } | undefined | null): boolean {
+  return !!fields && BEHAVIOR_IMPACTS.includes(fields.impact);
+}
+
 /** Who can make the failure happen, and with what steps. */
 export const ReachSchema = z.enum([
   "default_path",
@@ -121,7 +137,9 @@ export const SEVERITY_TABLE: Readonly<
   stored_data_lost_or_corrupted: row("P1", "P1", "P2", "P3"),
   request_fails: row("P2", "P2", "P3", "P3"),
   wrong_result: row("P2", "P2", "P3", "P3"),
-  misleading_message: row("P3", "P3", "P3", "nit"),
+  // A misleading message that only unusual input, timing, or an operator
+  // meets is a nit: the precision audit measured such P3 findings as nits.
+  misleading_message: row("P3", "P3", "nit", "nit"),
   no_user_effect: row("nit", "nit", "nit", "nit"),
 };
 

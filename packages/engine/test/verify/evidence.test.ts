@@ -1,0 +1,341 @@
+// Evidence kinds, executed checks for behavior findings, honest reruns, and
+// "by design" disproofs that need a citation. Every case is a disprover
+// answer with the engine's own rerun of its script: no model call.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_POLICY, FindingInputSchema, type Finding } from "@aio/contracts";
+import { describe, expect, it } from "vitest";
+import type { VerifyOutput } from "../../src/core.js";
+import { ExecaRunner } from "../../src/range/exec.js";
+import { ScriptEnvironmentError } from "../../src/verify/environment.js";
+import {
+  checkDesignCitation,
+  decideVerdict,
+  rerunOutcome,
+  verifyFinding,
+  type BaseWorktree,
+  type ScriptRun,
+} from "../../src/verify/verify.js";
+import { tempDir } from "../tmp.js";
+
+function out(extra: Partial<VerifyOutput> = {}): VerifyOutput {
+  return {
+    verdict: "confirmed",
+    verification: "script",
+    evidence: "The handler at src/a.ts:12 throws on an empty list.",
+    presentAtBase: false,
+    script: null,
+    ...extra,
+  };
+}
+
+const run = (exitCode: number, extra: Partial<ScriptRun> = {}): ScriptRun => ({
+  exitCode,
+  timedOut: false,
+  output: "",
+  ...extra,
+});
+
+const staticScript = { path: "check.py", interpreter: "python3" };
+const executed = { path: "check.mjs", interpreter: "node", runsCode: true };
+
+describe("evidence kinds", () => {
+  it("calls a reproduced script that only reads source text a static script", () => {
+    expect(decideVerdict(out({ script: staticScript }), run(1), run(0)).evidenceKind).toBe(
+      "static-script",
+    );
+  });
+
+  it("calls a reproduced script that runs the changed code an executed check", () => {
+    expect(decideVerdict(out({ script: executed }), run(1), run(0)).evidenceKind).toBe("executed");
+  });
+
+  it("calls a verdict without a script, or whose script didn't reproduce or run, reading", () => {
+    expect(decideVerdict(out({ verification: "code-reading" }), null, null).evidenceKind).toBe(
+      "reading",
+    );
+    expect(decideVerdict(out({ script: staticScript }), run(0), null).evidenceKind).toBe("reading");
+    expect(decideVerdict(out({ script: executed }), run(2), null).evidenceKind).toBe("reading");
+    const disproof = out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence: "send() checks the attempt count on line 12 and stops after three tries.",
+    });
+    expect(decideVerdict(disproof, null, null).evidenceKind).toBe("reading");
+  });
+});
+
+describe("an environment failure in the rerun", () => {
+  it("records the rerun as not run with the reason, and leaves the verdict to reading", () => {
+    const failed = run(127, {
+      notStarted: true,
+      environmentError: "The setup command `pnpm install --offline` failed with exit 1.",
+    });
+    const d = decideVerdict(out({ script: executed }), failed, null);
+    expect(d).toMatchObject({
+      verdict: "confirmed",
+      verification: "code-reading",
+      evidenceKind: "reading",
+    });
+    expect(d.evidence).toMatch(/Engine rerun at tip: not run.*pnpm install --offline/);
+    expect(d.evidence).toMatch(/not evidence for or against/);
+  });
+
+  it("counts a script that can't load an installed dependency as not run", () => {
+    const missing = run(1, { output: "Error: Cannot find module 'hono'\nRequire stack: ..." });
+    expect(rerunOutcome(missing)).toBe("not_run");
+    expect(rerunOutcome(run(1, { output: "ModuleNotFoundError: No module named 'flask'" }))).toBe(
+      "not_run",
+    );
+    const d = decideVerdict(out({ script: executed }), missing, null);
+    expect(d.evidenceKind).toBe("reading");
+    expect(d.evidence).toMatch(/not evidence for or against/);
+  });
+
+  it("tells the four rerun outcomes apart", () => {
+    expect(rerunOutcome(run(1))).toBe("reproduced");
+    expect(rerunOutcome(run(0))).toBe("clean");
+    expect(rerunOutcome(run(2))).toBe("failed");
+    expect(rerunOutcome(run(127, { notStarted: true }))).toBe("not_run");
+  });
+});
+
+describe("executed checks for behavior findings", () => {
+  const behavior = { behavior: true };
+  const disproof = out({
+    verdict: "disproved",
+    verification: "script",
+    evidence: "The guard at src/a.ts:10 returns 400 before the handler reads the list.",
+    script: executed,
+  });
+
+  it("keeps a disproof whose executed check ran clean, as executed evidence", () => {
+    expect(decideVerdict(disproof, run(0), null, [], false, behavior)).toMatchObject({
+      verdict: "disproved",
+      evidenceKind: "executed",
+    });
+  });
+
+  it("refuses a disproof that its own executed check contradicts", () => {
+    const d = decideVerdict(disproof, run(1), null, [], false, behavior);
+    expect(d.verdict).toBe("unverified");
+    expect(d.evidence).toMatch(/reproduced the flaw/);
+  });
+
+  it("doesn't confirm a behavior finding whose executed check ran clean", () => {
+    const d = decideVerdict(out({ script: executed }), run(0), null, [], false, behavior);
+    expect(d.verdict).toBe("unverified");
+    expect(d.evidence).toMatch(/didn't reproduce/);
+  });
+
+  it("keeps a confirmed verdict on reading when only a static script ran clean", () => {
+    const d = decideVerdict(out({ script: staticScript }), run(0), null, [], false, behavior);
+    expect(d).toMatchObject({ verdict: "confirmed", evidenceKind: "reading" });
+  });
+});
+
+describe("a disproof that calls the behavior intended", () => {
+  const byDesign = out({
+    verdict: "disproved",
+    verification: "code-reading",
+    evidence:
+      "The behavior occurs, but it is intended: the ChoreInput doc comment says the start date defaults to today.",
+    disproofBasis: "by_design",
+  });
+
+  it("becomes an intent question without a citation", () => {
+    const d = decideVerdict(byDesign, null, null, [], false, {
+      design: { problem: "The disproof cites no source of intent." },
+    });
+    expect(d.verdict).toBe("intent_question");
+    expect(d.question).toMatch(/intended/);
+    expect(d.evidence).toMatch(/cites no source of intent/);
+  });
+
+  it("stays a disproof with a citation the engine checked", () => {
+    expect(
+      decideVerdict(byDesign, null, null, [], false, { design: { problem: null } }).verdict,
+    ).toBe("disproved");
+  });
+
+  it("finds an uncited 'by design' ruling in the evidence when the basis isn't given", () => {
+    const { disproofBasis: _basis, ...rest } = byDesign;
+    expect(decideVerdict(rest, null, null).verdict).toBe("intent_question");
+    const mechanism = out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence: "The handler at src/a.ts:20 rejects an empty list with 400 before it reads it.",
+    });
+    expect(decideVerdict(mechanism, null, null).verdict).toBe("disproved");
+  });
+});
+
+describe("checkDesignCitation", () => {
+  function dirs() {
+    const root = tempDir("aio-cite-");
+    const tip = join(root, "tip");
+    const base = join(root, "base");
+    mkdirSync(join(tip, "docs", "adr"), { recursive: true });
+    mkdirSync(join(tip, "src"), { recursive: true });
+    mkdirSync(join(base, "src"), { recursive: true });
+    writeFileSync(
+      join(tip, "docs", "adr", "0003-start-date.md"),
+      "# Start date\n\nAn edit without a start date keeps the stored start date.\n",
+    );
+    writeFileSync(join(tip, "src", "chore.ts"), "/** Default: today. */\nexport const x = 1;\n");
+    writeFileSync(join(base, "src", "rotation.ts"), "// Rotation skips inactive members.\n");
+    return { tip, base };
+  }
+  const answer = (designCitation: VerifyOutput["designCitation"]) =>
+    out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence: "It is intended.",
+      disproofBasis: "by_design",
+      ...(designCitation ? { designCitation } : {}),
+    });
+
+  it("accepts a quote from the owner's intent, an ADR, or code that existed at the base", async () => {
+    const { tip, base } = dirs();
+    const ctx = {
+      intent: { source: "owner" as const, text: "Members can   undo their own entries only." },
+      tipDir: tip,
+      baseDir: base,
+    };
+    for (const citation of [
+      { source: "intent" as const, location: "brief", quote: "members can undo their own entries" },
+      {
+        source: "adr" as const,
+        location: "docs/adr/0003-start-date.md",
+        quote: "An edit without a start date keeps the stored start date.",
+      },
+      {
+        source: "base_code" as const,
+        location: "src/rotation.ts:1",
+        quote: "Rotation skips inactive members.",
+      },
+    ]) {
+      expect(await checkDesignCitation(answer(citation), ctx)).toBeNull();
+    }
+  });
+
+  it("refuses no citation, a quote that isn't there, and code the change introduced", async () => {
+    const { tip, base } = dirs();
+    const ctx = { intent: undefined, tipDir: tip, baseDir: base };
+    expect(await checkDesignCitation(answer(undefined), ctx)).toMatch(/cites no source/);
+    expect(
+      await checkDesignCitation(
+        answer({ source: "intent", location: "brief", quote: "undo their own entries" }),
+        ctx,
+      ),
+    ).toMatch(/no statement of intent/);
+    expect(
+      await checkDesignCitation(
+        answer({ source: "base_code", location: "src/chore.ts:1", quote: "Default: today." }),
+        ctx,
+      ),
+    ).toMatch(/base/);
+    expect(
+      await checkDesignCitation(
+        answer({ source: "adr", location: "src/chore.ts", quote: "Default: today." }),
+        ctx,
+      ),
+    ).toMatch(/ADR/);
+    expect(
+      await checkDesignCitation(
+        answer({ source: "base_code", location: "../outside.ts", quote: "anything at all" }),
+        ctx,
+      ),
+    ).not.toBeNull();
+  });
+
+  it("has nothing to check on a disproof that doesn't call the behavior intended", async () => {
+    const { tip } = dirs();
+    const plain = out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence: "The handler at src/a.ts:20 rejects an empty list with 400.",
+    });
+    expect(await checkDesignCitation(plain, { tipDir: tip, baseDir: null })).toBeNull();
+  });
+});
+
+describe("verifyFinding with executed checks and the rerun environment", () => {
+  const finding: Finding = FindingInputSchema.parse({
+    id: "F-0001",
+    fingerprint: "f",
+    severity: "P2",
+    severityFields: { impact: "request_fails", reach: "ordinary_sequence", kind: "product_bug" },
+    title: "Undo after an edit returns 500",
+    file: "a.js",
+    lines: [1, 2],
+    failureCase: "Undo after an edit returns 500.",
+    category: "crash",
+    introduced: true,
+    reportedBy: "copilot-x",
+    verdict: "pending",
+    evidence: "",
+    runId: "01JC0000000000000000000001",
+    round: 1,
+    groupId: null,
+    origin: "reviewer",
+  });
+
+  function deps(output: VerifyOutput) {
+    const root = tempDir("aio-exec-");
+    const scratch = join(root, "scratch");
+    const repo = join(root, "repo");
+    const base = join(root, "base");
+    for (const d of [scratch, repo, base]) mkdirSync(d);
+    return {
+      runner: new ExecaRunner(),
+      range: { repoPath: repo, baseSha: "b", tipSha: "t", tipRef: "main" },
+      policy: DEFAULT_POLICY,
+      baseWorktree: { ensure: () => Promise.resolve(base) } as unknown as BaseWorktree,
+      scratchDirFor: () => scratch,
+      timeoutMs: 1000,
+      inScriptCheckout: <T>(side: "tip" | "base", fn: (dir: string) => Promise<T>) =>
+        fn(side === "tip" ? repo : base),
+      callDisprover: () => Promise.resolve({ vendor: "codex" as const, model: "m", output }),
+    };
+  }
+
+  it("reruns the executed check behind a disproof and keeps the disproof when it runs clean", async () => {
+    const output = out({
+      verdict: "disproved",
+      evidence: "Undo reloads the entry at src/a.js:4 before it writes, so no 500 happens.",
+      script: { path: "check.sh", interpreter: "sh", content: "exit 0\n", runsCode: true },
+    });
+    const result = await verifyFinding(finding, "codex", deps(output));
+    expect(result?.tipRun?.exitCode).toBe(0);
+    expect(result?.decision).toMatchObject({ verdict: "disproved", evidenceKind: "executed" });
+  });
+
+  it("records a rerun whose checkout couldn't be set up as not run", async () => {
+    const output = out({
+      script: { path: "check.sh", interpreter: "sh", content: "exit 1\n", runsCode: true },
+    });
+    const result = await verifyFinding(finding, "codex", {
+      ...deps(output),
+      inScriptCheckout: () =>
+        Promise.reject(new ScriptEnvironmentError("The setup command `make deps` failed.")),
+    });
+    expect(result?.tipRun).toMatchObject({
+      notStarted: true,
+      environmentError: "The setup command `make deps` failed.",
+    });
+    expect(result?.decision).toMatchObject({ verdict: "confirmed", evidenceKind: "reading" });
+  });
+
+  it("asks a person when a disproof calls the behavior intended without a valid citation", async () => {
+    const output = out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence: "Undo returns 500 here by design, as the comment in src/a.js says.",
+      disproofBasis: "by_design",
+      designCitation: { source: "base_code", location: "a.js:1", quote: "Undo may fail." },
+    });
+    const result = await verifyFinding(finding, "codex", deps(output));
+    expect(result?.decision.verdict).toBe("intent_question");
+  });
+});

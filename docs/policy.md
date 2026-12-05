@@ -120,7 +120,7 @@ names the field that holds it.
 | `version` | Integer | Required | The file format version. Must be `1`. |
 | `riskPaths` | List of globs | `[]` | Paths whose file groups always count as major. |
 | `rules` | List of rules | `[]` | Extra review rules. Each rule has an `id`, a `text`, and an optional `appliesTo` list of globs. A rule without `appliesTo` applies to every file. |
-| `setup` | List of commands | Absent | Commands that make a fresh build worktree ready, such as a dependency install, in the same form as `tests`. A build plan's setup commands start from this list. Review runs don't use it. |
+| `setup` | List of commands | Absent | Commands that make a fresh checkout ready, such as a dependency install, in the same form as `tests`. A build plan's setup commands start from this list. A review run runs them in its own checkout before it reruns a disprover's script, so the script can run the project's code; see [Executed verification](review-pipeline.md#executed-verification). |
 | `tests` | List of commands | `[]` | Test commands for the gate. Each has a `command` and an optional `cwd` relative to the repository root. |
 | `typecheck` | List of commands | Absent | Type check commands, in the same form as `tests`. A build plan's type check commands start from this list. |
 | `lint` | List of commands | `[]` | Lint commands for the gate, in the same form as `tests`. |

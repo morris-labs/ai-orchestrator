@@ -1219,6 +1219,22 @@ describe("review", () => {
     expect(out).toContain("not verified: below floor");
   });
 
+  it("shows what each verdict rests on", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/findings`, {
+      body: {
+        findings: [
+          { ...finding, id: "F-0001", verdict: "confirmed", evidenceKind: "executed" },
+          { ...finding, id: "F-0002", verdict: "disproved", verification: "code-reading" },
+          { ...finding, id: "F-0003", verdict: "pending", verification: null },
+        ],
+      },
+    });
+    await cli(["review", "findings", RUN]);
+    expect(out).toContain("EVIDENCE");
+    expect(out).toMatch(/F-0001.*executed check/);
+    expect(out).toMatch(/F-0002.*code reading/);
+  });
+
   it("labels a confirmed finding the floor kept from the fixer", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, {
       body: {
