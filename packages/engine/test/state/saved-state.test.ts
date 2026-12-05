@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { RunStore } from "../../src/run/store.js";
+import { adaptRunState } from "../../src/run/state-version.js";
 import { RunController } from "../../src/state/controller.js";
 import { makeRun } from "./harness.js";
 
@@ -30,9 +31,9 @@ describe("saved state compatibility", () => {
     });
   }
 
-  it("keeps a version 3 run's budget when it loads", async () => {
+  it("keeps a version 4 run's budget when it loads", async () => {
     const { repo, deps, run } = await makeRun({ request: { readOnly: true } });
-    const saved = JSON.parse(readFileSync(join(fixtures, "v3.json"), "utf8"));
+    const saved = JSON.parse(readFileSync(join(fixtures, "v4.json"), "utf8"));
     const store = new RunStore(repo, run.id);
     await store.writeJson("state.json", {
       ...saved,
@@ -45,6 +46,23 @@ describe("saved state compatibility", () => {
       calls: 1000,
       minutes: 600,
     });
+  });
+
+  it("moves a version 2 run's flow reviewers out of its build option without changing the input", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v2-build-flows.json"), "utf8"));
+    const before = structuredClone(saved);
+    const state = adaptRunState(saved);
+    expect(saved).toEqual(before);
+    expect(state.request.flowReviews).toEqual([
+      expect.objectContaining({ id: "M1", title: "Cart total", files: ["src/**"] }),
+    ]);
+    expect(state.request.build).toMatchObject({ buildId: "01JB0000000000000000000002" });
+    expect(state.request.build).not.toHaveProperty("flowReviews");
+  });
+
+  it("keeps the flow reviewers of a version 3 run", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v3.json"), "utf8"));
+    expect(adaptRunState(saved).request.flowReviews).toEqual(saved.request.flowReviews);
   });
 
   it("continues a saved run's lease and agent ids through the shared call core", async () => {

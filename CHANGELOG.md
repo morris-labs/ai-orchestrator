@@ -8,6 +8,11 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Added
 
+- A stand-alone review run can carry flow reviewers without a build. The run
+  request has a top-level `flowReviews` field, and `aio review start --flows
+  FILE` reads the flows from a JSON file. The server lists the
+  `runs.flow-reviews.v1` capability, and the command refuses `--flows` for a
+  server without it.
 - A review run request takes a `budget` of weighted tokens, calls, and
   minutes, each optional. At a limit, the run stops at a decision of the new
   kind `budget` with the findings it has. A person raises the budget in the
@@ -28,12 +33,21 @@ section's heading must have the form `## [X.Y.Z]`.
 - A run request takes `stopAfter: "find"` or `"verify"`, and the same CLIs
   take `--stop-after STAGE`, which ends the run after that stage of round 1
   with the stop reason `stopped_after_stage`.
-- Saved review runs move to state version 3, which holds the budget, the
-  stop-after stage, and the `budget` decision. Older runs load unchanged; an
-  engine that knows only version 2 refuses a version 3 run rather than
-  resume it without its budget.
 - Servers list the `runs.budget.v1` link capability, and `aio review start`
   refuses the budget options for a server without it.
+
+### Changed
+
+- The run request's `flowReviews` field moves out of the `build` option to
+  the top level, and a build's review run sets it there. The saved run state
+  goes to version 3: a state adaptation moves a saved build run's flows to
+  the top level, so the run resumes with them. The server moves them the
+  same way when it reads its stored records of runs. An engine before this change
+  refuses to resume a version 3 run.
+- Saved review runs move to state version 4, which holds the budget, the
+  stop-after stage, and the `budget` decision. Older runs load unchanged; an
+  engine that knows only version 3 refuses a version 4 run rather than
+  resume it without its budget.
 
 ### Fixed
 

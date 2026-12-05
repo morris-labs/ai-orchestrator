@@ -16,11 +16,14 @@
     "roundCap": 25,
     "overlapThreshold": 0.5,
     "continuationCap": 3,
-    "budget": {
-      "weightedTokens": 50000000,
-      "calls": 1000,
-      "minutes": 600
-    }
+    "flowReviews": [
+      {
+        "id": "M1",
+        "title": "Cart total",
+        "files": ["src/**"],
+        "brief": "Check that the total is the sum of the item prices."
+      }
+    ]
   },
   "status": "paused",
   "stage": "preflight",

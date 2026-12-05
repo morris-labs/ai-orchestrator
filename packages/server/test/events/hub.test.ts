@@ -231,6 +231,45 @@ describe("RunMirror", () => {
     expect(mirror.round("01JB8Z5K3W6Q2V9X4T7R0M1N2Q")).toBe(0);
   });
 
+  it("reads a stored build run with its flows moved out of the build option", () => {
+    const db = openDatabase(":memory:");
+    const mirror = new RunMirror(db);
+    mirror.upsert(runState);
+    const flow = { id: "M1", title: "Cart total", files: ["src/**"], brief: "Check the total." };
+    const build = {
+      buildId: "01JB8Z5K3W6Q2V9X4T7R0M1N2B",
+      fixer: {
+        placement: {
+          seat: "developer",
+          vendor: "claude",
+          tier: "medium",
+          effort: "high",
+          sources: { vendor: "role", tier: "role", effort: "role" },
+          fresh: true,
+        },
+        context: "Task T1.",
+      },
+    };
+    // A record that an engine before state version 3 sent, as SQLite holds it.
+    const stored = {
+      ...runState,
+      request: { ...runState.request, build: { ...build, flowReviews: [flow] } },
+    };
+    const json = JSON.stringify(stored);
+    db.prepare("UPDATE svc_runs SET json = ? WHERE id = ?").run(json, RUN);
+    expect(mirror.get(RUN)?.request.flowReviews).toEqual([flow]);
+    expect(mirror.get(RUN)?.request.build).toEqual(build);
+    expect(mirror.list()[0]?.request.flowReviews).toEqual([flow]);
+    const row = db.prepare("SELECT json FROM svc_runs WHERE id = ?").get(RUN) as { json: string };
+    expect(row.json).toBe(json);
+
+    // Flows at the top level win over a stale copy in the build option.
+    const top = { ...flow, id: "M2" };
+    const both = { ...stored, request: { ...stored.request, flowReviews: [top] } };
+    db.prepare("UPDATE svc_runs SET json = ? WHERE id = ?").run(JSON.stringify(both), RUN);
+    expect(mirror.get(RUN)?.request.flowReviews).toEqual([top]);
+  });
+
   it("keeps the latest state of each finding from finding.changed events", () => {
     const db = openDatabase(":memory:");
     const mirror = new RunMirror(db);

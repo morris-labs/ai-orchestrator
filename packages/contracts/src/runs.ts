@@ -285,11 +285,6 @@ export const BuildRunOptionSchema = z.object({
         .optional(),
     })
     .optional(),
-  /**
-   * Reviewers that read by feature flow, such as one per milestone, beside
-   * the file group reviewers of the run's first round. Absent means none.
-   */
-  flowReviews: z.array(FlowReviewSchema).optional(),
 });
 export type BuildRunOption = z.infer<typeof BuildRunOptionSchema>;
 
@@ -420,12 +415,25 @@ export const ResolvedRunRequestSchema = z.object({
   /** Ends the run cleanly after this stage of round 1. Absent runs every stage. */
   stopAfter: RunStopAfterSchema.optional(),
   /**
+   * Reviewers that read by feature flow, such as one per build milestone,
+   * beside the file group reviewers of the run's first round. A stand-alone
+   * run can name them as well as a build's run. Absent means none.
+   */
+  flowReviews: z.array(FlowReviewSchema).optional(),
+  /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
    */
   build: BuildRunOptionSchema.optional(),
 });
 export type ResolvedRunRequest = z.infer<typeof ResolvedRunRequestSchema>;
+
+/**
+ * The link capability of a server that forwards a run request's
+ * `flowReviews` for a stand-alone run. An older server drops the field, so a
+ * client sends it only to a server that lists this.
+ */
+export const RUN_FLOW_REVIEWS_CAPABILITY = "runs.flow-reviews.v1";
 
 /**
  * The link capability of a server that honours a run request's

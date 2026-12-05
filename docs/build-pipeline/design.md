@@ -770,6 +770,9 @@ for milestone `M1`. A milestone whose files the build didn't change gets
 no flow reviewer. Lockfiles and generated, vendored, and minified files stay
 out of a flow; the file group reviewers read them. When a flow's diff is too
 large for one prompt, the flow reviewer reads it with `git diff` instead.
+The build sets the flows in the run request's `flowReviews` field, which a
+stand-alone run can set too. For more information, see
+[Flow reviewers](../review-pipeline.md#flow-reviewers).
 
 To change these settings for one build, add a `review` field to the build
 plan before the freeze. Each setting it names replaces the size's, and each

@@ -660,3 +660,55 @@ describe("the run budget and the stop-after option", () => {
     ).toEqual({ option: "resume", waiveFindingIds: [], budget: { weightedTokens: 5_000_000 } });
   });
 });
+
+describe("flow reviews", () => {
+  const flow = { id: "M1", title: "Sign-in", files: ["src/auth/**"], brief: "Check sign-in." };
+  const build = {
+    buildId: BUILD,
+    fixer: {
+      placement: {
+        seat: "developer",
+        vendor: "claude",
+        tier: "medium",
+        effort: "high",
+        sources: { vendor: "role", tier: "role", effort: "role" },
+        fresh: true,
+      },
+      context: "Task T1.",
+    },
+  };
+
+  it("are absent unless a request names them", () => {
+    expect(RunRequestSchema.parse(runRequest)).not.toHaveProperty("flowReviews");
+  });
+
+  it("reach a stand-alone run without a build", () => {
+    const parsed = RunRequestSchema.parse({ ...runRequest, flowReviews: [flow] });
+    expect(parsed.flowReviews).toEqual([flow]);
+    expect(parsed).not.toHaveProperty("build");
+    expect(EngineRunCreateSchema.parse({ ...parsed, runId: RUN }).flowReviews).toEqual([flow]);
+  });
+
+  it("refuse a flow without files or with a bad id", () => {
+    for (const bad of [
+      { ...flow, files: [] },
+      { ...flow, id: "M 1" },
+    ]) {
+      expect(RunRequestSchema.safeParse({ ...runRequest, flowReviews: [bad] }).success).toBe(false);
+    }
+  });
+
+  it("sit at the top level of a build's run, not in its build option", () => {
+    const create = EngineRunCreateSchema.parse({
+      ...runRequest,
+      runId: RUN,
+      flowReviews: [flow],
+      build,
+    });
+    expect(create.flowReviews).toEqual([flow]);
+    expect(create.build).toEqual(build);
+    const stored = RunStateSchema.parse({ ...runState, request: create });
+    expect(stored.request.flowReviews).toEqual([flow]);
+    expect(RunStateSchema.parse(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+  });
+});

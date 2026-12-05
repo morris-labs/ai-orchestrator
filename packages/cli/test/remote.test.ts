@@ -182,6 +182,36 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).toMatchObject({ concurrency: 1 });
   });
 
+  it("sends flow reviewers from a JSON file to this machine's server when it takes them", async () => {
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.flow-reviews.v1"] }] },
+    });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const flows = [{ id: "M1", title: "Sign-in", files: ["src/auth/**"], brief: "Check sign-in." }];
+    const file = path.join(home, "flows.json");
+    writeFileSync(file, JSON.stringify(flows));
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--flows", file])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ flowReviews: flows });
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("flowReviews");
+  });
+
+  it("refuses a flows file that isn't a list of flows, and a server too old for flows", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site", "--flows"];
+    const bad = path.join(home, "bad.json");
+    writeFileSync(bad, JSON.stringify([{ id: "M1", title: "Sign-in", files: [], brief: "B." }]));
+    expect(await cli([...args, bad])).toBe(2);
+    expect(err).toContain(bad);
+    expect(await cli([...args, path.join(home, "missing.json")])).toBe(2);
+    const good = path.join(home, "flows.json");
+    writeFileSync(good, JSON.stringify([{ id: "M1", title: "T", files: ["a"], brief: "B." }]));
+    expect(await cli([...args, good])).toBe(2);
+    expect(err).toContain("too old to set --flows");
+    expect(calls()).toEqual([]);
+  });
+
   it("refuses --concurrency when this machine's own server can't honour it", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["--project", PROJECT_ID, "--repo", "/srv/site", "--concurrency", "2"];

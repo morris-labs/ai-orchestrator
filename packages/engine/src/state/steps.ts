@@ -597,7 +597,7 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
   const file = ctx.store.roundFile(ctx.round, "find");
   const saved = await ctx.store.readJson<FindOutput>(file);
   if (saved) return saved;
-  const flows = ctx.round === 1 ? (ctx.state.request.build?.flowReviews ?? []) : [];
+  const flows = ctx.round === 1 ? (ctx.state.request.flowReviews ?? []) : [];
   const tasks = [
     ...planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
       depth: runDepth(ctx.state.request),

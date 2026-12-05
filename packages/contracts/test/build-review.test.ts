@@ -99,20 +99,10 @@ describe("the build run option's flow reviews", () => {
     },
   };
 
-  it("are optional", () => {
-    expect(BuildRunOptionSchema.parse(option)).not.toHaveProperty("flowReviews");
-  });
-
-  it("keep each flow's files and brief, and refuse a flow without files", () => {
+  it("aren't part of the build option, which drops them", () => {
     const flow = { id: "M1", title: "Sign-in", files: ["src/auth/**"], brief: "Check sign-in." };
-    expect(BuildRunOptionSchema.parse({ ...option, flowReviews: [flow] }).flowReviews).toEqual([
-      flow,
-    ]);
-    expect(() =>
-      BuildRunOptionSchema.parse({ ...option, flowReviews: [{ ...flow, files: [] }] }),
-    ).toThrow();
-    expect(() =>
-      BuildRunOptionSchema.parse({ ...option, flowReviews: [{ ...flow, id: "M 1" }] }),
-    ).toThrow();
+    expect(BuildRunOptionSchema.parse({ ...option, flowReviews: [flow] })).not.toHaveProperty(
+      "flowReviews",
+    );
   });
 });
