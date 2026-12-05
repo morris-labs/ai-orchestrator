@@ -121,7 +121,9 @@ export const SEVERITY_TABLE: Readonly<
   stored_data_lost_or_corrupted: row("P1", "P1", "P2", "P3"),
   request_fails: row("P2", "P2", "P3", "P3"),
   wrong_result: row("P2", "P2", "P3", "P3"),
-  misleading_message: row("P3", "P3", "P3", "nit"),
+  // A misleading message that only unusual input, timing, or an operator
+  // meets is a nit: the precision audit measured such P3 findings as nits.
+  misleading_message: row("P3", "P3", "nit", "nit"),
   no_user_effect: row("nit", "nit", "nit", "nit"),
 };
 

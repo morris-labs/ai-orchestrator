@@ -82,6 +82,33 @@ describe("severityFromFields", () => {
     ).toBe("P3");
   });
 
+  // The precision audit measured these P3 findings as nits: a partly typed
+  // number shows "Enter N." (F-0049), a 400 comes before the 409 (F-0212),
+  // and an oversized upload shows the server's message late (F-0125).
+  it("ranks a misleading message that needs unusual input or timing as a nit", () => {
+    expect(
+      severityFromFields(bug({ impact: "misleading_message", reach: "unusual_input_or_timing" })),
+    ).toBe("nit");
+    expect(
+      severityFromFields(bug({ impact: "misleading_message", reach: "operator_or_hostile_only" })),
+    ).toBe("nit");
+  });
+
+  it("keeps a misleading message on an ordinary path at P3", () => {
+    expect(
+      severityFromFields(bug({ impact: "misleading_message", reach: "ordinary_sequence" })),
+    ).toBe("P3");
+    expect(severityFromFields(bug({ impact: "misleading_message", reach: "default_path" }))).toBe(
+      "P3",
+    );
+  });
+
+  it("keeps a narrow failure or wrong result at P3", () => {
+    expect(
+      severityFromFields(bug({ impact: "wrong_result", reach: "operator_or_hostile_only" })),
+    ).toBe("P3");
+  });
+
   it("ranks a product bug with no user effect as a nit (a shadowed global)", () => {
     expect(severityFromFields(bug({ impact: "no_user_effect", reach: "default_path" }))).toBe(
       "nit",

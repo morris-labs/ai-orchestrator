@@ -1218,8 +1218,13 @@ The following table gives the label of a `product_bug` by impact and reach:
 | `stored_data_lost_or_corrupted` | P1 | P1 | P2 | P3 |
 | `request_fails` | P2 | P2 | P3 | P3 |
 | `wrong_result` | P2 | P2 | P3 | P3 |
-| `misleading_message` | P3 | P3 | P3 | nit |
+| `misleading_message` | P3 | P3 | nit | nit |
 | `no_user_effect` | nit | nit | nit | nit |
+
+A misleading message that only unusual input, timing, or an operator meets
+is a `nit`. The precision audit of a deep review run measured such `P3`
+findings as nits: for example, a partly typed number that shows "Enter N.",
+or a validation error that comes before a conflict error.
 
 The following table gives the label of an `access_without_authorization`
 product bug by gain and reach:
