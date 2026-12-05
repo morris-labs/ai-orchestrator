@@ -4,6 +4,7 @@ import {
   FindingSchema,
   VendorFindingSchema,
   fromVendorFinding,
+  severityDispute,
 } from "../src/index.js";
 import { RUN, finding, prCommentFinding } from "./fixtures.js";
 import { roundTrip } from "./helpers.js";
@@ -200,6 +201,31 @@ describe("findings", () => {
         ],
       };
       expect(roundTrip(FindingSchema, stored)).toEqual(stored);
+    });
+  });
+
+  describe("severityDispute", () => {
+    const entry = (from: string, to: string) => ({
+      time: "2026-12-05T09:00:00.000Z",
+      verdict: "confirmed",
+      actor: { kind: "agent", role: "disprover" },
+      severityChange: { from, to, fields: [] },
+    });
+
+    it("names a P1 or P2 that a disprover lowered", () => {
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P2", "P3")] })),
+      ).toEqual({ from: "P2", to: "P3" });
+    });
+
+    it("is null when the severity rose, or started below P2", () => {
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P3", "P2")] })),
+      ).toBeNull();
+      expect(
+        severityDispute(FindingSchema.parse({ ...finding, history: [entry("P3", "nit")] })),
+      ).toBeNull();
+      expect(severityDispute(finding)).toBeNull();
     });
   });
 });

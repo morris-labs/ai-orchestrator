@@ -3,6 +3,7 @@
 // screen with no server behind it.
 import {
   introducedLabel,
+  severityDispute,
   type Finding,
   type RootCause,
   type RunState,
@@ -68,14 +69,22 @@ function location(f: Finding): string {
   return `${f.file ?? "No location"}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}`;
 }
 
+/** ` (severity disputed: P2 to P3)` when a disprover lowered a P1 or P2, or nothing. */
+export function disputeText(f: Finding): string {
+  const dispute = severityDispute(f);
+  return dispute ? ` (severity disputed: ${dispute.from} to ${dispute.to})` : "";
+}
+
 function verdictText(f: Finding): string {
   return [
     f.verdict,
     f.verification ? ` (${f.verification})` : "",
     f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : "",
     f.followUpReason ? " (needs follow-up: no vendor would check it)" : "",
+    f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : "",
     f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : "",
     f.floorBypassReason ? ` (below the floor: ${f.floorBypassReason})` : "",
+    disputeText(f),
   ].join("");
 }
 

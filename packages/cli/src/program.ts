@@ -15,6 +15,9 @@ import {
   FlowReviewSchema,
   RUN_CONCURRENCY_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
+  RUN_INTENT_CAPABILITY,
+  runIntentFromFlags,
+  severityDispute,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
@@ -130,6 +133,36 @@ function readFlowsFile(file: string): FlowReview[] {
     );
   }
   return parsed.data;
+}
+
+/** The run's intent from `--intent`, `--intent-file`, or `--intent-pr`. */
+function intentOf(
+  o: { intent?: string; intentFile?: string; intentPr?: boolean },
+  absolute: (p: string) => string,
+) {
+  let fileText: string | undefined;
+  if (o.intentFile !== undefined) {
+    const file = absolute(o.intentFile);
+    try {
+      fileText = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      throw new UsageError(`Can't read the intent file ${file}: ${(err as Error).message}`);
+    }
+  }
+  try {
+    return runIntentFromFlags({ text: o.intent, fileText, pr: o.intentPr });
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+}
+
+/** The intent option a command line used, for messages. */
+function intentFlag(o: { intent?: string; intentFile?: string }): string {
+  return o.intent !== undefined
+    ? "--intent"
+    : o.intentFile !== undefined
+      ? "--intent-file"
+      : "--intent-pr";
 }
 
 const BOX_TARGET_HELP =
@@ -514,21 +547,29 @@ function runDetail(r: RunState): string {
   ]);
 }
 
+/** The verdict, with the disputed severity when a disprover lowered a P1 or P2. */
+function disputedVerdict(f: Finding): string {
+  const dispute = severityDispute(f);
+  return dispute ? `${f.verdict} (severity disputed: ${dispute.from} to ${dispute.to})` : f.verdict;
+}
+
 function findingRows(findings: Finding[]) {
   return table(
     ["ID", "SEV", "VERDICT", "ROUND", "LOCATION", "TITLE"],
     findings.map((f) => [
       f.id,
       f.severity,
-      f.followUpReason
-        ? `${f.verdict} (needs follow-up)`
-        : f.unverifiedReason
-          ? `${f.verdict} (not verified: below floor)`
-          : f.fixHeldReason
-            ? `${f.verdict} (not sent to the fixer: below floor)`
-            : f.floorBypassReason
-              ? `${f.verdict} (triage: sent to the fixer)`
-              : f.verdict,
+      f.intentQuestion
+        ? `${f.verdict} (intent question)`
+        : f.followUpReason
+          ? `${f.verdict} (needs follow-up)`
+          : f.unverifiedReason
+            ? `${f.verdict} (not verified: below floor)`
+            : f.fixHeldReason
+              ? `${f.verdict} (not sent to the fixer: below floor)`
+              : f.floorBypassReason
+                ? `${f.verdict} (triage: sent to the fixer)`
+                : disputedVerdict(f),
       f.round,
       f.file ? (f.lines ? `${f.file}:${f.lines[0]}-${f.lines[1]}` : f.file) : null,
       f.title,
@@ -1405,6 +1446,15 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "--flows <file>",
       "Add flow reviewers to the first round from a JSON file: a list of flows, each with an id, a title, its files as paths or globs, and a brief.",
     )
+    .option(
+      "--intent <text>",
+      "Give reviewers and disprovers what the change is meant to do, such as the owner's brief. It ranks above the change's own comments and tests.",
+    )
+    .option("--intent-file <file>", "Read the statement of intent from this file.")
+    .option(
+      "--intent-pr",
+      "Use the pull request's title and description as the statement of intent: the one --pr names, or the tip branch's open pull request.",
+    )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1490,6 +1540,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       }
       // The file is on this machine, whichever machine runs the review.
       const flowReviews = o.flows === undefined ? undefined : readFlowsFile(absolute(o.flows));
+      const intent = intentOf(o, absolute);
       // An older server drops `concurrency` and runs at its defaults,
       // drops `singleVendor` and can move a call to another vendor, and
       // drops `flowReviews` and reviews without the flows, so
@@ -1502,6 +1553,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (budget) needs.push([budgetFlag(o), RUN_BUDGET_CAPABILITY]);
       if (o.stopAfter !== undefined) needs.push(["--stop-after", RUN_BUDGET_CAPABILITY]);
       if (flowReviews) needs.push(["--flows", RUN_FLOW_REVIEWS_CAPABILITY]);
+      if (intent) needs.push([intentFlag(o), RUN_INTENT_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1551,6 +1603,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(budget ? { budget } : {}),
           ...(o.stopAfter !== undefined ? { stopAfter: o.stopAfter as RunStopAfter } : {}),
           ...(flowReviews ? { flowReviews } : {}),
+          ...(intent ? { intent } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

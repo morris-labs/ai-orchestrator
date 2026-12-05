@@ -307,6 +307,18 @@ describe("drive routes through the broker", () => {
     });
   });
 
+  it("passes the pull request as the run's source of intent", async () => {
+    const { h, call, driver } = await setup();
+    const res = await call("POST", BROKER_ROUTES.driveReviewStart, {
+      boxId: driver.id,
+      projectId: PROJECT_ID,
+      repo: project.root,
+      intent: { source: "pull_request" },
+    });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({ intent: { source: "pull_request" } });
+  });
+
   it("reviews a granted box's tree and branch when named", async () => {
     const { h, call, driver } = await setup();
     const res = await call("POST", BROKER_ROUTES.driveReviewStart, {

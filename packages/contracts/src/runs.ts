@@ -352,6 +352,34 @@ export const RunIntentSchema = z
 export type RunIntent = z.infer<typeof RunIntentSchema>;
 
 /**
+ * The intent the CLIs' `--intent TEXT`, `--intent-file FILE`, and
+ * `--intent-pr` options give, with the file already read. Throws an error
+ * whose message a CLI shows when more than one is set, or when the text is
+ * empty or too long. Returns `undefined` when none is set.
+ */
+export function runIntentFromFlags(flags: {
+  text?: string | undefined;
+  fileText?: string | undefined;
+  pr?: boolean | undefined;
+}): RunIntent | undefined {
+  const set = [flags.text !== undefined, flags.fileText !== undefined, flags.pr === true];
+  if (set.filter(Boolean).length > 1) {
+    throw new Error("Give only one of --intent, --intent-file, and --intent-pr.");
+  }
+  if (flags.pr) return { source: "pull_request" };
+  const text = flags.text ?? flags.fileText;
+  if (text === undefined) return undefined;
+  const flag = flags.text !== undefined ? "--intent" : "--intent-file";
+  if (text.trim() === "") throw new Error(`The ${flag} text is empty.`);
+  if (text.length > INTENT_TEXT_LIMIT) {
+    throw new Error(
+      `The ${flag} text has ${text.length} characters; the limit is ${INTENT_TEXT_LIMIT}.`,
+    );
+  }
+  return { source: "owner", text };
+}
+
+/**
  * The link capability of a server that forwards a run request's `intent`.
  * An older server drops the field, so a client sends it only to a server
  * that lists this.

@@ -21,6 +21,7 @@ import {
   RunBudgetSchema,
   RunDepthSchema,
   RunStateSchema,
+  RunIntentSchema,
   RunStopAfterSchema,
 } from "./runs.js";
 
@@ -185,6 +186,8 @@ export const BrokerReviewStartRequestSchema = z
     budget: RunBudgetSchema.optional(),
     /** The run's `stopAfter`. */
     stopAfter: RunStopAfterSchema.optional(),
+    /** The run's `intent`: what the change is meant to do. */
+    intent: RunIntentSchema.optional(),
   })
   .strict();
 export type BrokerReviewStartRequest = z.infer<typeof BrokerReviewStartRequestSchema>;
@@ -343,6 +346,8 @@ export const BrokerDriveReviewStartRequestSchema = z
     budget: RunBudgetSchema.optional(),
     /** The run's `stopAfter`. */
     stopAfter: RunStopAfterSchema.optional(),
+    /** The run's `intent`: what the change is meant to do. */
+    intent: RunIntentSchema.optional(),
   })
   .strict();
 export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStartRequestSchema>;

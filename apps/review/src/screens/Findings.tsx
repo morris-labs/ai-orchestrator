@@ -32,6 +32,7 @@ import {
 import { commitUrl } from "./runModel.js";
 import {
   EXPORT_FORMATS,
+  disputeText,
   exportFileName,
   renderExport,
   type ExportedFinding,
@@ -131,6 +132,8 @@ function FindingDetail({
           {f.verification ? ` (${f.verification})` : ""}
           {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
           {f.followUpReason ? " (needs follow-up: no vendor would check it)" : ""}
+          {f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : ""}
+          {disputeText(f)}
           {f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""}
           {f.floorBypassReason ? ` (below the floor: ${f.floorBypassReason})` : ""}
         </dd>

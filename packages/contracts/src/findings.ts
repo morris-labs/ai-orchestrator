@@ -258,6 +258,24 @@ export function adaptLegacyFinding(value: unknown): Finding {
 }
 
 /**
+ * The first time a disprover lowered a P1 or P2 finding, as `from` and
+ * `to`, or `null`. Screens show such a finding as "severity disputed", so
+ * a person reads it beside the findings that kept their rank.
+ */
+export function severityDispute(
+  f: Pick<Finding, "history">,
+): { from: Severity; to: Severity } | null {
+  for (const entry of f.history) {
+    const change = entry.severityChange;
+    if (!change || (change.from !== "P1" && change.from !== "P2")) continue;
+    if (SEVERITY_ORDER.indexOf(change.to) > SEVERITY_ORDER.indexOf(change.from)) {
+      return { from: change.from, to: change.to };
+    }
+  }
+  return null;
+}
+
+/**
  * True when a pending finding waits for a person: no vendor would check it
  * (`followUpReason`), or it asks a question about intent (`intentQuestion`).
  * Such a finding doesn't hold a run open, and no disprover checks it again.

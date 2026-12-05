@@ -70,6 +70,7 @@ export function createBoxReview(deps: RunStartDeps): BoxReview {
         ...(request.vendor !== undefined ? { singleVendor: request.vendor } : {}),
         ...(request.budget !== undefined ? { budget: request.budget } : {}),
         ...(request.stopAfter !== undefined ? { stopAfter: request.stopAfter } : {}),
+        ...(request.intent !== undefined ? { intent: request.intent } : {}),
       });
       return startRun(deps, body);
     },
