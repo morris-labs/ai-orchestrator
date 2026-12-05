@@ -1,0 +1,61 @@
+{
+  "id": "01JB0000000000000000000001",
+  "projectId": "p",
+  "container": "c",
+  "request": {
+    "projectId": "p",
+    "repoPath": "/repo",
+    "base": "origin/main",
+    "mergeBase": true,
+    "exactBase": false,
+    "pipeline": "pre-push",
+    "profile": "offload",
+    "readOnly": false,
+    "includeWorktree": false,
+    "crossVendor": true,
+    "roundCap": 25,
+    "overlapThreshold": 0.5,
+    "continuationCap": 3,
+    "build": {
+      "buildId": "01JB0000000000000000000002",
+      "fixer": {
+        "placement": {
+          "seat": "developer",
+          "vendor": "claude",
+          "tier": "medium",
+          "effort": "high",
+          "sources": {
+            "vendor": "role",
+            "tier": "role",
+            "effort": "role"
+          },
+          "fresh": true
+        },
+        "context": "Task T1, Cart total: make total() return the sum of the item prices."
+      },
+      "flowReviews": [
+        {
+          "id": "M1",
+          "title": "Cart total",
+          "files": ["src/**"],
+          "brief": "Milestone M1: Cart total. Check that the total is the sum of the item prices."
+        }
+      ]
+    }
+  },
+  "status": "paused",
+  "stage": "preflight",
+  "round": 0,
+  "profile": "offload",
+  "roles": {
+    "reviewer": ["codex"],
+    "disprover": "codex",
+    "confirmer": "codex",
+    "fixer": "claude"
+  },
+  "stopReason": null,
+  "decision": null,
+  "createdAt": "2026-10-28T09:00:00.000Z",
+  "updatedAt": "2026-10-28T09:00:00.000Z",
+  "stateVersion": 2
+}

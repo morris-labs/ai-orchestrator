@@ -633,36 +633,17 @@ describe("flow reviews", () => {
     }
   });
 
-  it("move from the build option of an older engine request to the top level", () => {
-    const create = EngineRunCreateSchema.parse({
-      ...runRequest,
-      runId: RUN,
-      build: { ...build, flowReviews: [flow] },
-    });
-    expect(create.flowReviews).toEqual([flow]);
-    expect(create.build).toEqual(build);
-  });
-
-  it("move from the build option of a saved run state to the top level", () => {
-    const saved = {
-      ...runState,
-      request: { ...runState.request, build: { ...build, flowReviews: [flow] } },
-    };
-    const parsed = RunStateSchema.parse(JSON.parse(JSON.stringify(saved)));
-    expect(parsed.request.flowReviews).toEqual([flow]);
-    expect(parsed.request.build).toEqual(build);
-    expect(RunStateSchema.parse(parsed)).toEqual(parsed);
-  });
-
-  it("keep the top-level flows when a request names both places", () => {
-    const other = { ...flow, id: "M2" };
+  it("sit at the top level of a build's run, not in its build option", () => {
     const create = EngineRunCreateSchema.parse({
       ...runRequest,
       runId: RUN,
       flowReviews: [flow],
-      build: { ...build, flowReviews: [other] },
+      build,
     });
     expect(create.flowReviews).toEqual([flow]);
     expect(create.build).toEqual(build);
+    const stored = RunStateSchema.parse({ ...runState, request: create });
+    expect(stored.request.flowReviews).toEqual([flow]);
+    expect(RunStateSchema.parse(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
   });
 });

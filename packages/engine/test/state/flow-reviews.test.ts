@@ -179,7 +179,7 @@ describe("a stand-alone run's flow reviewers", () => {
     const { ctx } = await makeRun({ adapters: { claude: reviewer([]) } });
     const store = new RunStore(ctx.store.projectRoot, ctx.state.id);
     const build = { buildId: "01M8SGJR43MB3TZKADDSC2T0B8", fixer: FIXER, flowReviews: [signIn] };
-    const saved = { ...ctx.state, request: { ...ctx.state.request, build } };
+    const saved = { ...ctx.state, request: { ...ctx.state.request, build }, stateVersion: 2 };
     writeFileSync(join(store.dir, "state.json"), JSON.stringify(saved));
     const loaded = await store.loadState();
     expect(loaded.request.flowReviews).toEqual([signIn]);

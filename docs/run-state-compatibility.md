@@ -21,6 +21,10 @@ version means version 1. Version 2 reopens the retired `pre-existing` verdict as
 `confirmed` with `introduced: false` and retains the verdict trail. The next
 save writes the versioned findings envelope.
 
+Version 3 moves a build run's flow reviewers from the request's
+`build.flowReviews` field to the request's own `flowReviews` field, where a
+stand-alone run can set them too. Findings don't change at version 3.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

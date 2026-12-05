@@ -843,10 +843,12 @@ for one prompt, the flow reviewer reads it with `git diff` instead.
 
 The `--flows` option needs a server that lists the `runs.flow-reviews.v1`
 capability, because an older server drops the field and reviews without the
-flows. The command refuses the option for such a server. A run saved by an
-older engine keeps its flows in the `build` option's `flowReviews` field.
-The engine and the server move them to the request's own `flowReviews` field
-when they load the run, so the run resumes with its flows.
+flows. The command refuses the option for such a server. A build run saved
+at state version 2 or earlier keeps its flows in the `build` option's
+`flowReviews` field. When the engine loads such a run, the version 3 state
+adaptation moves the flows to the request's own `flowReviews` field, so the
+run resumes with its flows. For more information, see
+[Saved review run compatibility](run-state-compatibility.md).
 
 ## Verification floor
 

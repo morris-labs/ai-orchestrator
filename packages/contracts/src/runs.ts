@@ -285,12 +285,6 @@ export const BuildRunOptionSchema = z.object({
         .optional(),
     })
     .optional(),
-  /**
-   * Deprecated: where older engines stored the run's flow reviewers.
-   * Parsing a request or a run state moves it to the request's own
-   * `flowReviews`, so read that field instead. See `liftBuildFlowReviews`.
-   */
-  flowReviews: z.array(FlowReviewSchema).optional(),
 });
 export type BuildRunOption = z.infer<typeof BuildRunOptionSchema>;
 
@@ -394,23 +388,6 @@ export const ResolvedRunRequestSchema = z.object({
   build: BuildRunOptionSchema.optional(),
 });
 export type ResolvedRunRequest = z.infer<typeof ResolvedRunRequestSchema>;
-
-/**
- * Moves flow reviewers from the `build` option, where older engines
- * stored them, to the request's own `flowReviews`, so a saved run state or
- * an older engine request still loads and resumes with its flows. Flows the
- * request names at the top level win. Parsing again changes nothing.
- */
-export function liftBuildFlowReviews<
-  T extends {
-    flowReviews?: FlowReview[] | undefined;
-    build?: { flowReviews?: FlowReview[] | undefined } | undefined;
-  },
->(r: T): T {
-  if (r.build?.flowReviews === undefined) return r;
-  const { flowReviews: legacy, ...build } = r.build;
-  return { ...r, flowReviews: r.flowReviews ?? legacy, build };
-}
 
 /**
  * The link capability of a server that forwards a run request's
@@ -576,8 +553,7 @@ export const EngineRunCreateSchema = RunRequestFieldsSchema.extend({
   runId: RunIdSchema,
 })
   .superRefine(refuseConflictingRequest)
-  .transform(resolveRequest)
-  .transform(liftBuildFlowReviews);
+  .transform(resolveRequest);
 export type EngineRunCreate = z.infer<typeof EngineRunCreateSchema>;
 
 export const StopReasonSchema = z.enum([
@@ -674,7 +650,7 @@ export const RunStateSchema = z.object({
   projectId: z.string().min(1),
   boxId: z.string().min(1).optional(),
   container: z.string().min(1),
-  request: ResolvedRunRequestSchema.transform(liftBuildFlowReviews),
+  request: ResolvedRunRequestSchema,
   status: RunStatusSchema,
   stage: StageSchema,
   /** 0 until the first find stage starts. */
