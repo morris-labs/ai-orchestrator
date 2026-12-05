@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-05
+
 ### Added
 
 - Every review run derives flow reviewers from shared state, with no build
