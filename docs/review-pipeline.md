@@ -92,8 +92,9 @@ finding. The batches work as follows:
   the cross-vendor rule holds for every member.
 - **Size**: a batch splits only when its finding text and expected verdicts pass
   40,000 estimated tokens. It never splits on the number of findings.
-- **Duplicates**: a finding with the root cause of another, by the merge's test or
-  by close text in one file, stays out of the prompt and takes the other's verdict.
+- **Clusters**: only a cluster's representative is in a prompt, and its members
+  take its verdict. See [Cluster step](#cluster-step).
+- **Order**: batches go in the rank order of their most important finding.
 - **Missing verdicts**: a finding with no verdict stays pending, and the next round
   checks it.
 - **Resume**: the stage saves its batch plan before any call, and each call's key
@@ -108,8 +109,8 @@ finding. The batches work as follows:
   findings tries alone before the engine flags it, so one finding can't flag a whole
   group.
 
-A `thorough` run makes one call per finding, but a duplicate still takes its
-primary's verdict instead of getting its own call.
+A `thorough` run makes one call per cluster representative, in rank order, and
+each member takes its representative's verdict instead of getting its own call.
 
 ### Compact findings
 
@@ -577,16 +578,18 @@ and the `stopAfter` field.
 
 ### Verify projection
 
-The find stage decides how much verification costs: each candidate finding
-can need its own disprover call. After the find stage, a run with a budget
-projects the verify stage's cost from the number of candidates, at one call
-per candidate. It prices each candidate at the run's own average weighted
-tokens per call: its settled disprover calls, or with none yet, its reviewer
-calls. Only a run that measured no call uses a starting figure of 30,000
-weighted tokens per candidate. When what the run spent plus the projection
-passes the budget, the run stops at a `budget` decision before it verifies
-anything. The decision's message names the figure per candidate and whether
-the run measured it.
+The find stage decides how much verification costs: each cluster of
+candidate findings needs one disprover call. After the find stage, a run with
+a budget runs the [cluster step](#cluster-step) and projects the verify
+stage's cost from the number of clusters, at one call per cluster. It prices
+each call at the run's own average weighted tokens per call: its settled
+disprover calls, or with none yet, its reviewer calls. Only a run that
+measured no call uses a starting figure of 30,000 weighted tokens per call.
+When what the run spent plus the projection passes the budget, the run stops
+at a `budget` decision before it verifies anything. The decision's message
+names the candidates, the clusters, the figure per call, and whether the run
+measured it. In the decision, `projected.candidates` holds the candidate
+count and `projected.calls` the cluster count.
 
 ### Answer a budget decision
 
@@ -608,7 +611,8 @@ Replace `RUN_ID` with the ID of the run.
 
 The run refuses a resume that leaves it at a limit it already reached. After
 a verify projection, you can resume without raising the budget: the run
-verifies until the budget ends. To end the run with its findings, answer
+verifies clusters in rank order until the budget ends, so the clusters it
+leaves pending are the least important ones. To end the run with its findings, answer
 `cancel`.
 
 ### Stop after a stage
@@ -837,11 +841,10 @@ of them.
    flaw already exists at the base. The engine reruns each script in a
    throwaway checkout of the tip and of the base, and stops it when you
    cancel the run. Verification works as follows:
-   - **Dedup pass**: before any call, a finding with the root cause of
-     another, by the merge's test, by close text within 5 lines, or by very
-     close text anywhere in one file, gets `duplicateOf` set to the other
-     finding's ID and takes that finding's verdict. A run notice lists every
-     merged ID.
+   - **Cluster step**: before any call, the engine groups the reports of
+     one flaw into a cluster, and a disprover checks only the cluster's
+     representative, most important cluster first. See
+     [Cluster step](#cluster-step).
    - **Related findings**: each disprover call lists the other findings
      within 20 lines in the same file, with their verdicts, and must give a
      finding that describes the same flaw the same verdict, or say what
@@ -872,6 +875,71 @@ of them.
    diff for incomplete fixes and regressions.
 1. **Sweep**: turns each confirmed finding into a pattern and searches the
    whole diff for other instances.
+
+### Cluster step
+
+Reviewers often report one flaw several times, in other words and at
+slightly different lines, and the merge's word test misses most of these
+reports. Before the verify stage makes any disprover call, the cluster step
+groups the pending findings into clusters, so one disprover call checks each
+flaw and its reports can't get different verdicts. The step works as follows:
+
+- **Keys**: two findings join a cluster with no model call when they are in
+  one file and one category, their lines sit within 5 lines of each other in
+  the same commit, and their claims are alike. The engine compares claims by
+  the words of the title and the failure case, and a word counts less the
+  more of the run's findings use it, so the names of the project's entities
+  count little. The merge's own duplicate test also links two findings.
+- **Cluster call**: with 8 or more findings to place, one read-only call on a
+  small model reads at most 80 findings' IDs, severities, locations, titles,
+  and failure cases, and groups the reports of the same flaw, across files
+  too. It reads no code. Findings whose claims look alike go to the same
+  call. A failed call adds a run notice, and its findings keep the clusters
+  that the keys give them.
+- **Separate claims**: a finding of another category than its cluster's
+  representative, or an imported pull request comment or check failure,
+  stays in a cluster of its own.
+- **Representative**: the most severe finding in the cluster, then the one
+  with the most reports, then the lowest ID. Each member gets `duplicateOf`
+  set to the representative's ID. A run notice lists every member and its
+  representative.
+- **Member verdicts**: the representative's disprover call lists the members
+  and returns a verdict for each one in the same call. A member's evidence
+  names that call's key, such as `verify-F-0001`. A member that the
+  disprover says describes another flaw, or that it can't judge, leaves the
+  cluster and gets a disprover call of its own, in rank order and under the
+  budget. Only a member that the answer leaves out takes the representative's
+  verdict, and its evidence says so. The plan records the key of the call
+  that answered each representative, and the engine reads member verdicts
+  from that saved call, so a resumed stage applies them too.
+- **Rank order**: representatives go to disprovers by severity, then by the
+  number of reports in the cluster, then by ID. When a budget ends the stage,
+  the clusters left pending are the least important ones.
+- **Floor**: a member below the [verification floor](#verification-floor)
+  whose representative is at or above it takes the representative's verdict,
+  and its `floorBypassReason` field says why. A cluster whose representative
+  is below the floor is listed without a disprover call. At the `standard`
+  depth, the P3 triage call reads only representatives, and when it selects
+  one, the members take its verdict, and their evidence names the
+  representative.
+- **Resume**: the stage saves its clusters in the round's
+  `verify-batches.json` file before any disprover call, and a resumed stage
+  keeps them. A stage that a run saved before the cluster step existed
+  resumes with the duplicates it saved.
+
+To measure the keys on a saved run with no model call, build the engine and
+replay the run. Run the following commands from the repository root:
+
+```bash
+corepack pnpm --filter @aio/engine build
+node tools/replay/cluster-replay.mjs RUN_DIR --budget 150
+
+```
+
+Replace `RUN_DIR` with the path of the run's folder, which holds the
+`findings.json` file. The report gives the disprover calls that the keys save,
+the calls left with a `P3` floor, an estimate for the cluster call, and what a
+budget of 150 disprover calls verifies in rank order.
 
 ### Root-cause summary
 
@@ -1020,8 +1088,11 @@ To limit how many findings go to a disprover, set a verification floor. The
 floor is the lowest severity that a disprover checks. The severities, from the
 strongest, are `P1`, `P2`, `P3`, and `nit`. No severity ranks above `P1`. With
 no floor, a disprover checks every severity. The `standard` [depth](#depth) sets a
-floor of `P2` unless you name another. A build's review run always has no
-floor (the `nit` floor), so it fixes every confirmed finding.
+floor of `P2` unless you name another. A build's review run always has the `P3`
+floor, so it fixes every confirmed finding above `nit` and lists a `nit`
+without a disprover call. The floor applies to a cluster's representative: a
+finding below the floor that shares a cluster with one at or above it takes
+that finding's verdict (see [Cluster step](#cluster-step)).
 
 Set the floor in the **Verification** section of the run launcher, or pass
 `--verify-floor` to `aio review start`:

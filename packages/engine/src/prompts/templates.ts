@@ -469,6 +469,30 @@ export interface DisproverPromptInput {
   standard?: boolean;
   /** Other findings at the same or nearby lines, for consistent verdicts (`relatedFindings`). */
   related?: readonly Finding[];
+  /** The other reports in the finding's cluster, which the disprover answers one by one. */
+  members?: readonly Finding[];
+}
+
+const MEMBERS_RULE =
+  "The cluster step judged these reports to describe the same flaw as the finding they follow, so no other disprover reads them. Check each one against the code, and return one `members` entry per id in that finding's answer: `confirmed` or `disproved`, your own verdict for the report, when it describes the same flaw; `differs` when it describes another flaw or other code, so the engine checks it on its own; or `unverified` when you can't tell. Give the evidence for each.";
+
+/** One member's line: id, severity, location, title, and failure case. */
+function memberLine(f: Finding): string {
+  return `- ${f.id} ${f.severity} ${location(f)} ${f.title} | ${f.failureCase.replace(/\s+/g, " ").slice(0, 400)}`;
+}
+
+/**
+ * Lists the other reports in each checked finding's cluster, with the rule
+ * for answering them. Empty when no finding has members.
+ */
+export function membersSection(members: ReadonlyMap<string, readonly Finding[]>): string {
+  const groups = [...members].filter(([, list]) => list.length > 0);
+  if (groups.length === 0) return "";
+  const lines = groups.flatMap(([id, list]) => [
+    ...(members.size > 1 ? [`Reports in the cluster of ${id}:`] : []),
+    ...list.map(memberLine),
+  ]);
+  return section("Other reports of the same flaw", [MEMBERS_RULE, "", ...lines].join("\n"));
 }
 
 /**
@@ -494,6 +518,7 @@ export function disproverPrompt(input: DisproverPromptInput): string {
       batchFindingBlock(f),
       isExternal(f) ? UNTRUSTED_FRAME : "",
       relatedSection(input.related),
+      membersSection(new Map([[f.id, input.members ?? []]])),
       section(
         "Rules",
         terseRules(input.baseWorktree)
@@ -522,6 +547,7 @@ export function disproverPrompt(input: DisproverPromptInput): string {
     ),
     isExternal(f) ? UNTRUSTED_FRAME : "",
     relatedSection(input.related),
+    membersSection(new Map([[f.id, input.members ?? []]])),
     section("Rules", PRECISION_RULES.map((r) => `- ${r}`).join("\n")),
     section("Severity", SEVERITY_ANCHORS.map((r) => `- ${r}`).join("\n")),
     section(
@@ -558,6 +584,8 @@ export interface BatchDisproverPromptInput {
   policySection: string;
   /** Findings outside the batch at the same or nearby lines (`relatedFindings`). */
   related?: readonly Finding[];
+  /** The other reports in each batch finding's cluster, by the finding's id. */
+  members?: ReadonlyMap<string, readonly Finding[]>;
 }
 
 /** One finding's text in a batch prompt. Its length decides when a batch splits. */
@@ -581,6 +609,7 @@ export function batchDisproverPrompt(input: BatchDisproverPromptInput): string {
     section("Findings", input.findings.map(batchFindingBlock).join("\n\n")),
     input.findings.some(isExternal) ? UNTRUSTED_FRAME : "",
     relatedSection(input.related),
+    membersSection(input.members ?? new Map()),
     section(
       "Rules",
       terseRules(input.baseWorktree)
@@ -790,6 +819,24 @@ export function clusterPrompt(input: ClusterPromptInput): string {
     "Group these confirmed findings by root cause: the one design flaw or missing control that a single fix removes. Don't read or run anything; work from this list alone.",
     "- Put every id under exactly one root cause. A finding with a cause of its own gets its own entry.",
     "- Number the causes in the order to fix them: the most severe outcome first, then causes whose fix removes the most findings, then causes that other fixes depend on.",
+    `- ${TERSE_RULE}`,
+    section("Findings", input.findings.map(clusterLine).join("\n")),
+    terseJsonInstruction(CLUSTER_OUTPUT_JSON_SCHEMA),
+  ]);
+}
+
+/**
+ * The cluster step before verify: one call over unchecked findings' titles,
+ * failure cases, and locations, which groups the reports of one flaw so a
+ * single disprover call settles them. It reads no code.
+ */
+export function verifyClusterPrompt(input: ClusterPromptInput): string {
+  return join([
+    "These findings are unchecked reports from several reviewers. Group the reports that describe the same flaw: the same faulty code and the same failure, so one check of one report settles the others. Don't read or run anything; work from this list alone.",
+    "- Put reports together only when a verdict on one of them would be the verdict on each. The same mistake repeated at other places in the code, and different failures in one function, are separate flaws.",
+    "- Reports can be in different files, such as a missing check and the code that relies on it, or a gap in a test and the bug it hides.",
+    "- Put every id under exactly one flaw. A report with no match gets its own entry.",
+    "- Give each flaw a one-line title that names the faulty code and the failure. Number the flaws 1 and up in list order.",
     `- ${TERSE_RULE}`,
     section("Findings", input.findings.map(clusterLine).join("\n")),
     terseJsonInstruction(CLUSTER_OUTPUT_JSON_SCHEMA),
