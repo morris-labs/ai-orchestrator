@@ -17,7 +17,9 @@ section's heading must have the form `## [X.Y.Z]`.
   most 6 flows of at most 16 files each.
 - The run state's `derivedFlows` field, the run directory's `flows.json` file,
   and a `handoff` event with the artifact `flows` show which flows a run
-  derived, or why it derived none. `aio review status RUN_ID` lists them.
+  derived, or why it derived none. `aio review status RUN_ID` lists them, and
+  the Review app's run view shows a **Derived flows** card with each flow's
+  ID, shared state, writers, and file count, and the notes.
 - The run request's `deriveFlows` field turns derived flows off (`false`) or
   adds them beside the request's own `flowReviews` (`true`). `aio review
   start` takes `--no-derive-flows` and `--derive-flows`; the second needs a

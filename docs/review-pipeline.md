@@ -998,7 +998,8 @@ group stage to the find stage with the artifact `flows`. When the run finds
 no shared state, or a cap leaves something out, the field's `notes` list
 says so, and the run has no derived flows. The `aio review status RUN_ID`
 command lists each derived flow and note. Replace `RUN_ID` with the ID of
-the run.
+the run. In the Review app, the run view's **Derived flows** card shows each
+flow's ID, shared state, writers, and file count, and the notes.
 
 A run derives flows when its request names no `flowReviews`. To control
 derived flows, set the request's `deriveFlows` field:

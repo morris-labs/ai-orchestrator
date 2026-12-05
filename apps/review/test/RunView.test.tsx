@@ -165,6 +165,50 @@ describe("RunView", () => {
     expect(await screen.findByText(policyFile)).toBeInTheDocument();
   });
 
+  it("shows the flows the run derived from shared state, with their notes", async () => {
+    const derivedFlows = {
+      flows: [
+        {
+          id: "state-orders",
+          title: "Shared state: orders, returns",
+          files: ["src/edit.ts", "src/undo.ts", "src/week.ts"],
+          brief: "B.",
+          entities: [
+            { kind: "table" as const, name: "orders" },
+            { kind: "table" as const, name: "returns" },
+          ],
+          writers: ["src/edit.ts", "src/undo.ts"],
+          readers: ["src/week.ts"],
+        },
+      ],
+      notes: ["Left out 1 flow past the cap of 6: carts."],
+    };
+    renderWithStore(<RunView runId={RUN_ID} />, handlers({ ...lastRun(), derivedFlows }));
+    const table = await screen.findByRole("table", { name: "Derived flows" });
+    const row = within(table).getByText("state-orders").closest("tr")!;
+    expect(row).toHaveTextContent("orders table, returns table");
+    expect(row).toHaveTextContent("src/edit.ts, src/undo.ts");
+    expect(within(row).getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("Left out 1 flow past the cap of 6: carts.")).toBeInTheDocument();
+  });
+
+  it("says why a run derived no flows", async () => {
+    const note =
+      "Found no shared state: no table, model, or state module that two or more changed source files write.";
+    renderWithStore(
+      <RunView runId={RUN_ID} />,
+      handlers({ ...lastRun(), derivedFlows: { flows: [], notes: [note] } }),
+    );
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Derived flows" })).not.toBeInTheDocument();
+  });
+
+  it("leaves out the derived flows section for a run that didn't derive flows", async () => {
+    renderWithStore(<RunView runId={RUN_ID} />, handlers());
+    await screen.findByText(/Needs your decision/);
+    expect(screen.queryByRole("heading", { name: "Derived flows" })).not.toBeInTheDocument();
+  });
+
   it("shows each group's tier and reason", async () => {
     const { server } = renderWithStore(<RunView runId={RUN_ID} />, {
       ...handlers(),
