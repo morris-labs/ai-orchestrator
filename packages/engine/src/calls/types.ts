@@ -265,8 +265,8 @@ export interface AgentCallHost {
   readonly id: string;
   /**
    * Who the calls belong to, on leases and events. Absent means the review
-   * run `id`. A build sets `{ runId: null, buildId }`, which also exempts
-   * its calls from the usage ceilings.
+   * run `id`. A build sets `{ runId: null, buildId }`; the server exempts
+   * its calls from the usage ceilings while it knows the build as live.
    */
   readonly owner?: CallOwner;
   /** The caller's round, for events; a caller without rounds returns 1. */
@@ -296,6 +296,19 @@ export interface AgentCallHost {
     ignore: readonly string[];
     restore?(repoPath: string): (() => Promise<boolean>) | undefined;
   };
+  /**
+   * Called before each attempt of a call that the cache doesn't answer.
+   * Throws, such as a `DecisionNeeded`, to stop the call before it starts,
+   * as at the end of a budget. Absent admits every call.
+   */
+  admit?(spec: AgentCallSpec): Promise<void>;
+  /**
+   * Called before a wait for a usage-window reset that ends at `until`.
+   * Returns false when the caller must wait for a person instead, and the
+   * core then stops the call for a `ceiling` decision. Absent allows every
+   * wait.
+   */
+  autoResume?(until: string): Promise<boolean>;
   /** Undoes a write call's commits when the call turns out to use a blocked model. */
   commits?: CommitUndo;
   observer?: CallObserver;

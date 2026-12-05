@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execRunner, type CommandRunner } from "../../src/api/runner.js";
 import { silentLogger } from "../../src/main/logger.js";
 import {
+  boxSessionLive,
   parentPid,
   PANES_FORMAT,
   parsePanes,
@@ -246,5 +247,34 @@ describe("PortWatcher", () => {
     });
     await Promise.all([watcher.poll(), watcher.poll()]);
     expect(calls).toBe(1);
+  });
+});
+
+describe("boxSessionLive", () => {
+  const runner = (live: readonly string[]): CommandRunner & { calls: string[][] } => {
+    const calls: string[][] = [];
+    return {
+      calls,
+      run: async (program, args) => {
+        calls.push([program, ...args]);
+        const target = args.at(-1) ?? "";
+        const ok =
+          program === "tmux" && args[0] === "has-session" && live.includes(target.slice(1));
+        return { code: ok ? 0 : 1, stdout: "", stderr: "" };
+      },
+    };
+  };
+
+  it("asks tmux for the box's session by its exact name", async () => {
+    const r = runner(["aio-agent-proj-sample-a1"]);
+    expect(await boxSessionLive(r, "aio-agent-proj-sample-a1")).toBe(true);
+    expect(r.calls[0]).toEqual(["tmux", "has-session", "-t", "=aio-agent-proj-sample-a1"]);
+    expect(await boxSessionLive(r, "aio-agent-proj-sample-b2")).toBe(false);
+  });
+
+  it("refuses a name that isn't a box's session", async () => {
+    const r = runner(["aio-agent-proj-sample-a1"]);
+    expect(await boxSessionLive(r, "other;rm")).toBe(false);
+    expect(r.calls).toEqual([]);
   });
 });

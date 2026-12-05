@@ -53,6 +53,13 @@ import { EngineCheckout, readOnlyCheckoutPath } from "./checkout.js";
 import { baseWorktreePath, FALLBACK_ORDER } from "../verify/verify.js";
 import { assignRoles } from "./profiles.js";
 import type { RangeInfo } from "../prompts/templates.js";
+import {
+  admitResetWait,
+  budgetDecision,
+  reachedLimits,
+  weightedUse,
+  type Spend,
+} from "./budget.js";
 
 // The core's errors and call types, under the names the review code uses.
 export {
@@ -194,6 +201,16 @@ export class RunContext {
         },
       },
       commits: { head: () => this.git.head(), resetKeep: (sha) => this.git.resetKeep(sha) },
+      admit: async () => {
+        const reached = reachedLimits(this.state.request.budget, this.spend());
+        if (reached.length > 0) throw budgetDecision(reached);
+        this.eng.spend.calls += 1;
+      },
+      autoResume: async (until) => {
+        const allowed = await admitResetWait(this.eng, until, () => this.liveOwner());
+        if (allowed) await this.persist();
+        return allowed;
+      },
       observer: {
         task: (spec, state, extra) => this.updateTask(spec, state, extra),
         leasing: (spec, vendor) => this.noteRoleVendor(ROLE_FOR_AGENT[spec.role], vendor),
@@ -218,9 +235,36 @@ export class RunContext {
             totals.aiCredits = (totals.aiCredits ?? 0) + actual.aiCredits;
           totals.costUsd += actual.costEstimate;
           this.eng.roundUsage[vendor] = totals;
+          this.eng.spend.weightedTokens += weightedUse(vendor, actual);
         },
       },
     };
+  }
+
+  /** What the run spent toward its budget, with the minutes since it started. */
+  spend(): Spend {
+    return {
+      ...this.eng.spend,
+      minutes: Math.max(0, this.clock.now() - Date.parse(this.state.createdAt)) / 60_000,
+    };
+  }
+
+  /**
+   * True while someone can own the run's wait for a usage-window reset: the
+   * build that started it is live, or its box has a session.
+   */
+  async liveOwner(): Promise<boolean> {
+    const owners = this.deps.owners;
+    if (!owners) return false;
+    const build = this.state.request.build;
+    if (build && owners.liveBuild(build.buildId)) return true;
+    const boxId = this.state.request.boxId;
+    if (boxId === undefined) return false;
+    try {
+      return await owners.liveBox(boxId);
+    } catch {
+      return false;
+    }
   }
 
   private callFile(key: string): string {

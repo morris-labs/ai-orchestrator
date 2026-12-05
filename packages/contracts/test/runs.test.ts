@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DecisionAnswerSchema,
   EngineRunCreateSchema,
   FileGroupSchema,
   LeaseRequestFrameSchema,
@@ -593,5 +594,53 @@ describe("the build option", () => {
         build: { ...build, fixer: { ...build.fixer, placement } },
       }),
     ).toThrow(/seat/);
+  });
+});
+
+describe("the run budget and the stop-after option", () => {
+  it("keeps a budget with any of its limits and a stop-after stage", () => {
+    const parsed = RunRequestSchema.parse({
+      ...runRequest,
+      budget: { weightedTokens: 2_000_000, calls: 120, minutes: 90 },
+      stopAfter: "find",
+    });
+    expect(parsed.budget).toEqual({ weightedTokens: 2_000_000, calls: 120, minutes: 90 });
+    expect(parsed.stopAfter).toBe("find");
+    expect(RunRequestSchema.parse({ ...runRequest, budget: { calls: 5 } }).budget).toEqual({
+      calls: 5,
+    });
+  });
+
+  it("refuses an empty budget, a limit that isn't positive, and an unknown stage", () => {
+    expect(RunRequestSchema.safeParse({ ...runRequest, budget: {} }).success).toBe(false);
+    expect(RunRequestSchema.safeParse({ ...runRequest, budget: { calls: 0 } }).success).toBe(false);
+    expect(
+      RunRequestSchema.safeParse({ ...runRequest, budget: { weightedTokens: -1 } }).success,
+    ).toBe(false);
+    expect(RunRequestSchema.safeParse({ ...runRequest, stopAfter: "fix" }).success).toBe(false);
+  });
+
+  it("refuses a stop-after stage on the post-push pipeline", () => {
+    const result = RunRequestSchema.safeParse({
+      ...runRequest,
+      pipeline: "post-push",
+      stopAfter: "verify",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("takes a budget decision, a stop reason for a stop-after stage, and a raised budget in an answer", () => {
+    const state = RunStateSchema.parse({
+      ...runState,
+      status: "waiting_decision",
+      decision: { kind: "budget", findingIds: [], options: ["resume", "cancel"], message: "m" },
+    });
+    expect(state.decision?.kind).toBe("budget");
+    expect(
+      RunStateSchema.parse({ ...runState, stopReason: "stopped_after_stage" }).stopReason,
+    ).toBe("stopped_after_stage");
+    expect(
+      DecisionAnswerSchema.parse({ option: "resume", budget: { weightedTokens: 5_000_000 } }),
+    ).toEqual({ option: "resume", waiveFindingIds: [], budget: { weightedTokens: 5_000_000 } });
   });
 });

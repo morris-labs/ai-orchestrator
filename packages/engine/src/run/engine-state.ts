@@ -109,6 +109,24 @@ export const EngineStateSchema = z.object({
   declined: z.array(z.string()).default([]),
   /** Below-floor findings a triage call already covered; none is asked about twice. */
   triaged: z.array(z.string()).default([]),
+  /**
+   * What the run spent toward its budget: weighted tokens of every settled
+   * call, and every agent call the budget admitted, retries included.
+   */
+  spend: z
+    .object({
+      weightedTokens: z.number().nonnegative().default(0),
+      calls: z.number().int().nonnegative().default(0),
+    })
+    .default({}),
+  /** Rounds whose verify projection a person resumed past at a `budget` decision. */
+  verifyProjectionAccepted: z.array(z.number().int().positive()).default([]),
+  /**
+   * The ends of the usage-window waits the run resumed from on its own since
+   * a person last resumed it. A run with no live owner resumes on its own
+   * once; see `RunContext.autoResume()`.
+   */
+  resetWaits: z.array(z.string()).default([]),
   /** Usage of the current round per vendor. */
   roundUsage: z.record(VendorSchema, VendorStatsSchema).default({}),
   /** Post-push: external references already imported as findings. */

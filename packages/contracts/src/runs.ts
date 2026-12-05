@@ -293,6 +293,41 @@ export const BuildRunOptionSchema = z.object({
 });
 export type BuildRunOption = z.infer<typeof BuildRunOptionSchema>;
 
+/**
+ * The most a run may spend. Each limit is optional, and a budget names at
+ * least one. `weightedTokens` counts each call's tokens by kind with
+ * `weightedTokens()`, so a cache read counts at its discounted weight;
+ * `calls` counts agent calls, retries included; `minutes` counts the time
+ * since the run started, waits included. At a limit, the run stops at a
+ * `budget` decision with the findings it has.
+ */
+export const RunBudgetSchema = z
+  .object({
+    weightedTokens: z.number().int().positive().optional(),
+    calls: z.number().int().positive().optional(),
+    minutes: z.number().positive().optional(),
+  })
+  .refine(
+    (b) => b.weightedTokens !== undefined || b.calls !== undefined || b.minutes !== undefined,
+    { message: "A budget names at least one limit: weightedTokens, calls, or minutes." },
+  );
+export type RunBudget = z.infer<typeof RunBudgetSchema>;
+
+/**
+ * The stage of round 1 after which a run ends, for a bounded measurement.
+ * `find` ends after the merge that follows it, which makes no agent calls,
+ * so the run keeps the candidates as pending findings.
+ */
+export const RunStopAfterSchema = z.enum(["find", "verify"]);
+export type RunStopAfter = z.infer<typeof RunStopAfterSchema>;
+
+/**
+ * The link capability of a server that honours a run request's `budget` and
+ * `stopAfter`. An older server drops both, so a client sends them only to a
+ * server that lists this.
+ */
+export const RUN_BUDGET_CAPABILITY = "runs.budget.v1";
+
 /** A run request with every default resolved, as `RunState.request` stores it. */
 export const ResolvedRunRequestSchema = z.object({
   projectId: z.string().min(1),
@@ -380,6 +415,10 @@ export const ResolvedRunRequestSchema = z.object({
    * vendor with an adapter.
    */
   singleVendor: VendorSchema.optional(),
+  /** The most the run may spend. Absent means no budget. */
+  budget: RunBudgetSchema.optional(),
+  /** Ends the run cleanly after this stage of round 1. Absent runs every stage. */
+  stopAfter: RunStopAfterSchema.optional(),
   /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
@@ -493,9 +532,17 @@ function refuseConflictingRequest(
     scope?: RunScope | undefined;
     singleVendor?: Vendor | undefined;
     roles?: RoleOverrides | undefined;
+    stopAfter?: RunStopAfter | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (r.stopAfter !== undefined && r.pipeline === "post-push") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["stopAfter"],
+      message: "A run that stops after a stage of round 1 can't use the post-push pipeline.",
+    });
+  }
   const single = r.singleVendor;
   if (single && r.roles) {
     const roles = r.roles;
@@ -560,6 +607,8 @@ export const StopReasonSchema = z.enum([
   "gate_failed",
   "push_blocked",
   "pr_clean",
+  /** The run ended after the request's `stopAfter` stage of round 1. */
+  "stopped_after_stage",
   "non_code_failures",
   "cancelled",
   "error",
@@ -571,7 +620,7 @@ export type DecisionOption = z.infer<typeof DecisionOptionSchema>;
 
 /** Why a run waits for a person, and what the person can choose. */
 export const DecisionSchema = z.object({
-  kind: z.enum(["oscillation", "round_cap", "ceiling", "gate_failed", "push_blocked"]),
+  kind: z.enum(["oscillation", "round_cap", "ceiling", "gate_failed", "push_blocked", "budget"]),
   findingIds: z.array(z.string().min(1)),
   options: z.array(DecisionOptionSchema).min(1),
   message: z.string(),
@@ -584,6 +633,11 @@ export const DecisionAnswerSchema = z.object({
   /** With `resume_waive`: the findings to waive. */
   waiveFindingIds: z.array(z.string().min(1)).default([]),
   reason: z.string().optional(),
+  /**
+   * With a `budget` decision: limits that replace the run's. A limit left
+   * out keeps its value.
+   */
+  budget: RunBudgetSchema.optional(),
 });
 export type DecisionAnswer = z.infer<typeof DecisionAnswerSchema>;
 
