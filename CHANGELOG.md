@@ -6,6 +6,30 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Every review run derives flow reviewers from shared state, with no build
+  plan and no model call. When the group stage finds a table, model,
+  collection, or state module that two or more changed source files write, it
+  gives the first round one flow reviewer for it, with the writers, the
+  defining file, and the readers. The brief names the entity and its writers
+  and asks for behavior that breaks when two features meet. A run derives at
+  most 6 flows of at most 16 files each.
+- The run state's `derivedFlows` field, the run directory's `flows.json` file,
+  and a `handoff` event with the artifact `flows` show which flows a run
+  derived, or why it derived none. `aio review status RUN_ID` lists them.
+- The run request's `deriveFlows` field turns derived flows off (`false`) or
+  adds them beside the request's own `flowReviews` (`true`). `aio review
+  start` takes `--no-derive-flows` and `--derive-flows`; the second needs a
+  server that lists the `runs.derived-flows.v1` capability. A build run with
+  milestone flows adds derived flows; a plan that turns flow reviewers off
+  turns both off.
+
+### Changed
+
+- Saved review runs move to state version 5. Older runs load unchanged; an
+  older engine refuses a version 5 run.
+
 ## [3.11.0] - 2026-12-05
 
 ### Added

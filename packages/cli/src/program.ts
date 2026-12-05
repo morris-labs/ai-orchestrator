@@ -13,6 +13,7 @@ import {
   RUN_BUDGET_CAPABILITY,
   RunStopAfterSchema,
   FlowReviewSchema,
+  RUN_DERIVED_FLOWS_CAPABILITY,
   RUN_CONCURRENCY_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
   RUN_SINGLE_VENDOR_CAPABILITY,
@@ -507,6 +508,11 @@ function runDetail(r: RunState): string {
     ["Pull request", r.prUrl],
     ["Error", r.error],
     ...(r.notices ?? []).map((n): [string, string] => ["Notice", n]),
+    ...(r.derivedFlows?.flows ?? []).map((f): [string, string] => [
+      "Derived flow",
+      `${f.id}: ${f.title} (written by ${f.writers.join(", ")})`,
+    ]),
+    ...(r.derivedFlows?.notes ?? []).map((n): [string, string] => ["Flow note", n]),
     ...(r.rootCauses?.causes ?? []).map((c): [string, string] => [
       `Root cause ${c.fixOrder}`,
       `${c.title} (${c.findingIds.join(", ")})`,
@@ -1405,6 +1411,11 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "--flows <file>",
       "Add flow reviewers to the first round from a JSON file: a list of flows, each with an id, a title, its files as paths or globs, and a brief.",
     )
+    .option(
+      "--derive-flows",
+      "Derive flow reviewers from shared state beside the flows of --flows: one for each table, model, or state module that two or more changed files write. Without --flows, a run derives them by default.",
+    )
+    .option("--no-derive-flows", "Don't derive flow reviewers from shared state.")
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1502,6 +1513,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (budget) needs.push([budgetFlag(o), RUN_BUDGET_CAPABILITY]);
       if (o.stopAfter !== undefined) needs.push(["--stop-after", RUN_BUDGET_CAPABILITY]);
       if (flowReviews) needs.push(["--flows", RUN_FLOW_REVIEWS_CAPABILITY]);
+      if (o.deriveFlows === true) needs.push(["--derive-flows", RUN_DERIVED_FLOWS_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1551,6 +1563,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(budget ? { budget } : {}),
           ...(o.stopAfter !== undefined ? { stopAfter: o.stopAfter as RunStopAfter } : {}),
           ...(flowReviews ? { flowReviews } : {}),
+          ...(o.deriveFlows !== undefined ? { deriveFlows: o.deriveFlows as boolean } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

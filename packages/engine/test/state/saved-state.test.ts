@@ -48,6 +48,22 @@ describe("saved state compatibility", () => {
     });
   });
 
+  it("keeps a version 5 run's derived flows and its choice to derive them", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v5.json"), "utf8"));
+    const state = adaptRunState(saved);
+    expect(state.request.deriveFlows).toBe(true);
+    expect(state.derivedFlows?.flows.map((f) => [f.id, f.writers])).toEqual([
+      ["state-orders", ["shop/inventory.py", "shop/pricing.py"]],
+    ]);
+  });
+
+  it("loads a version 4 run, which predates derived flows, without them", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v4.json"), "utf8"));
+    const state = adaptRunState(saved);
+    expect(state.derivedFlows).toBeUndefined();
+    expect(state.request.deriveFlows).toBeUndefined();
+  });
+
   it("moves a version 2 run's flow reviewers out of its build option without changing the input", () => {
     const saved = JSON.parse(readFileSync(join(fixtures, "v2-build-flows.json"), "utf8"));
     const before = structuredClone(saved);

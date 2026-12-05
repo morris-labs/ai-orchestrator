@@ -232,6 +232,36 @@ export const FlowReviewSchema = z.object({
 export type FlowReview = z.infer<typeof FlowReviewSchema>;
 
 /**
+ * A piece of shared state that a derived flow follows: a database table, an
+ * ORM model, a document collection, or a state module of the code, named by
+ * its repository path.
+ */
+export const StateEntitySchema = z.object({
+  kind: z.enum(["table", "model", "collection", "module"]),
+  name: z.string().min(1),
+});
+export type StateEntity = z.infer<typeof StateEntitySchema>;
+
+/**
+ * A flow reviewer that the engine derives from shared state, with no build
+ * plan: the entities it follows, and the changed files that write them and
+ * read them.
+ */
+export const DerivedFlowSchema = FlowReviewSchema.extend({
+  entities: z.array(StateEntitySchema).min(1),
+  writers: z.array(z.string().min(1)),
+  readers: z.array(z.string().min(1)),
+});
+export type DerivedFlow = z.infer<typeof DerivedFlowSchema>;
+
+/** The flows a run derived from shared state, and why it derived none or left some out. */
+export const DerivedFlowsSchema = z.object({
+  flows: z.array(DerivedFlowSchema),
+  notes: z.array(z.string()),
+});
+export type DerivedFlows = z.infer<typeof DerivedFlowsSchema>;
+
+/**
  * The option a build sets on the review run it starts. The run's calls name
  * the build, so the server exempts them from the usage ceilings, and the
  * fixer takes the build's seat: its vendor, tier, and effort, as a fresh
@@ -421,6 +451,14 @@ export const ResolvedRunRequestSchema = z.object({
    */
   flowReviews: z.array(FlowReviewSchema).optional(),
   /**
+   * Derives flow reviewers from shared state for the first round: one per
+   * table, model, or state module that two or more changed files write
+   * (`RunState.derivedFlows`). Absent derives them only when the request
+   * names no `flowReviews`; true derives them beside the request's own
+   * flows; false never derives them.
+   */
+  deriveFlows: z.boolean().optional(),
+  /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
    */
@@ -434,6 +472,15 @@ export type ResolvedRunRequest = z.infer<typeof ResolvedRunRequestSchema>;
  * client sends it only to a server that lists this.
  */
 export const RUN_FLOW_REVIEWS_CAPABILITY = "runs.flow-reviews.v1";
+
+/**
+ * The link capability of a server that forwards a run request's
+ * `deriveFlows` to an engine that derives flows from shared state. An older
+ * server drops the field, and its engine never derives flows, so a client
+ * sends `deriveFlows: true` only to a server that lists this. Turning them
+ * off needs no capability: an older engine doesn't derive them.
+ */
+export const RUN_DERIVED_FLOWS_CAPABILITY = "runs.derived-flows.v1";
 
 /**
  * The link capability of a server that honours a run request's
@@ -765,6 +812,12 @@ export const RunStateSchema = z.object({
   tasks: z.array(RunTaskSchema).optional(),
   /** Confirmed findings by root cause, when the request asked for `rootCauses`. */
   rootCauses: RootCauseSummarySchema.optional(),
+  /**
+   * The flow reviewers the run derived from shared state when it grouped
+   * its first round, with notes on why it found none or left some out.
+   * Absent when the run didn't derive flows, and on runs from before them.
+   */
+  derivedFlows: DerivedFlowsSchema.optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   finishedAt: IsoDateTimeSchema.optional(),

@@ -27,6 +27,14 @@ const stateAdaptations: readonly StateAdaptation[] = [
     // dropping the budget and resuming the run without it.
     state: (state) => state,
   },
+  {
+    // Version 5 adds the request's `deriveFlows` and the run's
+    // `derivedFlows`. An older run has neither, so it loads unchanged and
+    // keeps the flows it started with. The step exists so that an engine
+    // that knows only version 4 refuses a run that turned derived flows off,
+    // or that holds flows it derived, instead of dropping the fields.
+    state: (state) => state,
+  },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 

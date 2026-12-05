@@ -21,6 +21,7 @@ import {
   belowFloorPending,
   buildRoundSummary,
   computeGroups,
+  deriveRunFlows,
   confirmedThisRound,
   disposeBaseWorktree,
   disposeCheckouts,
@@ -375,6 +376,7 @@ export async function drivePrePush(ctx: RunContext): Promise<void> {
       case "group": {
         const groups = await computeGroups(ctx);
         await ctx.store.saveGroups(groups);
+        await deriveRunFlows(ctx, groups);
         const hunks = groups.reduce((n, g) => n + g.hunks.length, 0);
         await ctx.handoff({ stage: "group" }, { stage: "find" }, "hunks", hunks, "groups.json");
         await ctx.setStage("find");
