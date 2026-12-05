@@ -1091,7 +1091,7 @@ For the thresholds and how to change them, see
 [Usage watcher](../review-pipeline.md#usage-watcher).
 
 Stand-alone review runs keep their usage ceilings, which pause and redirect
-calls. Build calls are exempt from the ceilings. The watcher reads the usage
+calls. Calls of a build that the server knows as live are exempt from the ceilings. The watcher reads the usage
 of one machine and doesn't combine machines.
 
 Alerts appear in the apps and on the desktop, never in a box's session, and

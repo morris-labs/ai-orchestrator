@@ -397,6 +397,7 @@ export function fakeBuildManager(): {
     })),
     noteSession: vi.fn(async () => {}),
     activeCount: vi.fn(() => 0),
+    liveBuild: vi.fn(() => false),
     close: vi.fn(async () => {}),
   };
   return m as never;

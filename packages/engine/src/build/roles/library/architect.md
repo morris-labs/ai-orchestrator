@@ -144,7 +144,18 @@ outputs:
             type: object
             additionalProperties: false
             required:
-              [id, title, description, role, ownedFiles, contracts, criteria, tests, specialties, dependsOn]
+              [
+                id,
+                title,
+                description,
+                role,
+                ownedFiles,
+                contracts,
+                criteria,
+                tests,
+                specialties,
+                dependsOn,
+              ]
             properties:
               id:
                 type: string

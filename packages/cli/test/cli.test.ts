@@ -1221,6 +1221,28 @@ describe("review", () => {
       reason: "Accepted",
     });
   });
+
+  it("raises a run's budget in its answer to a budget decision", async () => {
+    server.on(`POST /api/v1/runs/${RUN}/decision`, { body: runState });
+    await cli([
+      "review",
+      "decide",
+      RUN,
+      "resume",
+      "--budget-tokens",
+      "5000000",
+      "--budget-calls",
+      "300",
+      "--budget-minutes",
+      "120",
+    ]);
+    expect(last()?.body).toEqual({
+      option: "resume",
+      waiveFindingIds: [],
+      budget: { weightedTokens: 5_000_000, calls: 300, minutes: 120 },
+    });
+    expect(await cli(["review", "decide", RUN, "resume", "--budget-calls", "0"])).not.toBe(0);
+  });
 });
 
 describe("review on other machines", () => {

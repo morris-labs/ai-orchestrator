@@ -1164,12 +1164,20 @@ function asApplied(result: VerifyResult, finding: Finding): VerifyResult {
  * Verifies every pending finding at or above the verification floor with a
  * disprover from another vendor. The rest stay pending and labeled.
  */
-export async function verifyPending(ctx: RunContext, stageFile: string): Promise<VerifyResult[]> {
+/**
+ * The pending findings a verify stage sends to disprovers: at or above the
+ * verification floor, and not waiting for a person.
+ */
+export async function verifyCandidates(ctx: RunContext): Promise<Finding[]> {
   await syncFloorLabels(ctx);
-  const pending = ctx.findings.filter(
+  return ctx.findings.filter(
     (f) =>
       f.verdict === "pending" && f.unverifiedReason === undefined && f.followUpReason === undefined,
   );
+}
+
+export async function verifyPending(ctx: RunContext, stageFile: string): Promise<VerifyResult[]> {
+  const pending = await verifyCandidates(ctx);
   const reviewRange = await ctx.ensureReviewRange();
   const repoPath = pending.length > 0 ? await readOnlyRepo(ctx) : ctx.state.request.repoPath;
   const base = reviewRange.branchPointCheckout;

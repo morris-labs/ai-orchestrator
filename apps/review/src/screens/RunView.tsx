@@ -10,6 +10,7 @@ import {
   type Role,
   type Severity,
   type RoundSummary,
+  type RunBudget,
   type RunState,
   type Vendor,
 } from "@aio/contracts";
@@ -32,7 +33,10 @@ import { useApiClient, useAnyEvent } from "@aio/ui/hooks";
 import { useStore } from "../state/store.js";
 import { VERIFY_FLOOR_OPTIONS } from "./launcherModel.js";
 import {
+  budgetRows,
   decisionView,
+  raisedBudget,
+  type BudgetLimit,
   isNewerRun,
   oscillationPairs,
   runControls,
@@ -86,6 +90,76 @@ function FindingCard({ finding, label }: { finding: Finding; label?: string }) {
   );
 }
 
+/**
+ * A budget decision's spend against each limit, with a field to raise each
+ * limit and a button that resumes with the raised budget.
+ */
+function BudgetRaise({
+  decision,
+  busy,
+  onRaise,
+}: {
+  decision: Decision;
+  busy?: boolean | undefined;
+  onRaise: (budget: RunBudget) => void;
+}) {
+  const rows = budgetRows(decision);
+  const [fields, setFields] = useState<Partial<Record<BudgetLimit, string>>>({});
+  if (rows.length === 0) return null;
+  const raised = raisedBudget(fields);
+  const projected = rows.some((r) => r.projected !== "");
+  return (
+    <>
+      <div className="ab-table-wrap">
+        <table className="ab-table" aria-label="Budget">
+          <thead>
+            <tr>
+              <th scope="col">Limit</th>
+              <th scope="col">Spent</th>
+              {projected ? <th scope="col">Verifying adds</th> : null}
+              <th scope="col">Budget</th>
+              <th scope="col">Raise to</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.limit} aria-label={r.label}>
+                <th scope="row">{r.label}</th>
+                <td>{r.spent}</td>
+                {projected ? <td>{r.projected}</td> : null}
+                <td>{r.budget}</td>
+                <td>
+                  <input
+                    inputMode="decimal"
+                    aria-label={`New ${r.label.toLowerCase()} limit`}
+                    value={fields[r.limit] ?? ""}
+                    onChange={(e) => setFields({ ...fields, [r.limit]: e.target.value })}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {raised === null ? (
+        <p className="banner banner-error">
+          ✕ Enter a positive number, a whole one except for minutes.
+        </p>
+      ) : null}
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || !raised}
+          onClick={() => raised && onRaise(raised)}
+        >
+          Raise the budget and resume
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function DecisionPanel({
   decision,
   findings,
@@ -94,7 +168,7 @@ export function DecisionPanel({
 }: {
   decision: Decision;
   findings: readonly Finding[];
-  onDecide: (option: DecisionOption, reason: string) => void;
+  onDecide: (option: DecisionOption, reason: string, budget?: RunBudget) => void;
   busy?: boolean;
 }) {
   const view = decisionView(decision);
@@ -112,6 +186,13 @@ export function DecisionPanel({
             </div>
           ))
         : findings.map((f) => <FindingCard key={f.id} finding={f} />)}
+      {decision.kind === "budget" ? (
+        <BudgetRaise
+          decision={decision}
+          busy={busy}
+          onRaise={(budget) => onDecide("resume", reason.trim(), budget)}
+        />
+      ) : null}
       {view.buttons.some((b) => b.needsReason) ? (
         <label className="field">
           <span className="field-label">Reason for waiving</span>
@@ -554,7 +635,7 @@ export function RunView({ runId }: { runId: string }) {
           decision={run.decision}
           findings={decisionFindings}
           busy={busy}
-          onDecide={(option, reason) =>
+          onDecide={(option, reason, budget) =>
             void act(() =>
               api.call("runs.decide", {
                 params,
@@ -565,6 +646,7 @@ export function RunView({ runId }: { runId: string }) {
                   // fixed finding too, which must keep its verdict.
                   waiveFindingIds: [],
                   reason: reason || undefined,
+                  ...(budget ? { budget } : {}),
                 },
               }),
             )

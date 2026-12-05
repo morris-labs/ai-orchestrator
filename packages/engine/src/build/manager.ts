@@ -158,6 +158,12 @@ export interface BuildManager {
   ): Promise<void>;
   /** The builds that keep the container alive: the ones the engine works on. */
   activeCount(): number;
+  /**
+   * True while this engine holds build `buildId` and the build hasn't
+   * finished, failed, or been cancelled. A review run that such a build
+   * started has a live owner.
+   */
+  liveBuild(buildId: string): boolean;
   /** Stops every drive and leaves each build's files for the next engine. */
   close(): Promise<void>;
 }
@@ -627,6 +633,16 @@ export class EngineBuildManager implements BuildManager {
     return (
       [...this.controllers.values()].filter((b) => b.state.status === "running").length +
       [...this.openPlanners].filter((p) => p.busy).length
+    );
+  }
+
+  liveBuild(buildId: string): boolean {
+    return [...this.controllers.values()].some(
+      (b) =>
+        b.state.id === buildId &&
+        b.state.status !== "finished" &&
+        b.state.status !== "failed" &&
+        b.state.status !== "cancelled",
     );
   }
 

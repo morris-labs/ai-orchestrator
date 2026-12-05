@@ -47,6 +47,7 @@ import { drivePrePush } from "./prepush.js";
 import { retryProblems, tipMovedNotice } from "./retry.js";
 import { disposeCheckouts, ensureWholeBase, syncFloorLabels } from "./steps.js";
 import { assignRoles } from "./profiles.js";
+import { reachedLimits } from "./budget.js";
 
 /** The action doesn't fit the run's status; the API answers `invalid_state`. */
 export class InvalidStateError extends Error {
@@ -417,6 +418,7 @@ export class RunController {
     // overlap. A person who bought a reset can end the wait; a vendor still
     // at its limit only pauses the run again.
     this.ctx.clearVendorLimits();
+    this.ctx.eng.resetWaits = [];
     this.ctx.wakePause();
     this.ctx.requestResume();
     if (!this.active) this.drive();
@@ -490,6 +492,24 @@ export class RunController {
       await ctx.setStatus("cancelled", { stopReason: "cancelled", decision: null });
       return this.state;
     }
+    if (answer.budget !== undefined && decision.kind !== "budget") {
+      throw new InvalidStateError("Only a budget decision takes a budget.");
+    }
+    if (decision.kind === "budget") {
+      const budget = { ...ctx.state.request.budget, ...answer.budget };
+      const reached = reachedLimits(budget, ctx.spend());
+      if (reached.length > 0) {
+        throw new InvalidStateError(
+          `The run has spent ${reached.join(", and ")}. Raise those limits to resume it.`,
+        );
+      }
+      ctx.state.request.budget = budget;
+      // The verify projection stopped the run, or the budget ended during
+      // the verify stage; either way a person chose to go on verifying.
+      if (ctx.state.stage === "verify" && !ctx.eng.verifyProjectionAccepted.includes(ctx.round)) {
+        ctx.eng.verifyProjectionAccepted.push(ctx.round);
+      }
+    }
     if (decision.kind === "oscillation") {
       const fixed = decision.findingIds.filter((id) => ctx.findingById(id)?.verdict === "fixed");
       ctx.eng.acceptedOscillations = [...new Set([...ctx.eng.acceptedOscillations, ...fixed])];
@@ -517,6 +537,8 @@ export class RunController {
       }
     }
     if (decision.kind === "ceiling") ctx.clearVendorLimits();
+    // A person took the run over, so it may resume on its own once again.
+    ctx.eng.resetWaits = [];
     // A pause asked for before the run stopped for this decision is
     // answered by the decision; it must not pause the run right after.
     ctx.requestResume();
@@ -594,6 +616,7 @@ export class RunController {
       if (floor) ctx.state.request.verifyFloor = floor;
       else delete ctx.state.request.verifyFloor;
       ctx.clearVendorLimits();
+      ctx.eng.resetWaits = [];
       ctx.requestResume();
       for (const [role, vendors] of Object.entries(roles) as [Role, Vendor | Vendor[]][]) {
         await ctx.assignNow(role, Array.isArray(vendors) ? vendors : [vendors]);

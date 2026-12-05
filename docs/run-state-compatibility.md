@@ -25,6 +25,11 @@ Version 3 moves a build run's flow reviewers from the request's
 `build.flowReviews` field to the request's own `flowReviews` field, where a
 stand-alone run can set them too. Findings don't change at version 3.
 
+Version 4 adds a run's budget and its stop-after stage to the request, the
+`budget` decision, and the `stopped_after_stage` stop reason. Older runs load
+unchanged. An engine that knows only version 3 refuses a version 4 run, so it
+can't resume a run without the budget that bounds it.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

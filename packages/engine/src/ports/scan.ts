@@ -142,6 +142,22 @@ export function sessionToBoxId(session: string, liveSessions: Set<string>): stri
   return name.startsWith("aio-agent-") ? name : null;
 }
 
+/** The form of a box's session name, which is also its ID. */
+const BOX_SESSION = /^aio-agent-[A-Za-z0-9_.-]+$/;
+
+/**
+ * True while box `boxId` has its tmux session in this container. A box's
+ * main session is named after the box, so the check asks tmux for that exact
+ * name.
+ */
+export async function boxSessionLive(runner: CommandRunner, boxId: string): Promise<boolean> {
+  if (!BOX_SESSION.test(boxId)) return false;
+  const result = await runner.run("tmux", ["has-session", "-t", `=${boxId}`], {
+    timeoutMs: 5_000,
+  });
+  return result.code === 0;
+}
+
 export interface ScannerOptions {
   runner: CommandRunner;
   proc?: ProcFs;

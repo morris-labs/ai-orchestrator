@@ -120,6 +120,7 @@ export class EngineRunManager implements RunManager {
       ...(deps.models ? { models: deps.models } : {}),
       container: deps.container,
       log: deps.log,
+      ...(deps.owners ? { owners: deps.owners } : {}),
     };
   }
 

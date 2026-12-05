@@ -31,6 +31,23 @@ describe("saved state compatibility", () => {
     });
   }
 
+  it("keeps a version 4 run's budget when it loads", async () => {
+    const { repo, deps, run } = await makeRun({ request: { readOnly: true } });
+    const saved = JSON.parse(readFileSync(join(fixtures, "v4.json"), "utf8"));
+    const store = new RunStore(repo, run.id);
+    await store.writeJson("state.json", {
+      ...saved,
+      id: run.id,
+      request: { ...saved.request, repoPath: repo },
+    });
+    const loaded = await RunController.load(run.id, { projectRoot: repo }, deps);
+    expect(loaded.state.request.budget).toEqual({
+      weightedTokens: 50_000_000,
+      calls: 1000,
+      minutes: 600,
+    });
+  });
+
   it("moves a version 2 run's flow reviewers out of its build option without changing the input", () => {
     const saved = JSON.parse(readFileSync(join(fixtures, "v2-build-flows.json"), "utf8"));
     const before = structuredClone(saved);

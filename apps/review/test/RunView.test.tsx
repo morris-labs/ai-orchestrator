@@ -56,6 +56,7 @@ describe("DecisionPanel", () => {
     ],
     ["round_cap", ["resume", "cancel"], ["Resume", "Cancel the run"]],
     ["ceiling", ["resume", "cancel"], ["Resume", "Cancel the run"]],
+    ["budget", ["resume", "cancel"], ["Resume", "Cancel the run"]],
     [
       "gate_failed",
       ["resume_waive", "cancel"],
@@ -78,6 +79,52 @@ describe("DecisionPanel", () => {
         .map((b) => b.textContent),
     ).toEqual(labels);
     expect(within(region).getByText("Why it stopped.")).toBeInTheDocument();
+  });
+
+  it("shows a budget decision's spend against each limit and raises the budget on resume", () => {
+    const onDecide = vi.fn();
+    const decision: Decision = {
+      kind: "budget",
+      options: ["resume", "cancel"],
+      findingIds: [],
+      message: "The run reached its budget.",
+      budget: {
+        limits: { calls: 12, weightedTokens: 100_000 },
+        spent: { weightedTokens: 96_500, calls: 12, minutes: 14 },
+        projected: { candidates: 6, weightedTokens: 40_000, calls: 6 },
+      },
+    };
+    render(<DecisionPanel decision={decision} findings={[]} onDecide={onDecide} />);
+    const table = screen.getByRole("table", { name: "Budget" });
+    const calls = within(table).getByRole("row", { name: /Calls/ });
+    expect(calls).toHaveTextContent("12");
+    expect(within(table).getByRole("row", { name: /Weighted tokens/ })).toHaveTextContent("96,500");
+    expect(within(table).getByRole("row", { name: /Weighted tokens/ })).toHaveTextContent("40,000");
+    expect(within(table).getByRole("row", { name: /Minutes/ })).toHaveTextContent("No limit");
+    fireEvent.change(screen.getByLabelText("New calls limit"), { target: { value: "300" } });
+    fireEvent.click(screen.getByRole("button", { name: "Raise the budget and resume" }));
+    expect(onDecide).toHaveBeenCalledWith("resume", "", { calls: 300 });
+  });
+
+  it("refuses a budget raise that isn't a positive number", () => {
+    const onDecide = vi.fn();
+    render(
+      <DecisionPanel
+        decision={{
+          kind: "budget",
+          options: ["resume", "cancel"],
+          findingIds: [],
+          message: "",
+          budget: { limits: { calls: 12 }, spent: { weightedTokens: 1, calls: 12, minutes: 1 } },
+        }}
+        findings={[]}
+        onDecide={onDecide}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("New calls limit"), { target: { value: "-4" } });
+    expect(screen.getByRole("button", { name: "Raise the budget and resume" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the run" }));
+    expect(onDecide).toHaveBeenCalledWith("cancel", "");
   });
 
   it("shows both versions for an oscillation and needs a reason to waive", () => {
@@ -158,6 +205,31 @@ describe("RunView", () => {
       reason: undefined,
     });
     await screen.findByText(/Running/);
+  });
+
+  it("sends a raised budget with the answer to a budget decision", async () => {
+    const run: RunState = {
+      ...lastRun(),
+      decision: {
+        kind: "budget",
+        options: ["resume", "cancel"],
+        findingIds: [],
+        message: "The run reached its budget.",
+        budget: { limits: { minutes: 60 }, spent: { weightedTokens: 10, calls: 4, minutes: 61 } },
+      },
+    };
+    const { server } = renderWithStore(<RunView runId={RUN_ID} />, handlers(run));
+    fireEvent.change(await screen.findByLabelText("New minutes limit"), {
+      target: { value: "180" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Raise the budget and resume" }));
+    await waitFor(() => expect(server.callsTo("runs.decide")).toHaveLength(1));
+    expect(server.callsTo("runs.decide")[0]!.body).toEqual({
+      option: "resume",
+      waiveFindingIds: [],
+      reason: undefined,
+      budget: { minutes: 180 },
+    });
   });
 
   it("leaves the fixed finding of an oscillation out of Resume and waive", async () => {

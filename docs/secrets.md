@@ -229,6 +229,10 @@ command takes these options:
 - `--vendor VENDOR` to make every agent call of the run on one vendor,
   `claude`, `codex`, or `copilot`. See
   [Run on one vendor](review-pipeline.md#run-on-one-vendor).
+- `--budget-tokens N`, `--budget-calls N`, and `--budget-minutes N` to stop
+  the run at a `budget` decision at that limit, and `--stop-after STAGE` to
+  end it after the `find` or `verify` stage of round 1. See
+  [Run budget](review-pipeline.md#run-budget).
 - `--no-wait` to print the run's ID and return. To wait for that run later,
   run `aio-box-review status RUN_ID --wait`, where `RUN_ID` is the printed
   ID.

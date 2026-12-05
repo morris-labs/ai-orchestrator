@@ -241,6 +241,22 @@ describe("parseDriveArgs", () => {
       wait: true,
       json: false,
     });
+    expect(
+      parseDriveArgs([
+        "review",
+        "start",
+        GRANTED,
+        "--box",
+        TARGET,
+        "--budget-calls",
+        "60",
+        "--stop-after",
+        "verify",
+      ]),
+    ).toMatchObject({ request: { budget: { calls: 60 }, stopAfter: "verify" } });
+    expect(() =>
+      parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--budget-minutes", "-1"]),
+    ).toThrow(/--budget-minutes/);
     expect(parseDriveArgs(["review", "start", GRANTED, "--box", TARGET])).toMatchObject({
       request: { projectId: GRANTED, targetBox: TARGET },
       wait: false,

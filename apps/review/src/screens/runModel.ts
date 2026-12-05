@@ -5,6 +5,7 @@ import type {
   DecisionOption,
   Finding,
   Pipeline,
+  RunBudget,
   RunState,
   RunStatus,
   RunTask,
@@ -91,6 +92,11 @@ const DECISION_TEXT: Record<Decision["kind"], { title: string; explanation: stri
     title: "Tests or lint regressed",
     explanation: "The gate failed against the baseline after the fixes.",
   },
+  budget: {
+    title: "The run reached its budget",
+    explanation:
+      "The run spent its budget, or verifying its candidates would pass it. It keeps the findings it has. Enter a higher limit and click Raise the budget and resume, or cancel. After a projection, Resume verifies until the budget ends.",
+  },
   push_blocked: {
     title: "The push was blocked",
     explanation: "The post-push loop can't push the branch without your decision.",
@@ -102,6 +108,71 @@ const BUTTONS: Record<DecisionOption, Omit<DecisionButton, "option">> = {
   resume_waive: { label: "Resume and waive these findings", needsReason: true },
   cancel: { label: "Cancel the run", needsReason: false },
 };
+
+/** The limits of a run budget, in the order a budget decision shows them. */
+export const BUDGET_LIMITS = ["weightedTokens", "calls", "minutes"] as const;
+export type BudgetLimit = (typeof BUDGET_LIMITS)[number];
+
+export const BUDGET_LIMIT_LABELS: Record<BudgetLimit, string> = {
+  weightedTokens: "Weighted tokens",
+  calls: "Calls",
+  minutes: "Minutes",
+};
+
+/** One row of a budget decision's table: a limit, its spend, and its projection. */
+export interface BudgetRow {
+  limit: BudgetLimit;
+  label: string;
+  spent: string;
+  /** The run's limit, or `No limit`. */
+  budget: string;
+  /** What verifying the candidates adds, or an empty string. */
+  projected: string;
+}
+
+function budgetNumber(limit: BudgetLimit, n: number): string {
+  return limit === "minutes"
+    ? n.toLocaleString("en-US", { maximumFractionDigits: 1 })
+    : Math.round(n).toLocaleString("en-US");
+}
+
+/** The rows of a budget decision's table, or none for a decision without the detail. */
+export function budgetRows(decision: Decision): BudgetRow[] {
+  const detail = decision.budget;
+  if (!detail) return [];
+  return BUDGET_LIMITS.map((limit) => {
+    const set = detail.limits[limit];
+    const added = limit === "minutes" ? undefined : detail.projected?.[limit];
+    return {
+      limit,
+      label: BUDGET_LIMIT_LABELS[limit],
+      spent: budgetNumber(limit, detail.spent[limit]),
+      budget: set === undefined ? "No limit" : budgetNumber(limit, set),
+      projected: added === undefined ? "" : `+${budgetNumber(limit, added)}`,
+    };
+  });
+}
+
+/**
+ * The budget to send from the raise fields: each field with a positive
+ * number, whole except for minutes. `null` when a field holds anything else,
+ * and `undefined` when every field is empty.
+ */
+export function raisedBudget(
+  fields: Partial<Record<BudgetLimit, string>>,
+): RunBudget | undefined | null {
+  const out: RunBudget = {};
+  for (const limit of BUDGET_LIMITS) {
+    const text = (fields[limit] ?? "").trim().replace(/,/g, "");
+    if (text === "") continue;
+    const n = Number(text);
+    if (!Number.isFinite(n) || n <= 0 || (limit !== "minutes" && !Number.isInteger(n))) {
+      return null;
+    }
+    out[limit] = n;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export function decisionView(decision: Decision): DecisionViewModel {
   const text = DECISION_TEXT[decision.kind];

@@ -18,7 +18,7 @@ import {
   type DriveJob,
   type RunState,
 } from "@aio/contracts";
-import { formatResult } from "../box-review/cli.js";
+import { budgetArg, formatResult } from "../box-review/cli.js";
 import { BrokerClient, BrokerError, type BrokerClientErrorCode } from "../secrets/broker-client.js";
 
 export const DRIVE_USAGE = `Usage:
@@ -32,7 +32,9 @@ export const DRIVE_USAGE = `Usage:
   aio-drive stop BOX_ID [--json]
   aio-drive review start PROJECT_ID (--repo PATH | --box BOX_ID) [--base REF]
                 [--tip BRANCH] [--exact-base] [--read-only] [--profile PROFILE]
-                [--depth DEPTH] [--vendor VENDOR] [--wait] [--json]
+                [--depth DEPTH] [--vendor VENDOR] [--budget-tokens N]
+                [--budget-calls N] [--budget-minutes N] [--stop-after STAGE]
+                [--wait] [--json]
   aio-drive review status RUN_ID [--wait] [--json]
   aio-drive help
 
@@ -79,6 +81,15 @@ Options:
   --vendor VENDOR         claude, codex, or copilot: run every agent call of
                           the review run on this one vendor, with the
                           cross-vendor rule off.
+  --budget-tokens N       Stop the run at a budget decision once it spends N
+                          weighted tokens, where a cache read counts at its
+                          discounted weight.
+  --budget-calls N        Stop the run at a budget decision after N agent
+                          calls.
+  --budget-minutes N      Stop the run at a budget decision N minutes after
+                          it starts.
+  --stop-after STAGE      find or verify: end the run after this stage of
+                          round 1.
   --wait                  Wait until the run ends.
   --no-wait               Print the job and return without waiting.
   --json                  Print the server's answer as JSON.
@@ -296,6 +307,7 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
           else if (name === "--vendor")
             request.vendor = choice(name, VendorSchema, value(), "claude, codex, or copilot");
           else if (name === "--wait") wait = true;
+          else if (budgetArg(request, name, value)) return true;
           else return jsonOnly(name);
           return true;
         });

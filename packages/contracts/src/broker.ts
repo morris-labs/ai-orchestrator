@@ -16,7 +16,13 @@ import {
   VendorSchema,
 } from "./common.js";
 import { FindingSchema } from "./findings.js";
-import { ProfileSchema, RunDepthSchema, RunStateSchema } from "./runs.js";
+import {
+  ProfileSchema,
+  RunBudgetSchema,
+  RunDepthSchema,
+  RunStateSchema,
+  RunStopAfterSchema,
+} from "./runs.js";
 
 /** Where the server mounts a container's broker directory, read-only. */
 export const BROKER_MOUNT = "/run/aio-broker";
@@ -175,6 +181,10 @@ export const BrokerReviewStartRequestSchema = z
     depth: RunDepthSchema.optional(),
     /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
     vendor: VendorSchema.optional(),
+    /** The run's `budget`. */
+    budget: RunBudgetSchema.optional(),
+    /** The run's `stopAfter`. */
+    stopAfter: RunStopAfterSchema.optional(),
   })
   .strict();
 export type BrokerReviewStartRequest = z.infer<typeof BrokerReviewStartRequestSchema>;
@@ -329,6 +339,10 @@ export const BrokerDriveReviewStartRequestSchema = z
     depth: RunDepthSchema.optional(),
     /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
     vendor: VendorSchema.optional(),
+    /** The run's `budget`. */
+    budget: RunBudgetSchema.optional(),
+    /** The run's `stopAfter`. */
+    stopAfter: RunStopAfterSchema.optional(),
   })
   .strict();
 export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStartRequestSchema>;

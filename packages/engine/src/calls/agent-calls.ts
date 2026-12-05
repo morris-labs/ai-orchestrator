@@ -58,6 +58,11 @@ const RATE_LIMIT_BLOCK_MS = 15 * 60_000;
 
 /** The shortest block after a limit, so a reset time in the past can't make a tight loop. */
 const MIN_LIMIT_BLOCK_MS = 60_000;
+/**
+ * The shortest wait that counts as a wait for a usage-window reset, for the
+ * host's `autoResume`. A shorter one, such as a rate limit's, doesn't count.
+ */
+export const RESET_WAIT_MIN_MS = RATE_LIMIT_BLOCK_MS + 60_000;
 
 /** The longest single sleep: a longer timer fires at once. */
 const MAX_SLEEP_MS = 2_000_000_000;
@@ -436,8 +441,22 @@ export class AgentCalls {
         );
       }
       const earliest = resets.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b));
+      await this.admitResetWait(earliest);
       await this.pauseUntil(earliest);
     }
+  }
+
+  /**
+   * Asks the host whether the caller may wait for a usage-window reset at
+   * `until` and go on by itself. Throws a `ceiling` decision when it may not.
+   */
+  private async admitResetWait(until: string): Promise<void> {
+    if (!this.host.autoResume) return;
+    if (Date.parse(until) - this.clock.now() < RESET_WAIT_MIN_MS) return;
+    if (await this.host.autoResume(until)) return;
+    throw ceilingDecision(
+      `A vendor's usage window resets at ${until}. This run has no live owner, such as a live box session or build, and it already resumed once on its own after a usage reset, so it waits for a person. Resume to let it wait for the reset and go on, or cancel.`,
+    );
   }
 
   private fallbackVendor(role: AgentRole, avoid: readonly Vendor[] = []): Vendor | null {
@@ -553,6 +572,7 @@ export class AgentCalls {
         return { vendor, leaseId };
       }
       if (response.decision === "pause") {
+        if (!waiting) await this.admitResetWait(response.resumeAt);
         // Ask again before the old reset time: a person can clear a stale
         // sample, or a raised ceiling can make room, and only a new lease
         // sees that.
@@ -592,7 +612,7 @@ export class AgentCalls {
     work: CallWork,
   ): Promise<void> {
     this.deps.broker.settle(leaseId, actual);
-    this.host.observer?.settled?.(vendor, actual);
+    this.host.observer?.settled?.(vendor, actual, role);
     await this.host.emit({
       type: "lease.settled",
       leaseId,
@@ -689,6 +709,8 @@ export class AgentCalls {
     // a short answer instead of repeating the same unbounded turn.
     let capped: CallCap | null = await this.earlierCap(spec.key);
     for (;;) {
+      await this.callCheckpoint(spec);
+      await host.admit?.(spec);
       vendor = await this.routeAroundLimits(spec, vendor);
       if (!this.allowed(vendor)) {
         const only = (host.vendors?.() ?? []).join(", ");

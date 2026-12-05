@@ -183,8 +183,34 @@ describe("build event admission", () => {
     const { db, builds } = seeded();
     builds.upsert(summary);
     expect(engineEventRefusal(db, endpoint, buildAgent({ runId: RUN, buildId: BUILD }))).toBeNull();
+    builds.upsert({ ...summary, id: OTHER_BUILD, projectId: OTHER_PROJECT });
     expect(
       engineEventRefusal(db, endpoint, buildAgent({ runId: RUN, buildId: OTHER_BUILD })),
+    ).toMatch(OTHER_PROJECT);
+  });
+
+  it("accepts a known run's agent and lease events that name an unknown build", () => {
+    // A run whose request carried a build ID with no build behind it: its
+    // calls must still reach the usage store.
+    const { db } = seeded();
+    const settled = ev({
+      type: "lease.settled",
+      leaseId: "L1",
+      runId: RUN,
+      buildId: OTHER_BUILD,
+      vendor: "codex",
+      role: "reviewer",
+      tokens: { in: 10, out: 2 },
+      premiumRequests: 0,
+      costEstimate: 0,
+    });
+    expect(engineEventRefusal(db, endpoint, settled)).toBeNull();
+    expect(
+      engineEventRefusal(db, endpoint, buildAgent({ runId: RUN, buildId: OTHER_BUILD })),
+    ).toBeNull();
+    // A build's own call still needs its build.
+    expect(
+      engineEventRefusal(db, endpoint, buildAgent({ runId: null, buildId: OTHER_BUILD })),
     ).toMatch(/unknown/);
   });
 
@@ -212,6 +238,20 @@ describe("BuildMirror", () => {
     expect(builds.list(PROJECT_ID).map((b) => b.id)).toEqual([BUILD]);
     expect(builds.list(OTHER_PROJECT)).toEqual([]);
     expect(builds.get(OTHER_BUILD)).toBeUndefined();
+  });
+
+  it("knows a build as live only in its own project and until it ends", () => {
+    const { builds } = seeded();
+    expect(builds.live(BUILD, PROJECT_ID)).toBe(false);
+    builds.ingest(buildChanged({ status: "planning", step: "planning" }));
+    expect(builds.live(BUILD, PROJECT_ID)).toBe(true);
+    expect(builds.live(BUILD, OTHER_PROJECT)).toBe(false);
+    builds.ingest(buildChanged({ status: "waiting_escalation", updatedAt: T1 }));
+    expect(builds.live(BUILD, PROJECT_ID)).toBe(true);
+    for (const status of ["finished", "failed", "cancelled"] as const) {
+      builds.upsert({ ...summary, status, updatedAt: "2026-10-28T10:00:00.000Z" });
+      expect(builds.live(BUILD, PROJECT_ID), status).toBe(false);
+    }
   });
 });
 

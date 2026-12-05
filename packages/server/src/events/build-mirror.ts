@@ -8,12 +8,16 @@ import {
   BuildTaskStatusSchema,
   MessageSchema,
   type AioEvent,
+  type BuildStatus,
   type BuildSummary,
   type BuildTaskView,
   type EventOf,
   type Message,
 } from "@aio/contracts";
 import type { SqlDatabase } from "../api/core-interface.js";
+
+/** The build statuses after which a build makes no more calls. */
+const ENDED_BUILD_STATUSES: readonly BuildStatus[] = ["finished", "failed", "cancelled"];
 
 export class BuildMirror {
   /** `db` comes from `openDatabase()`, whose migrations create its tables. */
@@ -106,6 +110,20 @@ export class BuildMirror {
       milestone: r.milestone,
       updatedAt: r.updated_at,
     }));
+  }
+
+  /**
+   * True when the mirror holds build `buildId` in project `projectId`, and
+   * the build hasn't finished, failed, or been cancelled. Only such a build's
+   * calls skip the usage ceilings.
+   */
+  live(buildId: string, projectId: string): boolean {
+    const build = this.get(buildId);
+    return (
+      build !== undefined &&
+      build.projectId === projectId &&
+      !ENDED_BUILD_STATUSES.includes(build.status)
+    );
   }
 
   get(buildId: string): BuildSummary | undefined {

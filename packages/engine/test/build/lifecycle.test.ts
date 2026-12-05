@@ -307,6 +307,17 @@ describe("cancel, resume, and delete", () => {
     expect(await world.manager.get("cart-total")).toMatchObject({ status: "cancelled" });
   });
 
+  it("knows a build as live while it runs, and not once it is cancelled", async () => {
+    const world = await buildWorld();
+    world.script({ claude: [SLOW_DEVELOPER], codex: [CLOSING] });
+    const started = await startIn(world, "cart-total", "box-a");
+    await agentStarted(world);
+    expect(world.manager.liveBuild(started.id)).toBe(true);
+    expect(world.manager.liveBuild("01JB8Z5K3W6Q2V9X4T7R0M1N2R")).toBe(false);
+    await world.manager.cancel("cart-total");
+    expect(world.manager.liveBuild(started.id)).toBe(false);
+  });
+
   it("stops the agent, keeps the branch and worktree, and has the Scribe write a closing record", async () => {
     const world = await buildWorld();
     world.script({ claude: [SLOW_DEVELOPER], codex: [CLOSING] });

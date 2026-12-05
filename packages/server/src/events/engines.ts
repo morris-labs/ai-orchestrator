@@ -128,7 +128,8 @@ export function foreignRunReason(
  * and port events, and only for its own container, its own project, and runs
  * and builds of that project; a run event needs the run's `run.changed`
  * first, and a build event the build's `build.changed`. An agent or lease
- * event names a run, a build, or both, and each must be the engine's. Boxes,
+ * event names a run, a build, or both, and each must be the engine's; a
+ * run's call that names a build the server doesn't know still counts. Boxes,
  * containers, terminals, notifications, settings, and ceilings are the
  * server's own events.
  */
@@ -147,14 +148,20 @@ export function engineEventRefusal(
     if (project === undefined) return `build ${buildId} is unknown`;
     return project === endpoint.projectId ? null : `build ${buildId} belongs to project ${project}`;
   };
+  // A run's call that names a build the mirror doesn't hold still belongs to
+  // the run: its usage must reach the usage store, whatever its request said.
+  // A build of another project still refuses it.
   const ownCall = (owner: { runId: string | null; buildId?: string }) => {
     if (owner.runId === null && owner.buildId === undefined) {
       return "the call names neither a run nor a build";
     }
-    return (
-      (owner.runId === null ? null : ownRun(owner.runId)) ??
-      (owner.buildId === undefined ? null : ownBuild(owner.buildId))
-    );
+    if (owner.runId === null) return ownBuild(owner.buildId as string);
+    const run = ownRun(owner.runId);
+    if (run !== null || owner.buildId === undefined) return run;
+    const project = buildProject(db, owner.buildId);
+    return project === undefined || project === endpoint.projectId
+      ? null
+      : `build ${owner.buildId} belongs to project ${project}`;
   };
   switch (event.type) {
     case "usage.sample":

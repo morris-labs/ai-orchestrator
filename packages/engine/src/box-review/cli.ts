@@ -7,17 +7,22 @@ import {
   BUILD_SOCKET_ENV,
   ProfileSchema,
   RunDepthSchema,
+  RunStopAfterSchema,
   VendorSchema,
   type BrokerReviewRunResponse,
   type BrokerReviewStartRequest,
   type Finding,
+  type RunBudget,
   type RunState,
+  type RunStopAfter,
 } from "@aio/contracts";
 import { BrokerClient, BrokerError, type BrokerClientErrorCode } from "../secrets/broker-client.js";
 
 export const BOX_REVIEW_USAGE = `Usage:
   aio-box-review start [--base REF] [--branch BRANCH] [--read-only]
                        [--profile PROFILE] [--depth DEPTH] [--vendor VENDOR]
+                       [--budget-tokens N] [--budget-calls N]
+                       [--budget-minutes N] [--stop-after STAGE]
                        [--no-wait] [--json]
   aio-box-review status RUN_ID [--wait] [--json]
   aio-box-review help
@@ -42,6 +47,16 @@ Options:
   --depth DEPTH     standard (the default) or thorough.
   --vendor VENDOR   claude, codex, or copilot: run every agent call of the
                     run on this one vendor, with the cross-vendor rule off.
+  --budget-tokens N Stop the run at a budget decision once it spends N
+                    weighted tokens, where a cache read counts at its
+                    discounted weight.
+  --budget-calls N  Stop the run at a budget decision after N agent calls.
+  --budget-minutes N
+                    Stop the run at a budget decision N minutes after it
+                    starts.
+  --stop-after STAGE
+                    find or verify: end the run after this stage of
+                    round 1.
   --no-wait         Print the run's ID and return without waiting.
   --json            Print the run and its findings as JSON.
 
@@ -125,7 +140,8 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
       const parsed = VendorSchema.safeParse(v);
       if (!parsed.success) throw new Error(`--vendor takes claude, codex, or copilot, not ${v}.`);
       request.vendor = parsed.data;
-    } else if (arg.startsWith("--")) throw new Error(`${first} doesn't take ${arg}.`);
+    } else if (first === "start" && budgetArg(request, arg, value)) continue;
+    else if (arg.startsWith("--")) throw new Error(`${first} doesn't take ${arg}.`);
     else positional.push(arg);
   }
   if (first === "start") {
@@ -171,6 +187,41 @@ function exitCodeFor(run: RunState): number {
   if (run.status === "waiting_decision") return 6;
   if (ENDED.has(run.status)) return 1;
   return 0;
+}
+
+/**
+ * Reads one of the `--budget-*` options or `--stop-after` into `request`.
+ * Returns false for any other option. `aio-drive review start` takes them too.
+ */
+export function budgetArg(
+  request: { budget?: RunBudget; stopAfter?: RunStopAfter },
+  arg: string,
+  value: () => string,
+): boolean {
+  const key =
+    arg === "--budget-tokens"
+      ? "weightedTokens"
+      : arg === "--budget-calls"
+        ? "calls"
+        : arg === "--budget-minutes"
+          ? "minutes"
+          : null;
+  if (key !== null) {
+    const v = value();
+    const n = Number(v);
+    const whole = key !== "minutes";
+    if (!Number.isFinite(n) || n <= 0 || (whole && !Number.isInteger(n))) {
+      throw new Error(`${arg} takes a positive ${whole ? "whole number" : "number"}, not ${v}.`);
+    }
+    request.budget = { ...request.budget, [key]: n };
+    return true;
+  }
+  if (arg !== "--stop-after") return false;
+  const v = value();
+  const parsed = RunStopAfterSchema.safeParse(v);
+  if (!parsed.success) throw new Error(`--stop-after takes find or verify, not ${v}.`);
+  request.stopAfter = parsed.data;
+  return true;
 }
 
 const timer = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

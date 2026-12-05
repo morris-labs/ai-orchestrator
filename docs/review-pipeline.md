@@ -439,6 +439,27 @@ The fixer stays with its vendor: when that vendor passes its ceiling, the run
 pauses until the window resets and notifies you. You can change the ceilings
 in the settings, and override them per project.
 
+Only the calls of a build that the server knows as live skip the ceilings: a
+build in the server's records, in the same project, that hasn't finished,
+failed, or been cancelled. A run whose request names any other build ID is a
+plain run, and the ceilings apply to it. Every run's calls reach the server's
+usage records, including a run that names an unknown build.
+
+### Automatic resume after a usage reset
+
+When a run waits for a vendor's usage window to reset, it goes on by itself
+at the reset. A run with no live owner does so once at most. A live owner is
+one of the following:
+
+- The box the run belongs to, while the box's session runs in the container.
+- The build that started the run, while the build hasn't ended.
+
+At its second wait for a reset, a run with no live owner stops at a `ceiling`
+decision instead and waits for you. When you resume the run, answer a
+decision, or retry the run, it can go on by itself once more. A rate limit
+that blocks a vendor for 15 minutes isn't a usage-window wait, and doesn't
+count.
+
 ### When a vendor reports a limit
 
 A vendor's CLI can report a usage or rate limit that the ceilings didn't
@@ -521,6 +542,86 @@ only when that call reported nothing. Each line shows the age of its sample.
 After a window's reset time passes, its line shows **No recent data** instead
 of a percentage, until a later call records a sample. `aio review usage` lists
 the same windows, and shows `reset` for a window whose reset time has passed.
+
+## Run budget
+
+A run can carry a budget, so an unattended run or a measurement can't spend
+more than you allow. A budget has one or more of the following limits:
+
+- **Weighted tokens:** each call's tokens weighted by kind, as the usage
+  estimate weights them. A cache read counts at its discounted weight, a
+  tenth of a fresh input token.
+- **Calls:** agent calls, retries included.
+- **Minutes:** the time since the run started, waits included.
+
+Before each agent call, the engine compares what the run spent with its
+budget. At a limit, the run stops at a decision of kind `budget`. It keeps
+the findings it has, and calls already under way finish. To start a run with
+a budget and end it after the find stage of round 1, run the following
+command:
+
+```bash
+aio review start --box BOX_ID --read-only \
+    --budget-tokens 2000000 --budget-calls 150 --budget-minutes 120 \
+    --stop-after find
+
+```
+
+Replace `BOX_ID` with the ID of the box whose branch the run reviews.
+
+The `aio-box-review start` and `aio-drive review start` commands take the
+same `--budget-tokens`, `--budget-calls`, `--budget-minutes`, and
+`--stop-after` options. In the server API, the `runs.create` request takes
+them as the `budget` field, with `weightedTokens`, `calls`, and `minutes`,
+and the `stopAfter` field.
+
+### Verify projection
+
+The find stage decides how much verification costs: each candidate finding
+can need its own disprover call. After the find stage, a run with a budget
+projects the verify stage's cost from the number of candidates, at one call
+per candidate. It prices each candidate at the run's own average weighted
+tokens per call: its settled disprover calls, or with none yet, its reviewer
+calls. Only a run that measured no call uses a starting figure of 30,000
+weighted tokens per candidate. When what the run spent plus the projection
+passes the budget, the run stops at a `budget` decision before it verifies
+anything. The decision's message names the figure per candidate and whether
+the run measured it.
+
+### Answer a budget decision
+
+The run view in **AI Orchestrator Review** shows a `budget` decision's spend
+against each limit, and after a verify projection, what verifying the
+candidates adds. To raise the budget and go on, enter a higher value for one
+or more limits and click **Raise the budget and resume**. A limit you leave
+empty keeps its value.
+
+From a terminal, answer the decision with the limits that replace the run's.
+Run the following command:
+
+```bash
+aio review decide RUN_ID resume --budget-tokens 5000000
+
+```
+
+Replace `RUN_ID` with the ID of the run.
+
+The run refuses a resume that leaves it at a limit it already reached. After
+a verify projection, you can resume without raising the budget: the run
+verifies until the budget ends. To end the run with its findings, answer
+`cancel`.
+
+### Stop after a stage
+
+The `--stop-after` option ends a run cleanly after a stage of round 1, with
+the stop reason `stopped_after_stage`:
+
+- `find`: the run reviews, merges the candidates into pending findings, and
+  ends without verifying them. The merge makes no agent calls.
+- `verify`: the run verifies the candidates and ends before the sweep and
+  the fix stage.
+
+The post-push pipeline doesn't take the option.
 
 ## Usage watcher
 
@@ -928,7 +1029,9 @@ A run ends, or stops for you, when one of the following holds:
 | Clean with follow-ups | The same test as clean, with findings that no vendor would check. The result is `clean_with_followups`. Check those findings yourself before you push. |
 | Round cap | The run reaches its round limit: 2 by default at the `standard` depth, and 25 at `thorough`. The run stops and asks you. |
 | Oscillation | A finding that a fix closed comes back. The run stops and asks you. |
-| Ceiling or limit | A vendor is over its ceiling or reported a limit, and no other vendor can take the role. The run pauses until the reset, or asks you when no reset time is known. |
+| Ceiling or limit | A vendor is over its ceiling or reported a limit, and no other vendor can take the role. The run pauses until the reset, or asks you when no reset time is known. A run with no live owner asks you at its second wait for a reset. |
+| Budget | The run reached a limit of its budget, or verifying its candidates would pass the budget. The run stops at a `budget` decision. |
+| Stopped after a stage | The run finished the stage that the request's `stopAfter` field names, in round 1. The result is `stopped_after_stage`. |
 | Gate failed | Tests or lint stay broken after the fix stage. The run asks you. |
 | Push blocked | The post-push loop can't push. The run asks you. |
 | Cancelled | You cancelled the run. |
@@ -946,6 +1049,9 @@ offers some of the following choices:
 - **Resume with this finding waived**: continue and record the finding as
   waived, with your reason, so later rounds don't raise it again.
 - **Cancel**: end the run.
+
+For a `budget` decision, you can also raise the budget when you resume. For
+more information, see [Answer a budget decision](#answer-a-budget-decision).
 
 For an oscillation, the run view shows both versions of the finding. From a
 terminal, `aio review resume RUN_ID` resumes a paused or waiting run,

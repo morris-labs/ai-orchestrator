@@ -24,7 +24,14 @@ import type {
   Verdict,
   WindowShareLine,
 } from "@aio/contracts";
-import type { AdapterSet, Clock, CommandRunner, EventSink, LeaseBroker } from "../core.js";
+import type {
+  AdapterSet,
+  Clock,
+  CommandRunner,
+  EventSink,
+  LeaseBroker,
+  RunOwners,
+} from "../core.js";
 import type { GitHubClient } from "../postpush/github.js";
 import type { PolicyPathSetting } from "../policy/load.js";
 
@@ -167,6 +174,8 @@ export interface CoreDeps {
   models?: Partial<Record<Vendor, string>>;
   /** The policy file, relative to the project root or absolute; see `PolicyPathSetting`. */
   policyPath?: PolicyPathSetting;
+  /** Tells whether a run's build or box is live. Absent means no run has a live owner. */
+  owners?: RunOwners;
 }
 
 /** Statuses that count as active for the keeper. */

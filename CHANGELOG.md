@@ -13,6 +13,28 @@ section's heading must have the form `## [X.Y.Z]`.
   FILE` reads the flows from a JSON file. The server lists the
   `runs.flow-reviews.v1` capability, and the command refuses `--flows` for a
   server without it.
+- A review run request takes a `budget` of weighted tokens, calls, and
+  minutes, each optional. At a limit, the run stops at a decision of the new
+  kind `budget` with the findings it has. A person raises the budget in the
+  answer (`budget` in `runs.decide`, or `aio review decide RUN_ID resume
+  --budget-calls N`) and resumes, or cancels. A cache read counts at its
+  discounted weight. `aio review start`, `aio-box-review start`, and
+  `aio-drive review start` take `--budget-tokens`, `--budget-calls`, and
+  `--budget-minutes`.
+- The Review app shows a `budget` decision's spend against each limit, and
+  what verifying the candidates adds after a projection, and lets you raise
+  the budget and resume. The decision carries the figures as its `budget`
+  field.
+- After the find stage, a run with a budget projects the verify cost from
+  the candidate count, priced at the run's own average weighted tokens per
+  disprover call, or per reviewer call before any disprover call, and stops
+  at a `budget` decision before verifying when the projection passes the
+  budget.
+- A run request takes `stopAfter: "find"` or `"verify"`, and the same CLIs
+  take `--stop-after STAGE`, which ends the run after that stage of round 1
+  with the stop reason `stopped_after_stage`.
+- Servers list the `runs.budget.v1` link capability, and `aio review start`
+  refuses the budget options for a server without it.
 
 ### Changed
 
@@ -22,9 +44,22 @@ section's heading must have the form `## [X.Y.Z]`.
   the top level, so the run resumes with them. The server moves them the
   same way when it reads its stored records of runs. An engine before this change
   refuses to resume a version 3 run.
+- Saved review runs move to state version 4, which holds the budget, the
+  stop-after stage, and the `budget` decision. Older runs load unchanged; an
+  engine that knows only version 3 refuses a version 4 run rather than
+  resume it without its budget.
 
 ### Fixed
 
+- A lease that names a build ID skips the usage ceilings only when the
+  server knows the build as live in the same project. A request's build ID
+  alone made a run exempt from the ceilings.
+- The server keeps a run's agent and lease events that name an unknown build,
+  so the run's usage reaches the usage store. It dropped them before.
+- A run with no live owner, a live box session or a live build, resumes on its
+  own after a usage-window reset once at most; at the next wait it stops at a
+  `ceiling` decision for a person. A run could resume at every reset and spend
+  several usage windows unattended.
 - A read-only review run stops after its first round. It used to start
   further rounds, up to its round cap, that reviewed nothing new, because a
   read-only run never changes the code. At the `thorough` depth, a clean run

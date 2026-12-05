@@ -499,6 +499,20 @@ export interface EngineDeps {
   container: string;
   /** Where the core reports problems it can't surface on the run, such as a failed write. */
   log?: CoreLog;
+  /**
+   * Who can own a run while it waits for a usage-window reset. A run with
+   * no live owner resumes on its own once at most. Absent means no run has
+   * a live owner.
+   */
+  owners?: RunOwners;
+}
+
+/** Tells whether a run's build or box is live. */
+export interface RunOwners {
+  /** True while this engine drives build `buildId` and the build hasn't ended. */
+  liveBuild(buildId: string): boolean;
+  /** True while box `boxId` has a session in the container. */
+  liveBox(boxId: string): Promise<boolean>;
 }
 
 /** The logger the core writes to; the engine's `Logger` fits it. */

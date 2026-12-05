@@ -20,7 +20,7 @@ import { execRunner, type CommandRunner } from "../api/runner.js";
 import { buildEngineApp } from "../api/server.js";
 import { EventHub } from "../events/hub.js";
 import { EngineLeaseBroker } from "../events/leases.js";
-import { scanListeners } from "../ports/scan.js";
+import { boxSessionLive, scanListeners } from "../ports/scan.js";
 import { PortWatcher } from "../ports/watcher.js";
 import type { AdapterSet } from "../core.js";
 import { createBuildManager, type BuildManager } from "../build/manager.js";
@@ -199,6 +199,9 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
       ? policyPathSource(projectSettingsFileIn(options.configDir), (message) => log.warn(message))
       : undefined;
   let runs: RunManager;
+  // The run manager starts first, and a review run asks the build manager
+  // whether the build that started it is live only once it waits.
+  let builds: BuildManager | undefined;
   try {
     runs =
       options.runs ??
@@ -210,13 +213,16 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
         leases,
         adapters: options.adapters ?? {},
         log,
+        owners: {
+          liveBuild: (buildId) => builds?.liveBuild(buildId) ?? false,
+          liveBox: (boxId) => boxSessionLive(runner, boxId),
+        },
       }));
   } catch (err) {
     leases.close();
     await team.close();
     throw err;
   }
-  let builds: BuildManager;
   try {
     builds =
       options.builds ??

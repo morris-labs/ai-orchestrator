@@ -235,6 +235,7 @@ export async function startApp(options: AppOptions): Promise<App> {
   const scheduler = new Scheduler({
     usage,
     usable: (runId, vendor) => vendorHealth.usable(runId, vendor),
+    liveBuild: (buildId, projectId) => buildMirror.live(buildId, projectId),
     settings,
     projectCeilings: async (projectId) =>
       (await core.projects.get(projectId)).project.ceilingsOverride,

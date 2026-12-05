@@ -2,7 +2,15 @@
 // reads the files the previous stage wrote, so the driver can start at any
 // stage after a crash, a pause, or a decision.
 import { belowVerifyFloor, runDepth } from "@aio/contracts";
-import type { Finding, Role, RoleAssignment, StopReason, Vendor } from "@aio/contracts";
+import type {
+  Finding,
+  Role,
+  RoleAssignment,
+  RunStopAfter,
+  StopReason,
+  Vendor,
+} from "@aio/contracts";
+import { measuredPerCall, projectVerify, projectionDecision } from "./budget.js";
 import { runGate } from "../gate/gate.js";
 import { resolveRange } from "../range/resolve.js";
 import { DecisionNeeded, type RunContext } from "./context.js";
@@ -28,6 +36,7 @@ import {
   syncFloorLabels,
   summarizeRootCauses,
   triageBelowFloor,
+  verifyCandidates,
   verifyPending,
   warnLeftovers,
   type MergeOutput,
@@ -324,6 +333,35 @@ function openOscillations(ctx: RunContext, merge: MergeOutput | null): DecisionN
   return open.length > 0 ? oscillationDecision(ctx, open) : undefined;
 }
 
+/** True when the request ends the run after `stage` of the current round, which is round 1. */
+function stopsAfter(ctx: RunContext, stage: RunStopAfter): boolean {
+  return ctx.state.request.stopAfter === stage && ctx.round === 1;
+}
+
+/** Closes round 1 and finishes the run after the request's `stopAfter` stage. */
+async function stopAfterStage(ctx: RunContext): Promise<void> {
+  await endRound(ctx);
+  await finish(ctx, "stopped_after_stage");
+}
+
+/**
+ * Stops the run at a `budget` decision before the verify stage when the
+ * projected cost of verifying the round's candidates passes the budget. A
+ * person who resumes past it once lets the round verify until the budget
+ * ends.
+ */
+async function checkVerifyProjection(ctx: RunContext): Promise<void> {
+  const budget = ctx.state.request.budget;
+  if (!budget || ctx.eng.verifyProjectionAccepted.includes(ctx.round)) return;
+  const candidates = (await verifyCandidates(ctx)).length;
+  const decision = projectionDecision(
+    budget,
+    ctx.spend(),
+    projectVerify(candidates, measuredPerCall(ctx.eng.spend.roles)),
+  );
+  if (decision) throw decision;
+}
+
 /** Drives the pre-push stages until the run finishes, waits, or fails. */
 export async function drivePrePush(ctx: RunContext): Promise<void> {
   for (;;) {
@@ -369,10 +407,13 @@ export async function drivePrePush(ctx: RunContext): Promise<void> {
           (o) => !ctx.eng.acceptedOscillations.includes(o.fixedId),
         );
         if (open.length > 0) throw oscillationDecision(ctx, open);
+        if (stopsAfter(ctx, "find")) return stopAfterStage(ctx);
         break;
       }
       case "verify":
+        await checkVerifyProjection(ctx);
         await verifyPending(ctx, ctx.store.roundFile(ctx.round, "verify"));
+        if (stopsAfter(ctx, "verify")) return stopAfterStage(ctx);
         await ctx.setStage("sweep");
         break;
       case "sweep": {
