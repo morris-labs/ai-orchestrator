@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.16.0] - 2026-12-05
+
 ### Added
 
 - Project containers run with resource limits that keep the desktop
