@@ -1,0 +1,268 @@
+import { describe, expect, it } from "vitest";
+import { scoreRun, type AnswerKey } from "../src/index.js";
+import { makeRun } from "./fixture.js";
+
+const key: AnswerKey = {
+  case: "sample",
+  entries: [
+    {
+      id: "K-01",
+      title: "Undo returns 500 after an edit",
+      files: ["src/undo.ts"],
+      symbol: "undoAction",
+      severity: "P2",
+      sources: ["hunt bug 1"],
+      match: { files: ["src/undo.ts"], all: [["500", "UNIQUE"], ["edit"]] },
+    },
+    {
+      id: "K-02",
+      title: "Editing N ignores the last completion",
+      files: ["src/scheduling.ts"],
+      symbol: "recalculatedDueDate",
+      severity: "P3",
+      sources: ["hunt bug 4"],
+      match: { files: ["src/scheduling.ts"], all: [["last completion"]] },
+    },
+    {
+      id: "K-03",
+      title: "Time zone accepts offsets",
+      files: ["src/dates.ts"],
+      symbol: "isValidTimeZone",
+      severity: "P3",
+      sources: ["hunt bug 8"],
+      match: { files: ["src/dates.ts"], all: [["time zone"]] },
+    },
+  ],
+};
+
+describe("scoreRun", () => {
+  it("marks a key entry found, disproved, or missed from the matched findings' verdicts", async () => {
+    const dir = makeRun({
+      findings: [
+        {
+          id: "F-0001",
+          file: "src/undo.ts",
+          title: "Undo fails with a UNIQUE error after an edit",
+        },
+        {
+          id: "F-0002",
+          file: "src/scheduling.ts",
+          title: "Editing N resets the due date",
+          failureCase: "It ignores the last Completion.",
+          verdict: "disproved",
+        },
+        { id: "F-0003", file: "src/other.ts", title: "Unrelated" },
+      ],
+    });
+    const report = await scoreRun(dir, key);
+    const status = Object.fromEntries(report.entries.map((e) => [e.id, e.status]));
+    expect(status).toEqual({ "K-01": "found", "K-02": "disproved", "K-03": "missed" });
+    expect(report.entries.find((e) => e.id === "K-01")?.findings).toEqual(["F-0001"]);
+  });
+
+  it("reports recall by the key's severity, counting confirmed matches as found and pending ones as raised", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/undo.ts", title: "Undo returns 500 after an edit" },
+        {
+          id: "F-0002",
+          file: "src/scheduling.ts",
+          title: "Ignores the last completion",
+          verdict: "pending",
+        },
+        {
+          id: "F-0003",
+          file: "src/dates.ts",
+          title: "Time zone in another case is stored as typed",
+          verdict: "confirmed",
+        },
+      ],
+    });
+    const excluding: AnswerKey = {
+      ...key,
+      entries: key.entries.map((e) =>
+        e.id === "K-03" ? { ...e, match: { ...e.match, none: ["another case"] } } : e,
+      ),
+    };
+    const report = await scoreRun(dir, excluding);
+    expect(report.entries.find((e) => e.id === "K-02")?.status).toBe("raised");
+    expect(report.entries.find((e) => e.id === "K-03")?.status).toBe("missed");
+    expect(report.recall).toEqual({
+      P2: { total: 1, found: 1, raised: 1 },
+      P3: { total: 2, found: 0, raised: 1 },
+      all: { total: 3, found: 1, raised: 2 },
+      settled: { total: 3, found: 1, raised: 2 },
+    });
+  });
+
+  it("ranks each key bug in the verify batch order and in the final list, through its cluster representative", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/a.ts", title: "Other P2", severity: "P2" },
+        {
+          id: "F-0002",
+          file: "src/undo.ts",
+          title: "Undo cluster rep, 500 after edit",
+          severity: "P3",
+        },
+        {
+          id: "F-0003",
+          file: "src/undo.ts",
+          title: "UNIQUE error after an edit",
+          severity: "P3",
+          duplicateOf: "F-0002",
+        },
+        { id: "F-0004", file: "src/b.ts", title: "Nit", severity: "nit" },
+        {
+          id: "F-0005",
+          file: "src/scheduling.ts",
+          title: "Ignores the last completion",
+          severity: "P3",
+          verdict: "disproved",
+        },
+      ],
+      verifyBatches: [["F-0001"], ["F-0005", "F-0004"], ["F-0002"]],
+    });
+    const report = await scoreRun(dir, key);
+    const k1 = report.entries.find((e) => e.id === "K-01");
+    expect(k1).toMatchObject({ verifyRank: 4, finalRank: 2 });
+    expect(report.entries.find((e) => e.id === "K-02")).toMatchObject({
+      verifyRank: 2,
+      finalRank: null,
+    });
+    expect(report.ranks).toEqual({
+      verifyOrderLength: 4,
+      finalListLength: 3,
+      inTop10: 1,
+      lastFoundRank: 2,
+    });
+  });
+
+  it("falls back to the order of verify.json when the run saved no batches", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/undo.ts", title: "500 after an edit" },
+        { id: "F-0002", file: "src/a.ts", title: "Other" },
+      ],
+      verifyOrder: ["F-0002", "F-0001"],
+    });
+    const report = await scoreRun(dir, key);
+    expect(report.entries.find((e) => e.id === "K-01")?.verifyRank).toBe(2);
+  });
+
+  it("compares the best confirmed severity with the key's minimum and counts confirmed findings outside the key", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/undo.ts", title: "500 after an edit", severity: "P3" },
+        { id: "F-0002", file: "src/undo.ts", title: "UNIQUE error after an edit", severity: "nit" },
+        { id: "F-0003", file: "src/dates.ts", title: "Time zone accepts offsets", severity: "P2" },
+        { id: "F-0004", file: "src/a.ts", title: "Other", severity: "P3" },
+        {
+          id: "F-0005",
+          file: "src/a.ts",
+          title: "Other again",
+          severity: "P3",
+          duplicateOf: "F-0004",
+        },
+        { id: "F-0006", file: "src/b.ts", title: "Wrong", severity: "P2", verdict: "disproved" },
+      ],
+    });
+    const report = await scoreRun(dir, key);
+    expect(report.entries.find((e) => e.id === "K-01")).toMatchObject({
+      severity: "P3",
+      severityVerdict: "under",
+    });
+    expect(report.entries.find((e) => e.id === "K-03")).toMatchObject({
+      severity: "P2",
+      severityVerdict: "meets",
+    });
+    expect(report.entries.find((e) => e.id === "K-02")).toMatchObject({
+      severity: null,
+      severityVerdict: null,
+    });
+    expect(report.severityAccuracy).toEqual({ judged: 2, meets: 1, under: 1 });
+    expect(report.outsideKey).toEqual({
+      confirmed: 2,
+      representatives: 1,
+      bySeverity: { P3: 2 },
+      ids: ["F-0004", "F-0005"],
+    });
+  });
+
+  it("reports cost: weighted tokens with cache reads at a tenth, calls by role and by kind, and wall time", async () => {
+    const dir = makeRun({
+      findings: [],
+      calls: [
+        {
+          key: "find-G01-claude",
+          role: "reviewer",
+          time: "2026-01-01T10:00:00.000Z",
+          elapsedMs: 60_000,
+          tokens: { fresh: 1000, cacheWrite: 0, cacheRead: 10_000, out: 100 },
+        },
+        {
+          key: "find-flow-M1-claude",
+          role: "reviewer",
+          time: "2026-01-01T10:10:00.000Z",
+          elapsedMs: 60_000,
+          tokens: { fresh: 0, cacheWrite: 0, cacheRead: 0, out: 200 },
+        },
+        {
+          key: "verify-F-0001",
+          role: "disprover",
+          time: "2026-01-01T10:30:00.000Z",
+          round: 2,
+          elapsedMs: 120_000,
+          tokens: { fresh: 0, cacheWrite: 800, cacheRead: 0, out: 0 },
+        },
+      ],
+    });
+    const { cost } = await scoreRun(dir, key);
+    expect(cost.weightedTokens).toBe(4500);
+    expect(cost.calls).toBe(3);
+    expect(cost.byRole).toEqual({
+      reviewer: { calls: 2, weightedTokens: 3500 },
+      disprover: { calls: 1, weightedTokens: 1000 },
+    });
+    expect(cost.byRound).toEqual({
+      "1": { calls: 2, weightedTokens: 3500 },
+      "2": { calls: 1, weightedTokens: 1000 },
+    });
+    expect(cost.byKind).toEqual({
+      "find (group)": { calls: 1, weightedTokens: 2500 },
+      "find (flow)": { calls: 1, weightedTokens: 1000 },
+      verify: { calls: 1, weightedTokens: 1000 },
+    });
+    expect(cost.wallMinutes).toBe(30);
+    expect(cost.agentMinutes).toBe(4);
+  });
+
+  it("applies a person's labels over the automatic matches", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/undo.ts", title: "500 after an edit" },
+        { id: "F-0002", file: "src/elsewhere.ts", title: "Due date ignores history" },
+      ],
+    });
+    const report = await scoreRun(dir, key, { labels: { "F-0001": [], "F-0002": ["K-02"] } });
+    expect(report.entries.find((e) => e.id === "K-01")?.status).toBe("missed");
+    expect(report.entries.find((e) => e.id === "K-02")).toMatchObject({
+      status: "found",
+      findings: ["F-0002"],
+    });
+  });
+
+  it("keeps recall over settled entries apart from entries a person must still confirm", async () => {
+    const dir = makeRun({
+      findings: [{ id: "F-0001", file: "src/dates.ts", title: "Time zone accepts offsets" }],
+    });
+    const unsure: AnswerKey = {
+      ...key,
+      entries: key.entries.map((e) => (e.id === "K-03" ? { ...e, confirm: "Design choice?" } : e)),
+    };
+    const report = await scoreRun(dir, unsure);
+    expect(report.recall.all).toEqual({ total: 3, found: 1, raised: 1 });
+    expect(report.recall.settled).toEqual({ total: 2, found: 0, raised: 0 });
+    expect(report.entries.find((e) => e.id === "K-03")?.confirm).toBe("Design choice?");
+  });
+});

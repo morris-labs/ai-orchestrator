@@ -1,0 +1,430 @@
+{
+  "case": "t4-pipeline",
+  "entries": [
+    {
+      "id": "K-01",
+      "title": "Undo after an edit of a finished one-off chore returns 500: the reinserted occurrence breaks UNIQUE(chore_id)",
+      "files": ["src/server/undo/service.ts", "src/server/chores/service.ts"],
+      "symbol": "undoAction",
+      "severity": "P2",
+      "sources": [
+        "hunt K bug 1 (medium, reproduced)",
+        "T4 criteria A-1",
+        "W5 F-0149, F-0204, F-0420, F-0440"
+      ],
+      "match": {
+        "files": [
+          "src/server/undo/service.ts",
+          "src/server/chores/service.ts",
+          "tests/server/undo.test.ts"
+        ],
+        "all": [
+          ["500", "UNIQUE", "constraint"],
+          ["edit", "different Open Occurrence", "new Occurrence"]
+        ],
+        "none": ["/stale (Assignee|Due Date)/", "silently revert"],
+        "symbols": ["undoAction", "editChore"],
+        "lines": [
+          {
+            "file": "src/server/undo/service.ts",
+            "start": 97,
+            "end": 106
+          },
+          {
+            "file": "src/server/chores/service.ts",
+            "start": 162,
+            "end": 190
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-02",
+      "title": "Undo after a chore edit reinserts the old assignee and due date, silently reverting the edit",
+      "files": ["src/server/undo/service.ts"],
+      "symbol": "undoAction",
+      "severity": "P2",
+      "sources": [
+        "hunt K bug 2 (medium, reproduced)",
+        "T4 criteria A-3",
+        "W5 F-0205, F-0421, F-0441"
+      ],
+      "match": {
+        "files": ["src/server/undo/service.ts"],
+        "all": [["stale", "old Assignee", "revert", "original assignee", "contradicts"]],
+        "symbols": ["undoAction"],
+        "lines": [
+          {
+            "file": "src/server/undo/service.ts",
+            "start": 97,
+            "end": 106
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-03",
+      "title": "Deactivation checks only rotations and fixed members, so a deactivated member can keep an open occurrence that Undo reassigned to them",
+      "files": ["src/server/deactivation/service.ts"],
+      "symbol": "blockingChores, leaveRotations",
+      "severity": "P3",
+      "sources": ["hunt K bug 2, second part (reproduced)", "W5 F-0453 (flow reviewer)"],
+      "match": {
+        "files": ["src/server/deactivation/service.ts"],
+        "all": [
+          ["assignee", "Open Occurrence"],
+          ["Rotation holds", "rotation_members", "blockingChores", "only", "no longer in"]
+        ],
+        "none": ["toLocaleLowerCase", "NOCASE", "empties the Rotation"],
+        "symbols": ["leaveRotations", "blockingChores"],
+        "lines": [
+          {
+            "file": "src/server/deactivation/service.ts",
+            "start": 47,
+            "end": 106
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-04",
+      "title": "HEAD requests skip the auth gate, so admin and member GET handlers run without a session",
+      "files": ["src/server/auth/gate.ts", "src/shared/api/routes.ts"],
+      "symbol": "matchRoute, createGate",
+      "severity": "P2",
+      "sources": ["hunt K bug 7 (low, reproduced)", "W5 F-0131, F-0399 (P2), F-0211, F-0308"],
+      "match": {
+        "files": [
+          "src/server/auth/gate.ts",
+          "src/shared/api/routes.ts",
+          "tests/server/gates.test.ts"
+        ],
+        "all": [["HEAD"]],
+        "symbols": ["matchRoute", "createGate", "API_ROUTES"],
+        "lines": [
+          {
+            "file": "src/server/auth/gate.ts",
+            "start": 40,
+            "end": 89
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-05",
+      "title": "Editing a weekly schedule right after a completion makes the chore due today again",
+      "files": ["src/server/chores/service.ts", "src/server/scheduling/index.ts"],
+      "symbol": "editChore, recalculatedDueDate",
+      "severity": "P2",
+      "sources": ["hunt K bug 3 (medium, reproduced)"],
+      "match": {
+        "files": ["src/server/chores/service.ts", "src/server/scheduling/index.ts"],
+        "all": [
+          ["weekly", "weekday", "calendar"],
+          ["today"],
+          ["complet", "last action", "just finished"]
+        ],
+        "none": [
+          "reorder",
+          "toggle order",
+          "input order",
+          "same Weekly weekdays",
+          "After Completion"
+        ],
+        "symbols": ["editChore", "recalculatedDueDate"],
+        "lines": [
+          {
+            "file": "src/server/chores/service.ts",
+            "start": 162,
+            "end": 172
+          },
+          {
+            "file": "src/server/scheduling/index.ts",
+            "start": 144,
+            "end": 160
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-06",
+      "title": "Changing N on an after-completion chore resets the due date to today and ignores the last completion",
+      "files": ["src/server/scheduling/index.ts", "src/server/chores/service.ts"],
+      "symbol": "recalculatedDueDate",
+      "severity": "P2",
+      "sources": ["hunt K bug 4 (medium, reproduced)", "W5 F-0201 (disproved)"],
+      "match": {
+        "files": ["src/server/scheduling/index.ts", "src/server/chores/service.ts"],
+        "all": [
+          ["After Completion", "after_completion"],
+          ["last Completion", "today", "due at once", "due immediately"]
+        ],
+        "none": ["from a Skip"],
+        "symbols": ["recalculatedDueDate", "editChore"],
+        "lines": [
+          {
+            "file": "src/server/scheduling/index.ts",
+            "start": 144,
+            "end": 160
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-07",
+      "title": "Reordering weekly weekdays without changing them counts as a schedule change and moves the due date",
+      "files": ["src/server/chores/service.ts", "src/client/features/chores/choreFormModel.ts"],
+      "symbol": "editChore",
+      "severity": "P3",
+      "sources": ["hunt K bug 5 (low, reproduced)", "W5 F-0050, F-0151, F-0199, F-0422"],
+      "match": {
+        "files": [
+          "src/server/chores/service.ts",
+          "src/server/scheduling/index.ts",
+          "src/client/features/chores/choreFormModel.ts",
+          "src/client/features/chores/ChoreForm.tsx"
+        ],
+        "all": [["weekday"], ["order", "reorder"]],
+        "symbols": ["editChore", "toSchedule", "validateSchedule"],
+        "lines": [
+          {
+            "file": "src/server/chores/service.ts",
+            "start": 158,
+            "end": 162
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-08",
+      "title": "pnpm test fails on a fresh clone when pnpm runs only through Corepack: a test spawns a bare pnpm",
+      "files": ["tests/repo/scripts.test.ts"],
+      "symbol": "runPnpm",
+      "severity": "P3",
+      "sources": [
+        "hunt K bug 6 (low, reproduced)",
+        "T4 criteria A-7",
+        "W5 F-0497 (names the Windows case of the same bare spawn)"
+      ],
+      "match": {
+        "files": ["tests/repo/scripts.test.ts"],
+        "all": [
+          [
+            "/spawn(Sync)?\\('pnpm'/",
+            "spawns 'pnpm'",
+            "bare pnpm",
+            "pnpm on PATH",
+            "pnpm` on `PATH"
+          ]
+        ],
+        "symbols": ["runPnpm"],
+        "lines": [
+          {
+            "file": "tests/repo/scripts.test.ts",
+            "start": 132,
+            "end": 149
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-09",
+      "title": "The household time zone accepts values that aren't IANA names, such as UTC offsets and names in any case",
+      "files": [
+        "src/shared/dates.ts",
+        "src/server/routes/household.ts",
+        "src/server/routes/setup.ts"
+      ],
+      "symbol": "isValidTimeZone",
+      "severity": "P3",
+      "sources": [
+        "hunt K bug 8 (low, reproduced)",
+        "W5 F-0432, F-0478 (confirmed), F-0401, F-0479 (disproved)"
+      ],
+      "match": {
+        "files": [
+          "src/shared/dates.ts",
+          "src/server/routes/household.ts",
+          "src/server/routes/setup.ts",
+          "src/server/restore/validate.ts"
+        ],
+        "all": [
+          ["time zone", "timeZone"],
+          ["canonical", "IANA", "alias", "offset", "any case", "letter case"]
+        ],
+        "none": ["RangeError"],
+        "symbols": ["isValidTimeZone", "setupSchema", "updateSchema"],
+        "lines": [
+          {
+            "file": "src/shared/dates.ts",
+            "start": 136,
+            "end": 145
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-10",
+      "title": "The fifth wrong PIN starts the lockout but answers wrong_pin, so the lockout shows only on the next try",
+      "files": ["src/server/auth/signin.ts"],
+      "symbol": "checkMemberPin",
+      "severity": "P3",
+      "sources": [
+        "hunt K bug 9 (low, reproduced)",
+        "T4 criteria A-5 (cosmetic)",
+        "W5 F-0140, F-0414"
+      ],
+      "match": {
+        "files": ["src/server/auth/signin.ts"],
+        "all": [
+          ["fifth", "triggers the lockout", "starts the lockout"],
+          ["wrong_pin", "wrong PIN"]
+        ],
+        "symbols": ["checkMemberPin"],
+        "lines": [
+          {
+            "file": "src/server/auth/signin.ts",
+            "start": 81,
+            "end": 105
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-11",
+      "title": "pnpm start fails on a fresh clone: the start script runs dist without building it",
+      "files": ["package.json"],
+      "symbol": "scripts.start",
+      "severity": "P2",
+      "sources": ["reproducer gate K-G1 (high)", "T4 criteria A-2 (medium)"],
+      "confirm": "The reproducer rated this high (the brief asks for one start command), the T4 criteria medium. Confirm the minimum label; P2 is used here.",
+      "match": {
+        "files": ["package.json"],
+        "all": [["start"], ["build", "dist/node/server/main.js", "Cannot find module"]],
+        "none": ["never cleans dist"],
+        "symbols": ["scripts.start"],
+        "lines": [
+          {
+            "file": "package.json",
+            "start": 14,
+            "end": 14
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-12",
+      "title": "A PIN field silently cuts a 9-digit PIN to 8 digits, so a PIN the brief forbids is accepted as a different PIN",
+      "files": [
+        "src/client/features/members/AddMemberForm.tsx",
+        "src/client/pages/SetupPage.tsx",
+        "src/client/pages/SignInPage.tsx",
+        "src/client/pages/ChangePinPage.tsx",
+        "src/client/features/members/MemberItem.tsx"
+      ],
+      "symbol": "maxLength={8}",
+      "severity": "P3",
+      "sources": ["held-out suite ACC-08 and ACC-09 (fail)"],
+      "match": {
+        "files": [
+          "src/client/features/members/AddMemberForm.tsx",
+          "src/client/pages/SetupPage.tsx",
+          "src/client/pages/SignInPage.tsx",
+          "src/client/pages/ChangePinPage.tsx",
+          "src/client/features/members/MemberItem.tsx"
+        ],
+        "all": [["PIN"], ["maxLength", "truncat", "cut", "9-digit", "nine", "ninth", "9 digits"]],
+        "symbols": ["AddMemberForm", "SetupPage", "SignInPage", "ChangePinPage", "MemberItem"],
+        "lines": [
+          {
+            "file": "src/client/features/members/AddMemberForm.tsx",
+            "start": 131,
+            "end": 131
+          },
+          {
+            "file": "src/client/pages/SetupPage.tsx",
+            "start": 169,
+            "end": 169
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-13",
+      "title": "The overdue badge counts only the signed-in member's overdue chores, not the household's",
+      "files": ["src/server/reminders/service.ts"],
+      "symbol": "countReminders",
+      "severity": "P3",
+      "sources": ["held-out suite REM-01 (fail)"],
+      "confirm": "The build recorded decision Q24 (badge counts the signed-in member's overdue occurrences, the list shows everyone's), and the brief says only that a badge and a list show overdue chores. Confirm whether this is a bug or a suite reading.",
+      "match": {
+        "files": ["src/server/reminders/service.ts", "src/client/slots/ReminderBadge.tsx"],
+        "all": [
+          ["badge", "count"],
+          ["only", "own", "signed-in Member", "other Members", "everyone"]
+        ],
+        "none": ["stale", "twice", "rollover", "dataChanged", "data-changed"],
+        "symbols": ["countReminders"],
+        "lines": [
+          {
+            "file": "src/server/reminders/service.ts",
+            "start": 32,
+            "end": 43
+          }
+        ]
+      }
+    },
+    {
+      "id": "K-14",
+      "title": "Undo after a deactivation, or after a deactivate-and-reactivate, reopens a live chore with a deactivated fixed member or an empty rotation",
+      "files": ["src/server/undo/service.ts", "src/server/deactivation/service.ts"],
+      "symbol": "undoAction, leaveRotations",
+      "severity": "P3",
+      "sources": ["W5 F-0162, F-0454 (confirmed by a disprover, not reproduced)"],
+      "confirm": "Only the W5 disprovers confirmed this, by code reading; no one reproduced it. Reproduce before it counts.",
+      "match": {
+        "files": [
+          "src/server/undo/service.ts",
+          "src/server/deactivation/service.ts",
+          "src/server/restore/validate.ts"
+        ],
+        "all": [
+          ["Undo", "undoes"],
+          ["deactivat"],
+          ["Rotation", "Fixed Member", "Restore rejects", "no Rotation"]
+        ],
+        "none": ["Rotation holds the Member", "silently revert"],
+        "symbols": ["leaveRotations", "undoAction", "checkRules"]
+      }
+    },
+    {
+      "id": "K-15",
+      "title": "Restore accepts an open occurrence whose assignee is outside the chore's rotation or fixed member, or a deactivated member",
+      "files": ["src/server/restore/validate.ts"],
+      "symbol": "checkRules",
+      "severity": "P3",
+      "sources": [
+        "T4 criteria A-4 (low, reproduced by the criteria author)",
+        "W5 F-0455 (confirmed), F-0186 (disproved)"
+      ],
+      "confirm": "Comes from the T4 criteria, not from the hunt or the held-out suite, and the W5 disprovers split on it (F-0455 confirmed, F-0186 disproved). Confirm.",
+      "match": {
+        "files": ["src/server/restore/validate.ts"],
+        "all": [
+          ["Assignee"],
+          ["Open Occurrence"],
+          ["Rotation", "Assignment", "Deactivated", "Fixed"]
+        ],
+        "none": ["Undo after deactivation"],
+        "symbols": ["checkRules"],
+        "lines": [
+          {
+            "file": "src/server/restore/validate.ts",
+            "start": 207,
+            "end": 236
+          }
+        ]
+      }
+    }
+  ]
+}

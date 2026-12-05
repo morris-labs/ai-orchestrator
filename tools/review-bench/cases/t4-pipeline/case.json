@@ -1,0 +1,9 @@
+{
+  "id": "t4-pipeline",
+  "title": "T4 household chores app, pipeline arm: about 25,000 changed lines that the build pipeline wrote",
+  "base": "6d16c7d7473f1dddb0fe4688ee649ad7f83d895b",
+  "tip": "8569c71cb31de46d100cb04a290193a983aa5f94",
+  "bundle": "repo.bundle",
+  "key": "key.json",
+  "source": "The T4 pipeline-arm repository (branch claude/T4_pipeline). The base is the last commit before the build's code."
+}

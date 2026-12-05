@@ -1,0 +1,24 @@
+{
+  "name": "@aio/review-bench",
+  "version": "3.12.0",
+  "description": "A review benchmark: frozen cases with answer keys, a scorer for run folders, and a bounded runner.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "review-bench": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@aio/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "~5.9.3",
+    "vitest": "^5.0.5"
+  }
+}
