@@ -11,10 +11,17 @@ import { MIN, T0, iso, setup } from "../usage/helpers.js";
 
 const RUN = "01JB8Z5K3W6Q2V9X4T7R0M1N2P";
 
-function make(override?: CeilingsOverride, health?: VendorHealth) {
+const LIVE_BUILD = "01JB8Z5K3W6Q2V9X4T7R0M1N2Q";
+
+function make(
+  override?: CeilingsOverride,
+  health?: VendorHealth,
+  liveBuilds: readonly string[] = [LIVE_BUILD],
+) {
   const t = setup();
   const scheduler = new Scheduler({
     ...(health ? { usable: (runId: string, v: Vendor) => health.usable(runId, v) } : {}),
+    liveBuild: (buildId, projectId) => projectId === "p" && liveBuilds.includes(buildId),
     usage: t.usage,
     settings: () => t.settings.value,
     projectCeilings: async () => override,
@@ -83,6 +90,36 @@ describe("Scheduler", () => {
       await t.scheduler.decide("e", "p", t.req({ role: "fixer", vendor: "claude" })),
     ).toMatchObject({ decision: "pause" });
     expect(t.events.filter((e) => e.type === "role.reassigned")).toEqual([]);
+  });
+
+  it("treats a call that names a build the server doesn't know as live as a plain call", async () => {
+    const t = make(undefined, undefined, []);
+    t.sample("claude", { utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    t.sample("codex", { utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    const unknown = { buildId: "01JB8Z5K3W6Q2V9X4T7R0M1N2R" } as const;
+    // A review run whose request names a build ID with no live build behind it.
+    expect(
+      await t.scheduler.decide("e", "p", t.req({ ...unknown, vendor: "codex" })),
+    ).toMatchObject({ decision: "granted", vendor: "copilot", redirectedFrom: "codex" });
+    expect(
+      await t.scheduler.decide(
+        "e",
+        "p",
+        t.req({ ...unknown, runId: null, vendor: "claude", role: "fixer" }),
+      ),
+    ).toMatchObject({ decision: "pause", resumeAt: iso(T0 + 60 * MIN) });
+  });
+
+  it("treats a live build of another project as unknown", async () => {
+    const t = make();
+    t.sample("claude", { utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    expect(
+      await t.scheduler.decide(
+        "e",
+        "other-project",
+        t.req({ buildId: LIVE_BUILD, vendor: "claude", role: "fixer" }),
+      ),
+    ).toMatchObject({ decision: "pause" });
   });
 
   it("still redirects a review call over its ceiling", async () => {

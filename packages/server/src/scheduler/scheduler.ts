@@ -3,9 +3,11 @@
 // ceiling, or tells the run to pause until a window resets. The rules follow
 // "Usage tracking and rebalancing" in the review pipeline design: review and
 // disprove roles fall back to the next vendor, and the fixer stays with
-// Claude, so a Claude over its ceiling pauses the run. Build calls are exempt
-// from the ceilings: the scheduler grants them on the vendor they name, and
-// the engine waits for a vendor's reset when the vendor itself refuses.
+// Claude, so a Claude over its ceiling pauses the run. Calls of a build that
+// the server knows as live are exempt from the ceilings: the scheduler grants
+// them on the vendor they name, and the engine waits for a vendor's reset when
+// the vendor itself refuses. A call that names any other build ID is a plain
+// call, so a request can't buy the exemption with a build ID alone.
 import { VENDOR_ROLES } from "@aio/contracts";
 import type {
   AioEvent,
@@ -45,6 +47,12 @@ export interface SchedulerOptions {
    * `VendorHealth.usable` is the usual source.
    */
   usable?: (runId: string, vendor: Vendor) => boolean;
+  /**
+   * Whether `buildId` names a build of project `projectId` that the server
+   * knows and that hasn't ended. Only such a build's calls skip the ceilings.
+   * Absent means no build is live.
+   */
+  liveBuild?: (buildId: string, projectId: string) => boolean;
 }
 
 /**
@@ -140,7 +148,7 @@ export class Scheduler {
     // Another call may have answered the same lease while this one waited.
     const raced = this.cached(key);
     if (raced) return raced;
-    const response = this.compute(req, ceilings);
+    const response = this.compute(req, ceilings, projectId);
     this.cache.set(key, response);
     if (this.cache.size > CACHE_LIMIT) {
       const oldest = this.cache.keys().next().value;
@@ -155,12 +163,17 @@ export class Scheduler {
     for (const key of [...this.cache.keys()]) if (key.startsWith(prefix)) this.cache.delete(key);
   }
 
-  private compute(req: LeaseRequest, ceilings: Ceilings): LeaseResponse {
+  private compute(req: LeaseRequest, ceilings: Ceilings, projectId: string): LeaseResponse {
     const now = this.now();
-    // A build call, a review run's call inside a build included, is never
-    // paused or moved at a ceiling.
+    // A live build's call, a review run's call inside the build included, is
+    // never paused or moved at a ceiling.
+    if (req.buildId !== undefined && (this.opts.liveBuild?.(req.buildId, projectId) ?? false)) {
+      return this.grant(req, req.vendor, now);
+    }
+    // A build call of a build that isn't live has no run; its build ID keys
+    // the vendors that fail, and no run hears of a move.
     const runId = req.runId;
-    if (req.buildId !== undefined || runId === null) return this.grant(req, req.vendor, now);
+    const healthKey = runId ?? `build:${req.buildId ?? req.leaseId}`;
     const usage = this.opts.usage;
     const requested = usage.isOver(req.vendor, ceilings);
     if (!requested.over) return this.grant(req, req.vendor, now);
@@ -185,13 +198,13 @@ export class Scheduler {
     // A vendor that is failing in this run would only fail the call; its
     // window resetting doesn't make it work, so its reset doesn't count.
     const usable = this.opts.usable ?? (() => true);
-    const candidates = capable.filter((v) => usable(runId, v));
+    const candidates = capable.filter((v) => usable(healthKey, v));
     const failing = capable.filter((v) => !candidates.includes(v));
     const resets: string[] = requested.resetAt ? [requested.resetAt] : [];
     for (const vendor of candidates) {
       const state = usage.isOver(vendor, ceilings);
       if (!state.over) {
-        this.announce(req, runId, vendor);
+        if (runId !== null) this.announce(req, runId, vendor);
         return this.grant(req, vendor, now);
       }
       if (state.resetAt) resets.push(state.resetAt);
