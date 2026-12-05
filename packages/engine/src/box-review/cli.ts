@@ -6,6 +6,9 @@
 import { readFileSync } from "node:fs";
 import {
   BUILD_SOCKET_ENV,
+  coverageLines,
+  rankFindings,
+  stopReasonText,
   runIntentFromFlags,
   ProfileSchema,
   RunDepthSchema,
@@ -174,25 +177,36 @@ function location(f: Finding): string {
   return ` ${f.file}:${from === to ? from : `${from}-${to}`}`;
 }
 
-/** The result as text: the outcome, then one line per confirmed or fixed finding. */
-export function formatResult({ run, findings }: BrokerReviewRunResponse): string {
+/**
+ * The result as text: the outcome, what the run checked, then one line per
+ * confirmed or fixed finding, ranked by severity and reach, with a cluster
+ * as one line.
+ */
+export function formatResult({ run, findings, coverage }: BrokerReviewRunResponse): string {
   const lines: string[] = [];
   if (run.status === "finished") {
-    lines.push(`Run ${run.id} finished: ${run.stopReason ?? "no stop reason"}.`);
+    lines.push(`Run ${run.id} finished: ${stopReasonText(run.stopReason)}.`);
   } else if (run.status === "waiting_decision") {
     lines.push(
-      `Run ${run.id} waits for a decision${run.stopReason ? ` (${run.stopReason})` : ""}. Ask the owner to answer it in the Review app.`,
+      `Run ${run.id} waits for a decision${run.stopReason ? ` (${stopReasonText(run.stopReason)})` : ""}. Ask the owner to answer it in the Review app.`,
     );
   } else if (ENDED.has(run.status)) {
-    lines.push(`Run ${run.id} ${run.status}${run.stopReason ? `: ${run.stopReason}` : ""}.`);
+    lines.push(
+      `Run ${run.id} ${run.status}${run.stopReason ? `: ${stopReasonText(run.stopReason)}` : ""}.`,
+    );
   } else {
     lines.push(`Run ${run.id} is ${run.status}, at the ${run.stage} stage of round ${run.round}.`);
   }
   if (run.error) lines.push(run.error);
+  if (coverage) lines.push("Coverage:", ...coverageLines(coverage).map((l) => `  ${l}`));
   const reported = findings.filter((f) => REPORTED.has(f.verdict));
-  lines.push(`Confirmed findings: ${reported.length}.`);
-  for (const f of reported) {
-    lines.push(`  ${f.id} ${f.severity} ${f.verdict}${location(f)} ${f.title}`);
+  const ranked = rankFindings(reported);
+  lines.push(
+    `Confirmed findings: ${reported.length}${ranked.length < reported.length ? `, in ${ranked.length} items` : ""}.`,
+  );
+  for (const { finding: f, members } of ranked) {
+    const also = members.length > 0 ? ` (also ${members.map((m) => m.id).join(", ")})` : "";
+    lines.push(`  ${f.id} ${f.severity} ${f.verdict}${location(f)} ${f.title}${also}`);
   }
   const questions = findings.filter((f) => f.verdict === "pending" && f.intentQuestion);
   if (questions.length > 0) {

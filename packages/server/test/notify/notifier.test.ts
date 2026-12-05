@@ -128,6 +128,13 @@ describe("Notifier", () => {
     expect(t.kinds()).toEqual(["ready_to_push"]);
     expect(other.kinds()).toEqual(["run_finished"]);
     expect(readOnly.kinds()).toEqual(["run_finished"]);
+    // A clean stop says what it covers, not a bare "clean".
+    expect(t.ofType("notification")[0]?.body).toMatch(
+      /confirmed nothing left to fix in what it checked/,
+    );
+    expect(readOnly.ofType("notification")[0]?.body).toMatch(
+      /stopped: no confirmed findings left in what the run checked\.$/,
+    );
   });
 
   it("gates ready to push and other finishes by their own toggles", () => {

@@ -84,6 +84,13 @@ records it as a `role.reassigned` event with the vendor that lost the role
 and the reason. A limit with a reset time waits for the reset instead.
 _Avoid_: Failover, vendor switch
 
+**Coverage statement**:
+What a review run checked, from its own run files: the groups and flows its
+reviewers finished, what it skipped and why, what happened to its
+candidates, and what no part of it checked. It qualifies the stop reason, and
+it withholds "clean" from a run whose review was too thin to support it.
+_Avoid_: Clean (on its own), report
+
 ## Build pipeline
 
 The build pipeline takes a request from planning to a release-ready pull

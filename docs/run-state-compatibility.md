@@ -58,6 +58,16 @@ in the finding's existing `duplicateOf` field. These fields are optional, so the
 saved without them resumes with the duplicates and batches it holds, and the
 cluster step places only the findings that plan doesn't name.
 
+The coverage statement adds optional fields and files, so the state version
+doesn't change. Each reviewer in a round's `find.json` file can carry a
+`question` field, the kinds of a low-yield group whose reviewer answered a
+focused question, and a `diffOmitted` field, set when a flow's diff didn't
+fit its prompt. Each round saves the changed files that exclude globs left
+out in a `rounds/N/excluded.json` file. A run saved without them still gets a
+statement: the engine takes the focused-question groups from the yield rule
+and the policy, and the excluded files from the saved review range of the
+latest round.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

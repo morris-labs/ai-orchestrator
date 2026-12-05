@@ -6,7 +6,7 @@ import {
   findingsMarkdown,
   type FindingsExport,
 } from "../src/screens/findingsExport.js";
-import { demoFindings, lastRun } from "./helpers/data.js";
+import { coverageOf, demoFindings, lastRun } from "./helpers/data.js";
 
 const run = { ...lastRun(), prUrl: "https://github.com/octo/app/pull/12", prNumber: 12 };
 
@@ -183,5 +183,50 @@ describe("intent questions and disputed severity in the exports", () => {
     const md = findingsMarkdown(data);
     expect(md).toContain("intent question: The brief counts from the last completion.");
     expect(md).toContain("severity disputed: P2 to P3");
+  });
+});
+
+describe("the coverage statement in the exports", () => {
+  const coverage = {
+    ...coverageOf(run.id),
+    outcome: "clean_withheld" as const,
+    cleanWithheld: ["1 file group had no reviewer <b>that</b> finished."],
+  };
+  const withCoverage = (): FindingsExport => ({ ...sample(), coverage });
+
+  it("leaves it out when the export has none", () => {
+    expect(findingsMarkdown(sample())).not.toContain("## Coverage");
+    expect(findingsHtml(sample())).not.toContain('aria-label="Coverage"');
+    expect(JSON.parse(findingsJson(sample())).coverage).toBeNull();
+  });
+
+  it("adds it to the JSON, the Markdown, and the HTML report", () => {
+    expect(JSON.parse(findingsJson(withCoverage())).coverage).toEqual(coverage);
+    const md = findingsMarkdown(withCoverage());
+    expect(md).toContain(
+      `## Coverage\n\n- ${coverage.summary}\n- Not called clean:\n  - 1 file group`,
+    );
+    const html = findingsHtml(withCoverage());
+    expect(html).toContain('aria-label="Coverage"');
+    expect(html).toContain("1 file group had no reviewer &#60;b&#62;that&#60;/b&#62; finished.");
+    expect(html).not.toContain("<b>that</b>");
+  });
+
+  it("leads the Markdown with the top findings, ranked, with clusters as one item", () => {
+    const e = sample();
+    const findings = e.findings.map((x) => x.finding);
+    const [a, b] = findings.filter((f) => f.verdict !== "disproved" && f.verdict !== "waived");
+    const member = { ...b!, duplicateOf: a!.id, severity: a!.severity };
+    const md = findingsMarkdown({
+      ...e,
+      findings: e.findings.map((x) => (x.finding.id === b!.id ? { ...x, finding: member } : x)),
+    });
+    const top = md.slice(
+      md.indexOf("## Top findings"),
+      md.indexOf("\n## ", md.indexOf("## Top findings") + 1),
+    );
+    expect(top).toContain(`1. ${a!.id} [${a!.severity}]`);
+    expect(top).toContain(`(also ${b!.id})`);
+    expect(top).not.toMatch(new RegExp(`^\\d+\\. ${b!.id} `, "m"));
   });
 });

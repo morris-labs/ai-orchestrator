@@ -112,6 +112,7 @@ import {
   EscalationResolveSchema,
 } from "./builds.js";
 import { FindingSchema, IntentAnswerSchema, SeveritySchema, VerdictSchema } from "./findings.js";
+import { CoverageStatementSchema } from "./coverage.js";
 import {
   EnrollmentCodeSchema,
   GuiClientListSchema,
@@ -1147,6 +1148,13 @@ function reviewRoutes<const P extends string, B extends z.ZodTypeAny, V extends 
       path: `${runs}/:runId/rounds`,
       summary: "List the run's round summaries.",
       response: z.object({ rounds: z.array(RoundSummarySchema) }),
+      errors: ["run_not_found"],
+    }),
+    "runs.coverage": http({
+      method: "GET",
+      path: `${runs}/:runId/coverage`,
+      summary: "What the run checked: its coverage statement, computed from the run's own records.",
+      response: CoverageStatementSchema,
       errors: ["run_not_found"],
     }),
     "findings.list": http({

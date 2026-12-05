@@ -16,6 +16,7 @@ import {
   VendorSchema,
 } from "./common.js";
 import { FindingSchema } from "./findings.js";
+import { CoverageStatementSchema } from "./coverage.js";
 import {
   ProfileSchema,
   RunBudgetSchema,
@@ -192,10 +193,15 @@ export const BrokerReviewStartRequestSchema = z
   .strict();
 export type BrokerReviewStartRequest = z.infer<typeof BrokerReviewStartRequestSchema>;
 
-/** The response of `GET /v1/review/runs/RUN_ID`: the run and its findings. */
+/**
+ * The response of `GET /v1/review/runs/RUN_ID`: the run, its findings, and
+ * what it checked. `coverage` is absent when the engine can't give it, such
+ * as an engine from before the coverage statement or a stopped container.
+ */
 export const BrokerReviewRunResponseSchema = z.object({
   run: RunStateSchema,
   findings: z.array(FindingSchema),
+  coverage: CoverageStatementSchema.optional(),
 });
 export type BrokerReviewRunResponse = z.infer<typeof BrokerReviewRunResponseSchema>;
 

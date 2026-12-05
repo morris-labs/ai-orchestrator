@@ -1,5 +1,11 @@
 // Filtering for the findings browser.
-import type { Finding, Severity, Vendor, Verdict } from "@aio/contracts";
+import {
+  rankFindings,
+  type Finding,
+  type Severity,
+  type Vendor,
+  type Verdict,
+} from "@aio/contracts";
 import { vendorOfLabel } from "./runModel.js";
 
 export interface FindingFilter {
@@ -26,20 +32,20 @@ export function findingVendors(f: Finding): Vendor[] {
   return [...out];
 }
 
-const SEVERITY_ORDER: Record<Severity, number> = { P1: 0, P2: 1, P3: 2, nit: 3 };
-
+/**
+ * The findings that match the filter, in the order a person reads them:
+ * by severity, then reach, then the number of reports (`rankFindings`), with
+ * each cluster's members right after their representative.
+ */
 export function filterFindings(findings: readonly Finding[], filter: FindingFilter): Finding[] {
-  return findings
-    .filter(
-      (f) =>
-        (filter.round === null || f.round === filter.round) &&
-        (filter.severity === null || f.severity === filter.severity) &&
-        (filter.verdict === null || f.verdict === filter.verdict) &&
-        (filter.vendor === null || findingVendors(f).includes(filter.vendor)),
-    )
-    .sort(
-      (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.id.localeCompare(b.id),
-    );
+  const shown = findings.filter(
+    (f) =>
+      (filter.round === null || f.round === filter.round) &&
+      (filter.severity === null || f.severity === filter.severity) &&
+      (filter.verdict === null || f.verdict === filter.verdict) &&
+      (filter.vendor === null || findingVendors(f).includes(filter.vendor)),
+  );
+  return rankFindings(shown).flatMap((item) => [item.finding, ...item.members]);
 }
 
 /** A finding can be waived until it is fixed, disproved, or already waived. */

@@ -2,7 +2,14 @@
 import { openDatabase } from "../../src/db/index.js";
 import fs from "node:fs";
 import { PassThrough, Duplex } from "node:stream";
-import type { BuildState, BuildSummary, EngineRouteKey, Job, RunState } from "@aio/contracts";
+import type {
+  BuildState,
+  BuildSummary,
+  CoverageStatement,
+  EngineRouteKey,
+  Job,
+  RunState,
+} from "@aio/contracts";
 import type { ApiDeps, ApiEngine, ApiEngines } from "../../src/api/deps.js";
 import { ApiError } from "../../src/api/errors.js";
 import { createApiServer, type ApiServer } from "../../src/api/server.js";
@@ -226,6 +233,7 @@ export function defaultEngine(): FakeEngine {
       "engine.runs.push": runFor,
       "engine.runs.groups": (i) => (runFor(i), { groups: [] }),
       "engine.runs.rounds": (i) => (runFor(i), { rounds: [] }),
+      "engine.runs.coverage": (i) => (runFor(i), coverageFor(runFor(i).id)),
       "engine.findings.list": (i) => (runFor(i), { findings: [finding] }),
       "engine.findings.get": (i) => (runFor(i), { finding, diff: null, fixDiff: null }),
       "engine.findings.waive": (i) => (runFor(i), finding),
@@ -486,4 +494,65 @@ export async function createHarness(
   };
   const server = await createApiServer(deps);
   return { core, deps, server, hub, jobs, engine, exec, runs };
+}
+
+/** A coverage statement of a clean one-round run. */
+export function coverageFor(runId: string): CoverageStatement {
+  return {
+    runId,
+    outcome: "clean",
+    summary:
+      "Reviewed 1 of 1 file group (1 file, 10 changed lines) at the standard depth in 1 round, and raised 0 candidates: 0 confirmed, 0 disproved, 0 without a verdict. No confirmed finding is left in what the run checked; it didn't check behavior or runtime.",
+    settings: {
+      depth: "standard",
+      profile: "offload",
+      modelTier: "auto",
+      verifyFloor: null,
+      readOnly: false,
+      wholeProject: false,
+      rounds: 1,
+      yieldRulesOff: [],
+      roles: [{ role: "reviewer", calls: 1, tiers: ["medium"], models: ["gpt-5"] }],
+    },
+    intent: { supplied: false, source: null },
+    rounds: [
+      {
+        round: 1,
+        complete: true,
+        groups: 1,
+        files: 1,
+        lines: 10,
+        reviewed: [{ kind: "full", groups: 1, files: 1, lines: 10 }],
+        unreviewed: [],
+        hunks: { total: 1, sound: 1, findings: 0, missing: 0 },
+        continuations: { calls: 0, skipped: 0 },
+      },
+    ],
+    excluded: [],
+    flows: [],
+    flowNotes: [],
+    skipped: [],
+    candidates: {
+      raised: 0,
+      merged: 0,
+      findings: 0,
+      clusters: 0,
+      clusterMembers: 0,
+      verified: 0,
+      scriptChecks: { total: 0, passed: 0, failed: 0, notRun: 0 },
+      confirmed: 0,
+      fixed: 0,
+      disproved: 0,
+      waived: 0,
+      belowFloor: 0,
+      unverified: 0,
+      intentQuestions: 0,
+      followUps: 0,
+      uncheckedAtP2: 0,
+    },
+    cleanWithheld: [],
+    notChecked: [
+      "Runtime: the configuration, data, services, and deployment that the code meets when it runs.",
+    ],
+  };
 }

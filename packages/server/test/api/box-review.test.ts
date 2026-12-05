@@ -211,6 +211,20 @@ describe("box review through the broker", () => {
     expect(res.json.run.id).toBe(runState.id);
     expect(res.json.findings).toHaveLength(1);
     expect(res.json.findings[0].id).toBe("F-0001");
+    expect(res.json.coverage).toMatchObject({ runId: runState.id, outcome: "clean" });
+  });
+
+  it("returns the run without its coverage when the engine can't give it", async () => {
+    const { h, socket } = await setup();
+    delete h.engine.handlers["engine.runs.coverage"];
+    const res = await request(
+      socket,
+      "GET",
+      `${BROKER_ROUTES.reviewRuns}/${runState.id}?boxId=${box.id}`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.json.run.id).toBe(runState.id);
+    expect(res.json.coverage).toBeUndefined();
   });
 
   it("refuses the run of another box or another project", async () => {

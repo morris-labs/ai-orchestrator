@@ -12,6 +12,7 @@ import {
   type Profile,
   type Role,
   type ReviewerEffortPreview,
+  type CoverageStatement,
   type RoundSummary,
   type EngineRunPreview,
   type RunRetry,
@@ -471,6 +472,10 @@ export class EngineRunManager implements RunManager {
 
   async rounds(runId: string): Promise<RoundSummary[]> {
     return (await this.require(runId)).rounds();
+  }
+
+  async coverage(runId: string): Promise<CoverageStatement> {
+    return (await this.require(runId)).coverage();
   }
 
   async findings(runId: string, filter: FindingFilter): Promise<Finding[]> {

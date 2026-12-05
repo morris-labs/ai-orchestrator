@@ -83,6 +83,7 @@ export const NODE_RELAY_ROUTES = [
   "runs.get",
   "runs.groups",
   "runs.rounds",
+  "runs.coverage",
   "findings.list",
   "findings.get",
 ] as const satisfies readonly (keyof typeof serverRoutes)[];

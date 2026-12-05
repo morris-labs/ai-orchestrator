@@ -115,6 +115,7 @@ import {
 } from "./context.js";
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
+import { EXCLUDED_FILE } from "../coverage-statement/load.js";
 import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
 import {
   batchesAtThorough,
@@ -341,6 +342,8 @@ export async function ensureWholeBase(ctx: RunContext): Promise<void> {
 /** Gets the groups selected by the shared review-range resolver. */
 export async function computeGroups(ctx: RunContext): Promise<FileGroup[]> {
   const range = await ctx.ensureReviewRange();
+  // The coverage statement names the files each round left out.
+  await ctx.store.writeJson(ctx.store.roundFile(ctx.round, EXCLUDED_FILE), range.excluded);
   if (range.excluded.length)
     ctx.deps.log?.info?.("Left files out of the review", {
       runId: ctx.state.id,
@@ -540,6 +543,14 @@ export interface ReviewTaskResult {
    * find files saved before the yield rules.
    */
   continuation?: { calls: number; skipped?: string };
+  /**
+   * The kinds of a low-yield group whose reviewer answered focused questions
+   * in place of the full brief (yield rules). Absent for a full review, and
+   * in find files saved before the coverage statement.
+   */
+  question?: YieldKind[];
+  /** True when a flow's diff didn't fit the prompt, so the reviewer read it with Git. */
+  diffOmitted?: boolean;
 }
 
 export interface FindOutput {
@@ -603,8 +614,10 @@ async function runReviewTask(
   let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
   // window; the reviewer then reads the diff with Git.
+  let diffOmitted = false;
   if (flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
     prompt = finderPrompt({ ...promptInput, diff: "", diffOmitted: true });
+    diffOmitted = true;
   }
   const tier = reviewerTier(ctx, groups, task);
   const effort = ctx.state.request.reviewerEffort;
@@ -735,6 +748,8 @@ async function runReviewTask(
     ledger,
     calls,
     ...(continuation ? { continuation } : {}),
+    ...(question ? { question } : {}),
+    ...(diffOmitted ? { diffOmitted } : {}),
   };
 }
 
