@@ -174,6 +174,32 @@ The following options are useful:
 - Options after `--` go to `aio review start` unchanged, such as `--depth`,
   `--tier`, `--verify-floor`, and `--no-derive-flows`.
 
+If the runner can't start `aio`, it says so and exits with status 2. Give the
+path of the command with `--aio PATH`.
+
+### Start a run inside a box
+
+Inside a box, there is no `aio` command and the host server isn't reachable.
+To start the run on the box's own engine instead, add `--engine`. The runner
+reads the engine's port from the `AIO_ENGINE_PORT` variable and its token
+from the file that the `AIO_ENGINE_TOKEN_FILE` variable names, which the box
+sets. It mints the run ID and sends the run request to
+`POST http://127.0.0.1:AIO_ENGINE_PORT/api/v1/runs`, with the same bounds:
+read-only, a round cap of 1, the case's exact range, and the budget.
+
+```bash
+node tools/review-bench/dist/main.js run --case t4-pipeline \
+    --project PROJECT_ID --engine \
+    --budget-tokens 6000000 --budget-calls 60 --budget-minutes 90 \
+    -- --depth standard --vendor claude
+
+```
+
+With `--engine`, the options after `--` take only `--depth`, `--tier`,
+`--verify-floor`, and `--vendor`. The `--vendor` option gives every role to
+one vendor, as `aio review start --vendor` does. With `--dry-run`, the runner
+prints the request body without a checkout or a run.
+
 When the run finishes, score it:
 
 ```bash

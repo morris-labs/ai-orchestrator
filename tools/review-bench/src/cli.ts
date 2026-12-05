@@ -1,30 +1,76 @@
 // The review-bench command: score a run, make a case bundle, or start a
 // bounded benchmark run.
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { RunBudget, RunStopAfter } from "@aio/contracts";
+import { EngineRunCreateSchema, type RunBudget, type RunStopAfter } from "@aio/contracts";
 import { makeBundle, prepareCheckout, readCase } from "./bundle.js";
 import { formatReport } from "./format.js";
 import { loadKey } from "./key.js";
-import { planStart } from "./run.js";
+import { planEngineStart, planStart } from "./run.js";
 import { scoreRun, type Labels } from "./score.js";
 
 /** Where `main` writes and how it runs a command, so tests can watch both. */
 export interface Io {
   stdout(text: string): void;
   stderr(text: string): void;
-  /** Runs `cmd` with `args`, attached to the terminal, and returns its exit status. */
+  /**
+   * Runs `cmd` with `args`, attached to the terminal, and returns its exit
+   * status. Throws when the command can't start, such as when it doesn't exist.
+   */
   exec(cmd: string, args: string[]): number;
+  /** The environment, for the engine's port and token file. */
+  env: Readonly<Record<string, string | undefined>>;
+  /** Sends `body` as JSON in a POST request and returns the status and the response text. */
+  postJson(
+    url: string,
+    headers: Record<string, string>,
+    body: unknown,
+  ): Promise<{ status: number; text: string }>;
 }
 
 export const processIo: Io = {
   stdout: (t) => void process.stdout.write(t),
   stderr: (t) => void process.stderr.write(t),
-  exec: (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status ?? 1,
+  exec: (cmd, args) => {
+    const result = spawnSync(cmd, args, { stdio: "inherit" });
+    if (result.error) {
+      throw new Error(
+        `can't run ${cmd}: ${result.error.message}. Give the aio command with --aio PATH, or, inside a box, start the run on the box's engine with --engine.`,
+      );
+    }
+    // A command that a signal killed has no status.
+    return result.status ?? 1;
+  },
+  env: process.env,
+  postJson: async (url, headers, body) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, text: await response.text() };
+  },
 };
+
+const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** A ULID: 48 bits of milliseconds and 80 random bits in Crockford base 32. */
+export function ulid(now: number = Date.now()): string {
+  let time = "";
+  let t = now;
+  for (let i = 0; i < 10; i += 1) {
+    time = ULID_ALPHABET[t % 32] + time;
+    t = Math.floor(t / 32);
+  }
+  const bytes = randomBytes(16);
+  let random = "";
+  for (let i = 0; i < 16; i += 1) random += ULID_ALPHABET[(bytes[i] as number) % 32];
+  return time + random;
+}
 
 /** The `cases` folder that ships with this package. */
 export const CASES_DIR = fileURLToPath(new URL("../cases/", import.meta.url));
@@ -36,6 +82,8 @@ export const USAGE = `Usage:
       (--budget-tokens N | --budget-calls N | --budget-minutes N)...
       [--stop-after find|verify] [--intent-file FILE] [--work-dir DIR] [--aio PATH]
       [--dry-run] [-- AIO_REVIEW_START_OPTIONS...]
+  review-bench run ... --engine [-- --depth D --tier T --verify-floor S --vendor V]
+      Inside a box: starts the run on the box's engine, without aio or the server.
 
 Cases: t4-pipeline, t4-baseline. A run refuses to start without a budget.
 `;
@@ -99,7 +147,44 @@ function bundle(args: string[], io: Io): number {
   return 0;
 }
 
-function run(args: string[], io: Io): number {
+/** Reads the box engine's address and token from the environment, or explains what's missing. */
+function engineTarget(io: Io): { url: string; token: string } {
+  const port = io.env.AIO_ENGINE_PORT;
+  const tokenFile = io.env.AIO_ENGINE_TOKEN_FILE;
+  if (!port || !tokenFile) {
+    throw new UsageError(
+      "--engine needs AIO_ENGINE_PORT and AIO_ENGINE_TOKEN_FILE, which a box sets. Outside a box, leave out --engine.",
+    );
+  }
+  let token: string;
+  try {
+    token = readFileSync(tokenFile, "utf8").trim();
+  } catch (error) {
+    throw new UsageError(
+      `Can't read the engine token file ${tokenFile}: ${(error as Error).message}`,
+    );
+  }
+  return { url: `http://127.0.0.1:${port}/api/v1/runs`, token };
+}
+
+/** Starts the planned run on the box's engine and prints its ID. */
+async function startOnEngine(
+  io: Io,
+  target: { url: string; token: string },
+  body: Record<string, unknown>,
+): Promise<number> {
+  const response = await io.postJson(target.url, { authorization: `Bearer ${target.token}` }, body);
+  if (response.status < 200 || response.status >= 300) {
+    io.stderr(
+      `review-bench: the engine refused the run with status ${response.status}: ${response.text.slice(0, 2000)}\n`,
+    );
+    return 1;
+  }
+  io.stdout(`Started run ${String(body.runId)} on the box's engine.\n`);
+  return 0;
+}
+
+async function run(args: string[], io: Io): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -114,6 +199,7 @@ function run(args: string[], io: Io): number {
       "stop-after": { type: "string" },
       "intent-file": { type: "string" },
       aio: { type: "string" },
+      engine: { type: "boolean" },
       "dry-run": { type: "boolean" },
     },
   });
@@ -144,6 +230,49 @@ function run(args: string[], io: Io): number {
     ...(values["intent-file"] ? { intentFile: resolve(values["intent-file"]) } : {}),
     extra: positionals,
   });
+  if (values.engine) {
+    if (values.aio) throw new UsageError("Give --aio or --engine, not both.");
+    const intentFile = values["intent-file"] ? resolve(values["intent-file"]) : undefined;
+    let intentText: string | undefined;
+    if (intentFile) {
+      try {
+        intentText = readFileSync(intentFile, "utf8");
+      } catch (error) {
+        throw new UsageError(
+          `Can't read the intent file ${intentFile}: ${(error as Error).message}`,
+        );
+      }
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = planEngineStart({
+        caseDef,
+        workDir,
+        project: values.project,
+        budget,
+        ...(stopAfter ? { stopAfter: stopAfter as RunStopAfter } : {}),
+        ...(intentText !== undefined ? { intentText } : {}),
+        extra: positionals,
+        runId: ulid(),
+      });
+    } catch (error) {
+      throw new UsageError((error as Error).message);
+    }
+    const checked = EngineRunCreateSchema.safeParse(body);
+    if (!checked.success) {
+      throw new UsageError(
+        `The run request isn't valid: ${checked.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+      );
+    }
+    if (values["dry-run"]) {
+      io.stdout(`${JSON.stringify(body, null, 2)}\n`);
+      return 0;
+    }
+    const target = engineTarget(io);
+    prepareCheckout(dir, workDir);
+    io.stdout(`Checked out ${caseDef.id} in ${workDir}.\n`);
+    return startOnEngine(io, target, body);
+  }
   const aio = values.aio ?? "aio";
   if (values["dry-run"]) {
     io.stdout(`${[aio, ...argv].join(" ")}\n`);
@@ -164,7 +293,7 @@ export async function main(argv: string[], io: Io = processIo): Promise<number> 
       case "bundle":
         return bundle(rest, io);
       case "run":
-        return run(rest, io);
+        return await run(rest, io);
       case undefined:
       case "help":
       case "--help":

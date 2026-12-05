@@ -1,21 +1,41 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { main, makeBundle, type Io } from "../src/index.js";
+import { main, makeBundle, processIo, type Io } from "../src/index.js";
 import { makeRun } from "./fixture.js";
 
-function io(): Io & { out: string; err: string; calls: string[][] } {
+interface Posted {
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}
+
+function io(env: Record<string, string> = {}): Io & {
+  out: string;
+  err: string;
+  calls: string[][];
+  posts: Posted[];
+} {
   const box = {
     out: "",
     err: "",
     calls: [] as string[][],
+    posts: [] as Posted[],
+    env,
     stdout: (s: string) => void (box.out += s),
     stderr: (s: string) => void (box.err += s),
     exec: (cmd: string, args: string[]) => {
       box.calls.push([cmd, ...args]);
       return 0;
+    },
+    postJson: (url: string, headers: Record<string, string>, body: unknown) => {
+      box.posts.push({ url, headers, body: body as Record<string, unknown> });
+      return Promise.resolve({
+        status: 201,
+        text: JSON.stringify({ id: (body as { runId: string }).runId }),
+      });
     },
   };
   return box;
@@ -149,5 +169,172 @@ describe("main", () => {
     const json = io();
     expect(await main(["score", "--case-dir", dir, "--json", run], json)).toBe(0);
     expect(JSON.parse(json.out).entries[0]).toMatchObject({ id: "K-01", status: "found" });
+  });
+
+  it("says why when the aio command can't start", async () => {
+    const dir = sampleCase();
+    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+    const box = io();
+    box.exec = () => processIo.exec(join(work, "no-such-aio"), ["review"]);
+    const code = await main(
+      ["run", "--case-dir", dir, "--project", "p", "--work-dir", work, "--budget-calls", "3"],
+      box,
+    );
+    expect(code).toBe(2);
+    expect(box.err).toMatch(/can't run .*no-such-aio/);
+    expect(box.err).toMatch(/--aio PATH|--engine/);
+  });
+
+  describe("--engine", () => {
+    function engineEnv() {
+      const tokenFile = join(mkdtempSync(join(tmpdir(), "review-bench-token-")), "engine.token");
+      writeFileSync(tokenFile, "SYNTHETIC_TOKEN\n");
+      return { AIO_ENGINE_PORT: "20599", AIO_ENGINE_TOKEN_FILE: tokenFile };
+    }
+
+    it("starts the run on the box's engine with the same bounds and a run ID it mints", async () => {
+      const dir = sampleCase();
+      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const intent = join(work, "..", "brief.md");
+      writeFileSync(intent, "Chores rotate between members.\n");
+      const box = io(engineEnv());
+      const code = await main(
+        [
+          "run",
+          "--case-dir",
+          dir,
+          "--project",
+          "p",
+          "--work-dir",
+          work,
+          "--engine",
+          "--budget-calls",
+          "30",
+          "--budget-minutes",
+          "45",
+          "--stop-after",
+          "verify",
+          "--intent-file",
+          intent,
+          "--",
+          "--depth",
+          "thorough",
+          "--vendor",
+          "claude",
+        ],
+        box,
+      );
+      expect(box.err).toBe("");
+      expect(code).toBe(0);
+      expect(box.calls).toEqual([]);
+      expect(box.posts).toHaveLength(1);
+      const post = box.posts[0] as Posted;
+      expect(post.url).toBe("http://127.0.0.1:20599/api/v1/runs");
+      expect(post.headers.authorization).toBe("Bearer SYNTHETIC_TOKEN");
+      const caseDef = JSON.parse(readFileSync(join(dir, "case.json"), "utf8")) as { base: string };
+      expect(post.body).toMatchObject({
+        projectId: "p",
+        repoPath: work,
+        base: caseDef.base,
+        exactBase: true,
+        tip: "bench-tip",
+        readOnly: true,
+        roundCap: 1,
+        budget: { calls: 30, minutes: 45 },
+        stopAfter: "verify",
+        intent: { source: "owner", text: "Chores rotate between members.\n" },
+        depth: "thorough",
+        singleVendor: "claude",
+        crossVendor: false,
+      });
+      expect(post.body.runId).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+      expect(box.out).toContain(`Started run ${post.body.runId as string}`);
+    });
+
+    it("refuses without a budget, and refuses options that would lift the bounds", async () => {
+      const dir = sampleCase();
+      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const none = io(engineEnv());
+      expect(
+        await main(
+          ["run", "--case-dir", dir, "--project", "p", "--work-dir", work, "--engine"],
+          none,
+        ),
+      ).toBe(2);
+      expect(none.err).toMatch(/needs a budget/);
+      const lift = io(engineEnv());
+      expect(
+        await main(
+          [
+            "run",
+            "--case-dir",
+            dir,
+            "--project",
+            "p",
+            "--work-dir",
+            work,
+            "--engine",
+            "--budget-calls",
+            "3",
+            "--",
+            "--round-cap",
+            "4",
+          ],
+          lift,
+        ),
+      ).toBe(2);
+      expect(lift.err).toMatch(/--round-cap/);
+      expect(none.posts).toEqual([]);
+      expect(lift.posts).toEqual([]);
+      expect(existsSync(work)).toBe(false);
+    });
+
+    it("says what is missing outside a box", async () => {
+      const dir = sampleCase();
+      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const box = io({});
+      const code = await main(
+        [
+          "run",
+          "--case-dir",
+          dir,
+          "--project",
+          "p",
+          "--work-dir",
+          work,
+          "--engine",
+          "--budget-calls",
+          "3",
+        ],
+        box,
+      );
+      expect(code).toBe(2);
+      expect(box.err).toMatch(/AIO_ENGINE_PORT/);
+      expect(existsSync(work)).toBe(false);
+    });
+
+    it("reports the engine's refusal", async () => {
+      const dir = sampleCase();
+      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const box = io(engineEnv());
+      box.postJson = () => Promise.resolve({ status: 400, text: '{"error":"bad base"}' });
+      const code = await main(
+        [
+          "run",
+          "--case-dir",
+          dir,
+          "--project",
+          "p",
+          "--work-dir",
+          work,
+          "--engine",
+          "--budget-calls",
+          "3",
+        ],
+        box,
+      );
+      expect(code).toBe(1);
+      expect(box.err).toMatch(/400.*bad base/);
+    });
   });
 });
