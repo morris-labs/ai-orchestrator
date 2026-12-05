@@ -1153,8 +1153,10 @@ aio review start --box BOX_ID --depth thorough --yield-rules-off continuations,s
 
 ```
 
-Replace `BOX_ID` with the box whose branch you want to review. Turning a rule
-off needs no server capability, because an engine without the rules runs as
+Replace `BOX_ID` with the box whose branch you want to review. In the Review
+app's run launcher, clear a rule's checkbox under **Yield rules**, or clear
+**All yield rules** to turn every rule off. Turning a rule off needs no server
+capability, because an engine without the rules runs as
 if every rule were off.
 
 To turn rules off for a build's review run, set `yieldRules` in the build

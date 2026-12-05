@@ -44,6 +44,7 @@ import {
   type BuildTarget,
   type LauncherForm,
   VERIFY_FLOOR_OPTIONS,
+  YIELD_RULE_OPTIONS,
 } from "./launcherModel.js";
 import { roleConflicts } from "../components/rolesModel.js";
 
@@ -773,6 +774,39 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
                 ))}
               </select>
             </Field>
+          </fieldset>
+
+          <fieldset>
+            <legend>Yield rules</legend>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={Object.values(form.yieldRules).every(Boolean)}
+                onChange={(e) =>
+                  update({
+                    yieldRules: {
+                      lowYieldGroups: e.target.checked,
+                      continuations: e.target.checked,
+                      sweep: e.target.checked,
+                      batchVerify: e.target.checked,
+                    },
+                  })
+                }
+              />{" "}
+              All yield rules (spend where findings come from)
+            </label>
+            {YIELD_RULE_OPTIONS.map((o) => (
+              <label key={o.rule} className="check">
+                <input
+                  type="checkbox"
+                  checked={form.yieldRules[o.rule]}
+                  onChange={(e) =>
+                    update({ yieldRules: { ...form.yieldRules, [o.rule]: e.target.checked } })
+                  }
+                />{" "}
+                {o.label}
+              </label>
+            ))}
           </fieldset>
 
           <fieldset>

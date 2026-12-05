@@ -22,7 +22,9 @@ section's heading must have the form `## [X.Y.Z]`.
 - The run request's `yieldRules` field and the build plan's
   `review.yieldRules` field turn rules off by name: `lowYieldGroups`,
   `continuations`, `sweep`, and `batchVerify`. `aio review start` takes
-  `--yield-rules-off` with a comma-separated list of names, or `all`.
+  `--yield-rules-off` with a comma-separated list of names, or `all`, and the
+  Review app's run launcher has a **Yield rules** section with a checkbox for
+  each rule and one for all of them.
 - The `tools/replay/yield-replay.mjs` script replays the yield rules over a
   saved run with no model calls and reports the calls and weighted tokens
   they save and the confirmed findings they would lose. Over the saved
