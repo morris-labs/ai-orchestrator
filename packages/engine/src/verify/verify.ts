@@ -466,6 +466,8 @@ export interface VerifyDeps {
   related?: readonly Finding[];
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
+  /** The other reports in the finding's cluster, which the disprover answers one by one. */
+  members?: readonly Finding[];
   runner: CommandRunner;
   range: RangeInfo;
   policy: PolicyFile;
@@ -529,6 +531,7 @@ export async function verifyFinding(
     policySection: policyPromptSection(deps.policy, finding.file ? [finding.file] : undefined),
     ...(deps.related ? { related: deps.related } : {}),
     intent: deps.intent,
+    ...(deps.members ? { members: deps.members } : {}),
   });
   const answer = await deps.callDisprover(vendor, finding, {
     prompt,

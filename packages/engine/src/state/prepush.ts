@@ -35,6 +35,7 @@ import {
   runMerge,
   runSweep,
   syncFloorLabels,
+  planClusters,
   summarizeRootCauses,
   triageBelowFloor,
   verifyCandidates,
@@ -357,18 +358,21 @@ async function stopAfterStage(ctx: RunContext): Promise<void> {
 
 /**
  * Stops the run at a `budget` decision before the verify stage when the
- * projected cost of verifying the round's candidates passes the budget. A
+ * projected cost of verifying the round's clusters passes the budget. A
  * person who resumes past it once lets the round verify until the budget
  * ends.
  */
 async function checkVerifyProjection(ctx: RunContext): Promise<void> {
   const budget = ctx.state.request.budget;
   if (!budget || ctx.eng.verifyProjectionAccepted.includes(ctx.round)) return;
-  const candidates = (await verifyCandidates(ctx)).length;
+  // The cluster step runs first, so the projection counts one call per cluster.
+  const plan = await planClusters(ctx, ctx.store.roundFile(ctx.round, "verify"));
+  const candidates = await verifyCandidates(ctx);
+  const clusters = candidates.filter((f) => plan.duplicates[f.id] === undefined).length;
   const decision = projectionDecision(
     budget,
     ctx.spend(),
-    projectVerify(candidates, measuredPerCall(ctx.eng.spend.roles)),
+    projectVerify(candidates.length, measuredPerCall(ctx.eng.spend.roles), clusters),
   );
   if (decision) throw decision;
 }

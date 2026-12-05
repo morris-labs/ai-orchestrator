@@ -277,6 +277,11 @@ export class RunContext {
     }
   }
 
+  /** The saved outcome of the call under `key` in this round, or `null` when none finished. */
+  async savedCall<T>(key: string): Promise<AgentOutcome<T> | null> {
+    return (await this.store.readJson<AgentOutcome<T>>(this.callFile(key))) ?? null;
+  }
+
   private callFile(key: string): string {
     return this.store.roundFile(this.round, `calls/${key.replace(/[^\w.-]+/g, "_")}`);
   }

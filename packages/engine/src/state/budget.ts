@@ -8,7 +8,7 @@ import { DecisionNeeded } from "../calls/index.js";
 
 /**
  * The weighted tokens a disprover call is projected to spend on one
- * candidate when the run has measured no call yet. The run's own measured
+ * cluster when the run has measured no call yet. The run's own measured
  * calls replace it; see `measuredPerCall`.
  */
 export const VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE = 30_000;
@@ -99,32 +99,37 @@ export function measuredPerCall(roles: Partial<Record<AgentRole, RoleSpend>>): n
   return null;
 }
 
-/** The projected cost of verifying `candidates` findings. */
+/** The projected cost of verifying `candidates` findings in `clusters` clusters. */
 export interface VerifyProjection {
   candidates: number;
+  /** The clusters the cluster step built: one disprover call checks each. */
+  clusters: number;
   calls: number;
   weightedTokens: number;
-  /** The weighted tokens per candidate, and whether the run measured them. */
+  /** The weighted tokens per disprover call, and whether the run measured them. */
   perCandidate: number;
   measured: boolean;
 }
 
 /**
- * Projects the verify stage's cost from the candidate count: one disprover
- * call per candidate at most, at `measuredPerCandidate` weighted tokens, or
- * the starting figure when the run measured nothing.
+ * Projects the verify stage's cost from the cluster count: one disprover
+ * call per cluster at most, at `measuredPerCall` weighted tokens, or the
+ * starting figure when the run measured nothing. Without a cluster count,
+ * each candidate counts as a cluster of its own.
  */
 export function projectVerify(
   candidates: number,
-  measuredPerCandidate: number | null,
+  measuredPerCall: number | null,
+  clusters = candidates,
 ): VerifyProjection {
-  const per = measuredPerCandidate ?? VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE;
+  const per = measuredPerCall ?? VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE;
   return {
     candidates,
-    calls: candidates,
-    weightedTokens: candidates * per,
+    clusters,
+    calls: clusters,
+    weightedTokens: clusters * per,
     perCandidate: per,
-    measured: measuredPerCandidate !== null,
+    measured: measuredPerCall !== null,
   };
 }
 
@@ -137,7 +142,7 @@ export function projectionDecision(
   spend: Spend,
   projection: VerifyProjection,
 ): DecisionNeeded | null {
-  if (!budget || projection.candidates === 0) return null;
+  if (!budget || projection.clusters === 0) return null;
   const over: string[] = [];
   if (
     budget.weightedTokens !== undefined &&
@@ -164,7 +169,7 @@ export function projectionDecision(
         calls: projection.calls,
       },
     },
-    message: `The find stage raised ${projection.candidates} candidates, and verifying ${projection.candidates} candidates would bring the run to ${over.join(", and ")}, at about ${amount(projection.perCandidate)} weighted tokens per candidate${projection.measured ? " as this run's calls measured" : ", a starting figure"}. It has spent ${amount(spend.weightedTokens)} weighted tokens and ${spend.calls} calls. Raise the budget and resume, resume to verify until the budget ends, or cancel.`,
+    message: `The find stage raised ${projection.candidates} candidates in ${projection.clusters} clusters, and verifying one finding of each cluster would bring the run to ${over.join(", and ")}, at about ${amount(projection.perCandidate)} weighted tokens per disprover call${projection.measured ? " as this run's calls measured" : ", a starting figure"}. It has spent ${amount(spend.weightedTokens)} weighted tokens and ${spend.calls} calls. Raise the budget and resume, resume to verify the most important clusters until the budget ends, or cancel.`,
   });
 }
 

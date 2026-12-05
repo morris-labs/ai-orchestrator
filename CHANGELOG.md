@@ -59,6 +59,30 @@ section's heading must have the form `## [X.Y.Z]`.
   take `--intent TEXT`, `--intent-file FILE`, and `--intent-pr`. Servers list
   the `runs.intent.v1` capability, and `aio review start` refuses the options
   for a server without it.
+- The verify stage clusters findings before any disprover call, so one call
+  checks each flaw. Deterministic keys link reports in one file and one
+  category at lines within 5 lines whose claims are alike, by word weights
+  across the run's findings. With 8 or more findings, a cheap call on a small
+  model reads titles, failure cases, and locations, at most 80 findings each,
+  and links reports of one flaw across files. The cluster's most severe
+  finding is its representative, and each member records it in
+  `duplicateOf`. The representative's disprover call returns a verdict for
+  each member in the same call (the `members` field of a verdict), and the
+  member's evidence names the call. A member the disprover says describes
+  another flaw, or can't judge, leaves the cluster and gets its own call in
+  rank order; only a member the answer leaves out takes the representative's
+  verdict. A member of another category stays apart. At the `standard` depth,
+  the P3 triage call reads only representatives, and members follow a
+  representative it selects. The stage saves its clusters in the round's
+  `verify-batches.json` file, and a replay script,
+  `tools/replay/cluster-replay.mjs`, measures the keys on a saved run with no
+  model call.
+- A cluster member's verdict follows the same intent and severity rules as
+  its representative's. The members section of a disprover prompt carries the
+  intent ranking and the rule against disproving a report because the
+  change's own tests or comments specify the behavior. A member can get
+  `intent_question` with a `question`, which leaves it pending for a person,
+  and `severityChanges`, which apply only with a reason.
 
 ### Changed
 
@@ -68,6 +92,16 @@ section's heading must have the form `## [X.Y.Z]`.
   Older runs and findings load unchanged, and a finding without fields keeps
   its label.
 - The related-findings consistency rule covers verdicts, not severity.
+- Disprovers check cluster representatives in rank order: by the severity
+  that the severity fields compute, then
+  by the number of reports, then by ID. A budget that ends the stage leaves
+  the least important clusters pending.
+- The verify projection counts one disprover call per cluster instead of per
+  candidate, and its message names both counts.
+- A build's review run has the `P3` verification floor instead of `nit`: a
+  `nit` that shares no cluster with a finding above the floor is listed
+  without a disprover call. A finding below the floor whose cluster's
+  representative is at or above it takes that verdict.
 
 ## [3.11.0] - 2026-12-05
 

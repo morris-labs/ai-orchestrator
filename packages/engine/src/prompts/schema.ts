@@ -150,6 +150,42 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
         },
       ],
     },
+    members: {
+      type: "array",
+      description: "One entry per other report in the finding's cluster, when it has any.",
+      items: {
+        type: "object",
+        required: ["id", "verdict", "evidence"],
+        properties: {
+          id: { type: "string", description: "The other report's id." },
+          verdict: {
+            enum: ["confirmed", "disproved", "unverified", "differs", "intent_question"],
+            description:
+              "differs when the report describes another flaw or other code. intent_question under the same rule as the finding's own verdict.",
+          },
+          evidence: { type: "string", description: "What you read for this report." },
+          question: {
+            type: "string",
+            description:
+              "With intent_question only: what a person must decide, quoting both sources.",
+          },
+          severityChanges: {
+            type: "array",
+            description:
+              "With confirmed only: field changes for this report, each with its evidence.",
+            items: {
+              type: "object",
+              required: ["field", "value", "reason"],
+              properties: {
+                field: { type: "string" },
+                value: { type: "string" },
+                reason: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    },
   },
 } as const;
 

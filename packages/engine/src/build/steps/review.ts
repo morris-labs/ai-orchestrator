@@ -49,11 +49,13 @@ import type { StepOutcome } from "./types.js";
 export const REVIEW_FIXER_SEAT = "developer";
 
 /**
- * The build review run's verification floor: the lowest severity, so a
- * disprover checks every finding and the fixer gets every confirmed one, P3
- * included. A standalone run at the `standard` depth keeps its P2 floor.
+ * The build review run's verification floor: P3, so a disprover checks every
+ * cluster above `nit` in rank order and the fixer gets every confirmed one,
+ * P3 included. A `nit` is listed without a disprover call unless it shares a
+ * cluster with a finding above the floor. A standalone run at the `standard`
+ * depth keeps its P2 floor.
  */
-export const BUILD_REVIEW_VERIFY_FLOOR: Severity = "nit";
+export const BUILD_REVIEW_VERIFY_FLOOR: Severity = "P3";
 
 /** How often the step reads its run's state by default. */
 export const REVIEW_POLL_MS = 2000;

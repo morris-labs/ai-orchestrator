@@ -127,7 +127,7 @@ describe("the verify projection", () => {
     const state = await run.settled();
     expect(state.stage).toBe("verify");
     expect(state.decision?.kind).toBe("budget");
-    expect(state.decision?.message).toMatch(/verifying \d+ candidates/);
+    expect(state.decision?.message).toMatch(/raised 6 candidates in 6 clusters/);
     expect(state.decision?.budget).toMatchObject({
       limits: { calls: 12 },
       spent: { calls: 8 },
@@ -195,6 +195,16 @@ describe("the verify projection from measured calls", () => {
     expect(measuredPerCall({ reviewer: { weightedTokens: 10_000, calls: 10 } })).toBe(1_000);
     expect(measuredPerCall({})).toBeNull();
     expect(projectVerify(4, null).weightedTokens).toBe(4 * VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE);
+  });
+
+  it("projects one disprover call per cluster, not per candidate", () => {
+    const projection = projectVerify(10, 1_000, 4);
+    expect(projection).toMatchObject({
+      candidates: 10,
+      clusters: 4,
+      calls: 4,
+      weightedTokens: 4_000,
+    });
   });
 });
 

@@ -42,6 +42,13 @@ Version 6 adds the request's `intent`, the findings' `severityFields` and
 without fields keeps its label. An engine that knows only version 5 refuses a version 6 run, so it
 can't strip the fields and intent questions from its findings.
 
+The cluster step before verify adds the `clusters`, `clustered`, `split`, and
+`answeredBy` fields to a round's `verify-batches.json` and
+`sweep-verify-batches.json` files, and records each member's representative
+in the finding's existing `duplicateOf` field. These fields are optional, so the state version doesn't change: a plan
+saved without them resumes with the duplicates and batches it holds, and the
+cluster step places only the findings that plan doesn't name.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

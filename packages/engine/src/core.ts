@@ -236,6 +236,25 @@ export const VerifyOutputSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * A verdict for each other report in the finding's cluster: `differs` when
+   * the report describes another flaw, so the engine checks it on its own.
+   * A member's verdict follows the finding's rules: `intent_question` with
+   * `question` leaves it pending for a person, and `severityChanges` with
+   * reasons move its fields. A member the answer leaves out takes the
+   * finding's verdict.
+   */
+  members: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        verdict: z.enum(["confirmed", "disproved", "unverified", "differs", "intent_question"]),
+        evidence: z.string().default(""),
+        question: z.string().optional(),
+        severityChanges: z.array(SeverityChangeRequestSchema).optional(),
+      }),
+    )
+    .optional(),
 });
 export type VerifyOutput = z.infer<typeof VerifyOutputSchema>;
 
