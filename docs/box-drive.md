@@ -77,7 +77,10 @@ In the driver box's session, `aio-drive` takes the following requests:
   `copilot`, every agent call of the run goes to that vendor; see
   [Run on one vendor](review-pipeline.md#run-on-one-vendor). To bound the
   run, add `--budget-tokens`, `--budget-calls`, `--budget-minutes`, or
-  `--stop-after`; see [Run budget](review-pipeline.md#run-budget).
+  `--stop-after`; see [Run budget](review-pipeline.md#run-budget). To give
+  the run what the change is meant to do, add `--intent TEXT`,
+  `--intent-file FILE`, or `--intent-pr`; see
+  [Intent](review-pipeline.md#intent).
 - `aio-drive review status RUN_ID`: prints a run of a granted project and its
   confirmed findings. Add `--wait` to wait until the run ends.
 

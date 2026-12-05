@@ -6,6 +6,42 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Reviewers describe each finding with structured severity fields,
+  `impact`, `reach`, `kind`, and for an access finding `gain`, each a closed
+  list with no value for rare. A table in the contracts computes `P1` to
+  `nit` from them, so a 500 or a wrong result that ordinary product actions
+  reach ranks `P2`, and a silent revert of a saved edit ranks `P1`. The
+  `standard` depth's P1 and P2 bar uses the same table.
+- A disprover changes a severity field only through `severityChanges` with
+  the evidence for the new value. The engine recomputes the label and keeps
+  each change, with its reason, in the finding's history as
+  `severityChange`. `aio review findings`, `aio-box-review`, the Findings
+  screen, and the findings exports label a lowered `P1` or `P2` as severity
+  disputed.
+- A review run request takes an optional `intent`: the owner's text, the
+  pull request's title and description, which the engine reads when the run
+  starts, or a build plan's owner criteria, spec, and derived criteria,
+  which a build's review run sets. Reviewers, the sweep, and disprovers
+  rank it above documents at the base and derived criteria, and never count
+  tests or comments from the same change as evidence of intent.
+- A disprover answers `intent_question` when the code and its own tests
+  agree against a higher source of intent. The finding stays pending with an
+  `intentQuestion` for a person, doesn't hold the run open, and appears in a
+  build's pull request under **Review intent questions**.
+- `aio review start`, `aio-box-review start`, and `aio-drive review start`
+  take `--intent TEXT`, `--intent-file FILE`, and `--intent-pr`. Servers list
+  the `runs.intent.v1` capability, and `aio review start` refuses the options
+  for a server without it.
+
+### Changed
+
+- Saved run state goes to version 5 for the intent and severity fields.
+  Older runs and findings load unchanged, and a finding without fields keeps
+  its label.
+- The related-findings consistency rule covers verdicts, not severity.
+
 ## [3.11.0] - 2026-12-05
 
 ### Added

@@ -507,7 +507,7 @@ export function continuationPrompt(input: ContinuationPromptInput): string {
     "Keep reviewing the same change. List issues that are not yet on your list.",
     "Look again at the hunks where you found problems: bugs cluster. Then look at the hunks you marked sound with fresh eyes.",
     input.standard
-      ? "Report only P1 and P2 issues; the verifier removes false positives. Return an empty `findings` array only when nothing new remains."
+      ? "Report only issues that the severity table ranks P1 or P2; the verifier removes false positives. Return an empty `findings` array only when nothing new remains."
       : "Report every plausible issue; the verifier removes false positives. Return an empty `findings` array only when nothing new remains.",
     "",
     "Already reported:",

@@ -281,8 +281,8 @@ export interface VerdictDecision {
   introduced: boolean | null;
   evidence: string;
   /**
-   * The severity the disprover gives a confirmed finding against the
-   * severity anchors, when it differs from the reporter's. Absent otherwise.
+   * The label the disprover gives a confirmed finding without severity
+   * fields, when it differs from the reporter's. Absent otherwise.
    */
   severity?: Finding["severity"];
 }

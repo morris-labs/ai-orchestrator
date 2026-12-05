@@ -32,7 +32,7 @@ no `depth` field and stays `thorough`.
 
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
-| Reviewer asks for | P1 and P2 only | Every plausible issue |
+| Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every plausible issue |
 | Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups and continuations |
 | Group size limit | 1500 changed lines, with groups joined by feature | 400 changed lines, with no joining |
 | Disprover | One call per batch | One call per finding |
@@ -61,13 +61,16 @@ doesn't write the key when the value is the default of 400.
 
 ### Reviewers at the standard depth
 
-A `standard` reviewer reports only bugs that break real use and security flaws
-that are easy to exploit, the kind an unskilled attacker could use with a public
-script or simple tampering: missing auth checks, injection from outside input,
-path traversal, leaked or logged secrets, unsafe defaults, and exposed ports
-without auth. It assumes a trusted owner and trusted machines, and doesn't
-construct targeted attack chains, compromised-node or hostile-container scenarios,
-or exploit scripts. There is no cap on the number of findings.
+A `standard` reviewer reports only findings that the
+[severity table](#severity) ranks P1 or P2. A 5xx status, a wrong result, or a
+lost or silently reverted edit that ordinary product actions reach is in,
+however seldom users take those actions. A security flaw is in when an
+unskilled attacker could use it with a public script or simple tampering:
+missing auth checks, injection from outside input, path traversal, leaked or
+logged secrets, unsafe defaults, and exposed ports without auth. The reviewer
+assumes a trusted owner and trusted machines, and doesn't construct targeted
+attack chains, compromised-node or hostile-container scenarios, or exploit
+scripts. There is no cap on the number of findings.
 
 Each group gets one reviewer, in turn among the role's vendors. Copilot reviews
 the whole diff only when it is the only reviewer or you named it with `--role`.
@@ -847,13 +850,13 @@ of them.
    - **Trust**: a disproof that rests on a trusted caller, a trusted machine,
      or an internal-only network needs evidence in the code of how the
      credential is issued and scoped. Without it, the finding stays pending.
-   - **Severity**: reviewers and disprovers rank against fixed anchors.
-     `P1` covers cross-tenant data access or writes, remote or fleet-wide code
-     execution, authentication bypass, and a credential one tenant can use
-     against another. `nit` covers style. A disprover that confirms a finding
-     can return another severity, and the engine applies it and notes the
-     change in the evidence. The contracts have no `P0`, so the top anchors
-     sit at `P1`.
+   - **Severity**: reviewers describe each finding with structured fields,
+     and a table in code computes the label. A disprover changes a field
+     only with a reason. For more information, see [Severity](#severity).
+   - **Intent**: reviewers and disprovers rank the run's statement of
+     intent above the change's own tests and comments. A conflict between
+     them becomes an intent question for a person. For more information,
+     see [Intent](#intent).
 1. **Fix**: Claude fixes the confirmed findings on the tip branch and commits
    each batch.
 1. **Gate**: reruns tests, type checks, and lint in your checkout, where the
@@ -951,6 +954,135 @@ adaptation moves the flows to the request's own `flowReviews` field, so the
 run resumes with its flows. The server moves them the same way when it reads
 its stored record of such a run. For more information, see
 [Saved review run compatibility](run-state-compatibility.md).
+
+## Severity
+
+Reviewers and disprovers don't choose a finding's severity. A reviewer
+describes each finding with the following fields, and a table in the
+`packages/contracts/src/severity.ts` file computes `P1`, `P2`, `P3`, or
+`nit` from them:
+
+- `impact`: what goes wrong. One of `stored_data_lost_or_corrupted`,
+  `access_without_authorization`, `request_fails` (a 5xx status, a crash, a
+  hang, or a stuck screen), `wrong_result`, `misleading_message`, or
+  `no_user_effect`.
+- `reach`: who can make it happen, and with what steps. One of
+  `default_path`, `ordinary_sequence` (product actions that any allowed user
+  can take), `unusual_input_or_timing`, or `operator_or_hostile_only`.
+- `gain`: for `access_without_authorization` only, what the caller gets.
+  One of `code_execution`, `data`, `state_change`, `runs_protected_code`, or
+  `nothing`. An access finding without a gain counts as `nothing`.
+- `kind`: `product_bug`, `test_gap`, `maintainability`, or `docs`.
+
+Reach counts the steps that lead to the failure, not how often users take
+them, so no field has a value for rare. A request that fails after a user
+completes a chore, edits it, and presses Undo is `request_fails` with
+`ordinary_sequence`, which is `P2`.
+
+The following table gives the label of a `product_bug` by impact and reach:
+
+| Impact | `default_path` | `ordinary_sequence` | `unusual_input_or_timing` | `operator_or_hostile_only` |
+|---|---|---|---|---|
+| `stored_data_lost_or_corrupted` | P1 | P1 | P2 | P3 |
+| `request_fails` | P2 | P2 | P3 | P3 |
+| `wrong_result` | P2 | P2 | P3 | P3 |
+| `misleading_message` | P3 | P3 | P3 | nit |
+| `no_user_effect` | nit | nit | nit | nit |
+
+The following table gives the label of an `access_without_authorization`
+product bug by gain and reach:
+
+| Gain | `default_path` | `ordinary_sequence` | `unusual_input_or_timing` | `operator_or_hostile_only` |
+|---|---|---|---|---|
+| `code_execution` | P1 | P1 | P1 | P3 |
+| `data` | P1 | P1 | P2 | P3 |
+| `state_change` | P1 | P1 | P2 | P3 |
+| `runs_protected_code` | P2 | P2 | P3 | P3 |
+| `nothing` | P3 | P3 | P3 | nit |
+
+A `test_gap` is `P3` at most, and a `maintainability` or `docs` finding is a
+`nit`. A reviewer reports the product bug that a test gap hides as its own
+`product_bug` finding.
+
+A disprover that confirms a finding checks each field. To change one, it
+returns a `severityChanges` entry with the field, the new value, and the
+evidence for that value. The engine applies a change only with a reason,
+recomputes the label, and records the change in the finding's history entry
+as `severityChange`, with the old and new label and each field's old value,
+new value, and reason. A change without a reason doesn't apply, and the
+evidence says why. The rule that related findings get the same verdict
+covers verdicts, not severity, so the order of verification doesn't set a
+label.
+
+When two reviewers report the same finding, the merge keeps the more severe
+report's label and fields. A finding without fields, such as an imported
+pull request comment or a finding saved before the fields existed, keeps its
+label, and a disprover can still return another `severity` for it.
+
+`aio review findings`, `aio-box-review`, the Findings screen, and the
+findings exports label a `P1` or `P2` finding that a disprover lowered as
+*severity disputed*, with the old and new label.
+
+## Intent
+
+A run can carry a statement of intent: what the change is meant to do.
+Reviewers, the sweep, and disprovers see it in their prompts, and rank the
+sources of intent in the following order:
+
+1. The run's statement of intent.
+1. Documents that existed at the base, such as a README, a glossary, or a
+   design document.
+1. Derived criteria.
+
+Tests and comments that the change itself adds are never evidence of
+intent, because they are part of the code under review. A reviewer reports
+code that departs from a higher source even when its own tests agree. A
+disprover never disproves a finding because tests or comments in the change
+specify the behavior. When the code and its own tests agree but a higher
+source says otherwise, the disprover answers `intent_question` with the
+question a person must decide.
+
+An intent question leaves the finding `pending` with its `intentQuestion`
+field set. The finding doesn't hold the run open, no disprover checks it
+again, and a retry keeps it. A run that ends with one stops at
+`clean_with_followups`. `aio review findings` shows the verdict as
+`pending (intent question)`, `aio-box-review` lists each question, and a
+build's pull request lists them under **Review intent questions**. To close
+one, decide which behavior is meant, then waive the finding or fix the code.
+
+To give a run its statement of intent, pass one of the following options
+to `aio review start`, `aio-box-review start`, or `aio-drive review start`:
+
+- `--intent TEXT`: the text itself, such as the owner's brief.
+- `--intent-file FILE`: a file that holds the text, read on the machine that
+  runs the command.
+- `--intent-pr`: the pull request's title and description. The engine reads
+  them when the run starts, from the pull request that `--pr` names, or else
+  from the open pull request of the tip branch. When it finds none, the run
+  goes on without intent and adds a notice.
+
+For example, the following command reviews a box's branch against a brief:
+
+```bash
+aio review start --box BOX_ID --intent-file BRIEF_FILE
+
+```
+
+Replace the following:
+
+- `BOX_ID`: the ID of the box whose branch the run reviews
+- `BRIEF_FILE`: the path of the file that holds the brief
+
+In a `runs.create` request, set the `intent` field to an object with a
+`source` of `owner`, `pull_request`, or `build`, and a `text` of up to
+20,000 characters. A `pull_request` source can leave out the text. The
+prompts fence a pull request's text as untrusted data. A build's review run
+sets the `build` source with the owner's criteria first, then the Analyst's
+spec, then the derived acceptance criteria.
+
+The options need a server that lists the `runs.intent.v1` capability,
+because an older server drops the field. `aio review start` refuses them for
+such a server.
 
 ## Verification floor
 

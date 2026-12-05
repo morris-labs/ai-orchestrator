@@ -30,6 +30,12 @@ Version 4 adds a run's budget and its stop-after stage to the request, the
 unchanged. An engine that knows only version 3 refuses a version 4 run, so it
 can't resume a run without the budget that bounds it.
 
+Version 5 adds the request's `intent`, the findings' `severityFields` and
+`intentQuestion` fields, and the history entries' `severityChange` field.
+Older runs and findings load unchanged: a finding without fields keeps its
+label. An engine that knows only version 4 refuses a version 5 run, so it
+can't strip the fields and intent questions from its findings.
+
 The engine saves the review range for the round and tip in the `engine.json` file.
 When an interrupted run lacks that range, the engine restores the comparison
 commits and any recorded working-tree snapshot from the saved fields.

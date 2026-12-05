@@ -225,7 +225,7 @@ describe("findings", () => {
       expect(
         severityDispute(FindingSchema.parse({ ...finding, history: [entry("P3", "nit")] })),
       ).toBeNull();
-      expect(severityDispute(finding)).toBeNull();
+      expect(severityDispute(FindingSchema.parse(finding))).toBeNull();
     });
   });
 });
