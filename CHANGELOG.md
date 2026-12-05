@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-05
+
 ### Added
 
 - Each verdict records what it rests on in the finding's `evidenceKind`
