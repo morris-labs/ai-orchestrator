@@ -115,9 +115,9 @@ const findingFields = {
    */
   introduced: z.boolean().nullable(),
   /**
-   * The finding this one duplicates: the same root cause at the same or an
-   * adjacent location. A duplicate takes its primary's verdict, and no
-   * disprover reads it. Absent on primaries and on older findings.
+   * The representative of this finding's cluster: a finding that reports the
+   * same flaw. A member takes its representative's verdict, and no disprover
+   * reads it. Absent on representatives and on older findings.
    */
   duplicateOf: z
     .string()
@@ -141,8 +141,9 @@ const findingFields = {
    */
   fixHeldReason: z.enum(["below_verify_floor"]).optional(),
   /**
-   * Why a confirmed finding below the verification floor goes to the fixer
-   * anyway: a bulk triage call selected it. Absent otherwise.
+   * Why a finding below the verification floor counts as above it: a bulk
+   * triage call selected it, or it shares a cluster with a finding at or
+   * above the floor and takes that finding's verdict. Absent otherwise.
    */
   floorBypassReason: z.string().optional(),
   /** Reviewer label, such as `claude-opus` or `codex-gpt-5`. */

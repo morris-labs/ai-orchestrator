@@ -510,8 +510,9 @@ Each milestone runs these steps in order:
 6. **Simplify.** The Simplifier cleans up, and the tests must stay green.
 7. **Review.** The engine starts a review pipeline run, with the review lenses
    of every seated specialist as focus areas. The Developer seat fills the
-   fixer role. The run has no verification floor, so a disprover checks every
-   finding and the fixer gets every confirmed one, P3 included.
+   fixer role. The run's verification floor is `P3`: a disprover checks every
+   cluster above `nit` in rank order, the fixer gets every confirmed finding,
+   P3 included, and a `nit` is listed without a disprover call.
 8. **Release ready.** In release train mode, the milestone goes to the
    post-push loop. In single PR mode, the next milestone starts.
 
@@ -756,7 +757,8 @@ larger builds read deeper:
 For what each setting does, see [Depth](../review-pipeline.md#depth),
 [Profiles](../review-pipeline.md#profiles), and
 [Model tiers](../review-pipeline.md#model-tiers). The run's verification
-floor is always `nit`. A build on one vendor keeps every call of the run on
+floor is always `P3`, so a `nit` that shares no cluster with a finding above
+it is listed without a disprover call. A build on one vendor keeps every call of the run on
 that vendor at any size, and the profile then has no effect.
 
 A flow reviewer reads by feature flow instead of by file group. It gets

@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The verify stage clusters findings before any disprover call, so one call
+  checks each flaw. Deterministic keys link reports in one file and one
+  category at lines within 5 lines whose claims are alike, by word weights
+  across the run's findings. With 8 or more findings, a cheap call on a small
+  model reads titles, failure cases, and locations, at most 80 findings each,
+  and links reports of one flaw across files. The cluster's most severe
+  finding is its representative; each member records it in `duplicateOf`,
+  takes its verdict, and names it in its evidence. A member of another
+  category stays apart. The stage saves its clusters in the round's
+  `verify-batches.json` file, and a replay script,
+  `tools/replay/cluster-replay.mjs`, measures the keys on a saved run with no
+  model call.
+
+### Changed
+
+- Disprovers check cluster representatives in rank order: by severity, then
+  by the number of reports, then by ID. A budget that ends the stage leaves
+  the least important clusters pending.
+- The verify projection counts one disprover call per cluster instead of per
+  candidate, and its message names both counts.
+- A build's review run has the `P3` verification floor instead of `nit`: a
+  `nit` that shares no cluster with a finding above the floor is listed
+  without a disprover call. A finding below the floor whose cluster's
+  representative is at or above it takes that verdict.
+
 ## [3.11.0] - 2026-12-05
 
 ### Added

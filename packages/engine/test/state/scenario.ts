@@ -357,9 +357,28 @@ export class ScenarioAdapter implements VendorAdapter {
     });
   }
 
-  /** Puts every finding id in the prompt under one root cause. */
+  /**
+   * Puts every finding id in the prompt under one root cause. Before verify,
+   * it groups the reports of one planted bug: the lines with the same title.
+   */
   async cluster(request: AdapterRequest): Promise<AdapterResult<ClusterOutput>> {
     await this.scenario.enter(this.vendor, "cluster", request.prompt);
+    if (/same flaw/.test(request.prompt)) {
+      const byTitle = new Map<string, string[]>();
+      for (const m of request.prompt.matchAll(/^- (F-\d{4,}) \S+ \S+ (.*?) \|/gm)) {
+        const [, id, title] = m as unknown as [string, string, string];
+        byTitle.set(title, [...(byTitle.get(title) ?? []), id]);
+      }
+      return result(this.vendor, request.prompt, {
+        causes: [...byTitle].map(([title, findingIds], i) => ({
+          title,
+          summary: "",
+          findingIds,
+          fixOrder: i + 1,
+        })),
+        rationale: "",
+      });
+    }
     const ids = [...new Set(request.prompt.match(/\bF-\d{4,}\b/g) ?? [])];
     return result(this.vendor, request.prompt, {
       causes:

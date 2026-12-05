@@ -62,7 +62,7 @@ describe("the build review run's settings", () => {
       depth: "thorough",
       modelTier: "large",
       roundCap: 5,
-      verifyFloor: "nit",
+      verifyFloor: "P3",
     });
     expect(run?.request.flowReviews).toEqual([
       expect.objectContaining({ id: "M1", title: "Cart total" }),

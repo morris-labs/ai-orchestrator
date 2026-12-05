@@ -3,7 +3,7 @@
 // directory, and emits handoff events with counts.
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   adaptLegacyFinding,
   VENDOR_ROLES,
@@ -60,6 +60,7 @@ import {
   fixerPrompt,
   ledgerFollowUpPrompt,
   sweepPrompt,
+  verifyClusterPrompt,
   type SweepPromptInput,
 } from "../prompts/templates.js";
 import { parseDiff } from "../range/diff.js";
@@ -71,6 +72,16 @@ import {
   splitByTokens,
   type VerifyBatch,
 } from "../verify/batch.js";
+import {
+  CLUSTER_CALL_MIN_FINDINGS,
+  buildClusters,
+  clusterChunks,
+  keyLinks,
+  modelLinks,
+  rankRepresentatives,
+  type ClusterLink,
+  type VerifyCluster,
+} from "../verify/cluster.js";
 import {
   FALLBACK_ORDER,
   chooseDisprover,
@@ -1012,56 +1023,230 @@ async function addNotice(ctx: RunContext, notice: string): Promise<void> {
   await ctx.persist();
 }
 
-interface VerifyBatchPlan {
+export interface VerifyBatchPlan {
   batches: VerifyBatch[];
-  /** Duplicate finding id to the id of the finding that a disprover reads. */
+  /** A cluster member's id to its representative's id, which a disprover reads. */
   duplicates: Record<string, string>;
+  /**
+   * The clusters of more than one finding, as the cluster step built them.
+   * Absent in plans saved before the cluster step.
+   */
+  clusters?: VerifyCluster[];
+  /** The ids the cluster step placed. Absent in plans saved before the cluster step. */
+  clustered?: string[];
+}
+
+function planFile(stageFile: string): string {
+  return stageFile.replace(/\.json$/, "-batches.json");
 }
 
 /**
- * The stage's batches, saved before any call, so a resumed stage keeps the same
- * batches and call keys. Findings the plan doesn't hold yet get new batches.
+ * The ids a plan already placed. A plan saved before the cluster step names
+ * its duplicates, their primaries, and its batches' findings.
+ */
+function placedIds(plan: VerifyBatchPlan): Set<string> {
+  return new Set([
+    ...(plan.clustered ?? []),
+    ...plan.batches.flatMap((b) => b.ids),
+    ...Object.keys(plan.duplicates),
+    ...Object.values(plan.duplicates),
+  ]);
+}
+
+/** The reason a member below the floor is verified with its cluster. */
+function clusterBypassReason(representative: string): string {
+  return `It reports the same flaw as ${representative}, which is at or above the verification floor, so it takes that finding's verdict.`;
+}
+
+/**
+ * Asks the cluster call which of `findings` report the same flaw, at most
+ * `CLUSTER_CALL_LIMIT` findings in each call. A call that fails leaves its
+ * findings to the keys and adds a notice; a budget stop still stops the run.
+ */
+async function clusterCallLinks(
+  ctx: RunContext,
+  findings: readonly Finding[],
+  stageFile: string,
+): Promise<ClusterLink[]> {
+  const chunks = clusterChunks(findings, ctx.findings);
+  const name = basename(stageFile, ".json");
+  const vendor =
+    ctx.state.roles.reviewer.find((v) => v !== "claude") ?? ctx.state.roles.reviewer[0] ?? "codex";
+  let failed = false;
+  const answers = await mapLimit(
+    chunks.map((chunk, i) => ({ chunk, i })),
+    ctx.state.request.concurrency ?? VERIFY_CONCURRENCY,
+    async ({ chunk, i }): Promise<ClusterLink[]> => {
+      const prompt = verifyClusterPrompt({ findings: chunk });
+      try {
+        const out = await ctx.callAgent<ClusterOutput>({
+          key: `cluster-${name}-${i + 1}`,
+          role: "sweeper",
+          vendor,
+          method: "cluster",
+          request: {
+            prompt,
+            repoPath: ctx.state.request.repoPath,
+            toolPolicy: "read-only",
+            effort: "low",
+          },
+          groupId: null,
+          estimateTokens: estimateTokens(prompt) + 40 * chunk.length + 1000,
+          allowFallback: true,
+          ...(ctx.state.request.modelTier
+            ? { tier: { tier: "small" as const, reason: "The cluster step", fixed: true } }
+            : {}),
+        });
+        return modelLinks(out.output, chunk);
+      } catch (error) {
+        if (
+          !(error instanceof AgentFailed) &&
+          !(error instanceof RoleDenied) &&
+          !(error instanceof SafetyRefused)
+        ) {
+          throw error;
+        }
+        ctx.deps.log?.warn("A cluster call failed; its findings are clustered by their keys", {
+          runId: ctx.state.id,
+          error: (error as Error).message.slice(0, 500),
+        });
+        failed = true;
+        return [];
+      }
+    },
+  );
+  if (failed) {
+    await addNotice(
+      ctx,
+      "A cluster call failed, so the verify stage clustered some findings by their keys alone.",
+    );
+  }
+  return answers.flat();
+}
+
+/**
+ * The cluster step before verify, saved before any disprover call so a
+ * resumed stage keeps the same clusters. It places the pending findings the
+ * plan doesn't hold yet, the ones below the floor included: the keys link
+ * close paraphrases, and with `CLUSTER_CALL_MIN_FINDINGS` or more, the
+ * cluster call links the rest. Each member records its representative in
+ * `duplicateOf`. A member below the floor whose representative is at or
+ * above it is verified with its cluster.
+ */
+export async function planClusters(ctx: RunContext, stageFile: string): Promise<VerifyBatchPlan> {
+  const file = planFile(stageFile);
+  const plan = (await ctx.store.readJson<VerifyBatchPlan>(file)) ?? {
+    batches: [],
+    duplicates: {},
+  };
+  const placed = placedIds(plan);
+  const fresh = ctx.findings.filter(
+    (f) => f.verdict === "pending" && f.followUpReason === undefined && !placed.has(f.id),
+  );
+  if (fresh.length === 0) return plan;
+  const freshIds = new Set(fresh.map((f) => f.id));
+  // A member of an earlier stage's cluster whose representative is settled
+  // or waits keeps following it.
+  const carried = new Map<string, string>();
+  for (const f of fresh) {
+    if (f.duplicateOf && !freshIds.has(f.duplicateOf) && ctx.findingById(f.duplicateOf)) {
+      carried.set(f.id, f.duplicateOf);
+    }
+  }
+  const toCluster = fresh.filter((f) => !carried.has(f.id));
+  const links: ClusterLink[] = [
+    ...toCluster.flatMap((f): ClusterLink[] =>
+      f.duplicateOf ? [{ a: f.duplicateOf, b: f.id, source: "keys" }] : [],
+    ),
+    ...keyLinks(toCluster, ctx.findings),
+    ...[...rootCauseDuplicates(toCluster)].map(([id, primary]): ClusterLink => ({
+      a: primary,
+      b: id,
+      source: "keys",
+    })),
+  ];
+  if (toCluster.length >= CLUSTER_CALL_MIN_FINDINGS) {
+    links.push(...(await clusterCallLinks(ctx, toCluster, stageFile)));
+  }
+  const clusters = buildClusters(toCluster, links);
+  const duplicates = new Map(carried);
+  const floor = ctx.state.request.verifyFloor;
+  for (const c of clusters) {
+    const rep = ctx.findingById(c.representative);
+    for (const id of c.members) {
+      duplicates.set(id, c.representative);
+      const member = ctx.findingById(id);
+      if (rep && member && !belowVerifyFloor(rep, floor) && belowVerifyFloor(member, floor)) {
+        member.floorBypassReason = clusterBypassReason(rep.id);
+      }
+    }
+  }
+  plan.duplicates = { ...plan.duplicates, ...Object.fromEntries(duplicates) };
+  plan.clusters = [...(plan.clusters ?? []), ...clusters.filter((c) => c.members.length > 0)];
+  plan.clustered = [...(plan.clustered ?? []), ...fresh.map((f) => f.id)];
+  await markDuplicates(ctx, duplicates);
+  await ctx.store.writeJson(file, plan);
+  await ctx.persist();
+  return plan;
+}
+
+/** The reports each representative's members add, for the rank order. */
+function memberReports(plan: VerifyBatchPlan, ctx: RunContext): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [id, rep] of Object.entries(plan.duplicates)) {
+    const member = ctx.findingById(id);
+    out.set(rep, (out.get(rep) ?? 0) + 1 + (member?.alsoReportedBy.length ?? 0));
+  }
+  return out;
+}
+
+/** The pending representatives, most important first (`rankRepresentatives`). */
+function rankedRepresentatives(
+  ctx: RunContext,
+  pending: readonly Finding[],
+  plan: VerifyBatchPlan,
+): Finding[] {
+  return rankRepresentatives(
+    pending.filter((f) => plan.duplicates[f.id] === undefined),
+    memberReports(plan, ctx),
+  );
+}
+
+/**
+ * The stage's batches of representatives, saved before any call, so a
+ * resumed stage keeps the same batches and call keys. Representatives the
+ * plan doesn't batch yet get new batches, which go in rank order of their
+ * most important finding.
  */
 async function planBatchesFor(
   ctx: RunContext,
   pending: readonly Finding[],
   stageFile: string,
-  /** False plans only the duplicates, for depths that verify each finding alone. */
-  batch = true,
+  plan: VerifyBatchPlan,
 ): Promise<VerifyBatchPlan> {
-  const file = stageFile.replace(/\.json$/, "-batches.json");
-  const plan = (await ctx.store.readJson<VerifyBatchPlan>(file)) ?? { batches: [], duplicates: {} };
-  const planned = new Set([...plan.batches.flatMap((b) => b.ids), ...Object.keys(plan.duplicates)]);
-  const fresh = pending.filter((f) => !planned.has(f.id));
+  const batched = new Set(plan.batches.flatMap((b) => b.ids));
+  const fresh = rankedRepresentatives(ctx, pending, plan).filter((f) => !batched.has(f.id));
   if (fresh.length === 0) return plan;
-  const duplicates = rootCauseDuplicates(fresh);
-  const reported = fresh.filter((f) => !duplicates.has(f.id));
-  await markDuplicates(ctx, duplicates);
-  if (!batch) {
-    plan.duplicates = { ...plan.duplicates, ...Object.fromEntries(duplicates) };
-    await ctx.store.writeJson(file, plan);
-    return plan;
-  }
-  plan.batches.push(
-    ...planVerifyBatches(reported, {
-      vendorFor: (f) =>
-        chooseDisprover(reporterVendor(f), ctx.state.roles, {
-          crossVendor: ctx.state.request.crossVendor,
-          available: ctx.availableVendors,
-          profile: ctx.state.profile,
-        }),
-      reporterFor: reporterVendor,
-      tokensFor: (f) => estimateTokens(batchFindingBlock(f)),
-    }),
-  );
-  plan.duplicates = { ...plan.duplicates, ...Object.fromEntries(duplicates) };
-  await ctx.store.writeJson(file, plan);
+  const position = new Map(fresh.map((f, i) => [f.id, i]));
+  const first = (b: VerifyBatch) => Math.min(...b.ids.map((id) => position.get(id) ?? Infinity));
+  const batches = planVerifyBatches(fresh, {
+    vendorFor: (f) =>
+      chooseDisprover(reporterVendor(f), ctx.state.roles, {
+        crossVendor: ctx.state.request.crossVendor,
+        available: ctx.availableVendors,
+        profile: ctx.state.profile,
+      }),
+    reporterFor: reporterVendor,
+    tokensFor: (f) => estimateTokens(batchFindingBlock(f)),
+  }).sort((a, b) => first(a) - first(b));
+  plan.batches.push(...batches);
+  await ctx.store.writeJson(planFile(stageFile), plan);
   return plan;
 }
 
 /**
- * The dedup pass after review: records on each duplicate the finding it
- * duplicates, so screens and exports can fold it under its primary.
+ * Records on each cluster member its representative, so screens and exports
+ * can fold it under the finding that decided its verdict.
  */
 async function markDuplicates(
   ctx: RunContext,
@@ -1083,7 +1268,7 @@ async function markDuplicates(
   const count = duplicates.size;
   await addNotice(
     ctx,
-    `The dedup pass folded ${count} ${count === 1 ? "finding" : "findings"} with the same root cause into another: ${pairs}.`,
+    `The cluster step folded ${count} ${count === 1 ? "finding" : "findings"} into the cluster of a finding that reports the same flaw, so one disprover call checks each cluster: ${pairs}.`,
   );
 }
 
@@ -1114,7 +1299,7 @@ async function followPrimaries(
     }
     const last = [...primary.history].reverse().find((h) => h.verdict === primary.verdict);
     if (!last || last.actor.kind !== "agent" || last.actor.role !== "disprover") continue;
-    const evidence = `The same root cause as ${primary.id}. ${primary.evidence}`;
+    const evidence = `The same root cause as ${primary.id}, whose disprover verdict applies to its whole cluster. ${primary.evidence}`;
     const verdict = primary.verdict as "confirmed" | "disproved";
     await ctx.setVerdict(finding, verdict, last.actor, evidence, {
       ...(primary.verification ? { verification: primary.verification } : {}),
@@ -1177,7 +1362,14 @@ export async function verifyCandidates(ctx: RunContext): Promise<Finding[]> {
 }
 
 export async function verifyPending(ctx: RunContext, stageFile: string): Promise<VerifyResult[]> {
+  const plan = await planClusters(ctx, stageFile);
   const pending = await verifyCandidates(ctx);
+  /** The other reports of a representative's flaw, which its disprover reads first. */
+  const membersOf = (f: Finding): Finding[] =>
+    Object.entries(plan.duplicates).flatMap(([id, rep]) => {
+      const member = rep === f.id ? ctx.findingById(id) : undefined;
+      return member ? [member] : [];
+    });
   const reviewRange = await ctx.ensureReviewRange();
   const repoPath = pending.length > 0 ? await readOnlyRepo(ctx) : ctx.state.request.repoPath;
   const base = reviewRange.branchPointCheckout;
@@ -1270,7 +1462,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     try {
       result = await verifyFinding(finding, vendor, {
         ...deps(finding.id),
-        related: relatedFindings([finding], ctx.findings),
+        related: [...membersOf(finding), ...relatedFindings([finding], ctx.findings)],
         ...(runDepth(ctx.state.request) === "standard" ? { standard: true } : {}),
         scratchDirFor: (id) => ctx.store.scratchDir(id),
         timeoutMs: ctx.timeouts.disprover,
@@ -1326,7 +1518,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     const prompt = batchDisproverPrompt({
       range: verificationRange,
       findings,
-      related: relatedFindings(findings, ctx.findings),
+      related: [...findings.flatMap(membersOf), ...relatedFindings(findings, ctx.findings)],
       scratchDir,
       baseWorktree: baseDir,
       policySection: policyPromptSection(ctx.policy, files.length > 0 ? files : undefined),
@@ -1401,7 +1593,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
   };
   let results: Array<VerifyResult | null>;
   if (runDepth(ctx.state.request) === "standard") {
-    const plan = await planBatchesFor(ctx, pending, stageFile);
+    await planBatchesFor(ctx, pending, stageFile, plan);
     const slot = slotLimiter(ctx.state.request.concurrency ?? VERIFY_CONCURRENCY);
     const perBatch = await Promise.all(
       plan.batches.map(async (batch) => {
@@ -1412,10 +1604,9 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     );
     results = [...perBatch.flat(), ...(await followPrimaries(ctx, plan.duplicates))];
   } else {
-    // Each finding gets its own call, but a duplicate still takes its
-    // primary's verdict, so one root cause can't get two verdicts.
-    const plan = await planBatchesFor(ctx, pending, stageFile, false);
-    const primaries = pending.filter((f) => plan.duplicates[f.id] === undefined);
+    // Each representative gets its own call, most important first, and its
+    // members take its verdict, so one flaw can't get two verdicts.
+    const primaries = rankedRepresentatives(ctx, pending, plan);
     results = [
       ...(await mapLimit(
         primaries,

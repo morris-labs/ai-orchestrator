@@ -795,3 +795,21 @@ export function clusterPrompt(input: ClusterPromptInput): string {
     terseJsonInstruction(CLUSTER_OUTPUT_JSON_SCHEMA),
   ]);
 }
+
+/**
+ * The cluster step before verify: one call over unchecked findings' titles,
+ * failure cases, and locations, which groups the reports of one flaw so a
+ * single disprover call settles them. It reads no code.
+ */
+export function verifyClusterPrompt(input: ClusterPromptInput): string {
+  return join([
+    "These findings are unchecked reports from several reviewers. Group the reports that describe the same flaw: the same faulty code and the same failure, so one check of one report settles the others. Don't read or run anything; work from this list alone.",
+    "- Put reports together only when a verdict on one of them would be the verdict on each. The same mistake repeated at other places in the code, and different failures in one function, are separate flaws.",
+    "- Reports can be in different files, such as a missing check and the code that relies on it, or a gap in a test and the bug it hides.",
+    "- Put every id under exactly one flaw. A report with no match gets its own entry.",
+    "- Give each flaw a one-line title that names the faulty code and the failure. Number the flaws 1 and up in list order.",
+    `- ${TERSE_RULE}`,
+    section("Findings", input.findings.map(clusterLine).join("\n")),
+    terseJsonInstruction(CLUSTER_OUTPUT_JSON_SCHEMA),
+  ]);
+}
