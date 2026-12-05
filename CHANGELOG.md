@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-05
+
 ### Added
 
 - A stand-alone review run can carry flow reviewers without a build. The run
