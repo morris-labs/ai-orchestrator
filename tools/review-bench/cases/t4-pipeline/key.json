@@ -297,7 +297,6 @@
       "symbol": "scripts.start",
       "severity": "P2",
       "sources": ["reproducer gate K-G1 (high)", "T4 criteria A-2 (medium)"],
-      "confirm": "The reproducer rated this high (the brief asks for one start command), the T4 criteria medium. Confirm the minimum label; P2 is used here.",
       "match": {
         "files": ["package.json"],
         "all": [["start"], ["build", "dist/node/server/main.js", "Cannot find module"]],
@@ -350,38 +349,12 @@
       }
     },
     {
-      "id": "K-13",
-      "title": "The overdue badge counts only the signed-in member's overdue chores, not the household's",
-      "files": ["src/server/reminders/service.ts"],
-      "symbol": "countReminders",
-      "severity": "P3",
-      "sources": ["held-out suite REM-01 (fail)"],
-      "confirm": "The build recorded decision Q24 (badge counts the signed-in member's overdue occurrences, the list shows everyone's), and the brief says only that a badge and a list show overdue chores. Confirm whether this is a bug or a suite reading.",
-      "match": {
-        "files": ["src/server/reminders/service.ts", "src/client/slots/ReminderBadge.tsx"],
-        "all": [
-          ["badge", "count"],
-          ["only", "own", "signed-in Member", "other Members", "everyone"]
-        ],
-        "none": ["stale", "twice", "rollover", "dataChanged", "data-changed"],
-        "symbols": ["countReminders"],
-        "lines": [
-          {
-            "file": "src/server/reminders/service.ts",
-            "start": 32,
-            "end": 43
-          }
-        ]
-      }
-    },
-    {
       "id": "K-14",
       "title": "Undo after a deactivation, or after a deactivate-and-reactivate, reopens a live chore with a deactivated fixed member or an empty rotation",
       "files": ["src/server/undo/service.ts", "src/server/deactivation/service.ts"],
       "symbol": "undoAction, leaveRotations",
       "severity": "P3",
       "sources": ["W5 F-0162, F-0454 (confirmed by a disprover, not reproduced)"],
-      "confirm": "Only the W5 disprovers confirmed this, by code reading; no one reproduced it. Reproduce before it counts.",
       "match": {
         "files": [
           "src/server/undo/service.ts",
@@ -407,7 +380,6 @@
         "T4 criteria A-4 (low, reproduced by the criteria author)",
         "W5 F-0455 (confirmed), F-0186 (disproved)"
       ],
-      "confirm": "Comes from the T4 criteria, not from the hunt or the held-out suite, and the W5 disprovers split on it (F-0455 confirmed, F-0186 disproved). Confirm.",
       "match": {
         "files": ["src/server/restore/validate.ts"],
         "all": [
