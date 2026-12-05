@@ -145,6 +145,8 @@ export function planReviews(
     named?: readonly Vendor[] | undefined;
     /** Every reviewer takes groups, because the diff is too large for one call to read. */
     groupsOnly?: boolean;
+    /** True for a group that gets one reviewer, such as a low-yield group (`lowYieldKinds`). */
+    oneReviewer?: (group: FileGroup) => boolean;
   } = {},
 ): ReviewTask[] {
   const tasks: ReviewTask[] = [];
@@ -160,7 +162,11 @@ export function planReviews(
   }
   groups.forEach((group, index) => {
     if (perGroup.length === 0) return;
-    const two = !standard && perGroup.length >= 2 && (group.kind === "major" || profile === "fast");
+    const two =
+      !standard &&
+      perGroup.length >= 2 &&
+      (group.kind === "major" || profile === "fast") &&
+      options.oneReviewer?.(group) !== true;
     if (two) {
       for (let i = 0; i < 2; i++) {
         const vendor = perGroup[i] as Vendor;

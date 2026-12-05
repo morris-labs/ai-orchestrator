@@ -72,6 +72,21 @@ describe("saved state compatibility", () => {
     });
   });
 
+  it("keeps a version 7 run's yield rules when it loads", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v7.json"), "utf8"));
+    expect(adaptRunState(saved).request.yieldRules).toEqual({ continuations: false });
+  });
+
+  it("loads a version 6 run, which predates the yield rules, with every rule off", () => {
+    const saved = JSON.parse(readFileSync(join(fixtures, "v6.json"), "utf8"));
+    expect(adaptRunState(saved).request.yieldRules).toEqual({
+      lowYieldGroups: false,
+      continuations: false,
+      sweep: false,
+      batchVerify: false,
+    });
+  });
+
   it("loads version 4 findings without severity fields, and keeps version 6 fields", () => {
     const old = {
       id: "F-0001",

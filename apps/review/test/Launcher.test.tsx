@@ -222,6 +222,39 @@ describe("Launcher", () => {
     expect(built.ok && built.request).not.toHaveProperty("rootCauses");
   });
 
+  it("sends the yield rules a person turns off, and none when all stay on", async () => {
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: null, box: BOX }} />,
+      handlers(),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Repository/)).toHaveValue(
+        "/home/user/src/example-app/.worktrees/Emails_not_sending",
+      ),
+    );
+    const all = screen.getByRole("checkbox", { name: /^All yield rules/ });
+    const sweep = screen.getByRole("checkbox", { name: /Sweep only product bugs/ });
+    const batch = screen.getByRole("checkbox", { name: /Batch P3 and nit/ });
+    expect(all).toBeChecked();
+    fireEvent.click(all);
+    expect(sweep).not.toBeChecked();
+    expect(batch).not.toBeChecked();
+    fireEvent.click(all);
+    expect(sweep).toBeChecked();
+    fireEvent.click(sweep);
+    expect(all).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(server.callsTo("runs.create")).toHaveLength(1));
+    expect(server.callsTo("runs.create")[0]!.body).toMatchObject({ yieldRules: { sweep: false } });
+    const off = { lowYieldGroups: false, continuations: false, sweep: false, batchVerify: false };
+    const base = { ...DEFAULT_FORM, projectId: PROJECT, repoPath: "/repo", tip: "main" };
+    const allOff = buildRunRequest({ ...base, yieldRules: off });
+    expect(allOff.ok && allOff.request.yieldRules).toEqual(off);
+    const form = { ...DEFAULT_FORM, projectId: PROJECT, repoPath: "/repo", tip: "main" };
+    const built = buildRunRequest(form);
+    expect(built.ok && built.request).not.toHaveProperty("yieldRules");
+  });
+
   it("shows the profile's roles and follows a profile switch", async () => {
     const { server } = renderWithStore(
       <Launcher prefill={{ project: null, box: BOX }} />,

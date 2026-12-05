@@ -33,9 +33,9 @@ no `depth` field and stays `thorough`.
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
 | Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every plausible issue |
-| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups and continuations |
+| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups, and continuations after a first-pass product bug; one focused medium-tier pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | 400 changed lines, with no joining |
-| Disprover | One call per batch | One call per finding |
+| Disprover | One call per batch | One call per P1 or P2 cluster; one call per batch of a group's P3 and nit clusters |
 | Tiers in **Auto** | Medium; large for risk paths; small for docs only | The signals in [How a group gets its tier](#how-a-group-gets-its-tier) |
 | Round cap | 2 | 25 |
 | Rounds after the first | Review only what changed since the last review | Review the whole range |
@@ -112,8 +112,12 @@ finding. The batches work as follows:
   findings tries alone before the engine flags it, so one finding can't flag a whole
   group.
 
-A `thorough` run makes one call per cluster representative, in rank order, and
-each member takes its representative's verdict instead of getting its own call.
+A `thorough` run gives each P1 and P2 cluster representative a call of its own
+with the full disprover prompt. With the `batchVerify` [yield rule](#yield-rules),
+a group's P3 and nit representatives share batches as at the `standard` depth,
+and a representative that would sit alone in a batch gets a call of its own.
+Calls start in rank order, and each member takes its representative's verdict
+instead of getting its own call.
 
 ### Compact findings
 
@@ -827,6 +831,9 @@ of them.
 1. **Find**: runs fresh, read-only reviewers in parallel. Each reviewer gets
    the findings already fixed or disproved, must give a verdict for every
    diff hunk, and continues in the same session until it finds nothing new.
+   A reviewer whose first pass found no product bug at P3 or above doesn't
+   continue, and a group of only tests, config, or docs gets one focused
+   question. See [Yield rules](#yield-rules).
    Reviewers, disprovers, confirmers, and sweepers read a checkout of the
    tip that the engine owns, not your checkout, so you can keep working
    while they run. A run can add flow reviewers to the first round: each
@@ -876,8 +883,8 @@ of them.
    build output to `.gitignore`, or the next run refuses the dirty tree.
 1. **Confirm**: a reviewer from a vendor other than the fixer checks the fix
    diff for incomplete fixes and regressions.
-1. **Sweep**: turns each confirmed finding into a pattern and searches the
-   whole diff for other instances.
+1. **Sweep**: turns each confirmed product bug at P3 or above into a pattern and
+   searches the whole diff for other instances. See [Yield rules](#yield-rules).
 
 ### Cluster step
 
@@ -1092,6 +1099,93 @@ derived flows, set the request's `deriveFlows` field:
 A build's review run with milestone flows sets `deriveFlows` to `true`,
 because flows from shared state cross the milestones. A build plan whose
 `review` field sets `flowReviews` to `false` sets `deriveFlows` to `false`.
+
+## Yield rules
+
+A deep review spends most of its tokens where it finds the least. In one
+measured thorough run, groups of only tests, config, and docs took about half
+of the group find and verify cost and produced no P2 finding, continuations
+ran on most groups, and a sweep of more than 300 patterns, nits and test
+gaps included, raised no finding above P3. The yield rules move that spend to where findings come from. Each
+rule is on unless the run turns it off:
+
+- **`lowYieldGroups`**: at the `thorough` depth, a group whose files are all
+  tests, config, or docs gets one reviewer at the medium tier at most, even
+  in a run with a fixed tier, with one focused question for each kind of
+  file in place of the full brief:
+  - Tests: does each test check what it claims, and what product behavior
+    does it leave unchecked? A weak test is a `test_gap`, and a product bug
+    that it hides is a `product_bug` of its own.
+  - Config and docs: is anything wrong that breaks building, running, or
+    using the product?
+
+  Config means files that set up building, testing, linting, and running,
+  such as CI workflows, Dockerfiles, `package.json` files, lockfiles,
+  `tsconfig.json` files, and tool configs such as a `vite.config.ts` file. A
+  product module that reads config, such as a `src/config.ts` file, is code.
+  A group with a file that the policy lists in `riskPaths` or `tierPaths`
+  keeps the full review.
+- **`continuations`**: a group or flow reviewer makes continuation calls only
+  when its first pass, the first call and its ledger follow-ups, found a
+  product bug at P3 or above. A finding without severity fields counts by
+  its severity. The round's `find.json` file records each reviewer's
+  `continuation` field with its call count, and with `skipped`, the reason,
+  when the rule stopped it.
+- **`sweep`**: the sweep takes only confirmed product bugs at P3 or above as
+  patterns. Test gaps, maintainability and docs findings, and nits stay out. With none, the sweep makes no call, and the round's `sweep.json`
+  file records `skipped` with the reason.
+- **`batchVerify`**: at the `thorough` depth, a group's P3 and nit clusters
+  share batched disprover calls, and P1 and P2 clusters keep a call each. A
+  batch reads the shared code once, so it writes the prompt cache once
+  instead of once per finding. For more information, see
+  [Batched verification](#batched-verification).
+
+The `standard` depth already reviews each group once, with no continuation,
+and batches every disprover call, so only the `continuations` rule with a
+`--continuation-cap` value and the `sweep` rule change a `standard` run.
+
+To turn rules off for one run, set the request's `yieldRules` field, such as
+`{ "continuations": false }`. With `aio review start`, pass
+`--yield-rules-off` with a comma-separated list of rule names, or `all`:
+
+```bash
+aio review start --box BOX_ID --depth thorough --yield-rules-off continuations,sweep
+
+```
+
+Replace `BOX_ID` with the box whose branch you want to review. In the Review
+app's run launcher, clear a rule's checkbox under **Yield rules**, or clear
+**All yield rules** to turn every rule off. Turning a rule off needs no server
+capability, because an engine without the rules runs as
+if every rule were off.
+
+To turn rules off for a build's review run, set `yieldRules` in the build
+plan's `review` field:
+
+```json
+{ "review": { "yieldRules": { "lowYieldGroups": false } } }
+```
+
+A run saved before the rules, at state version 6 or earlier, resumes with
+every rule off, so it keeps the reviews and calls it started with.
+
+To measure the rules on a saved run with no model calls, run the replay
+script from the repository root after a build:
+
+```bash
+corepack pnpm build && node tools/replay/yield-replay.mjs RUN_DIR
+
+```
+
+Replace `RUN_DIR` with the run's folder, which holds the `findings.json`
+file. The script reports the calls and weighted tokens that the
+`continuations` and `sweep` rules save, the find calls that the
+`lowYieldGroups` rule moves to the medium tier, an estimate for the
+`batchVerify` rule, and each confirmed finding the rules would lose. Pass
+`--key` with finding IDs to report whether each one survives, and `--json`
+for a machine-readable report. A sweep finding doesn't name its pattern, so
+the script links each one to the most similar pattern and counts it as lost
+when that pattern is no longer a pattern.
 
 ## Severity
 

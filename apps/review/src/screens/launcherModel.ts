@@ -13,6 +13,8 @@ import {
   type RunRequest,
   type Severity,
   type Vendor,
+  type YieldRules,
+  type YieldRulesInput,
 } from "@aio/contracts";
 import {
   followsProfile,
@@ -62,6 +64,29 @@ export interface LauncherForm {
   rootCauses: boolean;
   /** Request a Copilot review of each head the post-push loop pushes. */
   copilotReview: boolean;
+  /** Each yield rule, on unless a person clears it. */
+  yieldRules: YieldRules;
+}
+
+/** The launcher's yield rule checkboxes, with what each rule does. */
+export const YIELD_RULE_OPTIONS: ReadonlyArray<{ rule: keyof YieldRules; label: string }> = [
+  {
+    rule: "lowYieldGroups",
+    label: "Review test, config, and docs groups at the medium tier with one focused question",
+  },
+  { rule: "continuations", label: "Continue a reviewer only after a first-pass product bug" },
+  { rule: "sweep", label: "Sweep only product bugs at P3 or above" },
+  { rule: "batchVerify", label: "Batch P3 and nit verification at the thorough depth" },
+];
+
+/** The yield rules a form turns off, or `undefined` when every rule stays on. */
+export function yieldRulesOff(rules: YieldRules): YieldRulesInput | undefined {
+  const off = Object.fromEntries(
+    Object.entries(rules)
+      .filter(([, on]) => !on)
+      .map(([rule]) => [rule, false]),
+  );
+  return Object.keys(off).length > 0 ? off : undefined;
 }
 
 /** The choices of a verification floor control, from checking everything to the least. */
@@ -97,6 +122,7 @@ export const DEFAULT_FORM: LauncherForm = {
   excludePaths: "",
   rootCauses: false,
   copilotReview: false,
+  yieldRules: { lowYieldGroups: true, continuations: true, sweep: true, batchVerify: true },
 };
 
 /**
@@ -248,6 +274,7 @@ export function buildRunRequest(
     ...(excludePaths.length > 0 ? { excludePaths } : {}),
     ...(form.rootCauses ? { rootCauses: true } : {}),
     ...(form.copilotReview ? { copilotReview: true } : {}),
+    ...(yieldRulesOff(form.yieldRules) ? { yieldRules: yieldRulesOff(form.yieldRules) } : {}),
   });
   if (!parsed.success)
     return {

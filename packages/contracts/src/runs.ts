@@ -17,6 +17,7 @@ import { RootCauseSummarySchema, SeveritySchema, type Severity } from "./finding
 import { SeatPlacementSchema } from "./placements.js";
 import { PolicyCommandSchema } from "./policy.js";
 import { ModelTierChoiceSchema, ModelTierSchema, type ModelTier } from "./tiers.js";
+import { YieldRulesSchema } from "./yield.js";
 
 export const PipelineSchema = z.enum(["pre-push", "post-push"]);
 export type Pipeline = z.infer<typeof PipelineSchema>;
@@ -521,6 +522,12 @@ export const ResolvedRunRequestSchema = z.object({
    * flows; false never derives them.
    */
   deriveFlows: z.boolean().optional(),
+  /**
+   * The yield rules the run turns off (`yieldRules`). Absent means every
+   * rule is on. A run saved before the rules loads with every rule off, so
+   * it resumes as it started (state version 7).
+   */
+  yieldRules: YieldRulesSchema.optional(),
   /**
    * What the change is meant to do. Reviewers and disprovers rank it above
    * code comments and tests. Absent means the run has no statement of intent.

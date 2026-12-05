@@ -206,6 +206,30 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).not.toHaveProperty("deriveFlows");
   });
 
+  it("turns yield rules off with --yield-rules-off, which any server honours", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--yield-rules-off", "continuations,sweep"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      yieldRules: { continuations: false, sweep: false },
+    });
+    expect(await cli([...args, "--yield-rules-off", "all"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      yieldRules: {
+        lowYieldGroups: false,
+        continuations: false,
+        sweep: false,
+        batchVerify: false,
+      },
+    });
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("yieldRules");
+    const before = server.requests.length;
+    expect(await cli([...args, "--yield-rules-off", "tests"])).toBe(2);
+    expect(err).toContain("no yield rule tests");
+    expect(server.requests.length).toBe(before);
+  });
+
   it("asks for derived flows beside a flows file only from a server that derives them", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = [

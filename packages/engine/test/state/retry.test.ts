@@ -90,6 +90,8 @@ async function failedRun(adapters: EngineDeps["adapters"], repo = buildSampleRep
       roundCap: 1,
       profile: "fast",
       roles: { reviewer: ["claude"], ...(adapters.codex ? { disprover: "codex" } : {}) },
+      // The fixture's run predates batched verification at the thorough depth.
+      yieldRules: { batchVerify: false },
     },
   });
   const { ctx } = made;

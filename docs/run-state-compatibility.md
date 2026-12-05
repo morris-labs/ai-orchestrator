@@ -42,6 +42,15 @@ Version 6 adds the request's `intent`, the findings' `severityFields` and
 without fields keeps its label. An engine that knows only version 5 refuses a version 6 run, so it
 can't strip the fields and intent questions from its findings.
 
+Version 7 adds the request's `yieldRules` field. A new run has every yield
+rule on unless it turns one off. A run saved at version 6 or earlier loads
+with every rule off, so it resumes with the reviews, continuations, sweep, and
+disprover calls it started with. An engine that knows only version 6 refuses
+a version 7 run, so it can't drop the run's choice of rules. The find stage's
+`find.json` file adds an optional `continuation` field to each reviewer, and
+a skipped sweep's `sweep.json` file adds a `reason` field. Both are optional,
+so older files load unchanged.
+
 The cluster step before verify adds the `clusters`, `clustered`, `split`, and
 `answeredBy` fields to a round's `verify-batches.json` and
 `sweep-verify-batches.json` files, and records each member's representative

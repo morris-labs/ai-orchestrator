@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { ProfileSchema, RunDepthSchema, type Profile, type RunDepth } from "./runs.js";
 import { ModelTierChoiceSchema, type ModelTierChoice } from "./tiers.js";
+import { YieldRulesSchema, type YieldRulesInput } from "./yield.js";
 
 /**
  * The review settings a build plan names in place of its size's. Each one
@@ -21,6 +22,8 @@ export const BuildReviewSettingsSchema = z
     roundCap: z.number().int().min(1).max(25).optional(),
     /** One reviewer per milestone that reads the milestone's files as one feature flow. */
     flowReviews: z.boolean().optional(),
+    /** The yield rules the review run turns off. Absent keeps every rule on. */
+    yieldRules: YieldRulesSchema.optional(),
   })
   .strict();
 export type BuildReviewSettingsInput = z.infer<typeof BuildReviewSettingsSchema>;
@@ -33,6 +36,8 @@ export interface BuildReviewSettings {
   /** Absent means the depth's own round cap. */
   roundCap?: number;
   flowReviews: boolean;
+  /** The yield rules the plan turns off. Absent keeps every rule on. */
+  yieldRules?: YieldRulesInput;
 }
 
 /**
@@ -77,5 +82,6 @@ export function buildReviewSettings(
     modelTier: plan.modelTier ?? base.modelTier,
     ...(roundCap !== undefined ? { roundCap } : {}),
     flowReviews: plan.flowReviews ?? base.flowReviews,
+    ...(plan.yieldRules !== undefined ? { yieldRules: plan.yieldRules } : {}),
   };
 }

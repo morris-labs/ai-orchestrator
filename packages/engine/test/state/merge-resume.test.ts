@@ -171,7 +171,10 @@ describe("runSweep", () => {
     const { ctx } = await makeRun();
     ctx.state.round = 1;
     expect(await runSweep(ctx, [])).toBeNull();
-    expect(await ctx.store.readJson(ctx.store.roundFile(1, "sweep"))).toEqual({ skipped: true });
+    expect(await ctx.store.readJson(ctx.store.roundFile(1, "sweep"))).toEqual({
+      skipped: true,
+      reason: "This round confirmed no finding, so the sweep had no pattern.",
+    });
     expect(await runSweep(ctx, [])).toBeNull();
   });
 

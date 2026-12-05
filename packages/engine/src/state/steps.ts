@@ -12,6 +12,7 @@ import {
   runDepth,
   taskLabel,
   waitsForPerson,
+  yieldRules,
 } from "@aio/contracts";
 import type {
   AgentRole,
@@ -39,7 +40,7 @@ import type {
 import { compareGate, formatRegressions, runGate, type GateRun } from "../gate/gate.js";
 import { hasExclusions } from "../group/exclude.js";
 import { deriveFlows, isFlowSource, type FlowSource } from "../group/flows.js";
-import { roleTier, strongestGroupTier } from "../group/tier.js";
+import { roleTier, strongestGroupTier, tierRank } from "../group/tier.js";
 import {
   hunksForFinding,
   missingHunks,
@@ -115,6 +116,13 @@ import {
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
 import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
+import {
+  batchesAtThorough,
+  continuationSkipReason,
+  isSweepPattern,
+  lowYieldKinds,
+  type YieldKind,
+} from "./yield.js";
 
 /** Ledger follow-ups per reviewer before the engine accepts missing verdicts. */
 export const LEDGER_FOLLOW_UPS = 2;
@@ -451,6 +459,48 @@ export function callTier(
   return { ...roleTier(base, role, { choice, persisting }), fixed: choice !== "auto" };
 }
 
+/**
+ * The kinds of `group` when its reviewer answers focused questions in place
+ * of the full brief (the `lowYieldGroups` yield rule), or `null`. Only a
+ * file group reviewer of a thorough run qualifies; a flow reviewer never does.
+ */
+export function focusedKinds(
+  ctx: RunContext,
+  group: FileGroup | undefined,
+  flow?: ReviewTask["flow"],
+): YieldKind[] | null {
+  const request = ctx.state.request;
+  if (!group || flow || runDepth(request) !== "thorough") return null;
+  if (!yieldRules(request).lowYieldGroups) return null;
+  return lowYieldKinds(group, ctx.policy);
+}
+
+/**
+ * The tier of a reviewer call: `callTier`, at most medium for a group whose
+ * reviewer answers focused questions, even in a run with a fixed tier.
+ */
+function reviewerTier(
+  ctx: RunContext,
+  groups: readonly FileGroup[],
+  task: Pick<ReviewTask, "groupId" | "flow">,
+): CallTier | undefined {
+  const group = task.groupId ? groups.find((g) => g.id === task.groupId) : undefined;
+  const tier = callTier(
+    ctx,
+    "reviewer",
+    groups,
+    task.flow ? task.flow.changed : group ? group.files : undefined,
+  );
+  if (!tier || tierRank(tier.tier) <= tierRank("medium") || !focusedKinds(ctx, group, task.flow)) {
+    return tier;
+  }
+  return {
+    ...tier,
+    tier: "medium",
+    reason: `${tier.reason}; a group of only tests, config, or docs takes medium at most (yield rules)`,
+  };
+}
+
 /** The current round's groups, or none when the round has no group stage. */
 async function roundGroups(ctx: RunContext): Promise<FileGroup[]> {
   return (await ctx.store.loadGroups(ctx.round)) ?? [];
@@ -483,6 +533,13 @@ export interface ReviewTaskResult {
   findings: VendorFinding[];
   ledger: GroupLedger;
   calls: number;
+  /**
+   * The continuations ("more" calls) the reviewer made, and why it made none
+   * when the `continuations` yield rule stopped it. Absent when the run has
+   * no continuations or the reviewer had no session to continue, and in
+   * find files saved before the yield rules.
+   */
+  continuation?: { calls: number; skipped?: string };
 }
 
 export interface FindOutput {
@@ -525,6 +582,8 @@ async function runReviewTask(
   const diffBase = reviewRange.changeBase;
   const diff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
   const repoPath = await readOnlyRepo(ctx);
+  // A low-yield group's reviewer answers focused questions (yield rules).
+  const question = focusedKinds(ctx, group, flow);
   const promptInput = {
     range: { ...reviewRange.promptRange, repoPath },
     round: ctx.round,
@@ -539,6 +598,7 @@ async function runReviewTask(
     fixDiffOnly,
     ...(flow ? { flow: { title: flow.review.title, brief: flow.review.brief } } : {}),
     intent: ctx.state.request.intent,
+    ...(question ? { question } : {}),
   };
   let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
@@ -546,12 +606,7 @@ async function runReviewTask(
   if (flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
     prompt = finderPrompt({ ...promptInput, diff: "", diffOmitted: true });
   }
-  const tier = callTier(
-    ctx,
-    "reviewer",
-    groups,
-    flow ? flow.changed : group ? group.files : undefined,
-  );
+  const tier = reviewerTier(ctx, groups, task);
   const effort = ctx.state.request.reviewerEffort;
   const reviewerEffort = effort ? { effort } : {};
   const base = {
@@ -580,6 +635,7 @@ async function runReviewTask(
     collected,
   );
   let calls = 1;
+  let continuation: ReviewTaskResult["continuation"];
   const sessionId = first.sessionId;
   // A session keeps a tier that a malformed answer raised, and never drops back.
   let sessionTier = tier;
@@ -626,8 +682,26 @@ async function runReviewTask(
       keepTier(out);
       absorb(out.output);
     }
-    for (let i = 0; i < ctx.state.request.continuationCap; i++) {
-      const more = continuationPrompt({ reported: collected.map((f) => f.title), standard });
+    const cap = ctx.state.request.continuationCap;
+    // Only a first pass that found a product bug earns a continuation.
+    const skipped = yieldRules(ctx.state.request).continuations
+      ? continuationSkipReason(collected)
+      : null;
+    if (cap > 0) continuation = skipped ? { calls: 0, skipped } : { calls: 0 };
+    if (skipped && cap > 0) {
+      ctx.deps.log?.info?.("Skipped a reviewer's continuations", {
+        runId: ctx.state.id,
+        round: ctx.round,
+        task: task.key,
+        reason: skipped,
+      });
+    }
+    for (let i = 0; i < (skipped ? 0 : cap); i++) {
+      const more = continuationPrompt({
+        reported: collected.map((f) => f.title),
+        standard,
+        ...(question ? { question } : {}),
+      });
       const out = await ctx.callAgent<ReviewOutput>({
         ...base,
         ...(sessionTier ? { tier: sessionTier } : {}),
@@ -645,6 +719,7 @@ async function runReviewTask(
         allowFallback: false,
       });
       calls += 1;
+      if (continuation) continuation.calls += 1;
       keepTier(out);
       const fresh = absorb(out.output);
       if (!fresh.some((f) => f.severity === "P1" || f.severity === "P2")) break;
@@ -659,6 +734,7 @@ async function runReviewTask(
     findings: collected,
     ledger,
     calls,
+    ...(continuation ? { continuation } : {}),
   };
 }
 
@@ -676,14 +752,14 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
       depth: runDepth(ctx.state.request),
       named: ctx.eng.manualRoles.reviewer,
       groupsOnly: reviewsWholeProject(ctx),
+      oneReviewer: (g) => focusedKinds(ctx, g) !== null,
     }),
     ...planFlowReviews(ctx.state.roles.reviewer, groups, flows),
   ];
   const effort = ctx.state.request.reviewerEffort;
   await ctx.planTasks(
     tasks.map((t) => {
-      const group = groups.find((g) => g.id === t.groupId);
-      const tier = callTier(ctx, "reviewer", groups, t.flow ? t.flow.changed : group?.files);
+      const tier = reviewerTier(ctx, groups, t);
       const { model } = chooseCallModel(
         ctx.deps.models,
         ctx.policy.tierModels,
@@ -1301,9 +1377,13 @@ async function planBatchesFor(
   pending: readonly Finding[],
   stageFile: string,
   plan: VerifyBatchPlan,
+  thorough = false,
 ): Promise<VerifyBatchPlan> {
   const batched = new Set(plan.batches.flatMap((b) => b.ids));
-  const fresh = rankedRepresentatives(ctx, pending, plan).filter((f) => !batched.has(f.id));
+  // At the thorough depth only P3 and nit representatives share a call.
+  const fresh = rankedRepresentatives(ctx, pending, plan).filter(
+    (f) => !batched.has(f.id) && (!thorough || batchesAtThorough(f)),
+  );
   if (fresh.length === 0) return plan;
   const position = new Map(fresh.map((f, i) => [f.id, i]));
   const first = (b: VerifyBatch) => Math.min(...b.ids.map((id) => position.get(id) ?? Infinity));
@@ -1316,7 +1396,12 @@ async function planBatchesFor(
       }),
     reporterFor: reporterVendor,
     tokensFor: (f) => estimateTokens(batchFindingBlock(f)),
-  }).sort((a, b) => first(a) - first(b));
+  })
+    // A batch of one saves nothing at the thorough depth, so that finding
+    // gets its own call with the full disprover prompt.
+    .filter((b) => !thorough || b.ids.length >= 2)
+    .sort((a, b) => first(a) - first(b));
+  if (batches.length === 0) return plan;
   plan.batches.push(...batches);
   await ctx.store.writeJson(planFile(stageFile), plan);
   return plan;
@@ -1818,28 +1903,49 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     }
     return results;
   };
+  /** Runs one batch, and alone each finding of a batch that every vendor refused. */
+  const runBatch = async (
+    batch: VerifyBatch,
+    slot: <R>(task: () => Promise<R>) => Promise<R>,
+  ): Promise<Array<VerifyResult | null>> => {
+    const out = await slot(() => verifyBatch(batch));
+    if (Array.isArray(out)) return out;
+    return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+  };
   /**
    * Verifies `candidates` that are representatives: at the standard depth in
-   * the plan's batches, limited to batches that hold one of `only` when given,
-   * and otherwise one call each, most important first.
+   * the plan's batches, limited to batches that hold one of `only` when given.
+   * At the thorough depth, with the `batchVerify` yield rule, a group's P3
+   * and nit representatives share batches of two or more and the rest get a
+   * call each; without it, each gets a call. Calls start most important first.
    */
   const pass = async (
     candidates: readonly Finding[],
     only?: ReadonlySet<string>,
   ): Promise<Array<VerifyResult | null>> => {
+    if (runDepth(ctx.state.request) === "thorough" && yieldRules(ctx.state.request).batchVerify) {
+      await planBatchesFor(ctx, candidates, stageFile, plan, true);
+      const slot = slotLimiter(ctx.state.request.concurrency ?? VERIFY_CONCURRENCY);
+      const batchOf = new Map(plan.batches.flatMap((b) => b.ids.map((id) => [id, b] as const)));
+      const started = new Set<VerifyBatch>();
+      const work: Array<Promise<Array<VerifyResult | null>>> = [];
+      for (const f of rankedRepresentatives(ctx, candidates, plan)) {
+        const batch = batchOf.get(f.id);
+        if (!batch) work.push(slot(() => verifyOne(f)).then((r) => [r]));
+        else if (!started.has(batch)) {
+          started.add(batch);
+          work.push(runBatch(batch, slot));
+        }
+      }
+      return (await Promise.all(work)).flat();
+    }
     if (runDepth(ctx.state.request) === "standard") {
       await planBatchesFor(ctx, candidates, stageFile, plan);
       const slot = slotLimiter(ctx.state.request.concurrency ?? VERIFY_CONCURRENCY);
       const batches = only
         ? plan.batches.filter((b) => b.ids.some((id) => only.has(id)))
         : plan.batches;
-      const perBatch = await Promise.all(
-        batches.map(async (batch) => {
-          const out = await slot(() => verifyBatch(batch));
-          if (Array.isArray(out)) return out;
-          return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
-        }),
-      );
+      const perBatch = await Promise.all(batches.map((batch) => runBatch(batch, slot)));
       return perBatch.flat();
     }
     return mapLimit(
@@ -2033,18 +2139,28 @@ export async function runSweep(
   groups: readonly FileGroup[],
 ): Promise<MergeOutput | null> {
   const file = ctx.store.roundFile(ctx.round, "sweep");
-  // A sweep with no patterns saves `{ "skipped": true }`, since `readJson`
-  // can't tell a saved `null` from a missing file.
+  // A sweep with no patterns saves `{ "skipped": true }` with the reason,
+  // since `readJson` can't tell a saved `null` from a missing file.
   const saved = await ctx.store.readJson<MergeOutput | { skipped: true }>(file);
   if (saved) return "skipped" in saved ? null : saved;
-  const patterns = ctx.findings.filter(
+  const confirmed = ctx.findings.filter(
     (f) =>
       f.verdict === "confirmed" &&
       !belowVerifyFloor(f, ctx.state.request.verifyFloor) &&
       f.history.some((h) => h.verdict === "confirmed" && h.round === ctx.round),
   );
+  // The sweep spends a whole-diff call on each pattern's other instances, so
+  // it takes only the patterns worth that: product bugs at P3 or above.
+  const patterns = yieldRules(ctx.state.request).sweep
+    ? confirmed.filter(isSweepPattern)
+    : confirmed;
   if (patterns.length === 0) {
-    await ctx.store.writeJson(file, { skipped: true });
+    const n = confirmed.length;
+    const reason =
+      n === 0
+        ? "This round confirmed no finding, so the sweep had no pattern."
+        : `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "not" : "none"} a product bug at P3 or above, so the sweep had no pattern (yield rules).`;
+    await ctx.store.writeJson(file, { skipped: true, reason });
     return null;
   }
   const vendor = chooseSweeper(ctx.state.roles.reviewer);
@@ -2090,7 +2206,10 @@ export async function runSweep(
         diffFile,
       });
   if (!inline && !fallback) {
-    await ctx.store.writeJson(file, { skipped: true });
+    await ctx.store.writeJson(file, {
+      skipped: true,
+      reason: "Not even one pattern fits a sweeper's context window.",
+    });
     return null;
   }
   const prompt = fallback ? fallback.prompt : inlinePrompt;

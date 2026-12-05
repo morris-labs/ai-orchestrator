@@ -125,7 +125,9 @@ async function verifyRun(
 ) {
   const made = await makeRun({
     adapters,
-    request: { depth: "thorough", concurrency: 1, ...request },
+    // Most tests here check one disprover call per cluster, so batched
+    // verification is off unless a test turns it on.
+    request: { depth: "thorough", concurrency: 1, yieldRules: { batchVerify: false }, ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;
@@ -623,5 +625,99 @@ describe("member verdicts and the intent and severity rules", () => {
     expect(members).toContain("intent_question");
     expect(members).toContain("severityChanges");
     expect(members).toMatch(/tests, docstrings, or comments in the change/);
+  });
+});
+
+describe("batched verification at the thorough depth (yield rules)", () => {
+  const four = (id: string) => [
+    finding(1, id, { title: "A nit about naming", severity: "nit" }),
+    finding(2, id, { title: "A rare edge case", severity: "P3" }),
+    finding(3, id, { title: "Data loss on save", severity: "P1" }),
+    finding(4, id, { title: "A wrong count after undo", severity: "P3" }),
+  ];
+  const recorder = (calls: string[]) =>
+    adapter("copilot", {
+      verify: ({ prompt }) => {
+        const n = /shop\/file(\d+)\.py/.exec(prompt)?.[1] ?? "?";
+        calls.push(`one F-${n.padStart(4, "0")}`);
+        return confirmed;
+      },
+      verifyBatch: ({ prompt }) => {
+        const ids = [...prompt.matchAll(/^### (F-\d+)$/gm)].map((m) => m[1] as string);
+        calls.push(`batch ${ids.join(",")}`);
+        return { verdicts: ids.map((id) => ({ id, ...confirmed })) };
+      },
+    });
+
+  it("checks a group's P3 and nit clusters in one call and a P1 alone, most important first", async () => {
+    const calls: string[] = [];
+    const { ctx } = await verifyRun(
+      { copilot: recorder(calls), codex: adapter("codex", {}) },
+      four,
+      { yieldRules: {} },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(calls).toEqual(["one F-0003", "batch F-0002,F-0004,F-0001"]);
+    expect(ctx.findings.every((f) => f.verdict === "confirmed")).toBe(true);
+  });
+
+  it("checks a lone P3 in a call of its own, since a batch of one saves nothing", async () => {
+    const calls: string[] = [];
+    const { ctx } = await verifyRun(
+      { copilot: recorder(calls), codex: adapter("codex", {}) },
+      (id) => four(id).slice(1, 3),
+      { yieldRules: {} },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(calls).toEqual(["one F-0003", "one F-0002"]);
+  });
+
+  it("checks each cluster alone when the request turns the rule off", async () => {
+    const calls: string[] = [];
+    const { ctx } = await verifyRun(
+      { copilot: recorder(calls), codex: adapter("codex", {}) },
+      four,
+      { yieldRules: { batchVerify: false } },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(calls).toEqual(["one F-0003", "one F-0002", "one F-0004", "one F-0001"]);
+  });
+
+  it("gives each cluster member the verdict the batch call gave it", async () => {
+    const calls: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            const ids = [...prompt.matchAll(/^### (F-\d+)$/gm)].map((m) => m[1] as string);
+            calls.push(`batch ${ids.join(",")}`);
+            return {
+              verdicts: ids.map((id) => ({
+                id,
+                ...confirmed,
+                ...(id === "F-0001"
+                  ? {
+                      members: [
+                        { id: "F-0002", verdict: "disproved", evidence: "Line 9 returns early." },
+                      ],
+                    }
+                  : {}),
+              })),
+            };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => [...emptyCart(id, 1), ...others(id, 4, 1)],
+      { yieldRules: {} },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(calls).toEqual(["batch F-0001,F-0004"]);
+    expect(ctx.findings.map((f) => f.verdict)).toEqual([
+      "confirmed",
+      "disproved",
+      "confirmed",
+      "confirmed",
+    ]);
   });
 });

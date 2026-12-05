@@ -14,6 +14,7 @@ import {
   type Severity,
 } from "@aio/contracts";
 import type { FindingsLogEntry } from "../merge/merge.js";
+import type { YieldKind } from "../state/yield.js";
 import {
   CLUSTER_OUTPUT_JSON_SCHEMA,
   CONFIRM_OUTPUT_JSON_SCHEMA,
@@ -281,6 +282,31 @@ export interface FinderPromptInput {
   diffOmitted?: boolean;
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
+  /**
+   * The kinds of a group of only tests, config, or docs (`lowYieldKinds`).
+   * The reviewer answers one focused question per kind in place of the full
+   * brief. Absent for every other reviewer.
+   */
+  question?: readonly YieldKind[];
+}
+
+/** The focused question for each kind of low-yield file. */
+export const YIELD_QUESTIONS: Readonly<Record<YieldKind, string>> = {
+  test: "Tests: does each test actually check what its name and comments claim, and what product behavior does it leave unchecked? Report a test that would pass with the claimed behavior broken, or a claimed behavior with no check, as a `test_gap`. When a test hides a product bug, report the bug as its own `product_bug` at its place in the product code.",
+  config:
+    "Config: is anything wrong that breaks building, testing, running, or deploying the product, such as a command that fails, a setting the tools ignore, a step that never runs, or a file the build needs but leaves out?",
+  doc: "Docs: is anything wrong that breaks building, running, or using the product, such as a command, option, path, or behavior that the code doesn't have?",
+};
+
+/** The report rules of a focused reviewer, in place of the full brief. */
+function focusedReportRules(kinds: readonly YieldKind[]): string[] {
+  return [
+    "This group holds only tests, config, or docs, so the review asks one focused question for each kind of file in place of the full brief:",
+    ...kinds.map((k) => `- ${YIELD_QUESTIONS[k]}`),
+    "Report only what answers these questions. Style, naming, and preference aren't findings.",
+    "A separate verifier checks each finding, so report an issue that answers a question even when you aren't certain.",
+    "Keep reading until you have examined every hunk below.",
+  ];
 }
 
 /** The prompt's diff, or how to read it when it's too large to include. */
@@ -388,22 +414,28 @@ export function finderPrompt(input: FinderPromptInput): string {
     : input.focusAreas
       ? `Concentrate on ${input.focusAreas.join(", ")}. Another reviewer covers the other areas, but report anything else you notice too.`
       : "Cover every area: correctness, error handling, security, data exposure, resource handling, concurrency, and performance.";
-  const report = input.standard
+  const report = input.question
     ? [
-        ...STANDARD_REPORT_RULES,
-        "A separate verifier checks each finding, so report an issue that meets this bar even when you aren't certain.",
-        "Keep reading until you have examined every hunk below.",
+        ...focusedReportRules(input.question),
         "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
         introducedRule(input.range),
       ]
-    : [
-        "Report every plausible issue you find. There is no cap on the number of findings.",
-        "A separate verifier checks each finding and removes false positives, so don't hold back an issue because you aren't certain. A missed bug costs more than a finding the verifier rejects.",
-        "Keep reading until you have examined every hunk below. Don't stop after the first few issues.",
-        focus,
-        "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
-        introducedRule(input.range),
-      ];
+    : input.standard
+      ? [
+          ...STANDARD_REPORT_RULES,
+          "A separate verifier checks each finding, so report an issue that meets this bar even when you aren't certain.",
+          "Keep reading until you have examined every hunk below.",
+          "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
+          introducedRule(input.range),
+        ]
+      : [
+          "Report every plausible issue you find. There is no cap on the number of findings.",
+          "A separate verifier checks each finding and removes false positives, so don't hold back an issue because you aren't certain. A missed bug costs more than a finding the verifier rejects.",
+          "Keep reading until you have examined every hunk below. Don't stop after the first few issues.",
+          focus,
+          "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
+          introducedRule(input.range),
+        ];
   report.push(INTENT_RANK_RULE, FINDER_INTENT_RULE);
   return join([
     input.range.wholeProject
@@ -490,6 +522,8 @@ export interface ContinuationPromptInput {
   reported: readonly string[];
   /** Asks for P1 and P2 findings only. */
   standard?: boolean;
+  /** The focused questions of a low-yield group's reviewer (`FinderPromptInput.question`). */
+  question?: readonly YieldKind[];
 }
 
 /** Resumes the same reviewer to drain what it hasn't reported yet. */
@@ -506,9 +540,14 @@ export function continuationPrompt(input: ContinuationPromptInput): string {
   return join([
     "Keep reviewing the same change. List issues that are not yet on your list.",
     "Look again at the hunks where you found problems: bugs cluster. Then look at the hunks you marked sound with fresh eyes.",
-    input.standard
-      ? "Report only issues that the severity table ranks P1 or P2; the verifier removes false positives. Return an empty `findings` array only when nothing new remains."
-      : "Report every plausible issue; the verifier removes false positives. Return an empty `findings` array only when nothing new remains.",
+    input.question
+      ? [
+          "Report only what answers the same questions; the verifier removes false positives. Return an empty `findings` array only when nothing new remains.",
+          ...input.question.map((k) => `- ${YIELD_QUESTIONS[k]}`),
+        ].join("\n")
+      : input.standard
+        ? "Report only issues that the severity table ranks P1 or P2; the verifier removes false positives. Return an empty `findings` array only when nothing new remains."
+        : "Report every plausible issue; the verifier removes false positives. Return an empty `findings` array only when nothing new remains.",
     "",
     "Already reported:",
     input.reported.length > 0 ? input.reported.map((t) => `- ${t}`).join("\n") : "- (nothing)",
