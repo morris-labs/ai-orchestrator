@@ -3,7 +3,7 @@
 // milestone that reads the milestone's files as one feature flow.
 import { describe, expect, it } from "vitest";
 import { BuildPlanSchema, type RunState } from "@aio/contracts";
-import { milestoneFlowReviews } from "../../src/build/steps/review.js";
+import { buildReviewIntent, milestoneFlowReviews } from "../../src/build/steps/review.js";
 import { CART_DONE, REPORT, buildWorld, cartPlan, type MockResponse } from "./harness.js";
 
 /** A clean review: the Developer writes the cart total, and every reviewer finds nothing. */
@@ -157,5 +157,40 @@ describe("the milestone flow reviews", () => {
     expect(flows[1]?.brief).toContain("- AC2: The checkout charges the cart total.");
     expect(flows[0]?.brief).toContain("- src/types.mjs");
     expect(milestoneFlowReviews(BuildPlanSchema.parse(cartPlan({ size: "large" })))).toEqual([]);
+  });
+});
+
+describe("the build review run's intent", () => {
+  const plan = BuildPlanSchema.parse(
+    cartPlan({
+      ownerCriteria: [{ id: "1", text: "The total counts every item, discounted ones too." }],
+      spec: {
+        summary: "Show a total on the cart.",
+        stories: ["As a shopper, I see what I pay."],
+        edgeCases: ["An empty cart totals 0."],
+      },
+    }),
+  );
+
+  it("ranks the owner's criteria above the spec and the derived criteria", () => {
+    const text = buildReviewIntent(plan);
+    const owner = text.indexOf("The total counts every item, discounted ones too.");
+    const spec = text.indexOf("As a shopper, I see what I pay.");
+    const derived = text.indexOf("AC1: The cart reports the sum of its item prices.");
+    expect(owner).toBeGreaterThanOrEqual(0);
+    expect(spec).toBeGreaterThan(owner);
+    expect(derived).toBeGreaterThan(spec);
+    expect(text).toMatch(/derived/i);
+  });
+
+  it("reaches the run's request and its reviewers", async () => {
+    const { run, prompts } = await reviewRun(
+      cartPlan({ ownerCriteria: [{ id: "1", text: "The total counts every item." }] }),
+    );
+    expect(run?.request.intent?.source).toBe("build");
+    expect(run?.request.intent?.text).toContain("The total counts every item.");
+    expect(prompts.some((p) => p.includes("## Intent") && p.includes("counts every item"))).toBe(
+      true,
+    );
   });
 });

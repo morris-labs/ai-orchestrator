@@ -14,6 +14,7 @@ import { rename } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   EngineRunCreateSchema,
+  INTENT_TEXT_LIMIT,
   buildReviewSettings,
   type BuildPlan,
   type Escalation,
@@ -262,6 +263,38 @@ export function milestoneFlowReviews(plan: BuildPlan): FlowReview[] {
   });
 }
 
+/**
+ * The build's statement of intent for its review run: the owner's criteria
+ * first, in the owner's words, then the spec, then the derived acceptance
+ * criteria, which rank lowest. Reviewers and disprovers rank it above the
+ * code's own comments and tests, which the build wrote in the same change.
+ */
+export function buildReviewIntent(plan: BuildPlan): string {
+  const lines = [`The build "${plan.title}".`];
+  const owner = ownerCriteriaText(plan.ownerCriteria);
+  if (owner !== "") lines.push("", "Owner's criteria:", owner);
+  if (plan.spec) {
+    lines.push(
+      "",
+      "Spec, from the Analyst:",
+      plan.spec.summary,
+      ...plan.spec.stories.map((story) => `- ${story}`),
+      ...(plan.spec.edgeCases.length > 0
+        ? ["Edge cases:", ...plan.spec.edgeCases.map((c) => `- ${c}`)]
+        : []),
+    );
+  }
+  lines.push(
+    "",
+    "Derived acceptance criteria, which the planning team wrote from the above and which rank below it:",
+    ...plan.criteria.map((c) => `- ${c.id}: ${c.text}`),
+  );
+  const text = lines.join("\n");
+  return text.length > INTENT_TEXT_LIMIT
+    ? `${text.slice(0, INTENT_TEXT_LIMIT - 40)}\n[cut at the intent limit]`
+    : text;
+}
+
 /** Starts the build's review run with the run id `runId`. */
 async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Promise<void> {
   const placement = ctx.seats.place(REVIEW_FIXER_SEAT);
@@ -287,6 +320,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       modelTier: settings.modelTier,
       ...(settings.roundCap !== undefined ? { roundCap: settings.roundCap } : {}),
       ...(flows.length > 0 ? { flowReviews: flows } : {}),
+      intent: { source: "build", text: buildReviewIntent(ctx.plan) },
       build: {
         buildId: ctx.state.id,
         fixer: {

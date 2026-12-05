@@ -3,6 +3,8 @@
 import { FindingInputSchema, type Finding, type SeverityFields, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { EngineDeps, VendorAdapter } from "../../src/core.js";
+import type { GitHubClient, PrInfo } from "../../src/postpush/github.js";
+import { resolveRunIntent } from "../../src/state/intent.js";
 import { openFindings } from "../../src/state/prepush.js";
 import { verifyCandidates, verifyPending } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
@@ -226,5 +228,58 @@ describe("the owner's intent in the disprover prompt", () => {
     );
     expect(prompts[0]).not.toContain("## Intent");
     expect(prompts[0]).toMatch(/never evidence of intent/i);
+  });
+});
+
+describe("a pull request as the source of intent", () => {
+  const pr = (title: string, body: string): PrInfo => ({
+    number: 7,
+    url: "https://example.com/pr/7",
+    headRefName: "feature",
+    baseRefName: "main",
+    headSha: "a".repeat(40),
+    state: "OPEN",
+    title,
+    body,
+  });
+
+  it("reads the pull request's title and description when the run starts", async () => {
+    const asked: Array<number | string> = [];
+    const github = {
+      viewPr: async (_repo: string, selector: number | string) => {
+        asked.push(selector);
+        return pr("Count from the last completion", "Editing N keeps the last completion.");
+      },
+    } as unknown as GitHubClient;
+    const { ctx } = await makeRun({
+      request: { prNumber: 7, intent: { source: "pull_request" } },
+      deps: { github },
+    });
+    await resolveRunIntent(ctx);
+    expect(asked).toEqual([7]);
+    expect(ctx.state.request.intent).toEqual({
+      source: "pull_request",
+      text: "Count from the last completion\n\nEditing N keeps the last completion.",
+    });
+  });
+
+  it("goes on without intent, with a notice, when no pull request can be read", async () => {
+    const github = {
+      viewPr: async () => null,
+      findOpenPr: async () => null,
+    } as unknown as GitHubClient;
+    const { ctx } = await makeRun({
+      request: { intent: { source: "pull_request" } },
+      deps: { github },
+    });
+    await resolveRunIntent(ctx);
+    expect(ctx.state.request.intent?.text).toBeUndefined();
+    expect(ctx.state.notices?.join(" ")).toMatch(/no pull request/i);
+  });
+
+  it("leaves an owner's text alone", async () => {
+    const { ctx } = await makeRun({ request: { intent: { source: "owner", text: "Keep it." } } });
+    await resolveRunIntent(ctx);
+    expect(ctx.state.request.intent).toEqual({ source: "owner", text: "Keep it." });
   });
 });

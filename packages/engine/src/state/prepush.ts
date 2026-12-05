@@ -41,9 +41,11 @@ import {
   warnLeftovers,
   type MergeOutput,
 } from "./steps.js";
+import { resolveRunIntent } from "./intent.js";
 
 /** Runs the preflight: the baseline of the policy's tests and lint. */
 export async function stagePreflight(ctx: RunContext): Promise<void> {
+  await resolveRunIntent(ctx);
   let preflight = await ctx.store.readJson<{ baseline: unknown }>("preflight.json");
   if (!preflight) {
     const baseline = await runGate(ctx.policy, {

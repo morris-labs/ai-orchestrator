@@ -1006,6 +1006,69 @@ describe("the release ready step", () => {
     );
     expect(body).toMatch(/## Review follow-ups[\s\S]*cybersecurity/);
   });
+
+  it("lists the review run's intent questions in the pull request for a person", async () => {
+    const origin = originPath();
+    const world = await buildWorld({
+      steps: BUILD_PIPELINE,
+      review: true,
+      release: true,
+      github: new FakeGitHub(origin),
+    });
+    releaseProject(world, origin);
+    const question =
+      "The owner's criterion says the total counts quantity; the code and its own test sum prices only. Which is meant?";
+    const asks: MockResponse = {
+      match: "[Dd]isprove",
+      output: {
+        verdicts: [
+          {
+            id: "F-0001",
+            verdict: "intent_question",
+            question,
+            verification: "code-reading",
+            evidence: "cart.test.mjs asserts the sum of prices.",
+          },
+        ],
+        verdict: "intent_question",
+        question,
+        verification: "code-reading",
+        evidence: "cart.test.mjs asserts the sum of prices.",
+      },
+    };
+    const finder: MockResponse = {
+      times: 1,
+      output: {
+        findings: [
+          {
+            impact: "wrong_result",
+            reach: "default_path",
+            kind: "product_bug",
+            title: "total() ignores item quantity",
+            file: "src/cart.mjs",
+            lines: [1, 3],
+            failure_case: "A cart with one item of price 2 and quantity 3 totals 2 instead of 6.",
+            category: "correctness",
+            introduced: true,
+          },
+        ],
+      },
+    };
+    world.script({
+      codex: [TEST_ENGINEER, SCRIBE, asks, finder, CLEAN_REVIEW],
+      claude: [FINAL_GATE_LEGACY_FIX, DEVELOPER, asks, finder, CLEAN_REVIEW],
+    });
+
+    await world.start("cart-total", releasePlan(false));
+    const state = await world.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "release_ready", status: "finished" });
+    const body = world.file("cart-total", "release/pull-request.md");
+    expect(body).toMatch(
+      /## Review intent questions\n[\s\S]*- \[ \] F-\d{4} \(P2\) `src\/cart\.mjs:1-3`: total\(\) ignores item quantity/,
+    );
+    expect(body).toContain(question);
+  });
 });
 
 /** A browser-style check for AC3 that passes once the cart total exists. */

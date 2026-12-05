@@ -61,6 +61,7 @@ import type {
   RunState,
   StopReason,
 } from "@aio/contracts";
+import { waitsForPerson } from "@aio/contracts";
 import { RunCancelled, describeError } from "../../calls/index.js";
 import type { GateCommandResult } from "../../gate/gate.js";
 import { untrusted } from "../../prompts/templates.js";
@@ -425,14 +426,15 @@ async function runScribe(ctx: BuildContext, baseline: TestBaseline): Promise<Don
 
 /**
  * The build's review run findings that wait for a person: no vendor would
- * check them, so the run ended clean with follow-ups.
+ * check them, or a disprover asked about intent, so the run ended clean
+ * with follow-ups.
  */
 async function reviewFollowUps(ctx: BuildContext): Promise<Finding[]> {
   const runs = ctx.services.reviews;
   const review = await ctx.store.readJson<{ runId: string }>(ctx.store.path("review", "run.json"));
   if (!runs || !review || !(await runs.get(review.runId))) return [];
   const pending = await runs.findings(review.runId, { verdict: "pending" });
-  return pending.filter((f) => f.followUpReason !== undefined);
+  return pending.filter(waitsForPerson);
 }
 
 /**
@@ -459,6 +461,11 @@ function followUpLine(f: Finding): string {
   return `- [ ] ${f.id} (${f.severity})${where}: ${f.title}. No vendor checked it: ${f.followUpReason ?? ""}`;
 }
 
+function intentQuestionLine(f: Finding): string {
+  const where = f.file ? ` \`${f.file}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}\`` : "";
+  return `- [ ] ${f.id} (${f.severity})${where}: ${f.title}. ${f.intentQuestion ?? ""}`;
+}
+
 function bullets(lines: readonly string[], none: string): string[] {
   return lines.length === 0 ? [none] : lines.map((line) => `- ${line}`);
 }
@@ -473,6 +480,8 @@ export function pullRequestBody(
   followUps: readonly Finding[],
   nits: readonly Finding[] = [],
 ): string {
+  const questions = followUps.filter((f) => f.intentQuestion !== undefined);
+  const unchecked = followUps.filter((f) => f.intentQuestion === undefined);
   const fixed = knownFailingLines(baseline, gate, true);
   const texts = new Map(ctx.plan.criteria.map((c) => [c.id, c.text]));
   const traced = trace.criteria.map((c) => {
@@ -514,14 +523,24 @@ export function pullRequestBody(
     "",
     ...bullets(flakyLines(baseline), "None."),
     "",
-    ...(followUps.length === 0
+    ...(questions.length === 0
+      ? []
+      : [
+          "## Review intent questions",
+          "",
+          "For each of these findings, the code and its own tests or comments agree, but a higher source of intent, such as the owner's criteria, says otherwise. Decide which behavior is meant before you merge.",
+          "",
+          ...questions.map(intentQuestionLine),
+          "",
+        ]),
+    ...(unchecked.length === 0
       ? []
       : [
           "## Review follow-ups",
           "",
           "The review run reported these findings, and no vendor would check them. Check each one before you merge.",
           "",
-          ...followUps.map(followUpLine),
+          ...unchecked.map(followUpLine),
           "",
         ]),
     ...(nits.length === 0
