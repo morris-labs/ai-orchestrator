@@ -47,7 +47,9 @@ class UpgradeInstallTest(unittest.TestCase):
         result, calls = self.run_hook(previous='')
         self.assertEqual(result.returncode, 0)
         self.assertIn('enable --now aio-server', result.stdout)
-        self.assertEqual(calls, '')
+        # A fresh install restarts no user's server. On a host with systemd,
+        # it only reloads units so aio.slice loads.
+        self.assertIn(calls, ('', 'systemctl daemon-reload\n'))
 
 
 class CheckoutUpgradeTest(unittest.TestCase):
