@@ -621,6 +621,13 @@ export const BuildPlanSchema = z
      * Absent rather than empty, so that a plan without them keeps its hash.
      */
     ownerCriteria: z.array(OwnerCriterionSchema).optional(),
+    /**
+     * The owner's brief, word for word: the request as the owner wrote it,
+     * given at planning. The Brief tester reads it beside the owner's
+     * criteria. Absent rather than empty, so that a plan without it keeps
+     * its hash.
+     */
+    ownerBrief: z.string().min(1).optional(),
     criteria: z.array(BuildCriterionSchema).min(1),
     /** The Architect's architecture, in Markdown. */
     architecture: z.string().min(1).nullable().default(null),
@@ -706,6 +713,8 @@ export interface BuildPlanExtras {
    */
   commands: Partial<z.input<typeof BuildCommandsSchema>>;
   issue?: BuildIssueInput | null;
+  /** The owner's brief, word for word, or absent. */
+  ownerBrief?: string;
   push?: boolean | null;
 }
 
@@ -731,6 +740,7 @@ export function draftBuildPlan(
     recommendation: spec.recommendation,
     flow: null,
     ...(spec.ownerCriteria.length > 0 ? { ownerCriteria: spec.ownerCriteria } : {}),
+    ...(extras.ownerBrief ? { ownerBrief: extras.ownerBrief } : {}),
     criteria: spec.criteria,
     architecture: design.architecture,
     sharedFiles: design.sharedFiles,

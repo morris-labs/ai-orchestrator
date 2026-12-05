@@ -275,8 +275,11 @@ function confinable(plan: Pick<BuildPlan, "placements" | "singleVendor">): boole
 // ---------------------------------------------------------------------------
 // The brief
 
-/** The text of the brief: the owner's criteria, one line each, and the issue. */
-export function briefText(plan: BuildPlan): string {
+/** The heading over the owner's brief in `BRIEF.md`. */
+const OWNER_BRIEF_HEADING = "## The owner's brief, word for word";
+
+/** The lines of the brief before the owner's brief, if the plan has one. */
+function briefHead(plan: BuildPlan): string[] {
   const lines = [
     `# Brief: ${plan.title}`,
     "",
@@ -287,7 +290,24 @@ export function briefText(plan: BuildPlan): string {
   if (plan.issue) {
     lines.push("", `The build started from issue ${plan.issue.repository}#${plan.issue.number}.`);
   }
-  return `${lines.join("\n")}\n`;
+  if (plan.ownerBrief) lines.push("", OWNER_BRIEF_HEADING, "");
+  return lines;
+}
+
+/** The owner's brief as lines, without its final line break. */
+function ownerBriefLines(plan: BuildPlan): string[] {
+  return plan.ownerBrief
+    ? plan.ownerBrief.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n")
+    : [];
+}
+
+/**
+ * The text of the brief: the owner's criteria, one line each, the issue,
+ * and the owner's brief word for word. The criteria come first, so their
+ * line numbers never depend on the owner's brief.
+ */
+export function briefText(plan: BuildPlan): string {
+  return `${[...briefHead(plan), ...ownerBriefLines(plan)].join("\n")}\n`;
 }
 
 /** The brief line of each owner's criterion, by ID, counted from 1. */
@@ -295,13 +315,29 @@ export function criterionLines(plan: BuildPlan): Map<string, number> {
   return new Map((plan.ownerCriteria ?? []).map((c, i) => [c.id, 5 + i]));
 }
 
-/** The first and last line of `L5` or `L5-7`, or `null` for any other text. */
-export function parseBriefLines(text: string): [number, number] | null {
-  const match = /^L(\d+)(?:\s*-\s*L?(\d+))?$/.exec(text.trim());
-  if (!match) return null;
-  const first = Number(match[1]);
-  const last = match[2] === undefined ? first : Number(match[2]);
-  return first >= 1 && last >= first ? [first, last] : null;
+/** The first and last brief line of the owner's brief, or `null` without one. */
+export function ownerBriefRange(plan: BuildPlan): [number, number] | null {
+  const lines = ownerBriefLines(plan);
+  if (lines.length === 0) return null;
+  const first = briefHead(plan).length + 1;
+  return [first, first + lines.length - 1];
+}
+
+/**
+ * The line ranges of `L5`, `L5-7`, or a comma-separated list of them such
+ * as `L5, L11-12`, or `null` for any other text.
+ */
+export function parseBriefLines(text: string): Array<[number, number]> | null {
+  const ranges: Array<[number, number]> = [];
+  for (const part of text.split(",")) {
+    const match = /^L(\d+)(?:\s*-\s*L?(\d+))?$/.exec(part.trim());
+    if (!match) return null;
+    const first = Number(match[1]);
+    const last = match[2] === undefined ? first : Number(match[2]);
+    if (first < 1 || last < first) return null;
+    ranges.push([first, last]);
+  }
+  return ranges.length > 0 ? ranges : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +666,29 @@ async function checkAuthorRound(ctx: BuildContext, output: Record<string, unknow
   const lines = criterionLines(ctx.plan);
   const briefLength = briefText(ctx.plan).split("\n").length - 1;
   const owner = new Set(lines.keys());
+  const owned = ownerBriefRange(ctx.plan);
+  /** Why a test's criteria and brief lines don't trace to the brief, or `null`. */
+  const traceProblem = (test: BriefTest, ranges: Array<[number, number]>): string | null => {
+    // A line of the owner's brief that no criterion states is optional to
+    // cover, but a test without a criterion must check one.
+    if (test.criteria.length === 0) {
+      if (!owned) return "names no owner's criterion.";
+      return ranges.some(([first, last]) => first <= owned[1] && last >= owned[0])
+        ? null
+        : `names no owner's criterion, and its brief lines ${test.briefLines} hold no line of the owner's brief (L${owned[0]} to L${owned[1]}).`;
+    }
+    const unknown = test.criteria.filter((id) => !owner.has(id));
+    if (unknown.length > 0) {
+      return `names ${unknown.join(", ")}, which isn't an owner's criterion: ${[...owner].join(", ")}.`;
+    }
+    const outside = test.criteria.filter((id) => {
+      const line = lines.get(id) ?? 0;
+      return !ranges.some(([first, last]) => line >= first && line <= last);
+    });
+    return outside.length > 0
+      ? `names brief lines ${test.briefLines}, which don't include criterion ${outside.map((id) => `${id} (L${lines.get(id)})`).join(", ")}.`
+      : null;
+  };
   if (!Array.isArray(output.tests)) problems.push("The report has no list of tests.");
   const adapter = strings(output.adapter);
   if (adapter.length === 0) problems.push("The report names no adapter file.");
@@ -663,32 +722,16 @@ async function checkAuthorRound(ctx: BuildContext, output: Record<string, unknow
       continue;
     }
     seen.add(test.id);
-    if (test.criteria.length === 0) {
-      problems.push(`${named} names no owner's criterion.`);
-      continue;
-    }
-    const unknown = test.criteria.filter((id) => !owner.has(id));
-    if (unknown.length > 0) {
+    const ranges = parseBriefLines(test.briefLines);
+    if (!ranges || ranges.some(([, last]) => last > briefLength)) {
       problems.push(
-        `${named} names ${unknown.join(", ")}, which isn't an owner's criterion: ${[...owner].join(", ")}.`,
+        `${named} names brief lines ${test.briefLines}, which aren't lines of ${BRIEF_NAME} (1 to ${briefLength}), written as L5, L5-7, or a list such as L5, L9-10.`,
       );
       continue;
     }
-    const range = parseBriefLines(test.briefLines);
-    if (!range || range[1] > briefLength) {
-      problems.push(
-        `${named} names brief lines ${test.briefLines}, which aren't lines of ${BRIEF_NAME} (1 to ${briefLength}), written as L5 or L5-7.`,
-      );
-      continue;
-    }
-    const outside = test.criteria.filter((id) => {
-      const line = lines.get(id) ?? 0;
-      return line < range[0] || line > range[1];
-    });
-    if (outside.length > 0) {
-      problems.push(
-        `${named} names brief lines ${test.briefLines}, which don't include criterion ${outside.map((id) => `${id} (L${lines.get(id)})`).join(", ")}.`,
-      );
+    const trace = traceProblem(test, ranges);
+    if (trace) {
+      problems.push(`${named} ${trace}`);
       continue;
     }
     if (!insideFolder(test.file) || adapter.includes(test.file)) {
@@ -1092,13 +1135,13 @@ async function fixTask(
   const failing = authored.tests.filter((t) => run.tests.some((r) => r.id === t.id && !r.passed));
   const details: string[] = [];
   for (const test of failing) {
-    const range = parseBriefLines(test.briefLines);
+    const ranges = parseBriefLines(test.briefLines) ?? [];
     const source = (await readText(join(suiteDir(ctx), test.file))) ?? "";
     const result = run.tests.find((r) => r.id === test.id);
     details.push(
       "",
       `${test.name}, in ${join(suiteDir(ctx), test.file)}:`,
-      ...(range ? brief.slice(range[0] - 1, range[1]).map((l) => `> ${l}`) : []),
+      ...ranges.flatMap(([first, last]) => brief.slice(first - 1, last).map((l) => `> ${l}`)),
       "",
       untrusted(`${source}\n\nOutput:\n${result?.outputTail ?? ""}`),
     );

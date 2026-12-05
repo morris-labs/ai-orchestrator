@@ -759,15 +759,20 @@ The step has three parts, and each saves its record under `brief-tests/`
 as it goes, so a restarted engine continues from the last finished part:
 
 1. **The suite.** The engine writes `brief-tests/brief.md`: the owner's
-   criteria, word for word, one numbered line each. The Brief tester writes
+   criteria, word for word, one numbered line each, and then the owner's
+   brief, word for word, when the plan has one in its `ownerBrief` field.
+   The Project manager gives the owner's brief at planning with
+   `aio-build plan SLUG analyst BRIEF_FILE --owner-brief FILE`. The Brief tester writes
    a black-box suite from it, in Node.js unless the brief names another
    product kind: test files, and adapter files whose functions throw an
    error that starts with `BRIEF_ADAPTER_UNFILLED`. Every app-specific
    detail, such as a label or a route, goes in the adapter. The engine
    checks each round, up to three rounds:
    - Each test names its owner's criteria and the brief lines it checks,
-     such as `L5-6`. The lines must include a line of each criterion it
-     names, and the test file must name the test's ID.
+     such as `L5-6` or `L5, L11-12`. The lines must include a line of each
+     criterion it names, and the test file must name the test's ID. A test
+     that names no criterion must cite a line of the owner's brief: a rule
+     the brief states but no criterion does is optional to cover.
    - Each owner's criterion has at least one test.
    - The red check: the engine clones the build base into a temporary
      folder and runs each test against it with the adapter unfilled. Each

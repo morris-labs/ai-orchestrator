@@ -212,7 +212,10 @@ The team path, in order:
 
 1. Analyst: write the brief in your own words, but paste the owner's
    criteria word for word, then
-   `aio-build plan SLUG analyst BRIEF_FILE [--issue OWNER/NAME#NUMBER] [--base REF]`.
+   `aio-build plan SLUG analyst BRIEF_FILE [--issue OWNER/NAME#NUMBER] [--owner-brief FILE] [--base REF]`.
+   When the owner wrote the request out, save it unchanged to a file and
+   pass it as `--owner-brief`: the build keeps it word for word, and the
+   Brief tester writes tests from it beside the owner's criteria.
    The seats read the code in a checkout at the build's base. When the
    build starts from anything other than the project checkout's `HEAD`,
    such as your box's branch or a tag, pass it as `--base` on this first

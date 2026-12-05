@@ -25,6 +25,13 @@ section's heading must have the form `## [X.Y.Z]`.
   the repository, with no shell, and can't read the repository, the build
   worktree, or the build directory. Only the Claude adapter takes a
   confined call; the Codex and Copilot adapters refuse one.
+- The `aio-build plan` command takes `--owner-brief FILE`: the owner's
+  request, word for word. The build plan keeps it in its `ownerBrief`
+  field, every planning seat reads it, and the Brief tester gets it with
+  numbered lines after the owner's criteria. Every criterion still needs a
+  test; a line of the owner's brief that no criterion states is optional to
+  cover, and a test can cite it without naming a criterion. A test's brief
+  lines can be a list, such as `L5, L11-12`.
 - The build plan's `briefTests` field set to `false` skips the brief tests.
   The plan-approval check refuses a plan that places the Brief tester on a
   vendor that can't confine it.

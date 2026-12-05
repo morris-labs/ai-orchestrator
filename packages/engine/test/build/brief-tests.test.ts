@@ -394,4 +394,95 @@ describe("the brief tests step", () => {
     expect(adapters[1]?.prompt).toContain("cartTotal reads the wrong module.");
     expect(calls(world, "Task brief-fix")).toHaveLength(2);
   });
+
+  it("gives the Brief tester the owner's brief word for word, and takes tests traced to its lines", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    const slug = "brief-text";
+    const ownerBrief = "# Cart\n\nShoppers see one total.\nAn empty cart shows 0.\n";
+    // Lines 1 to 5 hold the criteria, then a blank line, a heading, and a blank line.
+    const empty = [
+      "// BT-02 [brief L12] an empty cart totals 0",
+      'import assert from "node:assert/strict";',
+      'import { cartTotal } from "./adapter.mjs";',
+      "assert.equal(await cartTotal([]), 0);",
+      'console.log("ok");',
+      "",
+    ].join("\n");
+    world.script({
+      claude: [
+        developer(CART_QTY),
+        author({
+          output: {
+            summary: "Two tests.",
+            setup: [],
+            adapter: ["adapter.mjs"],
+            tests: [
+              { ...BT01_ENTRY, briefLines: "L5, L11" },
+              {
+                id: "BT-02",
+                name: "BT-02 [brief L12] an empty cart totals 0",
+                file: "bt-02.test.mjs",
+                criteria: [],
+                briefLines: "L12",
+                command: "node bt-02.test.mjs",
+              },
+            ],
+          },
+          writeFiles: {
+            "adapter.mjs": STUB_ADAPTER,
+            "bt-01.test.mjs": BT01,
+            "bt-02.test.mjs": empty,
+          },
+        }),
+      ],
+      codex: [adapter(world, slug)],
+    });
+    await world.start(slug, plan({ ownerBrief }));
+    const state = await world.waitFor(slug, (s) => s.step === "review" || s.status !== "running");
+    expect(state.step).toBe("review");
+    const brief = world.file(slug, "brief-tests/brief.md").split("\n");
+    expect(brief.slice(5, 12)).toEqual([
+      "",
+      "## The owner's brief, word for word",
+      "",
+      "# Cart",
+      "",
+      "Shoppers see one total.",
+      "An empty cart shows 0.",
+    ]);
+    const [call] = calls(world, "You are the Brief tester");
+    expect(call?.prompt).toContain("brief lines");
+    expect(JSON.parse(world.file(slug, "brief-tests/result.json")).tests).toEqual([
+      expect.objectContaining({ id: "BT-01", briefLines: "L5, L11", passed: true }),
+      expect.objectContaining({ id: "BT-02", criteria: [], briefLines: "L12", passed: true }),
+    ]);
+  });
+
+  it("refuses a test that names no criterion and cites no line of the owner's brief", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    const slug = "brief-untraced";
+    world.script({
+      claude: [
+        developer(CART_QTY),
+        author({
+          output: {
+            summary: "One untraced test.",
+            setup: [],
+            adapter: ["adapter.mjs"],
+            tests: [BT01_ENTRY, { ...BT01_ENTRY, id: "BT-02", criteria: [], briefLines: "L3" }],
+          },
+          writeFiles: {
+            "adapter.mjs": STUB_ADAPTER,
+            "bt-01.test.mjs": `${BT01}// BT-02\n`,
+          },
+        }),
+      ],
+    });
+    await world.start(slug, plan({ ownerBrief: "Shoppers see one total.\n" }));
+    await world.waitFor(slug, (s) => s.status === "waiting_escalation");
+    const round = JSON.parse(world.file(slug, "brief-tests/author/round-1.json"));
+    expect(round.check.problems).toContain(
+      "Test BT-02 names no owner's criterion, and its brief lines L3 hold no line of the owner's brief (L9 to L9).",
+    );
+  });
 });

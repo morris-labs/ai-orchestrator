@@ -40,7 +40,7 @@ export const MEETING_TIMEOUT_MS = 8 * 60 * 60_000;
 
 export const BUILD_USAGE = `Usage:
   aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR]
-                 [--base REF] [--json]
+                 [--owner-brief FILE] [--base REF] [--json]
   aio-build meet SLUG BRIEF_FILE [--members SEAT,...] [--proposer SEAT] [--rounds N]
                  [--base REF] [--json]
   aio-build meeting-post SLUG MEETING POST_FILE [--json]
@@ -186,6 +186,11 @@ Options:
                  the Critic, runs as a fresh agent on it instead. The freeze
                  writes it into the build plan's singleVendor. Once set, it
                  can't change.
+  --owner-brief FILE
+                 The owner's brief, word for word: the request as the owner
+                 wrote it ("-" reads standard input). The build plan keeps
+                 it, and the Brief tester writes tests from it beside the
+                 owner's criteria. A later plan call replaces it.
   --members SEAT,...
                  The seats that reply in a meeting. Default: critic. The
                  Critic runs on a vendor other than the proposer's, or with
@@ -274,6 +279,7 @@ export type BuildCommand =
       briefFile: string;
       issue: BuildIssueInput | null;
       singleVendor: Vendor | null;
+      ownerBriefFile: string | null;
       base: string | null;
       json: boolean;
     }
@@ -345,7 +351,7 @@ const KINDS = new Set([
 
 /** The options each request takes, beyond `--json`. */
 const OPTIONS: Record<string, readonly string[]> = {
-  plan: ["--issue", "--single-vendor", "--base"],
+  plan: ["--issue", "--single-vendor", "--owner-brief", "--base"],
   meet: ["--members", "--proposer", "--rounds", "--base"],
   freeze: ["--push", "--flow"],
   start: ["--base"],
@@ -369,6 +375,7 @@ const VALUE_OPTIONS = [
   "--base",
   "--issue",
   "--single-vendor",
+  "--owner-brief",
   "--push",
   "--flow",
   "--members",
@@ -526,6 +533,7 @@ export function parseBuildArgs(argv: readonly string[]): BuildCommand {
       briefFile: positional[2] as string,
       issue: issue === undefined ? null : parseIssue(issue),
       singleVendor: single === undefined ? null : (single as Vendor),
+      ownerBriefFile: values.get("--owner-brief") ?? null,
       base: values.get("--base") ?? null,
       json,
     };
@@ -903,6 +911,22 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       ...(command.singleVendor ? { singleVendor: command.singleVendor } : {}),
       ...(command.base !== null ? { base: command.base } : {}),
     };
+    if (command.ownerBriefFile !== null) {
+      let ownerBrief: string;
+      try {
+        ownerBrief = readInput(io, command.ownerBriefFile);
+      } catch (err) {
+        io.stderr(
+          `aio-build: Can't read the owner's brief file ${command.ownerBriefFile}: ${(err as Error).message}\n`,
+        );
+        return 2;
+      }
+      if (ownerBrief.trim() === "") {
+        io.stderr(`aio-build: The owner's brief file ${command.ownerBriefFile} is empty.\n`);
+        return 2;
+      }
+      body.ownerBrief = ownerBrief;
+    }
   } else if (command.kind === "meet") {
     body = {
       ...body,

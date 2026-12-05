@@ -11,7 +11,7 @@ To ask a planning seat for its answer, write a brief to a file and run the
 following command:
 
 ```bash
-aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR] [--base REF]
+aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR] [--owner-brief OWNER_BRIEF_FILE] [--base REF]
 
 ```
 
@@ -31,6 +31,11 @@ Replace the following:
   every call on that vendor. The planning record keeps the vendor in its
   `singleVendor` field, and the engine refuses another vendor once it's
   set.
+- `OWNER_BRIEF_FILE`: a file with the owner's request word for word, as
+  the owner wrote it. The planning record and the build plan keep it in
+  their `ownerBrief` field, every planning seat reads it, and the Brief
+  tester writes tests from it beside the owner's criteria. A later request
+  with the option replaces it.
 - `REF`: the branch, tag, or commit the build starts from, such as your
   box's branch. Without it, planning keeps the base it has, or takes the
   project checkout's `HEAD` on the first request.

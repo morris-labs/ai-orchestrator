@@ -599,6 +599,7 @@ export class BuildPlanner {
       }
       this.planning.issue = request.issue;
     }
+    if (request.ownerBrief) this.planning.ownerBrief = request.ownerBrief;
     this.setSingleVendor(request.singleVendor);
     const expected = ANSWERS[request.seat];
     const { call, answer } = await this.seatTurn({
@@ -924,7 +925,7 @@ export class BuildPlanner {
    */
   private async unquoted(spec: SavedBuildSpec, brief: string): Promise<number[]> {
     if (spec.ownerCriteria.length === 0 || this.planning.issue) return [];
-    const briefs = [brief];
+    const briefs = [brief, ...(this.planning.ownerBrief ? [this.planning.ownerBrief] : [])];
     for (const call of this.planning.calls.filter((c) => c.seat === "analyst")) {
       const file = await this.store.readJson<CallFile>(this.store.path(call.file));
       if (file?.brief) briefs.push(file.brief);
@@ -943,6 +944,11 @@ export class BuildPlanner {
     if (issue) {
       parts.push(
         `The build starts from the GitHub issue ${issue.repository}#${issue.number}: ${issue.url}`,
+      );
+    }
+    if (this.planning.ownerBrief) {
+      parts.push(
+        `## Owner's brief\n\nThe owner's request, word for word. Where it and the owner's criteria differ, the criteria win.\n\n${fence(this.planning.ownerBrief)}`,
       );
     }
     const json = (label: string, value: unknown) =>
@@ -1002,6 +1008,7 @@ export class BuildPlanner {
     const draft = draftBuildPlan(spec, design, {
       commands: policyCommands(policy),
       issue: this.planning.issue,
+      ...(this.planning.ownerBrief ? { ownerBrief: this.planning.ownerBrief } : {}),
     });
     const draftPath = this.store.path(BUILD_DRAFT_FILE);
     const enginePath = this.store.path(ENGINE_DRAFT_FILE);
@@ -1067,6 +1074,9 @@ export class BuildPlanner {
       push,
       flow,
       issue: raw.issue ?? this.planning.issue,
+      ...(raw.ownerBrief === undefined && this.planning.ownerBrief
+        ? { ownerBrief: this.planning.ownerBrief }
+        : {}),
       // The owner asked for one vendor at planning, so the build runs on it too.
       ...(single !== null ? { singleVendor: single } : {}),
     });
@@ -1210,4 +1220,11 @@ function taskLimitContext(): string {
     (size) => taskLimitText(size) ?? `a ${size} build has no task limit`,
   );
   return `The plan check refuses a plan with more tasks than its size allows: ${limits.join(", ")}. The Contracts step doesn't count as a task. Plan fewer, larger tasks: each task costs a cold Developer start.`;
+}
+
+/** `text` in a Markdown fence longer than any run of backticks in it. */
+function fence(text: string): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const marks = "`".repeat(longest + 1);
+  return `${marks}text\n${text.replace(/\n$/, "")}\n${marks}`;
 }

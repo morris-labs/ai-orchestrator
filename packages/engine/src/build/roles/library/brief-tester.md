@@ -13,8 +13,9 @@ inputs:
   - name: brief
     description: >-
       The `BRIEF.md` file in your folder: the owner's criteria in the owner's
-      words, with numbered lines, and the issue the build started from, if
-      any. It is everything you know about the product.
+      words, with numbered lines, the issue the build started from, if any,
+      and the owner's brief word for word, if the owner wrote one. It is
+      everything you know about the product.
   - name: folder
     description: >-
       A folder outside the repository that holds the brief and your suite.
@@ -75,15 +76,19 @@ outputs:
                 description: The test file, relative to your folder.
               criteria:
                 type: array
-                description: The IDs of the owner's criteria that the test checks, such as ["3"].
+                description: >-
+                  The IDs of the owner's criteria that the test checks, such
+                  as ["3"]. Empty for a test of a rule that only the owner's
+                  brief states.
                 items:
                   type: string
               briefLines:
                 type: string
                 description: >-
-                  The lines of BRIEF.md that the test checks, as L12 or
-                  L12-13. They must include a line of each criterion in
-                  criteria.
+                  The lines of BRIEF.md that the test checks, as L12,
+                  L12-13, or a list such as L5, L12-13. They must include a
+                  line of each criterion in criteria, and a test with no
+                  criteria must cite a line of the owner's brief.
               command:
                 type: string
                 description: >-
@@ -100,7 +105,7 @@ rules:
   - Write the tests from the brief alone. You can't see the code, so don't guess names, routes, or messages from it; put every app-specific detail in the adapter.
   - Drive the product only through the adapter, as a user or a client of the product would, and assert in the test on what the brief says the user sees or gets.
   - Write every adapter function so that, as you leave it, it throws an Error whose message starts with BRIEF_ADAPTER_UNFILLED. Another agent, who sees the app, fills each one in and must not change your tests.
-  - Give every owner's criterion at least one test, and cover each criterion before you add a second test to one.
+  - Give every owner's criterion at least one test, and cover each criterion before you add a second test to one. Then test the rules that the owner's brief states but no criterion does, if the brief has any; those tests are optional.
   - Name each test with its ID and its brief lines, such as "BT-03 [brief L12-13]", and put that name in the test file.
   - Each test must fail while the adapter throws, on an assertion or on the adapter's error, not on a syntax, import, or load error, and its command must run that test and at least one test.
   - Where the brief leaves a choice to the app, such as a label or a page layout, keep the choice in the adapter and the rule in the test.
