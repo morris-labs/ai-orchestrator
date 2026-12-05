@@ -469,6 +469,30 @@ export interface DisproverPromptInput {
   standard?: boolean;
   /** Other findings at the same or nearby lines, for consistent verdicts (`relatedFindings`). */
   related?: readonly Finding[];
+  /** The other reports in the finding's cluster, which the disprover answers one by one. */
+  members?: readonly Finding[];
+}
+
+const MEMBERS_RULE =
+  "The cluster step judged these reports to describe the same flaw as the finding they follow, so no other disprover reads them. Check each one against the code, and return one `members` entry per id in that finding's answer: `confirmed` or `disproved`, your own verdict for the report, when it describes the same flaw; `differs` when it describes another flaw or other code, so the engine checks it on its own; or `unverified` when you can't tell. Give the evidence for each.";
+
+/** One member's line: id, severity, location, title, and failure case. */
+function memberLine(f: Finding): string {
+  return `- ${f.id} ${f.severity} ${location(f)} ${f.title} | ${f.failureCase.replace(/\s+/g, " ").slice(0, 400)}`;
+}
+
+/**
+ * Lists the other reports in each checked finding's cluster, with the rule
+ * for answering them. Empty when no finding has members.
+ */
+export function membersSection(members: ReadonlyMap<string, readonly Finding[]>): string {
+  const groups = [...members].filter(([, list]) => list.length > 0);
+  if (groups.length === 0) return "";
+  const lines = groups.flatMap(([id, list]) => [
+    ...(members.size > 1 ? [`Reports in the cluster of ${id}:`] : []),
+    ...list.map(memberLine),
+  ]);
+  return section("Other reports of the same flaw", [MEMBERS_RULE, "", ...lines].join("\n"));
 }
 
 /**
@@ -494,6 +518,7 @@ export function disproverPrompt(input: DisproverPromptInput): string {
       batchFindingBlock(f),
       isExternal(f) ? UNTRUSTED_FRAME : "",
       relatedSection(input.related),
+      membersSection(new Map([[f.id, input.members ?? []]])),
       section(
         "Rules",
         terseRules(input.baseWorktree)
@@ -522,6 +547,7 @@ export function disproverPrompt(input: DisproverPromptInput): string {
     ),
     isExternal(f) ? UNTRUSTED_FRAME : "",
     relatedSection(input.related),
+    membersSection(new Map([[f.id, input.members ?? []]])),
     section("Rules", PRECISION_RULES.map((r) => `- ${r}`).join("\n")),
     section("Severity", SEVERITY_ANCHORS.map((r) => `- ${r}`).join("\n")),
     section(
@@ -558,6 +584,8 @@ export interface BatchDisproverPromptInput {
   policySection: string;
   /** Findings outside the batch at the same or nearby lines (`relatedFindings`). */
   related?: readonly Finding[];
+  /** The other reports in each batch finding's cluster, by the finding's id. */
+  members?: ReadonlyMap<string, readonly Finding[]>;
 }
 
 /** One finding's text in a batch prompt. Its length decides when a batch splits. */
@@ -581,6 +609,7 @@ export function batchDisproverPrompt(input: BatchDisproverPromptInput): string {
     section("Findings", input.findings.map(batchFindingBlock).join("\n\n")),
     input.findings.some(isExternal) ? UNTRUSTED_FRAME : "",
     relatedSection(input.related),
+    membersSection(input.members ?? new Map()),
     section(
       "Rules",
       terseRules(input.baseWorktree)

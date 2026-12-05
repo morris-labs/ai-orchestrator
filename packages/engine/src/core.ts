@@ -226,6 +226,20 @@ export const VerifyOutputSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * A verdict for each other report in the finding's cluster: `differs` when
+   * the report describes another flaw, so the engine checks it on its own.
+   * A member the answer leaves out takes the finding's verdict.
+   */
+  members: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        verdict: z.enum(["confirmed", "disproved", "unverified", "differs"]),
+        evidence: z.string().default(""),
+      }),
+    )
+    .optional(),
 });
 export type VerifyOutput = z.infer<typeof VerifyOutputSchema>;
 

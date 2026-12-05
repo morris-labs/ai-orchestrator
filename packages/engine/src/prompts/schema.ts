@@ -100,6 +100,22 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
         },
       ],
     },
+    members: {
+      type: "array",
+      description: "One entry per other report in the finding's cluster, when it has any.",
+      items: {
+        type: "object",
+        required: ["id", "verdict", "evidence"],
+        properties: {
+          id: { type: "string", description: "The other report's id." },
+          verdict: {
+            enum: ["confirmed", "disproved", "unverified", "differs"],
+            description: "differs when the report describes another flaw or other code.",
+          },
+          evidence: { type: "string", description: "What you read for this report." },
+        },
+      },
+    },
   },
 } as const;
 

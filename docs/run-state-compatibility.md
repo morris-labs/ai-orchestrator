@@ -30,7 +30,7 @@ Version 4 adds a run's budget and its stop-after stage to the request, the
 unchanged. An engine that knows only version 3 refuses a version 4 run, so it
 can't resume a run without the budget that bounds it.
 
-The cluster step before verify adds the `clusters` and `clustered` fields to
+The cluster step before verify adds the `clusters`, `clustered`, and `split` fields to
 a round's `verify-batches.json` and `sweep-verify-batches.json` files, and
 records each member's representative in the finding's existing `duplicateOf`
 field. Both fields are optional, so the state version doesn't change: a plan

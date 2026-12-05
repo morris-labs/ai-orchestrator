@@ -85,6 +85,7 @@ import {
 import {
   FALLBACK_ORDER,
   chooseDisprover,
+  decideVerdict,
   judgeAnswer,
   verifyFinding,
   type VerifyResult,
@@ -1034,6 +1035,11 @@ export interface VerifyBatchPlan {
   clusters?: VerifyCluster[];
   /** The ids the cluster step placed. Absent in plans saved before the cluster step. */
   clustered?: string[];
+  /**
+   * Members a disprover found to report another flaw, or couldn't judge, so
+   * each is checked on its own. Absent when none.
+   */
+  split?: string[];
 }
 
 function planFile(stageFile: string): string {
@@ -1273,15 +1279,18 @@ async function markDuplicates(
 }
 
 /**
- * Gives each duplicate its primary's outcome. A primary with no verdict leaves
- * its duplicate pending, or flagged like itself, and the next round looks again.
+ * Gives each cluster member that no disprover answered its representative's
+ * outcome. A representative with no verdict leaves its member pending, or
+ * flagged like itself, and the next round looks again.
  */
 async function followPrimaries(
   ctx: RunContext,
   duplicates: Readonly<Record<string, string>>,
+  answered: ReadonlySet<string> = new Set(),
 ): Promise<VerifyResult[]> {
   const out: VerifyResult[] = [];
   for (const [id, primaryId] of Object.entries(duplicates)) {
+    if (answered.has(id)) continue;
     const finding = ctx.findingById(id);
     const primary = ctx.findingById(primaryId);
     if (!finding || !primary || finding.verdict !== "pending") continue;
@@ -1299,7 +1308,7 @@ async function followPrimaries(
     }
     const last = [...primary.history].reverse().find((h) => h.verdict === primary.verdict);
     if (!last || last.actor.kind !== "agent" || last.actor.role !== "disprover") continue;
-    const evidence = `The same root cause as ${primary.id}, whose disprover verdict applies to its whole cluster. ${primary.evidence}`;
+    const evidence = `The same root cause as ${primary.id}: the disprover call for that finding gave no verdict for this finding, so it takes that finding's verdict. ${primary.evidence}`;
     const verdict = primary.verdict as "confirmed" | "disproved";
     await ctx.setVerdict(finding, verdict, last.actor, evidence, {
       ...(primary.verification ? { verification: primary.verification } : {}),
@@ -1345,6 +1354,112 @@ function asApplied(result: VerifyResult, finding: Finding): VerifyResult {
   };
 }
 
+/** The keys a representative's disprover call can have saved its answer under. */
+function verifyCallKeys(plan: VerifyBatchPlan, id: string): string[] {
+  const batch = plan.batches.find((b) => b.ids.includes(id));
+  const bases = [...(batch ? [`verify-batch-${batchKey(batch.ids)}`] : []), `verify-${id}`];
+  return bases.flatMap((key) => [key, `${key}-small`, `${key}-claude`]);
+}
+
+/** A representative's saved answer, with the call that gave it. */
+async function savedAnswer(
+  ctx: RunContext,
+  plan: VerifyBatchPlan,
+  id: string,
+): Promise<{ key: string; outcome: AgentOutcome<unknown>; answer: VerifyOutput } | null> {
+  for (const key of verifyCallKeys(plan, id)) {
+    const outcome = await ctx.savedCall<VerifyOutput | VerifyBatchOutput>(key);
+    if (!outcome) continue;
+    const output = outcome.output;
+    const answer =
+      "verdicts" in output ? output.verdicts.find((v) => v.id === id) : (output as VerifyOutput);
+    if (answer) return { key, outcome, answer };
+  }
+  return null;
+}
+
+/**
+ * Applies the verdicts a representative's disprover call gave its cluster's
+ * members, from the saved call, so a resumed stage applies them too. Each
+ * verdict names the call. A member the disprover found to describe another
+ * flaw, or couldn't judge, leaves the cluster to be checked on its own, and a
+ * floor bypass that came from the cluster goes with it. A member the answer
+ * leaves out isn't answered here, and takes its representative's verdict.
+ */
+async function memberVerdicts(
+  ctx: RunContext,
+  plan: VerifyBatchPlan,
+  stageFile: string,
+  apply: (finding: Finding, result: VerifyResult) => Promise<VerifyResult>,
+  noBase: boolean,
+): Promise<{ results: VerifyResult[]; split: Finding[]; answered: Set<string> }> {
+  const results: VerifyResult[] = [];
+  const split: Finding[] = [];
+  const answered = new Set<string>();
+  const saved = new Map<string, Awaited<ReturnType<typeof savedAnswer>>>();
+  for (const [id, repId] of Object.entries(plan.duplicates)) {
+    const member = ctx.findingById(id);
+    if (!member || member.verdict !== "pending") continue;
+    if (!saved.has(repId)) saved.set(repId, await savedAnswer(ctx, plan, repId));
+    const found = saved.get(repId);
+    const entry = found?.answer.members?.find((m) => m.id === id);
+    if (!found || !entry) continue;
+    answered.add(id);
+    const decision =
+      entry.verdict === "differs"
+        ? null
+        : decideVerdict(
+            {
+              verdict: entry.verdict,
+              verification: "code-reading",
+              evidence: entry.evidence,
+              presentAtBase: found.answer.presentAtBase,
+              script: null,
+            },
+            null,
+            null,
+            found.outcome.toolErrors ?? [],
+            noBase,
+          );
+    if (!decision || decision.verdict === "unverified") {
+      delete plan.duplicates[id];
+      plan.split = [...(plan.split ?? []), id];
+      for (const c of plan.clusters ?? []) c.members = c.members.filter((m) => m !== id);
+      delete member.duplicateOf;
+      if (member.floorBypassReason === clusterBypassReason(repId)) delete member.floorBypassReason;
+      await ctx.emit({
+        type: "finding.changed",
+        runId: ctx.state.id,
+        finding: structuredClone(member),
+        previousVerdict: member.verdict,
+      });
+      split.push(member);
+      continue;
+    }
+    const evidence = `The disprover call \`${found.key}\` for ${repId} checked this finding as another report in its cluster. ${decision.evidence}`;
+    results.push(
+      await apply(member, {
+        findingId: id,
+        vendor: found.outcome.vendor,
+        model: found.outcome.model,
+        decision: { ...decision, evidence },
+        tipRun: null,
+        baseRun: null,
+      }),
+    );
+  }
+  if (split.length > 0) {
+    await ctx.store.writeJson(planFile(stageFile), plan);
+    await ctx.persist();
+    const ids = split.map((f) => f.id).join(", ");
+    await addNotice(
+      ctx,
+      `A disprover found that ${ids} ${split.length === 1 ? "doesn't report" : "don't report"} the same flaw as ${split.length === 1 ? "its cluster" : "their clusters"}, or couldn't tell, so each is checked on its own.`,
+    );
+  }
+  return { results, split, answered };
+}
+
 /**
  * Verifies every pending finding at or above the verification floor with a
  * disprover from another vendor. The rest stay pending and labeled.
@@ -1364,11 +1479,11 @@ export async function verifyCandidates(ctx: RunContext): Promise<Finding[]> {
 export async function verifyPending(ctx: RunContext, stageFile: string): Promise<VerifyResult[]> {
   const plan = await planClusters(ctx, stageFile);
   const pending = await verifyCandidates(ctx);
-  /** The other reports of a representative's flaw, which its disprover reads first. */
+  /** The pending reports in a representative's cluster, which its disprover answers one by one. */
   const membersOf = (f: Finding): Finding[] =>
     Object.entries(plan.duplicates).flatMap(([id, rep]) => {
       const member = rep === f.id ? ctx.findingById(id) : undefined;
-      return member ? [member] : [];
+      return member?.verdict === "pending" ? [member] : [];
     });
   const reviewRange = await ctx.ensureReviewRange();
   const repoPath = pending.length > 0 ? await readOnlyRepo(ctx) : ctx.state.request.repoPath;
@@ -1462,7 +1577,8 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     try {
       result = await verifyFinding(finding, vendor, {
         ...deps(finding.id),
-        related: [...membersOf(finding), ...relatedFindings([finding], ctx.findings)],
+        related: relatedFindings([finding], ctx.findings),
+        members: membersOf(finding),
         ...(runDepth(ctx.state.request) === "standard" ? { standard: true } : {}),
         scratchDirFor: (id) => ctx.store.scratchDir(id),
         timeoutMs: ctx.timeouts.disprover,
@@ -1518,7 +1634,8 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     const prompt = batchDisproverPrompt({
       range: verificationRange,
       findings,
-      related: [...findings.flatMap(membersOf), ...relatedFindings(findings, ctx.findings)],
+      related: relatedFindings(findings, ctx.findings),
+      members: new Map(findings.map((f) => [f.id, membersOf(f)])),
       scratchDir,
       baseWorktree: baseDir,
       policySection: policyPromptSection(ctx.policy, files.length > 0 ? files : undefined),
@@ -1591,31 +1708,51 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     }
     return results;
   };
-  let results: Array<VerifyResult | null>;
-  if (runDepth(ctx.state.request) === "standard") {
-    await planBatchesFor(ctx, pending, stageFile, plan);
-    const slot = slotLimiter(ctx.state.request.concurrency ?? VERIFY_CONCURRENCY);
-    const perBatch = await Promise.all(
-      plan.batches.map(async (batch) => {
-        const out = await slot(() => verifyBatch(batch));
-        if (Array.isArray(out)) return out;
-        return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
-      }),
+  /**
+   * Verifies `candidates` that are representatives: at the standard depth in
+   * the plan's batches, limited to batches that hold one of `only` when given,
+   * and otherwise one call each, most important first.
+   */
+  const pass = async (
+    candidates: readonly Finding[],
+    only?: ReadonlySet<string>,
+  ): Promise<Array<VerifyResult | null>> => {
+    if (runDepth(ctx.state.request) === "standard") {
+      await planBatchesFor(ctx, candidates, stageFile, plan);
+      const slot = slotLimiter(ctx.state.request.concurrency ?? VERIFY_CONCURRENCY);
+      const batches = only
+        ? plan.batches.filter((b) => b.ids.some((id) => only.has(id)))
+        : plan.batches;
+      const perBatch = await Promise.all(
+        batches.map(async (batch) => {
+          const out = await slot(() => verifyBatch(batch));
+          if (Array.isArray(out)) return out;
+          return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+        }),
+      );
+      return perBatch.flat();
+    }
+    return mapLimit(
+      rankedRepresentatives(ctx, candidates, plan),
+      ctx.state.request.concurrency ?? VERIFY_CONCURRENCY,
+      verifyOne,
     );
-    results = [...perBatch.flat(), ...(await followPrimaries(ctx, plan.duplicates))];
-  } else {
-    // Each representative gets its own call, most important first, and its
-    // members take its verdict, so one flaw can't get two verdicts.
-    const primaries = rankedRepresentatives(ctx, pending, plan);
-    results = [
-      ...(await mapLimit(
-        primaries,
-        ctx.state.request.concurrency ?? VERIFY_CONCURRENCY,
-        verifyOne,
-      )),
-      ...(await followPrimaries(ctx, plan.duplicates)),
-    ];
+  };
+  const results: Array<VerifyResult | null> = await pass(pending);
+  const members = await memberVerdicts(ctx, plan, stageFile, apply, base === null);
+  results.push(...members.results);
+  if (members.split.length > 0) {
+    // A split member is a representative of its own now, checked in rank order.
+    await syncFloorLabels(ctx);
+    const again = members.split.filter(
+      (f) =>
+        f.verdict === "pending" &&
+        f.unverifiedReason === undefined &&
+        f.followUpReason === undefined,
+    );
+    results.push(...(await pass(again, new Set(again.map((f) => f.id)))));
   }
+  results.push(...(await followPrimaries(ctx, plan.duplicates, members.answered)));
   const done = results.filter((r): r is VerifyResult => r !== null);
   // A resumed stage verifies only what is still pending, so the results
   // from before the restart are kept in the stage file.
@@ -1636,6 +1773,29 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
   return done;
 }
 
+/**
+ * Gives each pending cluster member below the floor the verdict a triage
+ * call gave its representative, naming the representative. A member whose
+ * representative triage didn't select stays pending and labeled, like it.
+ */
+async function followTriage(ctx: RunContext): Promise<void> {
+  for (const member of ctx.findings) {
+    if (member.verdict !== "pending" || member.duplicateOf === undefined) continue;
+    const rep = ctx.findingById(member.duplicateOf);
+    if (!rep || rep.verdict !== "confirmed" || rep.floorBypassReason !== TRIAGE_REASON) continue;
+    const last = [...rep.history].reverse().find((h) => h.verdict === "confirmed");
+    if (!last) continue;
+    member.floorBypassReason = `It reports the same flaw as ${rep.id}, which a triage call selected as real and worth fixing.`;
+    await ctx.setVerdict(
+      member,
+      "confirmed",
+      last.actor,
+      `The triage call that selected ${rep.id}, which reports the same flaw, decided this finding. ${rep.evidence}`,
+      { verification: "code-reading", introduced: member.introduced },
+    );
+  }
+}
+
 /** The recorded reason a selected finding passes the verification floor. */
 const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 
@@ -1648,9 +1808,15 @@ const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   if (ctx.state.request.readOnly || runDepth(ctx.state.request) !== "standard") return 0;
   const triaged = new Set(ctx.eng.triaged);
+  // A cluster member follows its representative's triage, so the call reads
+  // only representatives.
   const unasked = belowFloorPending(ctx).filter(
     (f) =>
-      f.severity === "P3" && !isExternal(f) && f.followUpReason === undefined && !triaged.has(f.id),
+      f.severity === "P3" &&
+      !isExternal(f) &&
+      f.followUpReason === undefined &&
+      !triaged.has(f.id) &&
+      (f.duplicateOf === undefined || !ctx.findingById(f.duplicateOf)),
   );
   if (unasked.length === 0) return 0;
   // Saved before any call, so a resumed stage keeps the same call keys.
@@ -1730,6 +1896,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     }
   }
   ctx.eng.triaged = [...ctx.eng.triaged, ...unasked.map((f) => f.id)];
+  await followTriage(ctx);
   await syncFloorLabels(ctx);
   const ids = plan.batches.flat();
   const selected = ctx.findings.filter(

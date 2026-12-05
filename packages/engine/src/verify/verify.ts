@@ -426,6 +426,8 @@ export interface VerifyDeps {
   standard?: boolean;
   /** Findings at the same or nearby lines, which the prompt lists for consistent verdicts. */
   related?: readonly Finding[];
+  /** The other reports in the finding's cluster, which the disprover answers one by one. */
+  members?: readonly Finding[];
   runner: CommandRunner;
   range: RangeInfo;
   policy: PolicyFile;
@@ -488,6 +490,7 @@ export async function verifyFinding(
     baseWorktree: baseDir,
     policySection: policyPromptSection(deps.policy, finding.file ? [finding.file] : undefined),
     ...(deps.related ? { related: deps.related } : {}),
+    ...(deps.members ? { members: deps.members } : {}),
   });
   const answer = await deps.callDisprover(vendor, finding, {
     prompt,

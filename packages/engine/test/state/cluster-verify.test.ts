@@ -3,7 +3,7 @@
 import { FindingInputSchema, type Finding, type Severity, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { EngineDeps, VendorAdapter } from "../../src/core.js";
-import { verifyPending } from "../../src/state/steps.js";
+import { triageBelowFloor, verifyPending } from "../../src/state/steps.js";
 import { CLUSTER_CALL_MIN_FINDINGS } from "../../src/verify/cluster.js";
 import { makeRun } from "./harness.js";
 
@@ -328,5 +328,149 @@ describe("a saved plan from before the cluster step", () => {
     await verifyPending(ctx, file);
     expect(prompts).toHaveLength(1);
     expect(ctx.findings.every((f) => f.verdict === "confirmed")).toBe(true);
+  });
+});
+
+/** A disprover that confirms what it checks and answers the cluster's members as `answers` says. */
+function memberAnswers(answers: Record<string, string>, seen: string[] = []): Handler {
+  return ({ prompt }) => {
+    seen.push(prompt);
+    const members = Object.entries(answers)
+      .filter(([id]) => new RegExp(`^- ${id} `, "m").test(prompt))
+      .map(([id, verdict]) => ({
+        id,
+        verdict,
+        evidence: `The code at the reported lines shows the outcome for ${id}.`,
+      }));
+    return { ...confirmed, members };
+  };
+}
+
+describe("verdicts for each cluster member", () => {
+  it("applies the representative's call's verdict to each member and records the call", async () => {
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", { verify: memberAnswers({ "F-0002": "disproved" }) }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1),
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    const [rep, disproved, omitted] = ctx.findings as [Finding, Finding, Finding];
+    expect(rep.verdict).toBe("confirmed");
+    expect(disproved.verdict).toBe("disproved");
+    expect(disproved.evidence).toContain("verify-F-0001");
+    // The answer left F-0003 out, so it takes the representative's verdict.
+    expect(omitted.verdict).toBe("confirmed");
+    expect(omitted.evidence).toMatch(/no verdict for this finding/);
+  });
+
+  it("splits a member the disprover says differs and verifies it on its own", async () => {
+    const seen: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verify: memberAnswers({ "F-0002": "differs", "F-0003": "confirmed" }, seen),
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1),
+    );
+    const file = ctx.store.roundFile(1, "verify");
+    await verifyPending(ctx, file);
+    expect(seen).toHaveLength(2);
+    const split = ctx.findings[1] as Finding;
+    expect(split.duplicateOf).toBeUndefined();
+    expect(split.verdict).toBe("confirmed");
+    expect(split.history.at(-1)?.actor).toMatchObject({ role: "disprover" });
+    expect(split.evidence).not.toContain("F-0001");
+    const plan = (await ctx.store.readJson<{ duplicates: Record<string, string> }>(
+      file.replace(/\.json$/, "-batches.json"),
+    )) as { duplicates: Record<string, string> };
+    expect(plan.duplicates["F-0002"]).toBeUndefined();
+  });
+
+  it("takes each member's verdict from a batch call at the standard depth", async () => {
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            const id = /^### (F-\d+)$/m.exec(prompt)?.[1] as string;
+            return {
+              verdicts: [
+                {
+                  id,
+                  ...confirmed,
+                  members: [
+                    {
+                      id: "F-0002",
+                      verdict: "disproved",
+                      evidence: "The guard at line 9 returns early.",
+                    },
+                  ],
+                },
+              ],
+            };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1).map((f) => ({ ...f, severity: "P2" as const })),
+      { depth: "standard" },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["confirmed", "disproved", "confirmed"]);
+  });
+
+  it("applies a saved call's member verdicts after a restart, not the fallback", async () => {
+    let calls = 0;
+    const handler = memberAnswers({ "F-0002": "disproved" });
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verify: (request) => {
+            calls += 1;
+            return handler(request);
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => emptyCart(id, 1),
+    );
+    const file = ctx.store.roundFile(1, "verify");
+    await verifyPending(ctx, file);
+    const member = ctx.findings[1] as Finding;
+    member.verdict = "pending";
+    member.history = member.history.filter((h) => h.verdict !== "disproved");
+    await verifyPending(ctx, file);
+    expect(calls).toBe(1);
+    expect(member.verdict).toBe("disproved");
+  });
+});
+
+describe("triage of a cluster below the floor", () => {
+  it("gives the members the verdict triage gives their representative", async () => {
+    const triagePrompts: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {}),
+        codex: adapter("codex", {
+          verifyBatch: ({ prompt }) => {
+            triagePrompts.push(prompt);
+            return { verdicts: [{ id: "F-0001", ...confirmed }] };
+          },
+        }),
+        claude: adapter("claude", {}),
+      },
+      (id) => emptyCart(id, 1),
+      { depth: "standard", readOnly: false },
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    await triageBelowFloor(ctx);
+    expect(triagePrompts).toHaveLength(1);
+    expect(triagePrompts[0]).not.toContain("F-0002");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["confirmed", "confirmed", "confirmed"]);
+    expect(ctx.findings[1]?.evidence).toContain("F-0001");
+    expect(ctx.findings[1]?.floorBypassReason).toBeDefined();
   });
 });

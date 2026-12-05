@@ -899,17 +899,26 @@ flaw and its reports can't get different verdicts. The step works as follows:
   stays in a cluster of its own.
 - **Representative**: the most severe finding in the cluster, then the one
   with the most reports, then the lowest ID. Each member gets `duplicateOf`
-  set to the representative's ID, and the representative's disprover reads
-  the members as other reports of its flaw. When the disprover decides, each
-  member takes the verdict, and its evidence names the representative. A run
-  notice lists every member and its representative.
+  set to the representative's ID. A run notice lists every member and its
+  representative.
+- **Member verdicts**: the representative's disprover call lists the members
+  and returns a verdict for each one in the same call. A member's evidence
+  names that call's key, such as `verify-F-0001`. A member that the
+  disprover says describes another flaw, or that it can't judge, leaves the
+  cluster and gets a disprover call of its own, in rank order and under the
+  budget. Only a member that the answer leaves out takes the representative's
+  verdict, and its evidence says so. The engine reads member verdicts from
+  the saved call, so a resumed stage applies them too.
 - **Rank order**: representatives go to disprovers by severity, then by the
   number of reports in the cluster, then by ID. When a budget ends the stage,
   the clusters left pending are the least important ones.
 - **Floor**: a member below the [verification floor](#verification-floor)
   whose representative is at or above it takes the representative's verdict,
   and its `floorBypassReason` field says why. A cluster whose representative
-  is below the floor is listed without a disprover call.
+  is below the floor is listed without a disprover call. At the `standard`
+  depth, the P3 triage call reads only representatives, and when it selects
+  one, the members take its verdict, and their evidence names the
+  representative.
 - **Resume**: the stage saves its clusters in the round's
   `verify-batches.json` file before any disprover call, and a resumed stage
   keeps them. A stage that a run saved before the cluster step existed

@@ -14,9 +14,15 @@ section's heading must have the form `## [X.Y.Z]`.
   across the run's findings. With 8 or more findings, a cheap call on a small
   model reads titles, failure cases, and locations, at most 80 findings each,
   and links reports of one flaw across files. The cluster's most severe
-  finding is its representative; each member records it in `duplicateOf`,
-  takes its verdict, and names it in its evidence. A member of another
-  category stays apart. The stage saves its clusters in the round's
+  finding is its representative, and each member records it in
+  `duplicateOf`. The representative's disprover call returns a verdict for
+  each member in the same call (the `members` field of a verdict), and the
+  member's evidence names the call. A member the disprover says describes
+  another flaw, or can't judge, leaves the cluster and gets its own call in
+  rank order; only a member the answer leaves out takes the representative's
+  verdict. A member of another category stays apart. At the `standard` depth,
+  the P3 triage call reads only representatives, and members follow a
+  representative it selects. The stage saves its clusters in the round's
   `verify-batches.json` file, and a replay script,
   `tools/replay/cluster-replay.mjs`, measures the keys on a saved run with no
   model call.
