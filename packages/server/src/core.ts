@@ -17,6 +17,7 @@ import * as conversations from "./catalog/conversations.js";
 import { ModelCatalog } from "./catalog/models.js";
 import { projectDirFor, transcriptPath } from "./catalog/paths.js";
 import { openDatabase, repositories, type Repositories } from "./db/index.js";
+import type { ResourceHost } from "./docker/resources.js";
 import { DockerodeClient } from "./docker/dockerode.js";
 import { ImageVersions, imageStatus, imageUpgradeFacts } from "./docker/image.js";
 import type { DockerClient } from "./docker/types.js";
@@ -60,6 +61,8 @@ export interface CoreOptions {
   log?: (message: string) => void;
   /** Decides the secrets broker transport; tests replace it. See `ProjectServiceDeps`. */
   brokerTransport?: () => Promise<BrokerTransportDecision>;
+  /** The host the container resource plan sees; tests fix it. */
+  resourceHost?: () => Promise<ResourceHost>;
 }
 
 export interface CoreStartOptions {
@@ -151,6 +154,7 @@ export function createServerCore(options: CoreOptions): ServerCore {
     graceSec: options.graceSec,
     removalTimeoutMs: options.removalTimeoutMs,
     brokerTransport: options.brokerTransport,
+    resourceHost: options.resourceHost,
     log: options.log,
   });
   const boxes: BoxService = new BoxService({

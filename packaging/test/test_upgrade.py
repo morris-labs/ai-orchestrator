@@ -47,7 +47,9 @@ class UpgradeInstallTest(unittest.TestCase):
         result, calls = self.run_hook(previous='')
         self.assertEqual(result.returncode, 0)
         self.assertIn('enable --now aio-server', result.stdout)
-        self.assertEqual(calls, '')
+        # A fresh install restarts no user's server. On a host with systemd,
+        # it only reloads units so aio.slice loads.
+        self.assertIn(calls, ('', 'systemctl daemon-reload\n'))
 
 
 class CheckoutUpgradeTest(unittest.TestCase):
@@ -71,6 +73,7 @@ class CheckoutUpgradeTest(unittest.TestCase):
             scripts.mkdir()
             import shutil
             shutil.copy2(ROOT / 'scripts/upgrade.sh', scripts / 'upgrade.sh')
+            shutil.copytree(ROOT / 'scripts/lib', scripts / 'lib')
             log = tmp / 'calls'
             programs = {
                 scripts / 'build-deb.sh': 'echo build >> "$CALLS"; mkdir -p "$2"; touch "$2/ai-orchestrator_1.0.0_amd64.deb"',
@@ -93,6 +96,7 @@ class CheckoutUpgradeTest(unittest.TestCase):
             scripts.mkdir()
             import shutil
             shutil.copy2(ROOT / 'scripts/upgrade.sh', scripts / 'upgrade.sh')
+            shutil.copytree(ROOT / 'scripts/lib', scripts / 'lib')
             log = tmp / 'calls'
             programs = {
                 scripts / 'build-deb.sh': 'echo build >> "$CALLS"; mkdir -p "$2"; touch "$2/ai-orchestrator_1.0.0_amd64.deb"',

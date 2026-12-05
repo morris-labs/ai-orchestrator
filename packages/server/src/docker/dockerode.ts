@@ -2,6 +2,7 @@
 import { PassThrough } from "node:stream";
 import Docker from "dockerode";
 import { currentPlatform, dockerEndpoint, dockerodeOptions } from "../platform/host.js";
+import type { ContainerResourceLimits } from "./resources.js";
 import {
   DockerApiError,
   DockerUnavailableError,
@@ -84,6 +85,26 @@ function mapBindings(
 }
 
 /**
+ * The host config fields of resource limits. `CgroupParent` is left out with
+ * `update`, since Docker can't change it on an existing container.
+ */
+export function resourceFields(
+  r: ContainerResourceLimits | undefined,
+  options: { update?: boolean } = {},
+): Record<string, string | number> {
+  if (!r) return {};
+  const out: Record<string, string | number> = {};
+  if (r.cgroupParent && !options.update) out.CgroupParent = r.cgroupParent;
+  out.CpuShares = r.cpuShares;
+  if (r.blkioWeight !== undefined) out.BlkioWeight = r.blkioWeight;
+  if (r.cpusetCpus !== undefined) out.CpusetCpus = r.cpusetCpus;
+  out.NanoCpus = r.nanoCpus;
+  if (r.memory !== undefined) out.Memory = r.memory;
+  if (r.memorySwap !== undefined) out.MemorySwap = r.memorySwap;
+  return out;
+}
+
+/**
  * The `POST /containers/create` body for a spec. Docker Desktop takes the
  * same body: it publishes a `127.0.0.1` port binding on the host's own
  * loopback address, and resolves `host.docker.internal` without an
@@ -113,6 +134,7 @@ export function createBody(spec: ContainerCreateSpec): Docker.ContainerCreateOpt
       PortBindings: bindings,
       ...(spec.capDrop ? { CapDrop: spec.capDrop } : {}),
       ...(spec.extraHosts && spec.extraHosts.length > 0 ? { ExtraHosts: spec.extraHosts } : {}),
+      ...resourceFields(spec.resources),
     },
   };
 }
@@ -144,12 +166,16 @@ export class DockerodeClient implements DockerClient {
       OSType?: string;
       Name?: string;
       Labels?: string[] | null;
+      CgroupDriver?: string;
+      NCPU?: number;
     };
     return {
       operatingSystem: raw.OperatingSystem ?? "",
       osType: raw.OSType ?? "",
       name: raw.Name ?? "",
       labels: raw.Labels ?? [],
+      ...(raw.CgroupDriver ? { cgroupDriver: raw.CgroupDriver } : {}),
+      ...(typeof raw.NCPU === "number" ? { ncpu: raw.NCPU } : {}),
     };
   }
 
@@ -200,6 +226,10 @@ export class DockerodeClient implements DockerClient {
         ),
         sizeRw: sized.SizeRw,
         sizeRootFs: sized.SizeRootFs,
+        resources: {
+          cgroupParent: c.HostConfig.CgroupParent ?? "",
+          memory: c.HostConfig.Memory ?? 0,
+        },
       };
     } catch (err) {
       if (statusOf(err) === 404) return null;
@@ -210,6 +240,12 @@ export class DockerodeClient implements DockerClient {
   async createContainer(spec: ContainerCreateSpec): Promise<string> {
     const c = await call(() => this.docker.createContainer(createBody(spec)));
     return c.id;
+  }
+
+  async updateContainer(nameOrId: string, resources: ContainerResourceLimits): Promise<void> {
+    await call(() =>
+      this.docker.getContainer(nameOrId).update(resourceFields(resources, { update: true })),
+    );
   }
 
   async startContainer(id: string): Promise<void> {

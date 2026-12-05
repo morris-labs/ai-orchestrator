@@ -33,5 +33,6 @@ export * from "./messages.js";
 export * from "./owner-posts.js";
 export * from "./sessions.js";
 export * from "./usage-watch.js";
+export * from "./container-resources.js";
 export * from "./pm-inbox.js";
 export * from "./pm-usage.js";

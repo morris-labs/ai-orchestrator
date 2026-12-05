@@ -52,6 +52,13 @@ import {
   writeEngineTokenFile,
   writeMountsFile,
 } from "../docker/state.js";
+import {
+  autoCgroupParent,
+  planContainerResources,
+  readCpuTopology,
+  type ContainerResourceLimits,
+  type ResourceHost,
+} from "../docker/resources.js";
 import type { ContainerInspect, DockerClient } from "../docker/types.js";
 import { boxTmuxSession } from "../records/box.js";
 import { readRegularFileSync } from "../records/regular-file.js";
@@ -70,7 +77,12 @@ import type { CoreHooks, EngineHealth } from "../records/hooks.js";
 import type { KeyedMutex } from "../records/mutex.js";
 import { assertMountable, assertUniqueNames, type SettingsService } from "../records/settings.js";
 import { SHA512_CRYPT_PATTERN } from "../secrets/crypt.js";
-import { BrokerTransportResolver, type BrokerTransportDecision } from "../secrets/transport.js";
+import {
+  BrokerTransportResolver,
+  isDockerDesktopHost,
+  isDockerDesktopInfo,
+  type BrokerTransportDecision,
+} from "../secrets/transport.js";
 import { defaultProjectName, detectPrimaryRepo, normalizeRoot, projectIdForRoot } from "./ids.js";
 
 export type ProjectUpdate = z.input<typeof ProjectUpdateSchema>;
@@ -122,6 +134,11 @@ export interface ProjectServiceDeps {
    * process's platform; see `decideBrokerTransport()`.
    */
   brokerTransport?: () => Promise<BrokerTransportDecision>;
+  /**
+   * What the resource plan needs to know about the host: its CPU topology
+   * and the cgroup parent `auto` means. Default: `detectResourceHost`.
+   */
+  resourceHost?: () => Promise<ResourceHost>;
   /** Seconds the keeper lingers; 30 unless a test shortens it. */
   graceSec?: number;
   /** Milliseconds to wait for a stopped container to go away. */
@@ -155,6 +172,27 @@ function isDirectory(p: string): boolean {
   }
 }
 
+/**
+ * The host facts of the resource plan, from the engine's `/info` and, for a
+ * native Linux engine, the CPU topology in `/sys`. Docker Desktop runs the
+ * engine in a virtual machine whose CPUs differ from the host's, so there
+ * the plan has only the engine's CPU count and sets no CPU set.
+ */
+export async function detectResourceHost(docker: DockerClient): Promise<ResourceHost> {
+  const info = docker.info ? await docker.info().catch(() => null) : null;
+  const desktop =
+    (info !== null && isDockerDesktopInfo(info)) || isDockerDesktopHost(process.env.DOCKER_HOST);
+  if (process.platform !== "linux" || desktop) {
+    return { topology: null, ...(info?.ncpu ? { ncpu: info.ncpu } : {}) };
+  }
+  const cgroupParent = autoCgroupParent(info?.cgroupDriver);
+  return {
+    topology: readCpuTopology(),
+    ...(info?.ncpu ? { ncpu: info.ncpu } : {}),
+    ...(cgroupParent ? { cgroupParent } : {}),
+  };
+}
+
 /** The settings whose change moves a vendor's default account folder. */
 const ACCOUNT_DIR_SETTINGS = new Set(["accountDefaults", "accountsMode"]);
 
@@ -162,6 +200,10 @@ export class ProjectService {
   private readonly resolver: BrokerTransportResolver;
   /** The last transport decision, for the stale check; `null` until one is made. */
   private lastBroker: BrokerTransportDecision | null = null;
+  /** The host facts, read once; see `detectResourceHost`. */
+  private host: Promise<ResourceHost> | undefined;
+  /** The last application of the resource settings to running containers. */
+  private applying: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: ProjectServiceDeps) {
     const docker = deps.docker;
@@ -175,7 +217,51 @@ export class ProjectService {
     // container follows a new default without a restart, within what it mounts.
     deps.events.on("settings.changed", (payload: { changedKeys?: string[] }) => {
       if (payload.changedKeys?.some((k) => ACCOUNT_DIR_SETTINGS.has(k))) this.syncAccountDirs();
+      if (payload.changedKeys?.includes("containerResources")) {
+        this.applying = this.applying.then(() => this.applyResources());
+      }
     });
+  }
+
+  /** The resource limits a container created now gets. */
+  async resourcePlan(): Promise<ContainerResourceLimits> {
+    this.host ??= (this.deps.resourceHost ?? (() => detectResourceHost(this.deps.docker)))();
+    let host: ResourceHost;
+    try {
+      host = await this.host;
+    } catch {
+      this.host = undefined;
+      host = { topology: null };
+    }
+    return planContainerResources(this.deps.settings.get().containerResources, host);
+  }
+
+  /** Resolves once the last resource settings change reached the running containers. */
+  resourcesApplied(): Promise<void> {
+    return this.applying;
+  }
+
+  /**
+   * Applies the resource settings to every running project container, as
+   * `docker update` does. A change Docker can't make in place, such as a
+   * new cgroup parent or a lifted memory cap, shows as a stale difference.
+   */
+  private async applyResources(): Promise<void> {
+    const docker = this.deps.docker;
+    if (!docker.updateContainer) return;
+    try {
+      const plan = await this.resourcePlan();
+      const running = await docker.listContainers({ nameRegex: "^aio-agent-proj-" });
+      for (const c of running) {
+        await docker.updateContainer(c.name, plan).catch((err: unknown) => {
+          this.deps.log?.(
+            `Couldn't apply the resource settings to ${c.name}: ${(err as Error).message}`,
+          );
+        });
+      }
+    } catch (err) {
+      this.deps.log?.(`Couldn't apply the resource settings: ${(err as Error).message}`);
+    }
   }
 
   /** The broker transport a container created now gets. */
@@ -325,7 +411,12 @@ export class ProjectService {
     const health = this.deps.hooks().engineHealth(name);
     // The same check as a project change or a box start makes, so the list
     // and the view flag a container that those would call stale.
-    const stale = this.staleFromInspect(project, inspect, await this.currentImageId(inspect));
+    const stale = this.staleFromInspect(
+      project,
+      inspect,
+      await this.currentImageId(inspect),
+      inspect?.running ? await this.resourcePlan() : undefined,
+    );
     return {
       name,
       state: containerState(inspect),
@@ -467,7 +558,12 @@ export class ProjectService {
   async staleDifferences(project: Project): Promise<string[]> {
     const inspect = await this.deps.docker.inspectContainer(this.containerName(project));
     if (inspect?.running) await this.brokerTransport().catch(() => undefined);
-    return this.staleFromInspect(project, inspect, await this.currentImageId(inspect));
+    return this.staleFromInspect(
+      project,
+      inspect,
+      await this.currentImageId(inspect),
+      inspect?.running ? await this.resourcePlan() : undefined,
+    );
   }
 
   /**
@@ -484,12 +580,14 @@ export class ProjectService {
 
   /**
    * `staleDifferences` for a container already inspected. `imageId` is the
-   * configured image's id, from `currentImageId`.
+   * configured image's id, from `currentImageId`, and `plan` the resource
+   * limits a new container would get.
    */
   private staleFromInspect(
     project: Project,
     inspect: ContainerInspect | null,
     imageId: string | undefined,
+    plan?: ContainerResourceLimits,
   ): string[] {
     const name = this.containerName(project);
     if (!inspect?.running) return [];
@@ -528,6 +626,19 @@ export class ProjectService {
     // Every engine reports the same development version, so only the image
     // id shows a container that runs an image from before a rebuild.
     if (imageId !== undefined && inspect.imageId !== imageId) diffs.push("image -> rebuilt");
+    // Docker can't move a container to another cgroup parent or lift its
+    // memory cap in place; every other limit follows the settings at once.
+    if (plan && inspect.resources) {
+      const have = inspect.resources.cgroupParent;
+      const want = plan.cgroupParent ?? "";
+      if (have !== want) {
+        const name = (p: string) => p || "Docker's default";
+        diffs.push(`cgroup parent ${name(have)} -> ${name(want)}`);
+      }
+      if (inspect.resources.memory > 0 && plan.memory === undefined) {
+        diffs.push(`memory cap ${Math.round(inspect.resources.memory / 1024 / 1024)} MiB -> none`);
+      }
+    }
     return diffs;
   }
 
@@ -903,6 +1014,7 @@ export class ProjectService {
           graceSec: this.deps.graceSec,
           sudoPassword: passwordHash !== null,
           accounts,
+          resources: await this.resourcePlan(),
           // Absent for the Unix socket, so that launch is what it always was.
           ...(broker.transport === "tcp" ? { broker } : {}),
         },

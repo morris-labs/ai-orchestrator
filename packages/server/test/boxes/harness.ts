@@ -7,6 +7,7 @@ import { createServerCore, type ServerCore } from "../../src/core.js";
 import type { CoreEventPayload } from "../../src/records/events.js";
 import type { HostEnv } from "../../src/records/env.js";
 import { MemoryDocker } from "../../src/docker/memory.js";
+import type { ResourceHost } from "../../src/docker/resources.js";
 import { tempDir } from "../tmp.js";
 
 export const ENGINE_VERSION = "1.0.0-test";
@@ -42,6 +43,8 @@ export function makeHarness(
     engineLabel?: string;
     log?: (message: string) => void;
     accounts?: boolean;
+    /** The host the resource plan sees. Default: 4 cores with 2 threads each, no slice. */
+    resourceHost?: ResourceHost;
   } = {},
 ): Harness {
   const home = fs.realpathSync(tempDir("aio-core-"));
@@ -68,6 +71,15 @@ export function makeHarness(
     sessionGoneTimeoutMs: 300,
     deliveryTiming: { pauseMs: 0, confirmMs: 200, pollMs: 10 },
     log: options.log,
+    resourceHost: async () =>
+      options.resourceHost ?? {
+        topology: [
+          [0, 4],
+          [1, 5],
+          [2, 6],
+          [3, 7],
+        ],
+      },
   });
   if (options.accounts ?? true) {
     for (const vendor of ["claude", "codex", "copilot"] as const)

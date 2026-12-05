@@ -217,6 +217,85 @@ class NfpmConfigTest(unittest.TestCase):
             self.assertTrue(os.access(path, os.X_OK), f"{path} not executable")
 
 
+class ResourceSliceTest(unittest.TestCase):
+    """The aio.slice unit that holds project containers and image builds."""
+
+    SLICE = ROOT / "packaging/systemd/aio.slice"
+
+    def test_slice_yields_to_the_desktop(self):
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str
+        parser.read(self.SLICE)
+        # The default weight of user.slice and system.slice is 100.
+        self.assertLess(int(parser["Slice"]["CPUWeight"]), 100)
+        self.assertLess(int(parser["Slice"]["IOWeight"]), 100)
+        self.assertRegex(parser["Slice"]["MemoryHigh"], r"^\d+%$")
+        # No hard cap by default: idle CPU stays available to builds.
+        for key in ("CPUQuota", "MemoryMax", "AllowedCPUs"):
+            self.assertNotIn(key, parser["Slice"])
+
+    def test_package_installs_the_slice_and_reloads_systemd(self):
+        config = load_yaml(NFPM)
+        dsts = {c["dst"]: c for c in config["contents"]}
+        self.assertIn("/usr/lib/systemd/system/aio.slice", dsts)
+        build_deb = (ROOT / "scripts/build-deb.sh").read_text()
+        self.assertIn("packaging/systemd/aio.slice", build_deb)
+        self.assertIn("$R/usr/lib/systemd/system", build_deb)
+        for name in ("postinst", "postrm"):
+            script = (ROOT / "packaging/deb/scripts" / name).read_text()
+            self.assertIn("systemctl daemon-reload", script, name)
+
+    def test_server_and_build_name_the_same_slice(self):
+        resources = (ROOT / "packages/server/src/docker/resources.ts").read_text()
+        self.assertIn('AIO_SLICE = "aio.slice"', resources)
+        self.assertIn("aio.slice:aio-build:", (ROOT / "scripts/build-image.sh").read_text())
+
+
+class LowPriorityTest(unittest.TestCase):
+    """scripts/lib/common.sh lower_priority, which the build scripts call first."""
+
+    def run_helper(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = pathlib.Path(tmp) / "probe.sh"
+            script.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f". {ROOT / 'scripts/lib/common.sh'}\n"
+                'lower_priority "$0" "$@"\n'
+                'echo "nice=$(nice) lowered=${AIO_PRIORITY_LOWERED:-} args=$*"\n'
+            )
+            script.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k != "AIO_PRIORITY_LOWERED"}
+            if mode is not None:
+                env["AIO_LOW_PRIORITY"] = mode
+            return subprocess.run(
+                [str(script), "a b", "c"], env=env, check=True, capture_output=True, text=True
+            ).stdout
+
+    @unittest.skipUnless(platform.system() == "Linux", "lowers priority on Linux only")
+    def test_reruns_the_script_at_the_lowest_priority(self):
+        out = self.run_helper("nice")
+        self.assertIn("nice=19", out)
+        self.assertIn("lowered=1", out)
+        self.assertIn("args=a b c", out)
+
+    def test_opt_out_keeps_the_priority(self):
+        out = self.run_helper("0")
+        self.assertIn(f"nice={os.nice(0)}", out)
+        self.assertIn("lowered= ", out)
+
+    def test_build_scripts_lower_their_priority_first(self):
+        for name in ("upgrade.sh", "build-deb.sh", "build-image.sh"):
+            text = (ROOT / "scripts" / name).read_text()
+            self.assertIn('lower_priority "$0" "$@"', text, name)
+
+    def test_server_builds_stay_in_the_server_unit(self):
+        # A scope would move the build out of aio-server.service, so the
+        # server asks for nice and ionice only.
+        setup = (ROOT / "packages/server/src/setup/setup-service.ts").read_text()
+        self.assertIn('AIO_LOW_PRIORITY: "nice"', setup)
+
+
 class ServerAssetsTest(unittest.TestCase):
     def test_server_package_ships_its_skills(self):
         # scripts/build-deb.sh stages the server with `pnpm deploy`, which
@@ -593,6 +672,13 @@ class ImageTest(unittest.TestCase):
                 self.assertNotEqual(refused.returncode, 0, bad)
             for key, value in read_versions().items():
                 self.assertIn(f"--build-arg {key}={value}", out)
+            self.assertNotIn("--cgroup-parent", out)
+            parent = subprocess.run(
+                [str(tmp / "scripts/build-image.sh"), "--print"],
+                check=True, capture_output=True, text=True,
+                env={**env, "AIO_BUILD_CGROUP_PARENT": "aio.slice:aio-build:"},
+            ).stdout
+            self.assertRegex(parent, r"--cgroup-parent aio.slice:aio-build: \S+/image\s*$")
 
             (tmp / f"image/dist/aio-engine-{version}.tgz").unlink()
             failed = subprocess.run(

@@ -13,4 +13,13 @@ case "$1" in
     ;;
 esac
 
+# Forget the removed aio.slice unit. A host without systemd skips this.
+case "$1" in
+  remove | purge)
+    if [ -d /run/systemd/system ] && command -v systemctl > /dev/null 2>&1; then
+      systemctl daemon-reload || true
+    fi
+    ;;
+esac
+
 exit 0

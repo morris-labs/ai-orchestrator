@@ -6,6 +6,23 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- Project containers run with resource limits that keep the desktop
+  responsive: a CPU set that leaves the host's lowest cores free (the host's
+  threads minus an eighth, and at least 2), a cap of 75% of those threads, a
+  CPU weight of 256, and an I/O weight of 100. The `aio resources` command
+  and the `containerResources` setting change them, and running containers
+  follow a change through `docker update`. See `docs/resources.md`.
+- The package installs the `aio.slice` systemd unit, with `CPUWeight=20`,
+  `IOWeight=20`, and `MemoryHigh=75%`. Under Docker's systemd cgroup driver,
+  project containers and the image build's `RUN` steps run in it, so they
+  yield to the desktop as a group instead of competing as `system.slice`.
+- `scripts/upgrade.sh`, `scripts/build-deb.sh`, and `scripts/build-image.sh`
+  run at low priority: in a systemd user scope with low weights, under
+  `nice -n 19` and `ionice -c 3`. Set `AIO_LOW_PRIORITY=0` to build at
+  normal priority.
+
 ## [3.15.0] - 2026-12-05
 
 ### Added

@@ -4,6 +4,7 @@
 // commands the core sends through `exec`.
 import fs from "node:fs";
 import path from "node:path";
+import type { ContainerResourceLimits } from "./resources.js";
 import { START_SESSION_PATH, STATE_MOUNT } from "./scripts.js";
 import {
   DockerApiError,
@@ -223,7 +224,25 @@ export class MemoryDocker implements DockerClient {
       portBindings: JSON.parse(JSON.stringify(c.spec.portBindings)),
       sizeRw: options.size ? 1024 : undefined,
       sizeRootFs: options.size ? 4096 : undefined,
+      resources: {
+        cgroupParent: c.spec.resources?.cgroupParent ?? "",
+        memory: c.spec.resources?.memory ?? 0,
+      },
     };
+  }
+
+  /** As Docker: keeps the cgroup parent, and a memory cap the update doesn't name. */
+  async updateContainer(nameOrId: string, resources: ContainerResourceLimits): Promise<void> {
+    this.record("updateContainer", nameOrId, resources);
+    const c = this.find(nameOrId);
+    if (!c) throw new DockerApiError(404, `Docker: No such container: ${nameOrId}`);
+    const { cgroupParent: _ignored, ...rest } = resources;
+    const before = c.spec.resources;
+    c.spec.resources = {
+      ...before,
+      ...rest,
+      ...(before?.cgroupParent ? { cgroupParent: before.cgroupParent } : {}),
+    } as ContainerResourceLimits;
   }
 
   async createContainer(spec: ContainerCreateSpec): Promise<string> {

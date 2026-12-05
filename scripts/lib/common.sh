@@ -80,3 +80,50 @@ npm_latest() {
   [[ -n "$v" ]] || die "npm returned no version for $pkg"
   printf '%s\n' "$v"
 }
+
+# Re-runs the calling script at a low CPU and I/O priority, so a build
+# yields to the desktop and still uses idle CPU. Call it first, as
+# `lower_priority "$0" "$@"`. The script runs again under:
+#
+# - a transient systemd user scope with CPUWeight=20 and IOWeight=20, when
+#   the user's systemd manager answers. A weight is what separates the build
+#   from the desktop: under cgroup v2, a nice value counts only against
+#   processes in the same cgroup, and the desktop runs in cgroups of its own.
+# - `nice -n 19`, which puts the build behind the other processes in its
+#   cgroup, and works where no user manager runs.
+# - `ionice -c 3`, the idle I/O class, which the BFQ I/O scheduler honors.
+#
+# AIO_LOW_PRIORITY chooses: unset or 1 for all three, `nice` for nice and
+# ionice only (the server sets it, so its builds stay in aio-server.service),
+# and 0 for normal priority. Nested scripts inherit AIO_PRIORITY_LOWERED and
+# don't run again. Only Linux has these tools; other systems run at normal
+# priority.
+lower_priority() {
+  local mode="${AIO_LOW_PRIORITY:-1}"
+  [[ "$mode" != 0 && -z "${AIO_PRIORITY_LOWERED:-}" ]] || return 0
+  [[ "$(uname -s)" == Linux ]] || return 0
+  export AIO_PRIORITY_LOWERED=1
+  local cmd=()
+  if [[ "$mode" != nice ]] && command -v systemd-run > /dev/null 2>&1 &&
+    systemd-run --user --scope --quiet --collect -- true > /dev/null 2>&1; then
+    cmd+=(systemd-run --user --scope --quiet --collect -p CPUWeight=20 -p IOWeight=20 --)
+  fi
+  if command -v nice > /dev/null 2>&1; then
+    cmd+=(nice -n 19)
+  fi
+  if command -v ionice > /dev/null 2>&1 && ionice -c 3 true > /dev/null 2>&1; then
+    cmd+=(ionice -c 3)
+  fi
+  ((${#cmd[@]})) || return 0
+  # Through bash, so a script without the execute bit runs too.
+  exec "${cmd[@]}" "$BASH" "$@"
+}
+
+# Succeeds when the package's aio.slice systemd unit is installed.
+aio_slice_installed() {
+  local dir
+  for dir in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+    [[ -f "$dir/aio.slice" ]] && return 0
+  done
+  return 1
+}

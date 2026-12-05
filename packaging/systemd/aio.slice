@@ -1,0 +1,24 @@
+# The slice for AI Orchestrator's project containers and image builds.
+#
+# Under Docker's systemd cgroup driver, containers and BuildKit steps run in
+# system.slice by default, which competes with your desktop's user.slice as
+# an equal. aio-server creates project containers with --cgroup-parent
+# aio.slice, and scripts/build-image.sh runs the image build's steps under
+# it, so they compete as one low-weight group instead. The weights only
+# matter under contention: when the desktop is idle, the containers get every
+# CPU the other limits allow.
+#
+# MemoryHigh throttles and reclaims the slice's memory above the limit,
+# before the desktop has to swap. It never kills a process.
+#
+# To add hard caps, run `sudo systemctl edit aio.slice` and set, for example,
+# CPUQuota=2100% or MemoryMax=20G. See docs/resources.md.
+[Unit]
+Description=AI Orchestrator project containers and image builds
+Documentation=https://github.com/morris-labs/ai-orchestrator/blob/main/docs/resources.md
+Before=slices.target
+
+[Slice]
+CPUWeight=20
+IOWeight=20
+MemoryHigh=75%
