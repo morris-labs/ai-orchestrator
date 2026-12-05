@@ -43,6 +43,19 @@ export interface CoverageMerge {
   reason?: string;
 }
 
+/** One disprover answer from a round's `verify.json` or `sweep-verify.json` file. */
+export interface CoverageVerifyRecord {
+  findingId: string;
+  decision?: { verdict?: string; verification?: string | null } | null;
+  /** The engine's rerun of the disprover's script at the tip, or `null` when it didn't rerun one. */
+  tipRun?: {
+    exitCode: number;
+    timedOut?: boolean;
+    notStarted?: boolean;
+    signal?: string | null;
+  } | null;
+}
+
 /** The records of one round. Each file is absent when the round didn't save it. */
 export interface CoverageRoundRecords {
   round: number;
@@ -52,6 +65,8 @@ export interface CoverageRoundRecords {
   sweep?: CoverageMerge | undefined;
   /** Changed files an exclude glob left out of the round. */
   excluded?: Array<{ path: string; source: string }> | undefined;
+  /** The round's disprover answers, verify stage then sweep verify, in order. */
+  verify?: CoverageVerifyRecord[] | undefined;
   calls: CoverageCall[];
 }
 
@@ -305,6 +320,34 @@ function flowsOf(records: CoverageRecords): CoverageFlow[] {
   });
 }
 
+/**
+ * The script checks of the run, by the latest verification record of each
+ * finding. A representative finding whose verdict rests on a script but has
+ * no record counts as not run.
+ */
+function scriptChecksOf(records: CoverageRecords): CoverageCandidates["scriptChecks"] {
+  const latest = new Map<string, CoverageVerifyRecord>();
+  for (const r of [...records.rounds].sort((a, b) => a.round - b.round)) {
+    for (const v of r.verify ?? []) latest.set(v.findingId, v);
+  }
+  const out = { total: 0, passed: 0, failed: 0, notRun: 0 };
+  for (const v of latest.values()) {
+    if (v.decision?.verification !== "script") continue;
+    out.total += 1;
+    const run = v.tipRun;
+    if (!run || run.notStarted) out.notRun += 1;
+    else if (run.exitCode === 0 && !run.timedOut && !run.signal) out.passed += 1;
+    else out.failed += 1;
+  }
+  for (const f of records.findings) {
+    if (f.verification === "script" && !f.duplicateOf && !latest.has(f.id)) {
+      out.total += 1;
+      out.notRun += 1;
+    }
+  }
+  return out;
+}
+
 function candidatesOf(records: CoverageRecords): CoverageCandidates {
   const fs = records.findings;
   const sum = (m: CoverageMerge | undefined) =>
@@ -321,7 +364,7 @@ function candidatesOf(records: CoverageRecords): CoverageCandidates {
     clusters: new Set(fs.flatMap((f) => (f.duplicateOf ? [f.duplicateOf] : []))).size,
     clusterMembers: count((f) => f.duplicateOf !== undefined),
     verified: count((f) => ["confirmed", "fixed", "disproved"].includes(f.verdict)),
-    byScript: count((f) => f.verification === "script"),
+    scriptChecks: scriptChecksOf(records),
     confirmed: count((f) => f.verdict === "confirmed"),
     fixed: count((f) => f.verdict === "fixed"),
     disproved: count((f) => f.verdict === "disproved"),
@@ -469,6 +512,21 @@ function withheldOf(
   return out;
 }
 
+/**
+ * What the run says about behavior. A script check can be a static check
+ * over source text, so only a rerun that passed might have run the changed
+ * code, and no line claims more than that.
+ */
+function behaviorLine(sc: CoverageCandidates["scriptChecks"]): string {
+  if (sc.passed > 0) {
+    return `Behavior: no test ran the change for this review. The rerun of ${plural(sc.passed, "script check")} passed, so ${sc.passed === 1 ? "it" : "they"} might have run the changed code; the other verdicts rest on code reading or a static check.`;
+  }
+  if (sc.total > 0) {
+    return `Behavior: no executed check ran the change for this review. The reruns of ${plural(sc.total, "script check")} failed or didn't run, so every verdict rests on code reading or a static check.`;
+  }
+  return "Behavior: no executed check ran the change for this review; every verdict came from reading code.";
+}
+
 function notCheckedOf(
   state: RunState,
   first: CoverageRound | undefined,
@@ -476,9 +534,7 @@ function notCheckedOf(
   candidates: CoverageCandidates,
 ): string[] {
   const out = [
-    candidates.byScript > 0
-      ? `Behavior: no test or program ran the change for this review, apart from the scripts behind ${plural(candidates.byScript, "verdict")}.`
-      : "Behavior: no test or program ran the change for this review; every verdict came from reading code.",
+    behaviorLine(candidates.scriptChecks),
     "Runtime: the configuration, data, services, and deployment that the code meets when it runs.",
   ];
   if (state.request.scope !== "whole") {

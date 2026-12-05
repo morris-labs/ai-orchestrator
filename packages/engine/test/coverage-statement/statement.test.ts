@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCoverageStatement,
   type CoverageRecords,
+  type CoverageVerifyRecord,
 } from "../../src/coverage-statement/statement.js";
 import type { ReviewTaskResult } from "../../src/state/steps.js";
 
@@ -227,7 +228,7 @@ describe("buildCoverageStatement", () => {
       clusters: 1,
       clusterMembers: 1,
       verified: 3,
-      byScript: 1,
+      scriptChecks: { total: 1, passed: 0, failed: 0, notRun: 1 },
       confirmed: 0,
       fixed: 2,
       disproved: 1,
@@ -241,6 +242,60 @@ describe("buildCoverageStatement", () => {
     // A P2 intent question has no verdict, so the run isn't called clean.
     expect(s.outcome).toBe("clean_withheld");
     expect(s.cleanWithheld.join(" ")).toMatch(/1 finding at P1 or P2 has no verdict/);
+  });
+
+  it("counts script checks by what their reruns did, and never says a failed one ran the change", () => {
+    const run = (exitCode: number, extra: Record<string, unknown> = {}) => ({
+      exitCode,
+      timedOut: false,
+      output: "",
+      ...extra,
+    });
+    const verify = (
+      findingId: string,
+      verification: string,
+      tipRun: CoverageVerifyRecord["tipRun"],
+    ): CoverageVerifyRecord => ({
+      findingId,
+      decision: { verdict: "confirmed", verification },
+      tipRun,
+    });
+    const base = records({
+      findings: ["F-0001", "F-0002", "F-0003", "F-0004", "F-0005"].map((id) =>
+        finding(id, { verification: "code-reading" }),
+      ),
+    });
+    const withRuns = (runs: CoverageRecords["rounds"][number]["verify"]) =>
+      buildCoverageStatement({ ...base, rounds: [{ ...base.rounds[0]!, verify: runs }] });
+
+    const failed = withRuns([
+      verify("F-0001", "script", run(1)),
+      verify("F-0002", "script", run(1)),
+      verify("F-0003", "script", run(127, { notStarted: true })),
+      verify("F-0004", "script", null),
+      verify("F-0006", "code-reading", run(0)),
+    ]);
+    expect(failed.candidates.scriptChecks).toEqual({ total: 4, passed: 0, failed: 2, notRun: 2 });
+    const behavior = failed.notChecked.find((n) => n.startsWith("Behavior"));
+    expect(behavior).toBe(
+      "Behavior: no executed check ran the change for this review. The reruns of 4 script checks failed or didn't run, so every verdict rests on code reading or a static check.",
+    );
+
+    // A later record of the same finding replaces the earlier one.
+    const passed = withRuns([
+      verify("F-0001", "script", run(1)),
+      verify("F-0001", "script", run(0)),
+      verify("F-0002", "script", run(1, { timedOut: true })),
+    ]);
+    expect(passed.candidates.scriptChecks).toEqual({ total: 2, passed: 1, failed: 1, notRun: 0 });
+    expect(passed.notChecked.find((n) => n.startsWith("Behavior"))).toBe(
+      "Behavior: no test ran the change for this review. The rerun of 1 script check passed, so it might have run the changed code; the other verdicts rest on code reading or a static check.",
+    );
+
+    const none = withRuns([]);
+    expect(none.notChecked.find((n) => n.startsWith("Behavior"))).toBe(
+      "Behavior: no executed check ran the change for this review; every verdict came from reading code.",
+    );
   });
 
   it("calls a clean run clean only when nothing withholds the word", () => {

@@ -16,7 +16,10 @@ section's heading must have the form `## [X.Y.Z]`.
   and the shared state they followed; the work that yield rules, caps, the
   budget, a stop-after stage, failed calls, or a cancel skipped; the
   candidates raised, merged, clustered, verified, and left without a verdict;
-  and what no part of the run checked, such as behavior and runtime.
+  the disprovers' script checks by whether the engine's rerun passed, failed,
+  or didn't run; and what no part of the run checked, such as behavior and
+  runtime. The statement says a script ran the change only when its rerun
+  passed.
 - The statement withholds "clean" from a run that ended clean when a file
   group had no reviewer that finished, files share state and no flow
   reviewer ran, a change of 2,000 changed lines or more raised no candidate,

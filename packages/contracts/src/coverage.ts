@@ -123,8 +123,19 @@ export const CoverageCandidatesSchema = z.object({
   clusterMembers: CountSchema,
   /** Findings with a verdict from a disprover, a confirmer, or their cluster. */
   verified: CountSchema,
-  /** Verified by a script the disprover ran, not only by reading. */
-  byScript: CountSchema,
+  /**
+   * The disprovers' script checks, by what the engine's rerun of each at the
+   * tip did: `passed` exited 0; `failed` exited non-zero, timed out, or was
+   * killed; `notRun` never started or has no rerun record. A script check
+   * can be a static check over source text, so only a rerun that passed
+   * might have run the changed code.
+   */
+  scriptChecks: z.object({
+    total: CountSchema,
+    passed: CountSchema,
+    failed: CountSchema,
+    notRun: CountSchema,
+  }),
   confirmed: CountSchema,
   fixed: CountSchema,
   disproved: CountSchema,
@@ -386,8 +397,14 @@ export function coverageLines(s: CoverageStatement): string[] {
       c.clusters > 0
         ? ` in ${count(c.clusters, "cluster")} with ${count(c.clusterMembers, "member")}`
         : ""
-    }; ${c.verified} verified (${c.byScript} by script): ${c.confirmed} confirmed, ${c.fixed} fixed, ${c.disproved} disproved, ${c.waived} waived; ${c.belowFloor} below the floor, ${c.unverified} unverified, ${count(c.intentQuestions, "intent question")}, ${count(c.followUps, "follow-up")}.`,
+    }; ${c.verified} verified: ${c.confirmed} confirmed, ${c.fixed} fixed, ${c.disproved} disproved, ${c.waived} waived; ${c.belowFloor} below the floor, ${c.unverified} unverified, ${count(c.intentQuestions, "intent question")}, ${count(c.followUps, "follow-up")}.`,
   );
+  const sc = c.scriptChecks;
+  if (sc.total > 0) {
+    out.push(
+      `Script checks: ${sc.total}, with ${sc.passed} ${sc.passed === 1 ? "rerun" : "reruns"} passed, ${sc.failed} failed, and ${sc.notRun} didn't run.`,
+    );
+  }
   out.push("Not checked:", ...s.notChecked.map((n) => `- ${n}`));
   return out;
 }

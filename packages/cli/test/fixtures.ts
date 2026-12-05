@@ -254,7 +254,7 @@ export const coverageStatement = {
     clusters: 0,
     clusterMembers: 0,
     verified: 0,
-    byScript: 0,
+    scriptChecks: { total: 0, passed: 0, failed: 0, notRun: 0 },
     confirmed: 0,
     fixed: 0,
     disproved: 0,

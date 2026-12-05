@@ -1463,11 +1463,19 @@ The statement holds the following:
 - **Skipped**: work that a yield rule, a cap, the budget, the request's
   `stopAfter` stage, a failed call, a context window, or a cancel left
   undone, with the reason.
-- **Candidates**: reports raised, folded by the merge, clustered, verified
-  (and by script), confirmed, fixed, disproved, waived, below the floor,
-  without a verdict, intent questions, and follow-ups.
+- **Candidates**: reports raised, folded by the merge, clustered, verified,
+  confirmed, fixed, disproved, waived, below the floor, without a verdict,
+  intent questions, and follow-ups.
+- **Script checks**: the disprovers' scripts, counted by what the engine's
+  rerun of each at the tip did: passed (exit status 0), failed (another exit
+  status, a timeout, or a signal), or didn't run. A script can be a static
+  check over source text, and a checkout without the project's dependencies
+  can't run the code, so the statement never says that a script ran the
+  change unless its rerun passed.
 - **Not checked**: what no part of the run checked, such as behavior,
-  runtime, files outside the diff, and intent when the run had none.
+  runtime, files outside the diff, and intent when the run had none. When no
+  script check's rerun passed, the statement says that no executed check ran
+  the change.
 
 ### When a run isn't called clean
 

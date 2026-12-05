@@ -132,7 +132,7 @@ describe("coverageLines", () => {
       clusters: 1,
       clusterMembers: 1,
       verified: 3,
-      byScript: 1,
+      scriptChecks: { total: 2, passed: 0, failed: 2, notRun: 0 },
       confirmed: 1,
       fixed: 0,
       disproved: 2,
@@ -164,7 +164,8 @@ describe("coverageLines", () => {
       "Excluded: package-lock.json (policy).",
       "Skipped:",
       "- 1 agent call failed: Review G03.",
-      "Candidates: 5 raised, 1 merged, 4 findings in 1 cluster with 1 member; 3 verified (1 by script): 1 confirmed, 0 fixed, 2 disproved, 0 waived; 1 below the floor, 0 unverified, 0 intent questions, 0 follow-ups.",
+      "Candidates: 5 raised, 1 merged, 4 findings in 1 cluster with 1 member; 3 verified: 1 confirmed, 0 fixed, 2 disproved, 0 waived; 1 below the floor, 0 unverified, 0 intent questions, 0 follow-ups.",
+      "Script checks: 2, with 0 reruns passed, 2 failed, and 0 didn't run.",
       "Not checked:",
       "- Runtime: the configuration, data, services, and deployment.",
     ]);

@@ -19,6 +19,7 @@ import type {
   CoverageMerge,
   CoverageRecords,
   CoverageRoundRecords,
+  CoverageVerifyRecord,
 } from "./statement.js";
 
 /** The file in which a round records the changed files that exclude globs left out. */
@@ -31,6 +32,12 @@ async function readOptional<T>(store: RunStore, relative: string): Promise<T | u
     // A file cut short by a crash says nothing; the statement goes without it.
     return undefined;
   }
+}
+
+/** A round's disprover answers, or none when the file is missing or isn't a list. */
+async function readRecords(store: RunStore, relative: string): Promise<CoverageVerifyRecord[]> {
+  const saved = await readOptional<unknown>(store, relative);
+  return Array.isArray(saved) ? (saved as CoverageVerifyRecord[]) : [];
 }
 
 async function loadCalls(store: RunStore, round: number): Promise<CoverageCall[]> {
@@ -81,6 +88,10 @@ export async function loadCoverageRecords(input: {
       merge: await readOptional<CoverageMerge>(store, store.roundFile(n, "merge")),
       sweep: await readOptional<CoverageMerge>(store, store.roundFile(n, "sweep")),
       excluded,
+      verify: [
+        ...(await readRecords(store, store.roundFile(n, "verify"))),
+        ...(await readRecords(store, store.roundFile(n, "sweep-verify"))),
+      ],
       calls: await loadCalls(store, n),
     });
   }
