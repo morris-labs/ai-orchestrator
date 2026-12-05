@@ -142,6 +142,20 @@ describe("box review through the broker", () => {
     });
   });
 
+  it("passes a budget and a stop-after stage to the run", async () => {
+    const { h, socket } = await setup();
+    const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {
+      boxId: box.id,
+      budget: { calls: 40, weightedTokens: 1_000_000 },
+      stopAfter: "find",
+    });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({
+      budget: { calls: 40, weightedTokens: 1_000_000 },
+      stopAfter: "find",
+    });
+  });
+
   it("refuses another branch", async () => {
     const { h, socket } = await setup();
     const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {

@@ -91,6 +91,11 @@ const DECISION_TEXT: Record<Decision["kind"], { title: string; explanation: stri
     title: "Tests or lint regressed",
     explanation: "The gate failed against the baseline after the fixes.",
   },
+  budget: {
+    title: "The run reached its budget",
+    explanation:
+      "The run spent its budget, or verifying its candidates would pass it. It keeps the findings it has. To raise the budget, answer with aio review decide and --budget-tokens, --budget-calls, or --budget-minutes. After a projection, Resume verifies until the budget ends.",
+  },
   push_blocked: {
     title: "The push was blocked",
     explanation: "The post-push loop can't push the branch without your decision.",

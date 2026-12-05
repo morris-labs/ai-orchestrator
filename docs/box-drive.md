@@ -75,7 +75,9 @@ In the driver box's session, `aio-drive` takes the following requests:
   `--exact-base`, `--read-only`, `--profile`, `--depth`, `--vendor`, and
   `--wait`. With `--vendor VENDOR`, where `VENDOR` is `claude`, `codex`, or
   `copilot`, every agent call of the run goes to that vendor; see
-  [Run on one vendor](review-pipeline.md#run-on-one-vendor).
+  [Run on one vendor](review-pipeline.md#run-on-one-vendor). To bound the
+  run, add `--budget-tokens`, `--budget-calls`, `--budget-minutes`, or
+  `--stop-after`; see [Run budget](review-pipeline.md#run-budget).
 - `aio-drive review status RUN_ID`: prints a run of a granted project and its
   confirmed findings. Add `--wait` to wait until the run ends.
 

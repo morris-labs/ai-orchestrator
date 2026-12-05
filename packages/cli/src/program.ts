@@ -10,6 +10,8 @@ import {
   DecisionOptionSchema,
   EffortSchema,
   LOCAL_MACHINE_ID,
+  RUN_BUDGET_CAPABILITY,
+  RunStopAfterSchema,
   RUN_CONCURRENCY_CAPABILITY,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
@@ -42,7 +44,9 @@ import {
   type ProjectSummary,
   type Role,
   type RoleOverrides,
+  type RunBudget,
   type RunState,
+  type RunStopAfter,
   type SetupCheck,
   type Vendor,
 } from "@aio/contracts";
@@ -142,6 +146,49 @@ function positiveInt(value: string): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("Use a positive whole number.");
   return n;
+}
+
+function positiveNumber(value: string): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) throw new InvalidArgumentError("Use a positive number.");
+  return n;
+}
+
+/** Adds the `--budget-*` options, which `budgetOf` reads. */
+function budgetOptions(command: Command, what: string): Command {
+  return command
+    .option(
+      "--budget-tokens <n>",
+      `${what} weighted tokens, where a cache read counts at its discounted weight.`,
+      positiveInt,
+    )
+    .option("--budget-calls <n>", `${what} agent calls, retries included.`, positiveInt)
+    .option(
+      "--budget-minutes <n>",
+      `${what} minutes since the run started, waits included.`,
+      positiveNumber,
+    );
+}
+
+/** The budget the `--budget-*` options name, or `undefined` for none. */
+function budgetOf(o: {
+  budgetTokens?: number;
+  budgetCalls?: number;
+  budgetMinutes?: number;
+}): RunBudget | undefined {
+  const budget: RunBudget = {
+    ...(o.budgetTokens !== undefined ? { weightedTokens: o.budgetTokens } : {}),
+    ...(o.budgetCalls !== undefined ? { calls: o.budgetCalls } : {}),
+    ...(o.budgetMinutes !== undefined ? { minutes: o.budgetMinutes } : {}),
+  };
+  return Object.keys(budget).length > 0 ? budget : undefined;
+}
+
+/** The first `--budget-*` option given, for a refusal that names it. */
+function budgetFlag(o: { budgetTokens?: number; budgetCalls?: number }): string {
+  if (o.budgetTokens !== undefined) return "--budget-tokens";
+  if (o.budgetCalls !== undefined) return "--budget-calls";
+  return "--budget-minutes";
 }
 
 function nonNegativeInt(value: string): number {
@@ -1245,7 +1292,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
   // review
   const review = program.command("review").description("Start and control code review runs.");
 
-  review
+  const reviewStart = review
     .command("start")
     .description("Start a review run.")
     .option("--box <boxId>", "Review this box's working tree and branch.")
@@ -1334,7 +1381,14 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "Ask each reviewer to continue at most this many times per round.",
       nonNegativeInt,
     )
-    .action(async (o) => {
+    .addOption(
+      new Option(
+        "--stop-after <stage>",
+        "End the run after this stage of round 1, for a bounded measurement. With find, the run keeps its candidates as pending findings.",
+      ).choices(RunStopAfterSchema.options),
+    );
+  budgetOptions(reviewStart, "Stop the run at a budget decision once it spends this many").action(
+    async (o) => {
       if (isReadOnlyPostPush({ readOnly: o.readOnly ?? false, pipeline: o.pipeline })) {
         throw new UsageError(READ_ONLY_POST_PUSH_MESSAGE);
       }
@@ -1411,6 +1465,9 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       const needs: [string, string][] = [];
       if (o.concurrency !== undefined) needs.push(["--concurrency", RUN_CONCURRENCY_CAPABILITY]);
       if (single) needs.push(["--vendor", RUN_SINGLE_VENDOR_CAPABILITY]);
+      const budget = budgetOf(o);
+      if (budget) needs.push([budgetFlag(o), RUN_BUDGET_CAPABILITY]);
+      if (o.stopAfter !== undefined) needs.push(["--stop-after", RUN_BUDGET_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1457,10 +1514,13 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           excludePaths: o.exclude,
           ...(o.rootCauses ? { rootCauses: true } : {}),
           ...(o.copilotReview ? { copilotReview: true } : {}),
+          ...(budget ? { budget } : {}),
+          ...(o.stopAfter !== undefined ? { stopAfter: o.stopAfter as RunStopAfter } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);
-    });
+    },
+  );
 
   review
     .command("status")
@@ -1701,7 +1761,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       print(r, () => findingRows(r.findings));
     });
 
-  review
+  const decide = review
     .command("decide")
     .description("Answer the decision a run waits for.")
     .argument("<runId>")
@@ -1712,17 +1772,35 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       collect,
       [],
     )
-    .option("--reason <text>", "Why, for the run's history.")
-    .action(async (runId: string, option: string, o: { waive: string[]; reason?: string }) => {
+    .option("--reason <text>", "Why, for the run's history.");
+  budgetOptions(decide, "With a budget decision, raise the run's limit to this many").action(
+    async (
+      runId: string,
+      option: string,
+      o: {
+        waive: string[];
+        reason?: string;
+        budgetTokens?: number;
+        budgetCalls?: number;
+        budgetMinutes?: number;
+      },
+    ) => {
       if (option === "resume_waive" && o.waive.length === 0) {
         throw new UsageError("resume_waive needs at least one --waive FINDING_ID.");
       }
+      const budget = budgetOf(o);
       const r = await client().call("runs.decide", {
         params: { runId },
-        body: { option: option as "resume", waiveFindingIds: o.waive, reason: o.reason },
+        body: {
+          option: option as "resume",
+          waiveFindingIds: o.waive,
+          reason: o.reason,
+          ...(budget ? { budget } : {}),
+        },
       });
       print(r, () => `Run ${r.id} is ${r.status}.\n`);
-    });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // secrets

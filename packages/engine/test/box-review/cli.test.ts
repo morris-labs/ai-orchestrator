@@ -176,6 +176,24 @@ describe("parseBoxReviewArgs", () => {
       wait: false,
       json: true,
     });
+    expect(
+      parseBoxReviewArgs([
+        "start",
+        "--budget-tokens",
+        "2000000",
+        "--budget-calls",
+        "100",
+        "--budget-minutes",
+        "45",
+        "--stop-after",
+        "find",
+      ]),
+    ).toMatchObject({
+      request: {
+        budget: { weightedTokens: 2_000_000, calls: 100, minutes: 45 },
+        stopAfter: "find",
+      },
+    });
     expect(parseBoxReviewArgs(["status", RUN, "--wait"])).toEqual({
       kind: "status",
       runId: RUN,
@@ -189,6 +207,9 @@ describe("parseBoxReviewArgs", () => {
     [[]],
     [["start", "--depth", "deep"]],
     [["start", "--vendor", "gemini"]],
+    [["start", "--budget-calls", "0"]],
+    [["start", "--budget-tokens", "many"]],
+    [["start", "--stop-after", "fix"]],
     [["start", "--base"]],
     [["start", "extra"]],
     [["status"]],

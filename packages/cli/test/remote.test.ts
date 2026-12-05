@@ -201,6 +201,40 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).toMatchObject({ concurrency: 2 });
   });
 
+  it("sends a budget and a stop-after stage to a server that honours them", async () => {
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.budget.v1"] }] },
+    });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = [
+      "--project",
+      PROJECT_ID,
+      "--repo",
+      "/srv/site",
+      "--budget-tokens",
+      "2000000",
+      "--budget-calls",
+      "150",
+      "--budget-minutes",
+      "90",
+      "--stop-after",
+      "find",
+    ];
+    expect(await cli(["review", "start", ...args])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      budget: { weightedTokens: 2_000_000, calls: 150, minutes: 90 },
+      stopAfter: "find",
+    });
+  });
+
+  it("refuses a budget when this machine's own server can't honour it", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["--project", PROJECT_ID, "--repo", "/srv/site", "--budget-calls", "10"];
+    expect(await cli(["review", "start", ...args])).toBe(2);
+    expect(err).toContain("too old to set --budget-calls");
+    expect(calls()).toEqual([]);
+  });
+
   it("sends --vendor as a single-vendor run to a server that honours it", async () => {
     server.on("GET /api/v1/machines", {
       body: { machines: [{ ...MACHINES[0], capabilities: ["runs.single-vendor.v1"] }] },

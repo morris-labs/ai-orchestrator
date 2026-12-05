@@ -6,6 +6,37 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review run request takes a `budget` of weighted tokens, calls, and
+  minutes, each optional. At a limit, the run stops at a decision of the new
+  kind `budget` with the findings it has. A person raises the budget in the
+  answer (`budget` in `runs.decide`, or `aio review decide RUN_ID resume
+  --budget-calls N`) and resumes, or cancels. A cache read counts at its
+  discounted weight. `aio review start`, `aio-box-review start`, and
+  `aio-drive review start` take `--budget-tokens`, `--budget-calls`, and
+  `--budget-minutes`.
+- After the find stage, a run with a budget projects the verify cost from
+  the candidate count, and stops at a `budget` decision before verifying when
+  the projection passes the budget.
+- A run request takes `stopAfter: "find"` or `"verify"`, and the same CLIs
+  take `--stop-after STAGE`, which ends the run after that stage of round 1
+  with the stop reason `stopped_after_stage`.
+- Servers list the `runs.budget.v1` link capability, and `aio review start`
+  refuses the budget options for a server without it.
+
+### Fixed
+
+- A lease that names a build ID skips the usage ceilings only when the
+  server knows the build as live in the same project. A request's build ID
+  alone made a run exempt from the ceilings.
+- The server keeps a run's agent and lease events that name an unknown build,
+  so the run's usage reaches the usage store. It dropped them before.
+- A run with no live owner, a live box session or a live build, resumes on its
+  own after a usage-window reset once at most; at the next wait it stops at a
+  `ceiling` decision for a person. A run could resume at every reset and spend
+  several usage windows unattended.
+
 ## [3.10.0] - 2026-12-03
 
 ### Added

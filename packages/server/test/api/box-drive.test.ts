@@ -291,6 +291,22 @@ describe("drive routes through the broker", () => {
     expect(created(h.engine)[0]!.input.body).not.toHaveProperty("boxId");
   });
 
+  it("passes a budget and a stop-after stage to the run", async () => {
+    const { h, call, driver } = await setup();
+    const res = await call("POST", BROKER_ROUTES.driveReviewStart, {
+      boxId: driver.id,
+      projectId: PROJECT_ID,
+      repo: project.root,
+      budget: { minutes: 30 },
+      stopAfter: "verify",
+    });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({
+      budget: { minutes: 30 },
+      stopAfter: "verify",
+    });
+  });
+
   it("reviews a granted box's tree and branch when named", async () => {
     const { h, call, driver } = await setup();
     const res = await call("POST", BROKER_ROUTES.driveReviewStart, {
