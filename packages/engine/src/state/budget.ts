@@ -1,15 +1,15 @@
 // The usage guards of a review run: its budget, the verify projection that
 // follows the find stage, and the single automatic resume after a
 // usage-window reset for a run with no live owner.
-import { weightedTokens, type RunBudget, type Vendor } from "@aio/contracts";
+import { weightedTokens, type AgentRole, type RunBudget, type Vendor } from "@aio/contracts";
 import type { LeaseActual } from "../core.js";
 import type { EngineState } from "../run/engine-state.js";
 import { DecisionNeeded } from "../calls/index.js";
 
 /**
  * The weighted tokens a disprover call is projected to spend on one
- * candidate, before the run has measured any. It is about one disprover call
- * that reads the code around a finding with a warm cache.
+ * candidate when the run has measured no call yet. The run's own measured
+ * calls replace it; see `measuredPerCall`.
  */
 export const VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE = 30_000;
 
@@ -66,24 +66,52 @@ export function budgetDecision(reached: readonly string[]): DecisionNeeded {
   });
 }
 
+/** Weighted tokens and settled calls of one role. */
+interface RoleSpend {
+  weightedTokens: number;
+  calls: number;
+}
+
+/**
+ * The run's measured weighted tokens per call, for the verify projection:
+ * the average of its settled disprover calls, or with none, of its reviewer
+ * calls. `null` when the run measured neither.
+ */
+export function measuredPerCall(roles: Partial<Record<AgentRole, RoleSpend>>): number | null {
+  for (const role of ["disprover", "reviewer"] as const) {
+    const spend = roles[role];
+    if (spend && spend.calls > 0) return spend.weightedTokens / spend.calls;
+  }
+  return null;
+}
+
 /** The projected cost of verifying `candidates` findings. */
 export interface VerifyProjection {
   candidates: number;
   calls: number;
   weightedTokens: number;
+  /** The weighted tokens per candidate, and whether the run measured them. */
+  perCandidate: number;
+  measured: boolean;
 }
 
 /**
  * Projects the verify stage's cost from the candidate count: one disprover
- * call per candidate at most, at the weighted tokens per candidate the run
- * measured on its disprover calls so far, or the starting figure.
+ * call per candidate at most, at `measuredPerCandidate` weighted tokens, or
+ * the starting figure when the run measured nothing.
  */
 export function projectVerify(
   candidates: number,
   measuredPerCandidate: number | null,
 ): VerifyProjection {
   const per = measuredPerCandidate ?? VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE;
-  return { candidates, calls: candidates, weightedTokens: candidates * per };
+  return {
+    candidates,
+    calls: candidates,
+    weightedTokens: candidates * per,
+    perCandidate: per,
+    measured: measuredPerCandidate !== null,
+  };
 }
 
 /**
@@ -113,7 +141,7 @@ export function projectionDecision(
     kind: "budget",
     findingIds: [],
     options: ["resume", "cancel"],
-    message: `The find stage raised ${projection.candidates} candidates, and verifying ${projection.candidates} candidates would bring the run to ${over.join(", and ")}. It has spent ${amount(spend.weightedTokens)} weighted tokens and ${spend.calls} calls. Raise the budget and resume, resume to verify until the budget ends, or cancel.`,
+    message: `The find stage raised ${projection.candidates} candidates, and verifying ${projection.candidates} candidates would bring the run to ${over.join(", and ")}, at about ${amount(projection.perCandidate)} weighted tokens per candidate${projection.measured ? " as this run's calls measured" : ", a starting figure"}. It has spent ${amount(spend.weightedTokens)} weighted tokens and ${spend.calls} calls. Raise the budget and resume, resume to verify until the budget ends, or cancel.`,
   });
 }
 

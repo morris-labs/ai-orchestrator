@@ -11,6 +11,12 @@ import {
 } from "../../src/core.js";
 import { ExecaRunner } from "../../src/range/exec.js";
 import { InvalidStateError, RunController } from "../../src/state/controller.js";
+import type { Vendor } from "@aio/contracts";
+import {
+  VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE,
+  measuredPerCall,
+  projectVerify,
+} from "../../src/state/budget.js";
 import { Scenario, buildSampleRepo } from "./scenario.js";
 import { uniqueRunId } from "./run-ids.js";
 
@@ -129,6 +135,56 @@ describe("the verify projection", () => {
     await run.decide({ option: "resume", waiveFindingIds: [] });
     await run.settled();
     expect(scenario.count("verify")).toBeGreaterThan(0);
+  });
+});
+
+/** Scenario adapters whose every call reports 10,000 tokens in, 9,000 of them cache reads. */
+function heavyCalls(scenario: Scenario): EngineDeps["adapters"] {
+  const out: EngineDeps["adapters"] = {};
+  for (const [vendor, adapter] of Object.entries(scenario.adapters())) {
+    out[vendor as Vendor] = new Proxy(adapter, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver) as unknown;
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result = await (value as (...a: unknown[]) => Promise<{ tokens: unknown }>).apply(
+            target,
+            args,
+          );
+          return { ...result, tokens: { in: 10_000, out: 0, fresh: 1_000, cacheRead: 9_000 } };
+        };
+      },
+    });
+  }
+  return out;
+}
+
+describe("the verify projection from measured calls", () => {
+  it("projects from the run's own find calls when no disprover call settled", async () => {
+    // Each call weighs 1,900 tokens: 8 find calls and 6 candidates project to
+    // about 26,600, inside the budget. The 30,000-token starting figure per
+    // candidate would project 195,200 and stop the run.
+    const scenario = new Scenario();
+    const { run } = await create(
+      { budget: { weightedTokens: 100_000 } },
+      { scenario, deps: { adapters: heavyCalls(scenario) } },
+    );
+    await run.start();
+    const state = await run.settled();
+    expect(scenario.count("verify")).toBeGreaterThan(0);
+    expect(state.decision?.message ?? "").not.toMatch(/candidates would bring/);
+  });
+
+  it("prefers the measured disprover calls over the find calls", () => {
+    expect(
+      measuredPerCall({
+        reviewer: { weightedTokens: 10_000, calls: 10 },
+        disprover: { weightedTokens: 990_000, calls: 3 },
+      }),
+    ).toBe(330_000);
+    expect(measuredPerCall({ reviewer: { weightedTokens: 10_000, calls: 10 } })).toBe(1_000);
+    expect(measuredPerCall({})).toBeNull();
+    expect(projectVerify(4, null).weightedTokens).toBe(4 * VERIFY_WEIGHTED_TOKENS_PER_CANDIDATE);
   });
 });
 

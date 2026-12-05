@@ -221,7 +221,7 @@ export class RunContext {
             this.eng.roundFixers.push(vendor);
           }
         },
-        settled: (vendor, actual) => {
+        settled: (vendor, actual, role) => {
           const totals = this.eng.roundUsage[vendor] ?? {
             tokensIn: 0,
             tokensOut: 0,
@@ -235,7 +235,14 @@ export class RunContext {
             totals.aiCredits = (totals.aiCredits ?? 0) + actual.aiCredits;
           totals.costUsd += actual.costEstimate;
           this.eng.roundUsage[vendor] = totals;
-          this.eng.spend.weightedTokens += weightedUse(vendor, actual);
+          const weighted = weightedUse(vendor, actual);
+          this.eng.spend.weightedTokens += weighted;
+          if (actual.tokens.in + actual.tokens.out > 0) {
+            const byRole = this.eng.spend.roles[role] ?? { weightedTokens: 0, calls: 0 };
+            byRole.weightedTokens += weighted;
+            byRole.calls += 1;
+            this.eng.spend.roles[role] = byRole;
+          }
         },
       },
     };

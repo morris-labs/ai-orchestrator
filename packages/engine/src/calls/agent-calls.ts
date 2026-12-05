@@ -612,7 +612,7 @@ export class AgentCalls {
     work: CallWork,
   ): Promise<void> {
     this.deps.broker.settle(leaseId, actual);
-    this.host.observer?.settled?.(vendor, actual);
+    this.host.observer?.settled?.(vendor, actual, role);
     await this.host.emit({
       type: "lease.settled",
       leaseId,

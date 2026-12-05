@@ -17,8 +17,10 @@ section's heading must have the form `## [X.Y.Z]`.
   `aio-drive review start` take `--budget-tokens`, `--budget-calls`, and
   `--budget-minutes`.
 - After the find stage, a run with a budget projects the verify cost from
-  the candidate count, and stops at a `budget` decision before verifying when
-  the projection passes the budget.
+  the candidate count, priced at the run's own average weighted tokens per
+  disprover call, or per reviewer call before any disprover call, and stops
+  at a `budget` decision before verifying when the projection passes the
+  budget.
 - A run request takes `stopAfter: "find"` or `"verify"`, and the same CLIs
   take `--stop-after STAGE`, which ends the run after that stage of round 1
   with the stop reason `stopped_after_stage`.

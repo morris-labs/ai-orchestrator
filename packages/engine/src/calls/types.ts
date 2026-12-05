@@ -246,8 +246,8 @@ export interface CallObserver {
   leasing?(spec: AgentCallSpec, vendor: Vendor): void;
   /** A call is about to start on `vendor`; the caller's state is saved right after. */
   starting?(spec: AgentCallSpec, vendor: Vendor): void;
-  /** A lease was settled with `actual` use. */
-  settled?(vendor: Vendor, actual: LeaseActual): void;
+  /** A lease of a call in `role` was settled with `actual` use. */
+  settled?(vendor: Vendor, actual: LeaseActual, role: AgentRole): void;
 }
 
 /** The repository commands the core needs to undo a blocked model's commits. */

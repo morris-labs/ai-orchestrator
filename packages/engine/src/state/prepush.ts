@@ -10,7 +10,7 @@ import type {
   StopReason,
   Vendor,
 } from "@aio/contracts";
-import { projectVerify, projectionDecision } from "./budget.js";
+import { measuredPerCall, projectVerify, projectionDecision } from "./budget.js";
 import { runGate } from "../gate/gate.js";
 import { resolveRange } from "../range/resolve.js";
 import { DecisionNeeded, type RunContext } from "./context.js";
@@ -352,7 +352,11 @@ async function checkVerifyProjection(ctx: RunContext): Promise<void> {
   const budget = ctx.state.request.budget;
   if (!budget || ctx.eng.verifyProjectionAccepted.includes(ctx.round)) return;
   const candidates = (await verifyCandidates(ctx)).length;
-  const decision = projectionDecision(budget, ctx.spend(), projectVerify(candidates, null));
+  const decision = projectionDecision(
+    budget,
+    ctx.spend(),
+    projectVerify(candidates, measuredPerCall(ctx.eng.spend.roles)),
+  );
   if (decision) throw decision;
 }
 

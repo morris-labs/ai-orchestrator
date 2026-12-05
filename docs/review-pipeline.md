@@ -580,9 +580,13 @@ and the `stopAfter` field.
 The find stage decides how much verification costs: each candidate finding
 can need its own disprover call. After the find stage, a run with a budget
 projects the verify stage's cost from the number of candidates, at one call
-and about 30,000 weighted tokens per candidate. When what the run spent plus
-the projection passes the budget, the run stops at a `budget` decision before
-it verifies anything.
+per candidate. It prices each candidate at the run's own average weighted
+tokens per call: its settled disprover calls, or with none yet, its reviewer
+calls. Only a run that measured no call uses a starting figure of 30,000
+weighted tokens per candidate. When what the run spent plus the projection
+passes the budget, the run stops at a `budget` decision before it verifies
+anything. The decision's message names the figure per candidate and whether
+the run measured it.
 
 ### Answer a budget decision
 

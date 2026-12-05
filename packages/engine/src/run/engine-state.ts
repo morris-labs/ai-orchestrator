@@ -1,7 +1,13 @@
 // The engine's own bookkeeping for a run, kept beside `state.json` in
 // `engine.json`. `RunState` is the contract that the server and apps read;
 // this file holds what only the state machine needs to resume.
-import { ProfileSchema, RoleAssignmentSchema, RoleSchema, VendorSchema } from "@aio/contracts";
+import {
+  AgentRoleSchema,
+  ProfileSchema,
+  RoleAssignmentSchema,
+  RoleSchema,
+  VendorSchema,
+} from "@aio/contracts";
 import { ReviewRangeSchema } from "../range/review-range.js";
 import { z } from "zod";
 
@@ -117,6 +123,20 @@ export const EngineStateSchema = z.object({
     .object({
       weightedTokens: z.number().nonnegative().default(0),
       calls: z.number().int().nonnegative().default(0),
+      /**
+       * Weighted tokens and settled calls by role, for the verify projection.
+       * A lease settled with no tokens, such as one handed back unused,
+       * doesn't count.
+       */
+      roles: z
+        .record(
+          AgentRoleSchema,
+          z.object({
+            weightedTokens: z.number().nonnegative(),
+            calls: z.number().int().nonnegative(),
+          }),
+        )
+        .default({}),
     })
     .default({}),
   /** Rounds whose verify projection a person resumed past at a `budget` decision. */
