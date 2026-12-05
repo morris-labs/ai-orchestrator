@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-05
+
 ### Added
 
 - A build runs a brief tests step after its tasks and before its review.
