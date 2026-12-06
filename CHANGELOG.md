@@ -6,6 +6,12 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.18.3] - 2026-12-06
+
+### Fixed
+
+- The engine test suite builds the engine before it runs, so tests that load the built engine no longer fail in a fresh checkout or test stale code.
+
 ## [3.18.2] - 2026-12-06
 
 ### Fixed
