@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.18.2] - 2026-12-06
+
 ### Fixed
 
 - A policy `setup` command that fails only in the base checkout, such as
