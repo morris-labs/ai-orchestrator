@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-06
+
 ### Added
 
 - `review-bench score` writes a result record of each run to a results file,
