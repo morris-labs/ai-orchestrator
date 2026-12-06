@@ -75,11 +75,17 @@ describe("ScriptEnvironment", () => {
     const env = environment(dir);
     const read = join(tempDir("aio-env-read-"), "tip");
     g(dir, "worktree", "add", "-q", "--detach", read, commit);
-    await env.linkInto(read, "tip", { commit, head: commit });
+    const targets = await env.linkInto(read, "tip", { commit, head: commit });
     expect(node(read, "console.log(require('./main.js'))")).toBe("41");
     expect(node(read, "console.log(require('./packages/app/index.js'))")).toBe("helper");
-    // A second call leaves the links as they are.
-    await env.linkInto(read, "tip", { commit, head: commit });
+    // It names the folders the links point to, which the disprover may read.
+    expect([...targets].sort()).toEqual(
+      [join(dir, "node_modules"), join(dir, "packages", "app", "node_modules")].sort(),
+    );
+    // A second call leaves the links as they are and names the same folders.
+    expect([...(await env.linkInto(read, "tip", { commit, head: commit }))].sort()).toEqual(
+      [...targets].sort(),
+    );
     await env.dispose();
   });
 

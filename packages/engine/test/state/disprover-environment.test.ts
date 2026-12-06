@@ -33,19 +33,24 @@ function finding(runId: string): Finding {
   });
 }
 
-/** A disprover that records each request and confirms by reading. */
+/**
+ * A disprover that records each request and confirms by reading. Asked again
+ * in its session, it returns a script that reproduces the flaw.
+ */
 function disprover(requests: AdapterRequest[]): VendorAdapter {
   return {
     vendor: "claude" as Vendor,
-    verify: async (request: AdapterRequest) => {
+    verify: async (request: AdapterRequest & { sessionId?: string }) => {
       requests.push(request);
       return {
         output: {
           verdict: "confirmed",
-          verification: "code-reading",
+          verification: request.sessionId ? "script" : "code-reading",
           evidence: "cart.py:2 sums lines[:-1].",
           presentAtBase: false,
-          script: null,
+          script: request.sessionId
+            ? { path: "repro.sh", interpreter: "sh", content: "exit 1\n", runsCode: true }
+            : null,
         },
         model: "claude",
         sessionId: "s",
@@ -85,6 +90,7 @@ describe("a disprover's environment", () => {
     expect(request?.scratchDir).toBeDefined();
     expect(request?.shellCommands).toContain(`node ${request?.scratchDir}/*`);
     expect(request?.shellCommands).toContain(`python3 ${request?.scratchDir}/*`);
+    expect(request?.readDirs).toBeUndefined();
   });
 
   it("says, with no dependencies and no setup, that nothing can run the repository's packages", async () => {
@@ -105,11 +111,39 @@ describe("a disprover's environment", () => {
     const request = requests[0];
     expect(existsSync(join(request?.repoPath ?? "", "node_modules", "dep", "index.js"))).toBe(true);
     expect(request?.shellCommands).toEqual(expect.arrayContaining(["pnpm test", "pnpm test *"]));
+    // The link points outside the checkout, so the call may read its target.
+    expect(request?.readDirs).toEqual([join(repo, "node_modules")]);
     expect(request?.prompt).toContain("`pnpm test`");
     expect(request?.prompt).not.toMatch(/no setup commands/);
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" })).toBe(
       "",
     );
+  });
+
+  it("asks once, in the same session and with the same tools, for the script it didn't return", async () => {
+    const repo = buildSampleRepo();
+    mkdirSync(join(repo, "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(repo, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+    appendFileSync(join(repo, ".git", "info", "exclude"), "\nnode_modules/\n");
+    const { ctx, requests } = await verify(repo, ["pnpm test"]);
+    expect(requests).toHaveLength(2);
+    const [first, again] = requests as [
+      AdapterRequest & { sessionId?: string },
+      AdapterRequest & { sessionId?: string },
+    ];
+    expect(first.sessionId).toBeUndefined();
+    expect(again.sessionId).toBe("s");
+    expect(again.prompt).toMatch(/Your answer has no script/);
+    for (const field of ["repoPath", "scratchDir", "shellCommands", "readDirs", "toolPolicy"]) {
+      expect(again[field as keyof AdapterRequest]).toEqual(first[field as keyof AdapterRequest]);
+    }
+    // The script from the follow-up decides: the engine reran it.
+    expect(ctx.findings[0]).toMatchObject({ verdict: "confirmed", evidenceKind: "executed" });
+  });
+
+  it("doesn't ask for a script when the checkouts can't run the code", async () => {
+    const { requests } = await verify();
+    expect(requests).toHaveLength(1);
   });
 
   it("keeps the tip's dependencies when the setup fails only in the base checkout", async () => {
@@ -126,6 +160,9 @@ describe("a disprover's environment", () => {
     const request = requests[0];
     expect(existsSync(join(request?.repoPath ?? "", "node_modules", "dep", "index.js"))).toBe(true);
     expect(request?.shellCommands).toContain("pnpm test");
+    // Only the tip's prepared dependencies exist, and the call may read them.
+    expect(request?.readDirs).toHaveLength(1);
+    expect(request?.readDirs?.[0]).toMatch(/prepared-tip\/node_modules$/);
     expect(request?.prompt).not.toMatch(/the checkouts have no installed dependencies/i);
     expect(request?.prompt).toMatch(/base checkout has no installed dependencies/);
     const record = await ctx.store.readJson<Record<string, unknown>>(

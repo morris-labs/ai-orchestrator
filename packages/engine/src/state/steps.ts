@@ -1130,9 +1130,10 @@ async function disproverEnvironment(
     ctx.deps.log?.warn(message, { runId: ctx.state.id, error: error.message.slice(0, 500) });
     return error.message;
   };
+  const readDirs: string[] = [];
   if (out.kind !== "none") {
     try {
-      await env.linkInto(tipDir, "tip", tip);
+      readDirs.push(...(await env.linkInto(tipDir, "tip", tip)));
     } catch (error) {
       const why = failure(
         error,
@@ -1143,7 +1144,7 @@ async function disproverEnvironment(
   }
   if (out.kind !== "none" && base && baseWorktree) {
     try {
-      await env.linkInto(await baseWorktree.ensure(), "base", base);
+      readDirs.push(...(await env.linkInto(await baseWorktree.ensure(), "base", base)));
     } catch (error) {
       const why = failure(
         error,
@@ -1152,6 +1153,9 @@ async function disproverEnvironment(
       out = { ...out, baseSetupFailed: why };
     }
   }
+  // A tip whose setup failed has nothing linked, so it offers nothing to read.
+  if (out.kind !== "none" && readDirs.length > 0)
+    out = { ...out, readDirs: [...new Set(readDirs)] };
   await ctx.store.writeJson(ctx.store.roundFile(ctx.round, SCRIPT_ENVIRONMENT_FILE), {
     kind: out.kind,
     ...(out.setupFailed ? { setupFailed: out.setupFailed } : {}),
@@ -1946,8 +1950,42 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             vendor: out.vendor,
             model: out.model,
             output: out.output,
+            sessionId: out.sessionId,
             ...(out.toolErrors ? { toolErrors: out.toolErrors } : {}),
           };
+        },
+        // The follow-up resumes the session with the vendor that holds it. A
+        // follow-up that fails leaves the first answer, which already stands.
+        continueDisprover: async (v, f, request) => {
+          const tier = callTier(ctx, "disprover", groups, f.file ? [f.file] : []);
+          try {
+            const out = await ctx.callAgent<VerifyOutput>({
+              key: `verify-${f.id}-script`,
+              role: "disprover",
+              vendor: v,
+              method: "verify",
+              request,
+              groupId: f.groupId,
+              estimateTokens: estimateTokens(request.prompt) + 4000,
+              allowFallback: false,
+              pinVendor: true,
+              ...(tier ? { tier } : {}),
+            });
+            return {
+              vendor: out.vendor,
+              model: out.model,
+              output: out.output,
+              ...(out.toolErrors ? { toolErrors: out.toolErrors } : {}),
+            };
+          } catch (error) {
+            if (!(error instanceof AgentFailed) && !(error instanceof SafetyRefused)) throw error;
+            ctx.deps.log?.warn("A disprover's script follow-up failed; its first answer stands", {
+              runId: ctx.state.id,
+              findingId: f.id,
+              error: (error as Error).message.slice(0, 500),
+            });
+            return null;
+          }
         },
       });
     } catch (error) {
@@ -2005,6 +2043,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             ...(baseDir ? { extraDirs: [baseDir] } : {}),
             scratchDir,
             shellCommands: disproverShellCommands(scratchDir, environment),
+            ...(environment?.readDirs?.length ? { readDirs: [...environment.readDirs] } : {}),
             toolPolicy: "read-only",
             timeoutMs: Math.round(ctx.timeouts.disprover * growth),
             effort: batchEffort(findings.length),

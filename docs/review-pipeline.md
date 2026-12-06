@@ -1507,6 +1507,17 @@ commands in its own sandbox:
 - Each `tests` command of the policy file that has no `cwd`, with or
   without arguments, from the tip checkout, when the checkouts have the
   dependencies.
+- Read-only Git subcommands in another checkout, such as
+  `git -C BASE_DIR log`. Replace `BASE_DIR` with the checkout's path.
+  Claude Code denies `cd` into another checkout followed by `git`.
+- Read-only commands that Claude Code allows by itself, such as `ls`,
+  `cat`, `grep`, `sed -n`, and `find` without `-exec` or `-delete`, in the
+  checkouts and in the folders that their linked dependency folders point
+  to.
+
+A denied command doesn't stop the script: the prompt tells the disprover to
+write the script, or return its text, even when it can't run it, because the
+engine reruns it.
 
 A Copilot disprover can't write files or run commands in a read-only call,
 so it returns its script's text instead. A setup command that fails before
@@ -1528,6 +1539,13 @@ executed check: a test or script that runs the changed code and drives the
 failure case. The disprover writes it before it decides, so that it fails
 (exits with status 1) when the claimed failure happens, sets
 `script.runsCode` to true, and returns it with any verdict.
+
+When a disprover that checks one finding confirms it, or disproves it other
+than by design, without a script, and the tip checkout has the project's
+dependencies, the engine asks once more in the same session, with the same
+tools, for the script. The follow-up answer replaces the first one only when
+it names a script; otherwise the first answer stands. A batch call gets no
+such follow-up.
 
 The engine reruns an executed check behind a confirmation or a disproof,
 and its result decides as follows:

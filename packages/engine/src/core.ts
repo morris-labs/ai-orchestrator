@@ -88,6 +88,8 @@ export interface AdapterRequest {
   scratchDir?: string;
   /** Shell command patterns a read-only agent may run, such as its script's interpreter. */
   shellCommands?: string[];
+  /** Folders a read-only agent may read through its shell, such as where linked dependency folders point. */
+  readDirs?: string[];
   toolPolicy: ToolPolicy;
   /** With `toolPolicy` `confined`: folders that the agent must not read. */
   hiddenDirs?: string[];

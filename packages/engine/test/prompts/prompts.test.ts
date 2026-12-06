@@ -247,6 +247,47 @@ describe("disprover prompts' reproduction scripts", () => {
     expect(disproverPrompt({ ...base, finding: docs, environment })).not.toMatch(/executed check/);
   });
 
+  it("ask for the script of a behavior finding even when the disprover can't run it", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    const behavior = {
+      ...finding,
+      severityFields: {
+        impact: "wrong_result" as const,
+        reach: "ordinary_sequence" as const,
+        kind: "product_bug" as const,
+      },
+    };
+    for (const environment of [
+      { kind: "linked" as const, setup: [] },
+      { kind: "none" as const, setup: [] },
+    ]) {
+      for (const prompt of [
+        disproverPrompt({ ...base, finding: behavior, environment }),
+        disproverPrompt({ ...base, finding: behavior, environment, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [behavior], environment }),
+      ]) {
+        expect(prompt).toMatch(/even when you can't run it/);
+        expect(prompt).toMatch(/engine reruns it/);
+      }
+    }
+  });
+
+  it("say that a denied command doesn't stop the script, and how to run Git in another checkout", () => {
+    for (const baseWorktree of [null, "/base"]) {
+      const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
+      for (const prompt of [
+        disproverPrompt({ ...base, finding }),
+        disproverPrompt({ ...base, finding, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding] }),
+      ]) {
+        expect(prompt).toMatch(/A denied command doesn't stop the script/);
+        expect(prompt).toMatch(/allowed even after another command is denied/);
+        expect(prompt).toContain("`git -C DIR`");
+        expect(prompt).toContain("`script.content`");
+      }
+    }
+  });
+
   it("tell the disprover how to run its own script against the checkouts", () => {
     for (const baseWorktree of [null, "/base"]) {
       const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
