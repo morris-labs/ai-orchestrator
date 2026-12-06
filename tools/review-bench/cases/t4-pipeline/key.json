@@ -73,9 +73,9 @@
         "files": ["src/server/deactivation/service.ts"],
         "all": [
           ["assignee", "Open Occurrence"],
-          ["Rotation holds", "rotation_members", "blockingChores", "only", "no longer in"]
+          ["Rotation holds", "rotation_members", "blockingChores", "only", "no longer in", "Undo"]
         ],
-        "none": ["toLocaleLowerCase", "NOCASE", "empties the Rotation"],
+        "none": ["toLocaleLowerCase", "NOCASE", "empties the Rotation", "reactivat", "/reviv/"],
         "symbols": ["leaveRotations", "blockingChores"],
         "lines": [
           {
@@ -364,7 +364,12 @@
         "all": [
           ["Undo", "undoes"],
           ["deactivat"],
-          ["Rotation", "Fixed Member", "Restore rejects", "no Rotation"]
+          [
+            "/reviv/",
+            "/live (rotating )?chore/",
+            "/finished (one-off )?chore/",
+            "/empty rotation|rotation is empty|no rotation/"
+          ]
         ],
         "none": ["Rotation holds the Member", "silently revert"],
         "symbols": ["leaveRotations", "undoAction", "checkRules"]

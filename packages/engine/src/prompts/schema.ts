@@ -306,6 +306,9 @@ export const TERSE_LIMITS = {
   summary: 200,
 } as const;
 
+/** The failure case length a checklist reviewer gets: room for the steps, the wrong result, and the expected one. */
+export const CHECKLIST_FAILURE_CASE_LIMIT = 240;
+
 const TERSE_FINDING_SCHEMA = {
   ...FINDING_SCHEMA,
   properties: {
@@ -362,6 +365,10 @@ export function checklistReviewSchema(areas: readonly string[]) {
           ...TERSE_FINDING_SCHEMA,
           properties: {
             ...TERSE_FINDING_SCHEMA.properties,
+            failure_case: {
+              type: "string",
+              description: `One failure: input or steps > wrong result; expected: right result. Max ${CHECKLIST_FAILURE_CASE_LIMIT} chars.`,
+            },
             category: {
               enum: areas,
               description: "The checklist area code.",

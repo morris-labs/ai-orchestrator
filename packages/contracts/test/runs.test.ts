@@ -19,6 +19,7 @@ import {
   type RunTokenSample,
   profileRoles,
   runDepth,
+  thoroughShape,
   singleVendorRoles,
   wantsCopilotReview,
   INTENT_TEXT_LIMIT,
@@ -61,8 +62,14 @@ describe("runs", () => {
 
   it("gives each depth its defaults, and lets a named setting win", () => {
     const thorough = RunRequestSchema.parse({ ...runRequest, depth: "thorough" });
-    expect(thorough).toMatchObject({ roundCap: 25, continuationCap: 3 });
-    expect(thorough.verifyFloor).toBeUndefined();
+    expect(thorough).toMatchObject({
+      roundCap: 25,
+      continuationCap: 3,
+      verifyFloor: "P2",
+      finderTemplate: "checklist",
+    });
+    expect(thoroughShape(thorough)).toBe("lean");
+    expect(RunRequestSchema.parse(thorough)).toEqual(thorough);
     const named = RunRequestSchema.parse({
       ...runRequest,
       roundCap: 7,
@@ -77,6 +84,32 @@ describe("runs", () => {
     });
     expect(RunRequestSchema.parse(named)).toEqual(named);
     expect(RunRequestSchema.parse({ ...runRequest, pipeline: "post-push" }).roundCap).toBe(25);
+  });
+
+  it("keeps the full thorough defaults for a request that names the full shape", () => {
+    const full = RunRequestSchema.parse({
+      ...runRequest,
+      depth: "thorough",
+      thoroughShape: "full",
+    });
+    expect(full).toMatchObject({ roundCap: 25, continuationCap: 3, thoroughShape: "full" });
+    expect(full.verifyFloor).toBeUndefined();
+    expect(full.finderTemplate).toBeUndefined();
+    expect(thoroughShape(full)).toBe("full");
+  });
+
+  it("lets a lean thorough request name its own floor and template", () => {
+    const named = RunRequestSchema.parse({
+      ...runRequest,
+      depth: "thorough",
+      verifyFloor: "nit",
+      finderTemplate: "current",
+    });
+    expect(named).toMatchObject({ verifyFloor: "nit", finderTemplate: "current" });
+  });
+
+  it("has no thorough shape at the standard depth", () => {
+    expect(thoroughShape(RunRequestSchema.parse(runRequest))).toBeNull();
   });
 
   it("parses a stored request with no depth, and keeps it thorough", () => {
@@ -311,10 +344,45 @@ describe("runs", () => {
         groups: groups(10),
       });
       const thorough = estimateRunTokens({ depth: "thorough", groups: groups(10) });
+      const full = estimateRunTokens({
+        depth: "thorough",
+        thoroughShape: "full",
+        groups: groups(10),
+      });
       expect(codex.tokens).toBe(5_800_000);
       expect(codex.lines).toHaveLength(1);
       expect(codex.basis).toMatch(/older rate/);
-      expect(thorough.tokens).toBe(13_000_000);
+      // Lean: 1,400,000 a group and 600 a changed line.
+      expect(thorough.tokens).toBe(20_000_000);
+      // Full: 1,200,000 a group and 100 a changed line.
+      expect(full.tokens).toBe(13_000_000);
+    });
+
+    it("keeps runs of the full thorough shape out of a lean estimate, and the reverse", () => {
+      const lean = { ...sample("lean", 900_000), depth: "thorough" as const, leanThorough: true };
+      const full = { ...sample("full", 300_000), depth: "thorough" as const };
+      const at = (shape: "lean" | "full") =>
+        estimateRunTokens({
+          depth: "thorough",
+          thoroughShape: shape,
+          scope: "whole",
+          effort: "high",
+          readOnly: true,
+          groups: groups(10),
+          history: [lean, full],
+        }).basis;
+      expect(at("lean")).toMatch(/based on/);
+      expect(at("lean")).toMatch(/1 run/);
+      const leanOnly = estimateRunTokens({
+        depth: "thorough",
+        scope: "whole",
+        effort: "high",
+        readOnly: true,
+        groups: groups(10),
+        history: [full],
+      });
+      expect(leanOnly.basis).not.toMatch(/based on/);
+      expect(at("full")).toMatch(/based on/);
     });
 
     it("splits groups in turn among reviewers", () => {

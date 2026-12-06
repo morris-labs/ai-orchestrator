@@ -105,9 +105,9 @@ Options:
   --intent-pr             Use the open pull request's title and description
                           as the statement of intent.
   --finder-template TEMPLATE
-                          current (the default) or checklist: the prompt
-                          that file group and flow reviewers get at the
-                          standard depth.
+                          current or checklist: the prompt that file group
+                          and flow reviewers get. Default: current at the
+                          standard depth, and checklist at thorough.
   --wait                  Wait until the run ends.
   --no-wait               Print the job and return without waiting.
   --json                  Print the server's answer as JSON.

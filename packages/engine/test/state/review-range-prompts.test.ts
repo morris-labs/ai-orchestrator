@@ -49,7 +49,10 @@ it("names the commits that produce the find, sweep, and confirm diffs", async ()
     const prompts = scenario.calls.filter((call) => call.method === method);
     expect(prompts.length, method).toBeGreaterThan(0);
     for (const { prompt } of prompts) {
-      const range = /(?:change|fix diff) from ([0-9a-f]{40}) to ([0-9a-f]{40})/.exec(prompt);
+      // The checklist reviewer prompt names the range as BASE..TIP.
+      const range =
+        /(?:change|fix diff) from ([0-9a-f]{40}) to ([0-9a-f]{40})/.exec(prompt) ??
+        /round \d+: ([0-9a-f]{40})\.\.([0-9a-f]{40})/.exec(prompt);
       expect(range, method).not.toBeNull();
       const [, from, to] = range!;
       expect(from).toBe(method === "confirm" ? tip : branchPoint);

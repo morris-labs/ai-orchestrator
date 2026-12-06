@@ -11,6 +11,7 @@ import {
   evidenceKindOf,
   resolveReviewEffort,
   runDepth,
+  isLeanThorough,
   finderTemplate,
   taskLabel,
   waitsForPerson,
@@ -441,6 +442,12 @@ export function callTier(
       fixed: choice !== "auto",
     };
   }
+  if (isLeanThorough(ctx.state.request)) {
+    return {
+      ...roleTier(base, role, { choice, persisting: false, depth: "thorough", lean: true }),
+      fixed: choice !== "auto",
+    };
+  }
   const declined = new Set(ctx.eng.declined);
   const scope = new Set(files ?? groups.flatMap((g) => g.files));
   // A finding persists when a fix had its chance and it's still confirmed. A
@@ -594,9 +601,9 @@ async function runReviewTask(
   const repoPath = await readOnlyRepo(ctx);
   // A low-yield group's reviewer answers focused questions (yield rules).
   const question = focusedKinds(ctx, group, flow);
-  // The checklist template applies to file group and flow reviewers at the
-  // standard depth; a focused-question group keeps its own prompt.
-  const checklist = standard && !question && finderTemplate(ctx.state.request) === "checklist";
+  // The checklist template applies to file group and flow reviewers at
+  // either depth; a focused-question group keeps its own prompt.
+  const checklist = !question && finderTemplate(ctx.state.request) === "checklist";
   const areas = checklist ? checklistAreas(flow !== undefined) : undefined;
   const promptInput = {
     range: { ...reviewRange.promptRange, repoPath },
@@ -678,7 +685,7 @@ async function runReviewTask(
     for (let i = 0; i < (standard ? 0 : LEDGER_FOLLOW_UPS); i++) {
       const missing = missingHunks(ledger, hunks);
       if (missing.length === 0) break;
-      const followUp = ledgerFollowUpPrompt(missing);
+      const followUp = ledgerFollowUpPrompt(missing, areas);
       const out = await ctx.callAgent<ReviewOutput>({
         ...base,
         ...(sessionTier ? { tier: sessionTier } : {}),
@@ -2086,15 +2093,18 @@ const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 /**
  * Asks one read-only call which unchecked P3 findings below the floor are real
  * and worth fixing. Those become confirmed and go to the fixer; the rest stay
- * pending and labeled. Only `standard` runs do this: runs that fix, and
- * read-only runs under the checklist finder template, whose reviewers report
- * P3 findings. A failed call leaves the labels and the run as they were.
+ * pending and labeled. `standard` runs do this when they fix, and read-only
+ * `standard` runs under the checklist finder template, whose reviewers report
+ * P3 findings. Every `lean` thorough run does this too: its reviewers report
+ * every severity. A failed call leaves the labels and the run as they were.
  * Returns the number selected.
  */
 export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   const request = ctx.state.request;
-  if (runDepth(request) !== "standard") return 0;
-  if (request.readOnly && finderTemplate(request) !== "checklist") return 0;
+  if (!isLeanThorough(request)) {
+    if (runDepth(request) !== "standard") return 0;
+    if (request.readOnly && finderTemplate(request) !== "checklist") return 0;
+  }
   const triaged = new Set(ctx.eng.triaged);
   // A cluster member follows its representative's triage, so the call reads
   // only representatives.

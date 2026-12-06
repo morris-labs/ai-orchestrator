@@ -68,6 +68,17 @@ field; it's optional, so older files load unchanged. An engine that knows
 only version 8 refuses a version 9 run, so it can't resume a checklist run
 with the current template and mix two prompts in one run.
 
+Version 10 adds the request's `thoroughShape` field and the
+`findings_reported` stop reason. A `thorough` run that starts at version 10
+has the `lean` shape unless it names `full`. A `thorough` run saved earlier, including one without a
+depth, loads with `full`, so it resumes with the groups, tiers, verification
+floor, and finder template it started with; a `standard` run loads unchanged.
+Token samples follow the same rule: a sample counts as lean only when its
+`state.json` file has version 10 or later, a `thorough` depth, and no `full`
+shape, and a stored `token-sample.json` file without `leanThorough` comes from
+the full shape. An engine that knows only version 9 refuses a version 10 run,
+so it can't resume a lean run with the full shape.
+
 Each agent call's rendered prompt goes to a `rounds/N/calls/KEY.prompt.txt`
 file beside the call's record. Readers of the `calls` folder read only its
 `.json` files, so the prompt files change no saved format.

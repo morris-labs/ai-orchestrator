@@ -110,10 +110,24 @@ export const VENDOR_ROLES: Record<z.infer<typeof VendorSchema>, readonly AgentRo
 /**
  * How much a run spends looking for problems. `standard` asks for P1 and P2
  * findings with coarser groups, one reviewer pass per group, batched
- * verification, and at most two rounds. `thorough` is the full pipeline.
+ * verification, and at most two rounds. `thorough` spends more where it finds
+ * more: see `ThoroughShapeSchema`.
  */
 export const RunDepthSchema = z.enum(["standard", "thorough"]);
 export type RunDepth = z.infer<typeof RunDepthSchema>;
+
+/**
+ * The shape of a `thorough` run. `lean` (the default) groups files as
+ * `standard` does, gives reviewers the large tier and other roles the medium
+ * tier under the `auto` tier, continues a reviewer only while it still finds
+ * P3 or worse, checks P1 and P2 findings with a disprover each, sends P3
+ * findings to one triage call, and gives reviewers the `checklist` finder
+ * template. `full` is the shape of thorough runs before 3.18.0: 400-line
+ * groups, tiers from each group's signals, and every severity verified. A
+ * thorough run saved before state version 10 resumes as `full`.
+ */
+export const ThoroughShapeSchema = z.enum(["lean", "full"]);
+export type ThoroughShape = z.infer<typeof ThoroughShapeSchema>;
 
 /**
  * What a run reviews. Absent means the change from a base to the tip. `whole`
@@ -158,10 +172,21 @@ export const WHOLE_PROJECT_EXCLUDES: readonly string[] = [
 /** What each depth gives a request that leaves a setting out. */
 export const DEPTH_DEFAULTS: Record<
   RunDepth,
-  { roundCap: number; continuationCap: number; verifyFloor?: Severity }
+  {
+    roundCap: number;
+    continuationCap: number;
+    verifyFloor?: Severity;
+    finderTemplate?: FinderTemplate;
+  }
 > = {
   standard: { roundCap: 2, continuationCap: 0, verifyFloor: "P2" },
-  thorough: { roundCap: 25, continuationCap: 3 },
+  thorough: { roundCap: 25, continuationCap: 3, verifyFloor: "P2", finderTemplate: "checklist" },
+};
+
+/** What the `full` thorough shape gives a request that leaves a setting out. */
+export const FULL_THOROUGH_DEFAULTS: { roundCap: number; continuationCap: number } = {
+  roundCap: 25,
+  continuationCap: 3,
 };
 
 /** The round cap of a post-push request, whose rounds answer pull request comments. */
@@ -178,6 +203,23 @@ export function postPushRoundCap(request: { pipeline: Pipeline; roundCap: number
 /** A run's depth. A stored run without the field predates depths and stays `thorough`. */
 export function runDepth(request: { depth?: RunDepth | undefined }): RunDepth {
   return request.depth ?? "thorough";
+}
+
+/** The shape of a `thorough` run, or `null` at the `standard` depth. Absent means `lean`. */
+export function thoroughShape(request: {
+  depth?: RunDepth | undefined;
+  thoroughShape?: ThoroughShape | undefined;
+}): ThoroughShape | null {
+  if (runDepth(request) !== "thorough") return null;
+  return request.thoroughShape ?? "lean";
+}
+
+/** True for a `thorough` run of the `lean` shape. */
+export function isLeanThorough(request: {
+  depth?: RunDepth | undefined;
+  thoroughShape?: ThoroughShape | undefined;
+}): boolean {
+  return thoroughShape(request) === "lean";
 }
 
 /** The roles a profile gives in a round, before availability and manual changes. */
@@ -469,6 +511,12 @@ export const ResolvedRunRequestSchema = z.object({
   /** Absent in runs that predate depths, which stay `thorough`. See `runDepth`. */
   depth: RunDepthSchema.optional(),
   /**
+   * The shape of a `thorough` run (`ThoroughShapeSchema`). Absent means
+   * `lean`. A thorough run saved before state version 10 loads with `full`,
+   * so it resumes with the settings it started with. Ignored at `standard`.
+   */
+  thoroughShape: ThoroughShapeSchema.optional(),
+  /**
    * The reasoning effort for reviewer calls on vendors that take one. Absent
    * means each vendor's own default.
    */
@@ -535,8 +583,9 @@ export const ResolvedRunRequestSchema = z.object({
    */
   intent: RunIntentSchema.optional(),
   /**
-   * The prompt that file group and flow reviewers get at the `standard`
-   * depth (`FinderTemplateSchema`). Absent means `current`, as in runs that
+   * The prompt that file group and flow reviewers get
+   * (`FinderTemplateSchema`). A new `lean` thorough run stores `checklist`
+   * unless the request names one. Absent means `current`, as in runs that
    * predate the option (state version 9).
    */
   finderTemplate: FinderTemplateSchema.optional(),
@@ -614,11 +663,15 @@ function resolveRequest<
     roles?: RoleOverrides | undefined;
     crossVendor: boolean;
     copilotReview?: boolean | undefined;
+    thoroughShape?: ThoroughShape | undefined;
+    finderTemplate?: FinderTemplate | undefined;
   },
 >(r: T): T & { roundCap: number; continuationCap: number } {
-  const defaults = DEPTH_DEFAULTS[r.depth];
+  const defaults: (typeof DEPTH_DEFAULTS)[RunDepth] =
+    thoroughShape(r) === "full" ? FULL_THOROUGH_DEFAULTS : DEPTH_DEFAULTS[r.depth];
   const postPush = r.pipeline === "post-push";
   const verifyFloor = r.verifyFloor ?? defaults.verifyFloor;
+  const template = r.finderTemplate ?? defaults.finderTemplate;
   const single = r.singleVendor;
   return {
     ...r,
@@ -633,6 +686,7 @@ function resolveRequest<
     roundCap: r.roundCap ?? (postPush ? POST_PUSH_ROUND_CAP : defaults.roundCap),
     continuationCap: r.continuationCap ?? defaults.continuationCap,
     ...(verifyFloor ? { verifyFloor } : {}),
+    ...(template ? { finderTemplate: template } : {}),
   };
 }
 
@@ -670,18 +724,9 @@ function refuseConflictingRequest(
     singleVendor?: Vendor | undefined;
     roles?: RoleOverrides | undefined;
     stopAfter?: RunStopAfter | undefined;
-    depth?: RunDepth | undefined;
-    finderTemplate?: FinderTemplate | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
-  if (r.finderTemplate === "checklist" && r.depth === "thorough") {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["finderTemplate"],
-      message: "The checklist finder template applies only at the standard depth.",
-    });
-  }
   if (r.stopAfter !== undefined && r.pipeline === "post-push") {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -747,6 +792,8 @@ export const StopReasonSchema = z.enum([
   "clean_above_floor",
   /** Clean except for findings that no vendor would check; they wait for a person. */
   "clean_with_followups",
+  /** A read-only run ended its round with confirmed findings for a person. */
+  "findings_reported",
   "round_cap",
   "oscillation",
   "ceiling",
@@ -971,12 +1018,18 @@ export type RoundSummary = z.infer<typeof RoundSummarySchema>;
 export const STANDARD_GROUP_SIZE_LIMIT = 1500;
 
 /**
- * The fallback figures for a vendor or setup with no measurement. They start
- * from one real `thorough` run of 140 million tokens over 107 groups, and they
- * cover the whole run, verification and fixing included.
+ * The fallback figures for a vendor or setup with no measurement, in tokens
+ * in and out. They cover the whole run, verification and fixing included.
+ * `fullThorough` starts from one real run of the full thorough shape: 140
+ * million tokens over 107 groups. `thorough`, the lean shape, comes from the
+ * measured calls of three runs of one 25,068-line case: a reviewer pass of
+ * about 230,000 weighted tokens on a 1,000-line group and about as much for
+ * each continuation, about 120,000 for each P1 or P2 disprover call, and
+ * about 2.2 tokens in and out for each weighted token.
  */
 export const TOKEN_ESTIMATE = {
-  thorough: { perGroup: 1_200_000, perLine: 100 },
+  thorough: { perGroup: 1_400_000, perLine: 600 },
+  fullThorough: { perGroup: 1_200_000, perLine: 100 },
   standard: { perGroup: 500_000, perLine: 75 },
 } as const;
 
@@ -1120,6 +1173,12 @@ export type VendorUsageSample = z.input<typeof VendorUsageSampleSchema>;
 export const RunTokenSampleSchema = z.object({
   runId: z.string().min(1).max(64),
   depth: RunDepthSchema,
+  /**
+   * True for a thorough run of the `lean` shape. Absent at `standard`, and
+   * in a thorough sample of the full shape, including every thorough sample
+   * saved before the lean shape.
+   */
+  leanThorough: z.boolean().optional(),
   scope: z.enum(["whole", "range"]),
   /** The reviewer effort, or `default` for each vendor's own. */
   effort: z.string().min(1).max(16),
@@ -1224,6 +1283,8 @@ export interface WindowShareLine {
 
 export interface RunTokenEstimateInput {
   depth: RunDepth;
+  /** The shape of a `thorough` run. Absent means `lean`. */
+  thoroughShape?: ThoroughShape | undefined;
   scope?: "whole" | "range";
   effort?: string | undefined;
   readOnly?: boolean;
@@ -1389,9 +1450,15 @@ export function estimateRunTokens(input: RunTokenEstimateInput): RunTokenEstimat
   const effort = input.effort ?? "default";
   const reviewers = input.reviewers?.length ? input.reviewers : (["claude"] as const);
   const readOnly = input.readOnly ?? false;
-  const fallback = TOKEN_ESTIMATE[input.depth];
+  const shape = thoroughShape(input);
+  const fallback = TOKEN_ESTIMATE[shape === "full" ? "fullThorough" : input.depth];
 
-  const sameRun = (s: RunTokenSample) => s.depth === input.depth && s.scope === scope;
+  // A thorough sample counts only for the shape it ran with: a sample without
+  // `leanThorough` comes from the full shape.
+  const sameRun = (s: RunTokenSample) =>
+    s.depth === input.depth &&
+    s.scope === scope &&
+    (shape === null || (s.leanThorough === true) === (shape === "lean"));
   const split = (samples: readonly RunTokenSample[], origin: Origin) => {
     const alike = samples.filter(sameRun);
     return {

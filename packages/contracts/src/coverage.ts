@@ -6,7 +6,13 @@ import { z } from "zod";
 import { RunIdSchema } from "./common.js";
 import { SeveritySchema, type Finding, type Severity } from "./findings.js";
 import type { Reach } from "./severity.js";
-import { ProfileSchema, RunDepthSchema, RunIntentSourceSchema, type StopReason } from "./runs.js";
+import {
+  ProfileSchema,
+  RunDepthSchema,
+  RunIntentSourceSchema,
+  ThoroughShapeSchema,
+  type StopReason,
+} from "./runs.js";
 import { ModelTierChoiceSchema } from "./tiers.js";
 import { FinderTemplateSchema, ReviewAreaSchema } from "./review-areas.js";
 
@@ -205,6 +211,8 @@ export const CoverageStatementSchema = z.object({
   summary: z.string().min(1),
   settings: z.object({
     depth: RunDepthSchema,
+    /** The shape of a thorough run. Absent at `standard` and from older engines. */
+    thoroughShape: ThoroughShapeSchema.optional(),
     profile: ProfileSchema,
     modelTier: ModelTierChoiceSchema.nullable(),
     verifyFloor: SeveritySchema.nullable(),
@@ -302,6 +310,7 @@ const STOP_REASON_TEXT: Record<StopReason, string> = {
     "no confirmed findings left at or above the verification floor in what the run checked",
   clean_with_followups:
     "no confirmed findings left in what the run checked; some findings wait for a person",
+  findings_reported: "a read-only run ended with confirmed findings for a person",
   round_cap: "reached the round cap",
   oscillation: "a fixed finding came back",
   ceiling: "a vendor reached its usage ceiling",
@@ -353,7 +362,7 @@ export function coverageLines(s: CoverageStatement): string[] {
   const set = s.settings;
   out.push(
     `Settings: ${[
-      `${set.depth} depth`,
+      `${set.depth} depth${set.thoroughShape ? ` (${set.thoroughShape})` : ""}`,
       `${set.profile} profile`,
       `tier ${set.modelTier ?? "configured models"}`,
       `verification floor ${set.verifyFloor ?? "none"}`,

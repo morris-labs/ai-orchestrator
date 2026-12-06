@@ -55,8 +55,9 @@ it saves it. You can also edit a policy file in a text editor.
 
 A repository without a policy file gets the defaults: no risk paths, no
 extra rules, no test or lint commands, and a group size limit from the run's
-[depth](review-pipeline.md#depth): 1500 changed lines at `standard`, and 400 at
-`thorough`.
+[depth](review-pipeline.md#depth): 1500 changed lines at either depth, and 400
+for a `thorough` run of the `full` shape, which only a run saved before 3.18.0
+uses.
 
 ## Example
 

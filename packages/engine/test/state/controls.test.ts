@@ -326,7 +326,7 @@ describe("run controls", () => {
     const run = await create(repo, deps, { tip, readOnly: true });
     await run.start();
     const state = await run.settled();
-    expect(state).toMatchObject({ status: "finished", stopReason: "clean" });
+    expect(state).toMatchObject({ status: "finished", stopReason: "findings_reported" });
     expect(scenario.count("fix")).toBe(0);
     expect(run.findings.filter((f) => f.verdict === "confirmed").length).toBeGreaterThan(3);
     await expect(run.push()).rejects.toBeInstanceOf(InvalidStateError);

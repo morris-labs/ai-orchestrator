@@ -173,6 +173,22 @@ describe("coverageLines", () => {
     ]);
   });
 
+  it("names the shape of a thorough run", () => {
+    const lean = CoverageStatementSchema.parse({
+      ...statement,
+      settings: { ...statement.settings, thoroughShape: "lean" },
+    });
+    expect(coverageLines(lean).find((l) => l.startsWith("Settings:"))).toMatch(
+      /^Settings: thorough depth \(lean\), /,
+    );
+  });
+
+  it("states the stop reason of a read-only run that reported findings", () => {
+    expect(stopReasonText("findings_reported")).toBe(
+      "a read-only run ended with confirmed findings for a person",
+    );
+  });
+
   it("lists the review areas of a round under the checklist template", () => {
     const checklist = CoverageStatementSchema.parse({
       ...statement,

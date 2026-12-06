@@ -1465,7 +1465,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .addOption(
       new Option(
         "--depth <depth>",
-        "Use standard for P1 and P2 findings, one reviewer pass per group, batched verification, and at most 2 rounds, or thorough for every severity, per-finding verification, and at most 25 rounds.",
+        "Use standard for P1 and P2 findings, one reviewer pass per group, batched verification, and at most 2 rounds, or thorough for large-tier reviewers with the checklist template that continue while they find P3 or worse, a disprover call for each P1 and P2 finding, one triage call for P3 findings, and at most 25 rounds.",
       )
         .choices(["standard", "thorough"])
         .default("standard"),
@@ -1489,7 +1489,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .addOption(
       new Option(
         "--verify-floor <severity>",
-        "Send only findings at or above this severity to a disprover. The rest stay pending, unchecked, and away from the fixer. Use all to check every severity. Default: P2 with --depth standard, and every severity with --depth thorough.",
+        "Send only findings at or above this severity to a disprover. The rest stay pending, unchecked, and away from the fixer. Use all to check every severity. Default: P2.",
       ).choices([...SEVERITIES, "all"]),
     )
     .option(
@@ -1533,7 +1533,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .addOption(
       new Option(
         "--finder-template <template>",
-        "Give file group and flow reviewers this prompt at the standard depth: current, which reports only P1 and P2 findings, or checklist, which asks the questions of a checklist of review areas, reports every flaw with a failure case, and lists the areas examined in each hunk. Default: current.",
+        "Give file group and flow reviewers this prompt: current, which reports only P1 and P2 findings at the standard depth, or checklist, which asks the questions of a checklist of review areas, reports every flaw with a failure case, and lists the areas examined in each hunk. Default: current with --depth standard, and checklist with --depth thorough.",
       ).choices(FinderTemplateSchema.options),
     )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
@@ -1639,7 +1639,9 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (intent) needs.push([intentFlag(o), RUN_INTENT_CAPABILITY]);
       if (o.deriveFlows === true) needs.push(["--derive-flows", RUN_DERIVED_FLOWS_CAPABILITY]);
       // The current template is what an older server reviews with, so only
-      // the checklist template needs a server that forwards the field.
+      // the checklist template needs a server that forwards the field. A
+      // named current template still goes in the request, where it overrides
+      // the thorough depth's checklist default.
       const template = o.finderTemplate as FinderTemplate | undefined;
       const checklist = template === "checklist";
       if (checklist) needs.push(["--finder-template", RUN_FINDER_TEMPLATE_CAPABILITY]);
@@ -1695,7 +1697,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(intent ? { intent } : {}),
           ...(o.deriveFlows !== undefined ? { deriveFlows: o.deriveFlows as boolean } : {}),
           ...(yieldRules ? { yieldRules } : {}),
-          ...(checklist ? { finderTemplate: "checklist" as const } : {}),
+          ...(template ? { finderTemplate: template } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

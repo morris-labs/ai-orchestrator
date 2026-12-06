@@ -383,6 +383,7 @@ export class EngineRunManager implements RunManager {
         dirty: range.dirty,
         tokenEstimate: estimateRunTokens({
           depth,
+          thoroughShape: request.thoroughShape,
           scope: whole ? "whole" : "range",
           effort: request.reviewerEffort,
           readOnly: request.readOnly,

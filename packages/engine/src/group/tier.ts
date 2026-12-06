@@ -158,7 +158,13 @@ const AT_LEAST_MEDIUM: readonly AgentRole[] = ["disprover", "confirmer", "fixer"
 export function roleTier(
   base: TierChoice | null,
   role: AgentRole,
-  options: { choice: ModelTierChoice; persisting: boolean; depth?: RunDepth },
+  options: {
+    choice: ModelTierChoice;
+    persisting: boolean;
+    depth?: RunDepth;
+    /** A `thorough` run of the `lean` shape (`leanRoleTier`). */
+    lean?: boolean;
+  },
 ): TierChoice {
   const { choice, persisting } = options;
   const floor = AT_LEAST_MEDIUM.includes(role);
@@ -176,6 +182,7 @@ export function roleTier(
   }
   const from = base ?? { tier: "medium" as const, reason: "No group covers the call." };
   if (options.depth === "standard") return standardRoleTier(from, role);
+  if (options.lean) return leanRoleTier(from, role);
   let tier = from.tier;
   const notes = [from.reason];
   if (role === "disprover" || role === "confirmer") {
@@ -217,4 +224,26 @@ function standardRoleTier(from: TierChoice, role: AgentRole): TierChoice {
     return { tier: "medium", reason: `${from.reason}; a sweeper takes medium at most` };
   }
   return from;
+}
+
+/**
+ * The tier of one call in a `lean` thorough run under the `auto` tier: a
+ * reviewer takes large, where recall comes from, and a disprover and a
+ * sweeper take medium, with no moves up. A confirmer takes large, as at
+ * `standard`, and a fixer takes its group's tier at medium or above.
+ */
+function leanRoleTier(from: TierChoice, role: AgentRole): TierChoice {
+  switch (role) {
+    case "reviewer":
+      return { tier: "large", reason: "A lean thorough run gives reviewers the large tier." };
+    case "confirmer":
+      return { tier: "large", reason: `${from.reason}; a confirmer takes large` };
+    case "fixer": {
+      const tier = higherTier(from.tier, "medium");
+      return { tier, reason: `${from.reason}; a fixer takes medium or above` };
+    }
+    case "disprover":
+    case "sweeper":
+      return { tier: "medium", reason: `A lean thorough run gives a ${role} the medium tier.` };
+  }
 }

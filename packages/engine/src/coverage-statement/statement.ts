@@ -3,6 +3,7 @@
 // person reads what the run did instead of a bare "clean". See "Coverage
 // statement" in the `docs/review-pipeline.md` file.
 import {
+  thoroughShape,
   evidenceKindOf,
   finderTemplate,
   REVIEW_AREAS,
@@ -544,8 +545,19 @@ function skippedOf(
   return out;
 }
 
-function outcomeOf(state: RunState, withheld: readonly string[]): CoverageStatement["outcome"] {
+/**
+ * The outcome of the run. A confirmed finding above `nit` that no fix closed
+ * is a finding for a person, whatever the stop reason says: a read-only run
+ * saved before the `findings_reported` stop reason stopped clean with them.
+ */
+function outcomeOf(
+  state: RunState,
+  findings: readonly Finding[],
+  withheld: readonly string[],
+): CoverageStatement["outcome"] {
+  const left = findings.some((f) => f.verdict === "confirmed" && f.severity !== "nit");
   if (state.status === "finished" && state.stopReason && CLEAN_STOPS.includes(state.stopReason)) {
+    if (left) return "findings";
     return withheld.length > 0 ? "clean_withheld" : "clean";
   }
   if (state.status === "waiting_decision") {
@@ -682,14 +694,16 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
     state.stopReason !== null &&
     CLEAN_STOPS.includes(state.stopReason);
   const withheld = clean ? withheldOf(records, first, flows, candidates) : [];
-  const outcome = outcomeOf(state, withheld);
+  const outcome = outcomeOf(state, records.findings, withheld);
   const rules = yieldRules(state.request);
+  const shape = thoroughShape(state.request);
   return {
     runId: state.id,
     outcome,
     summary: summaryOf(state, outcome, first, flows, candidates),
     settings: {
       depth: runDepth(state.request),
+      ...(shape ? { thoroughShape: shape } : {}),
       profile: state.profile,
       modelTier: state.request.modelTier ?? null,
       verifyFloor: state.request.verifyFloor ?? null,

@@ -91,7 +91,7 @@ describe("the run budget", () => {
     expect(run.state.status).toBe("waiting_decision");
     await run.decide({ option: "resume", waiveFindingIds: [], budget: { calls: 1000 } });
     const state = await run.settled();
-    expect(state).toMatchObject({ status: "finished", stopReason: "clean" });
+    expect(state).toMatchObject({ status: "finished", stopReason: "findings_reported" });
     expect(state.request.budget).toEqual({ calls: 1000 });
   });
 

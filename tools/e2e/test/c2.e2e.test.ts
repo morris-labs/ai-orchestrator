@@ -107,20 +107,26 @@ describe("C2: server and engine talk", () => {
 
   let runId = "";
 
-  it("runs a review from the CLI to a clean finish and streams the events", async () => {
+  it("runs a review from the CLI to a finish with its findings reported and streams the events", async () => {
     // A read-only run changes nothing, so it stops after one round: the round
-    // summary, then the run-finished notification.
+    // summary, then the run-finished notification. It fixes nothing, so its
+    // confirmed findings stay for a person.
     const tail = tailEvents(["--types", "notification", "--count", "2"], cliEnv);
     await tail.connected;
 
     runId = await startReview();
     const run = await waitForStatus(runId, ["finished"]);
-    expect(run).toMatchObject({ status: "finished", stage: "done", stopReason: "clean", round: 1 });
+    expect(run).toMatchObject({
+      status: "finished",
+      stage: "done",
+      stopReason: "findings_reported",
+      round: 1,
+    });
 
     const status = await runCli(["review", "status", runId], cliEnv);
     expect(status.code).toBe(0);
     expect(status.stdout).toMatch(
-      /Stop reason:\s+no confirmed findings left in what the run checked \(clean\)/,
+      /Stop reason:\s+a read-only run ended with confirmed findings for a person \(findings_reported\)/,
     );
     // The server relays the engine's coverage statement.
     expect(status.stdout).toMatch(/Coverage:\n {2}Reviewed \d+ of \d+ file groups? /);
@@ -162,7 +168,11 @@ describe("C2: server and engine talk", () => {
       expect(existsSync(path.join(runDir, file)), file).toBe(true);
     }
     const state = JSON.parse(readFileSync(path.join(runDir, "state.json"), "utf8")) as RunState;
-    expect(state).toMatchObject({ id: runId, status: "finished", stopReason: "clean" });
+    expect(state).toMatchObject({
+      id: runId,
+      status: "finished",
+      stopReason: "findings_reported",
+    });
   });
 
   it("mirrors the run, its findings, and the usage samples to SQLite", () => {

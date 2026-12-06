@@ -364,7 +364,8 @@ describe("buildRunRequest model tier", () => {
     const all = buildRunRequest({ ...form, verifyFloor: "all" });
     expect(all.ok && all.request.verifyFloor).toBe("nit");
     const thorough = buildRunRequest({ ...form, depth: "thorough" });
-    expect(thorough.ok && thorough.request.verifyFloor).toBeUndefined();
+    expect(thorough.ok && thorough.request.verifyFloor).toBe("P2");
+    expect(thorough.ok && thorough.request.finderTemplate).toBe("checklist");
     expect(thorough.ok && thorough.request.roundCap).toBe(25);
     const capped = buildRunRequest({ ...form, roundCap: "9" });
     expect(capped.ok && capped.request.roundCap).toBe(9);

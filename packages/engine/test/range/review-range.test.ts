@@ -242,3 +242,30 @@ it("supports direct comparisons between unrelated histories without inventing a 
   expect(range.branchPoint).toBeNull();
   expect(range.groups.flatMap((group) => group.files)).toContain("unrelated.txt");
 });
+
+it("groups a lean thorough run as the standard depth does, and a full one by the policy's size", async () => {
+  const { repo } = fixture();
+  // A size limit of one line splits every file of the full shape into its own group.
+  const policy = { ...DEFAULT_POLICY, groupSizeLimit: 1 };
+  const groupsAt = async (extra: Record<string, unknown>) => {
+    const request = { repoPath: repo, includeWorktree: false, exactBase: false, ...extra };
+    const resolved = await resolveRange(runner, {
+      ...request,
+      base: "main",
+      mergeBase: true,
+      readOnly: true,
+    });
+    const range = await resolveReviewRange({
+      git: new Git(runner, repo),
+      resolved,
+      request,
+      policy,
+    });
+    return range.groups.map((g) => g.files);
+  };
+  const standard = await groupsAt({ depth: "standard" });
+  const lean = await groupsAt({ depth: "thorough" });
+  const full = await groupsAt({ depth: "thorough", thoroughShape: "full" });
+  expect(lean).toEqual(standard);
+  expect(full.length).toBeGreaterThan(standard.length);
+});

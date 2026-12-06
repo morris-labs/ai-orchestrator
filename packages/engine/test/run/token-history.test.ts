@@ -17,14 +17,26 @@ import {
   saveTokenSample,
 } from "../../src/run/token-history.js";
 
-function writeRun(root: string, id: string, status: string): void {
+function writeRun(
+  root: string,
+  id: string,
+  status: string,
+  state: { stateVersion?: number; request?: Record<string, unknown> } = {},
+): void {
   const calls = join(root, ".aio", "runs", id, "rounds", "1", "calls");
   mkdirSync(calls, { recursive: true });
   writeFileSync(
     join(root, ".aio", "runs", id, "state.json"),
     JSON.stringify({
       status,
-      request: { depth: "standard", scope: "whole", reviewerEffort: "high", readOnly: true },
+      ...(state.stateVersion !== undefined ? { stateVersion: state.stateVersion } : {}),
+      request: {
+        depth: "standard",
+        scope: "whole",
+        reviewerEffort: "high",
+        readOnly: true,
+        ...state.request,
+      },
     }),
   );
   writeFileSync(
@@ -85,6 +97,24 @@ describe("loadTokenHistory", () => {
         usageVersion: 3,
       },
     ]);
+  });
+
+  it("marks a sample lean only for a thorough run saved at version 10 or later without the full shape", async () => {
+    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    writeRun(root, "01A", "finished", { stateVersion: 10, request: { depth: "thorough" } });
+    writeRun(root, "01B", "finished", { request: { depth: "thorough" } });
+    writeRun(root, "01C", "finished", {
+      stateVersion: 10,
+      request: { depth: "thorough", thoroughShape: "full" },
+    });
+    writeRun(root, "01D", "finished", { stateVersion: 10 });
+    const samples = await loadTokenHistory(root);
+    expect(Object.fromEntries(samples.map((s) => [s.runId, s.leanThorough]))).toEqual({
+      "01A": true,
+      "01B": undefined,
+      "01C": undefined,
+      "01D": undefined,
+    });
   });
 
   it("stores each finished run's sample and reads it back", async () => {

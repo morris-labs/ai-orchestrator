@@ -6,6 +6,37 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `thorough` depth has a lean shape: it groups files as `standard` does,
+  gives file group and flow reviewers the large tier and disprovers and sweeps
+  the medium tier under the `auto` tier, continues a reviewer only while its
+  last pass added a finding above `nit` (at most 3 continuations), verifies P1
+  and P2 findings with a disprover call each, sends P3 findings to one triage
+  call, and leaves nits unverified. The `checklist` finder template is its
+  default, and a `thorough` run can name either template. A named tier,
+  floor, template, or cap still wins. A `thorough` run saved earlier resumes
+  with the `full` shape it started with; saved runs move to state version 10.
+- The token estimate's fallback for a `thorough` run fits the lean shape, and
+  thorough token samples count only toward estimates of their own shape.
+- The `checklist` finder template asks for one finding per distinct failure,
+  each with its input or steps, the wrong result, and the expected result,
+  and says that a ledger reason never stands in for a finding. Its ledger
+  follow-ups ask for the checklist's fields.
+- The coverage statement names the shape of a `thorough` run.
+
+### Fixed
+
+- A read-only run that ends with confirmed findings stops with the
+  `findings_reported` stop reason, not a clean one, and its coverage
+  statement's outcome is `findings`. A run with a clean stop reason that
+  leaves a confirmed finding above `nit` unfixed, such as an older read-only
+  run, also gets the `findings` outcome.
+- The `t4-pipeline` answer key of the review benchmark credits an Undo that
+  hands an Occurrence back before a deactivation to K-03, not K-14, and
+  credits K-14 only to findings where Undo revives a live chore after a
+  deactivation.
+
 ## [3.17.0] - 2026-12-06
 
 ### Added

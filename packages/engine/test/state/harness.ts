@@ -56,6 +56,9 @@ export async function makeRun(
       projectId: "sample",
       repoPath: repo,
       depth: "thorough",
+      // Most tests here cover the full thorough shape that older runs resume
+      // with; a test of the lean shape names it.
+      thoroughShape: "full",
       ...options.request,
     },
     { projectRoot: repo },

@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { evidenceKindOf, finderTemplate, type Finding } from "@aio/contracts";
+import { evidenceKindOf, finderTemplate, thoroughShape, type Finding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { RunStore } from "../../src/run/store.js";
@@ -55,6 +55,20 @@ describe("saved state compatibility", () => {
     expect(finderTemplate(v8.request)).toBe("current");
     const v9 = adaptRunState(JSON.parse(readFileSync(join(fixtures, "v9.json"), "utf8")));
     expect(v9.request.finderTemplate).toBe("checklist");
+  });
+
+  it("loads a thorough run saved before version 10 with the full shape, and keeps a newer run lean", () => {
+    // v8 predates depths, so it is a thorough run.
+    const v8 = adaptRunState(JSON.parse(readFileSync(join(fixtures, "v8.json"), "utf8")));
+    expect(thoroughShape(v8.request)).toBe("full");
+    const saved = JSON.parse(readFileSync(join(fixtures, "v9.json"), "utf8"));
+    const thorough = adaptRunState({ ...saved, request: { ...saved.request, depth: "thorough" } });
+    expect(thorough.request.thoroughShape).toBe("full");
+    // A standard run gets no shape.
+    expect(adaptRunState(saved).request.thoroughShape).toBeUndefined();
+    const v10 = adaptRunState(JSON.parse(readFileSync(join(fixtures, "v10.json"), "utf8")));
+    expect(v10.request.thoroughShape).toBeUndefined();
+    expect(thoroughShape(v10.request)).toBe("lean");
   });
 
   it("keeps a version 5 run's derived flows and its choice to derive them", () => {

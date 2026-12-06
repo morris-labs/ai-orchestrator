@@ -55,10 +55,27 @@ describe("the clean stop", () => {
 });
 
 describe("a read-only run", () => {
-  it("stops after its first round, with confirmed findings and at the thorough depth", async () => {
+  it("stops after its first round with its confirmed findings reported, at the thorough depth", async () => {
     const { ctx } = await makeRun({ request: { readOnly: true, depth: "thorough" } });
     ctx.state.round = 1;
     ctx.findings.push(finding("F-0001", "confirmed", ctx.state.id));
+    expect(await endRound(ctx)).toBe("findings_reported");
+  });
+
+  it("reports its confirmed findings when other findings wait for a person", async () => {
+    const { ctx } = await makeRun({ request: { readOnly: true, depth: "standard" } });
+    ctx.state.round = 1;
+    ctx.findings.push(finding("F-0001", "confirmed", ctx.state.id), {
+      ...finding("F-0002", "pending", ctx.state.id),
+      intentQuestion: "Is an empty cart allowed?",
+    } as Finding);
+    expect(await endRound(ctx)).toBe("findings_reported");
+  });
+
+  it("stops clean after its first round when nothing is confirmed", async () => {
+    const { ctx } = await makeRun({ request: { readOnly: true, depth: "thorough" } });
+    ctx.state.round = 1;
+    ctx.findings.push(finding("F-0001", "disproved", ctx.state.id));
     expect(await endRound(ctx)).toBe("clean");
   });
 

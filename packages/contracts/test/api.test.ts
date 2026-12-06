@@ -400,7 +400,10 @@ describe("the verification floor and retry", () => {
     expect(routes["runs.retry"].body.safeParse({ verifyFloor: "P0" }).success).toBe(false);
     const request = { projectId: "p", repoPath: "/r" };
     expect(create.parse(request).verifyFloor).toBe("P2");
-    expect(create.parse({ ...request, depth: "thorough" }).verifyFloor).toBeUndefined();
+    expect(create.parse({ ...request, depth: "thorough" }).verifyFloor).toBe("P2");
+    expect(
+      create.parse({ ...request, depth: "thorough", thoroughShape: "full" }).verifyFloor,
+    ).toBeUndefined();
     expect(create.parse({ ...request, verifyFloor: "P2" }).verifyFloor).toBe("P2");
     expect(create.safeParse({ ...request, verifyFloor: "P0" }).success).toBe(false);
   });

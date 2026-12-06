@@ -1,6 +1,6 @@
 // The checklist finder template (`finderTemplate: "checklist"`): a directed
-// checklist of review areas for file group and flow reviewers at the
-// `standard` depth, with no severity cutoff. Reviewers report every flaw
+// checklist of review areas for file group and flow reviewers at either
+// depth, with no severity cutoff. Reviewers report every flaw
 // with a failure case and its severity fields; the engine computes the label.
 // The static part comes first, the same for every call of a run, so that a
 // vendor that caches by prefix can reuse it. See "Finder templates" in the
@@ -153,14 +153,14 @@ export const CHECKLIST_SCOPE = [
 export const CHECKLIST_GROUP_METHOD = [
   "1. For each hunk, work out what the code does and what it must keep true. The diff alone isn't enough: read the callers, the code it calls, and the unchanged code that depends on it.",
   "2. Go through the checklist. An area applies to a hunk when the hunk holds the kind of code that the area names. Answer each question that applies by tracing a value, a call, or a state to where it ends, not by how the code looks.",
-  '3. When an answer is "no" or "I can\'t tell", work out the failure case: the input or state, the steps, and the wrong behavior that a user, a caller, or stored data sees. Report it as a finding.',
+  '3. When an answer is "no" or "I can\'t tell", work out the failure case: the input or state, the steps, the wrong behavior that a user, a caller, or stored data sees, and the behavior expected. Report it as a finding.',
 ].join("\n");
 
-/** The method of a flow reviewer, in place of `FLOW_REVIEW_RULE` at the `standard` depth. */
+/** The method of a flow reviewer, in place of `FLOW_REVIEW_RULE`. */
 export const CHECKLIST_FLOW_METHOD = [
   "1. Read the files of the flow as one feature flow, not file by file. Follow each request, command, or event from its entry point through the code that handles it to what it stores and what it shows, and back. Read the other files of the repository when the flow leads there.",
   "2. List the operations that write the flow's state, and what each one assumes about that state. For each pair of operations from different features, ask the checklist questions about the two together: one runs after, during, or instead of the other.",
-  '3. When an answer is "no" or "I can\'t tell", work out the failure case: the operations in order, the state they leave, and the wrong behavior that a user, a caller, or stored data sees. Report it as a finding.',
+  '3. When an answer is "no" or "I can\'t tell", work out the failure case: the operations in order, the state they leave, the wrong behavior that a user, a caller, or stored data sees, and the behavior expected. Report it as a finding.',
   "",
   "A file-group reviewer checks each file on its own. Report what shows only when two features meet: state that one feature changes and another reads, an order of steps that one assumes and another breaks, a check that one path makes and another skips, and data that one writes in a shape another doesn't expect.",
 ].join("\n");
@@ -174,7 +174,7 @@ export const CHECKLIST_REPORT_RULES = [
   "Report every flaw for which you can state a failure case. Don't decide whether a flaw is serious enough to report: describe it with the severity fields, and the engine ranks it. Never leave a flaw out because it seems minor or unlikely.",
   "Leave out style, naming, preference, code that is only hard to read, wording in docs, and anything whose impact is `no_user_effect`.",
   "A verifier checks each finding, so report a flaw that you can't fully confirm. Don't write reproduction scripts. Don't run the tests, the build, or the program: other stages do.",
-  "Report a flaw once, at the code that must change.",
+  "Report each distinct failure as its own finding, with its own input or steps, the wrong result, and the expected result. When one hunk causes several failures, report each one. Never fold two failures into one finding, and report the same failure once, at the code that must change.",
   "A changed test that passes with the behavior broken is a `test_gap`. Report the product bug that it hides as its own `product_bug`.",
   "Assume a trusted owner and trusted machines. Don't construct targeted attack chains, compromised-node or hostile-container scenarios, or exploit scripts. That assumption doesn't cover credentials: report a token or key that every tenant or install shares, or that ships in scripts, config, or images.",
   "List findings from the most serious to the least. There is no cap.",
@@ -195,10 +195,10 @@ export function checklistLedgerText(flow: boolean): string {
       ? "- `reason`, for `sound`: the operations that you checked the hunk against, such as `edit then undo`."
       : "- `reason`, for `sound`: the fact that you checked for the riskiest area, such as where the check or the release happens.",
     "",
-    "A `sound` reason never describes a flaw, a gap, an exception, or a doubt. If you would write one, report a finding instead. Return no entry for a hunk that you didn't examine: the engine records it as not examined, which is better than a guess.",
+    "A `sound` reason never describes a flaw, a gap, an exception, or a doubt. If you would write one, report a finding instead. A ledger `reason` never stands in for a finding: report each failure behind a `findings` verdict as its own finding. Return no entry for a hunk that you didn't examine: the engine records it as not examined, which is better than a guess.",
   ].join("\n");
 }
 
-/** The continuation at the `standard` depth under the checklist template. */
+/** The continuation under the checklist template. */
 export const CHECKLIST_CONTINUATION =
-  "Keep reviewing. List flaws with a failure case that aren't on your list yet, with their severity fields; never leave one out because it seems minor or unlikely. Empty `findings` only when none remain. Repeat ledger entries, with their `areas`, only for changed verdicts or areas.";
+  "Keep reviewing. List flaws with a failure case that aren't on your list yet, one finding per distinct failure, with their severity fields; never leave one out because it seems minor or unlikely. Empty `findings` only when none remain. Repeat ledger entries, with their `areas`, only for changed verdicts or areas.";

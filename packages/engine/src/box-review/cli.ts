@@ -76,11 +76,12 @@ Options:
   --intent-pr       Use the open pull request's title and description as
                     the statement of intent.
   --finder-template TEMPLATE
-                    current (the default) or checklist: the prompt that
-                    file group and flow reviewers get at the standard
-                    depth. checklist asks the questions of a checklist of
-                    review areas and reports every flaw with a failure
-                    case, with no P1 and P2 cutoff.
+                    current or checklist: the prompt that file group
+                    and flow reviewers get. Default: current at the
+                    standard depth, and checklist at thorough. checklist
+                    asks the questions of a checklist of review areas and
+                    reports every flaw with a failure case, with no P1
+                    and P2 cutoff.
   --no-wait         Print the run's ID and return without waiting.
   --json            Print the run and its findings as JSON.
 
