@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-06
+
 ### Added
 
 - A run request's `finderTemplate` field selects the prompt that file group
