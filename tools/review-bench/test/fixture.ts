@@ -34,6 +34,10 @@ export interface FixtureRun {
   /** Representative ids in batch order, for verify-batches.json. */
   verifyBatches?: string[][];
   calls?: FixtureCall[];
+  /** Round 1's file groups, for groups.json: each hunk's id, file, and lines. */
+  hunks?: Array<{ id: string; file: string; start: number; end: number }>;
+  /** Round 1's ledger entries, for ledger.json, as one reviewer's. */
+  ledger?: Array<{ hunkId: string; verdict: string; reason?: string; areas?: string[] }>;
 }
 
 export function makeRun(run: FixtureRun): string {
@@ -69,6 +73,33 @@ export function makeRun(run: FixtureRun): string {
         batches: run.verifyBatches.map((ids, i) => ({ id: `B${i + 1}`, ids })),
         duplicates: {},
       }),
+    );
+  }
+  if (run.hunks) {
+    writeFileSync(
+      join(round, "groups.json"),
+      JSON.stringify([
+        { id: "G01", files: [...new Set(run.hunks.map((h) => h.file))], hunks: run.hunks },
+      ]),
+    );
+  }
+  if (run.ledger) {
+    const file = (id: string) => run.hunks?.find((h) => h.id === id)?.file ?? "";
+    writeFileSync(
+      join(round, "ledger.json"),
+      JSON.stringify([
+        {
+          key: "G01-claude",
+          vendor: "claude",
+          groupId: "G01",
+          entries: run.ledger.map((e) => ({
+            reason: "",
+            reviewers: [],
+            ...e,
+            file: file(e.hunkId),
+          })),
+        },
+      ]),
     );
   }
   const events: string[] = [];

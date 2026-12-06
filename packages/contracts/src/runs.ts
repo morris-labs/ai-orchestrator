@@ -18,6 +18,7 @@ import { SeatPlacementSchema } from "./placements.js";
 import { PolicyCommandSchema } from "./policy.js";
 import { ModelTierChoiceSchema, ModelTierSchema, type ModelTier } from "./tiers.js";
 import { YieldRulesSchema } from "./yield.js";
+import { FinderTemplateSchema, type FinderTemplate } from "./review-areas.js";
 
 export const PipelineSchema = z.enum(["pre-push", "post-push"]);
 export type Pipeline = z.infer<typeof PipelineSchema>;
@@ -534,6 +535,12 @@ export const ResolvedRunRequestSchema = z.object({
    */
   intent: RunIntentSchema.optional(),
   /**
+   * The prompt that file group and flow reviewers get at the `standard`
+   * depth (`FinderTemplateSchema`). Absent means `current`, as in runs that
+   * predate the option (state version 9).
+   */
+  finderTemplate: FinderTemplateSchema.optional(),
+  /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.
    */
@@ -663,9 +670,18 @@ function refuseConflictingRequest(
     singleVendor?: Vendor | undefined;
     roles?: RoleOverrides | undefined;
     stopAfter?: RunStopAfter | undefined;
+    depth?: RunDepth | undefined;
+    finderTemplate?: FinderTemplate | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (r.finderTemplate === "checklist" && r.depth === "thorough") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["finderTemplate"],
+      message: "The checklist finder template applies only at the standard depth.",
+    });
+  }
   if (r.stopAfter !== undefined && r.pipeline === "post-push") {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

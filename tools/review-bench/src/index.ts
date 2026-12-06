@@ -1,6 +1,7 @@
 export * from "./key.js";
 export * from "./match.js";
 export * from "./score.js";
+export * from "./miss-sort.js";
 export * from "./cost.js";
 export * from "./bundle.js";
 export * from "./run.js";

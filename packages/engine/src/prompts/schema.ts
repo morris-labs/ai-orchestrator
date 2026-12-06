@@ -347,6 +347,45 @@ export const TERSE_REVIEW_SCHEMA = {
   },
 } as const;
 
+/**
+ * The review schema of the checklist finder template: a finding's
+ * `category` is an area code, and each ledger entry lists the areas that the
+ * reviewer examined in the hunk. `areas` are the reviewer's own areas.
+ */
+export function checklistReviewSchema(areas: readonly string[]) {
+  return {
+    ...TERSE_REVIEW_SCHEMA,
+    properties: {
+      findings: {
+        type: "array",
+        items: {
+          ...TERSE_FINDING_SCHEMA,
+          properties: {
+            ...TERSE_FINDING_SCHEMA.properties,
+            category: {
+              enum: areas,
+              description: "The checklist area code.",
+            },
+          },
+        },
+      },
+      ledger: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["hunkId", "areas", "verdict", "reason"],
+          properties: {
+            hunkId: { type: "string" },
+            areas: { type: "array", items: { enum: areas } },
+            verdict: { enum: ["findings", "sound"] },
+            reason: TERSE_REASON,
+          },
+        },
+      },
+    },
+  } as const;
+}
+
 export const TERSE_SWEEP_SCHEMA = {
   ...SWEEP_OUTPUT_JSON_SCHEMA,
   properties: { findings: { type: "array", items: TERSE_FINDING_SCHEMA } },

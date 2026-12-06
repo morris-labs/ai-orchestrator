@@ -20,6 +20,7 @@ import {
 } from "@aio/contracts";
 import {
   budgetArg,
+  finderTemplateArg,
   formatResult,
   intentArg,
   intentOf,
@@ -41,7 +42,7 @@ export const DRIVE_USAGE = `Usage:
                 [--depth DEPTH] [--vendor VENDOR] [--budget-tokens N]
                 [--budget-calls N] [--budget-minutes N] [--stop-after STAGE]
                 [--intent TEXT | --intent-file FILE | --intent-pr]
-                [--wait] [--json]
+                [--finder-template TEMPLATE] [--wait] [--json]
   aio-drive review status RUN_ID [--wait] [--json]
   aio-drive help
 
@@ -103,6 +104,10 @@ Options:
   --intent-file FILE      Read the statement of intent from FILE.
   --intent-pr             Use the open pull request's title and description
                           as the statement of intent.
+  --finder-template TEMPLATE
+                          current (the default) or checklist: the prompt
+                          that file group and flow reviewers get at the
+                          standard depth.
   --wait                  Wait until the run ends.
   --no-wait               Print the job and return without waiting.
   --json                  Print the server's answer as JSON.
@@ -322,6 +327,7 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
             request.vendor = choice(name, VendorSchema, value(), "claude, codex, or copilot");
           else if (name === "--wait") wait = true;
           else if (budgetArg(request, name, value)) return true;
+          else if (finderTemplateArg(request, name, value)) return true;
           else if (intentArg(intent, name, value)) return true;
           else return jsonOnly(name);
           return true;

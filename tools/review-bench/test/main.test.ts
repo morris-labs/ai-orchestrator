@@ -160,6 +160,49 @@ describe("main", () => {
     expect(existsSync(work)).toBe(false);
   });
 
+  describe("the finder template", () => {
+    const base = (dir: string) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--budget-tokens",
+      "1000",
+      "--dry-run",
+    ];
+
+    it("goes to aio review start from the flag or after --", async () => {
+      const dir = sampleCase();
+      const flag = io();
+      expect(await main([...base(dir), "--finder-template", "checklist"], flag)).toBe(0);
+      expect(flag.out).toContain("--finder-template checklist");
+      const after = io();
+      expect(await main([...base(dir), "--", "--finder-template", "checklist"], after)).toBe(0);
+      expect(after.out).toContain("--finder-template checklist");
+      const bad = io();
+      expect(await main([...base(dir), "--finder-template", "fancy"], bad)).toBe(2);
+      expect(bad.err).toMatch(/--finder-template takes current or checklist/);
+    });
+
+    it("goes into the engine's run request from the flag or after --", async () => {
+      const dir = sampleCase();
+      const flag = io();
+      expect(await main([...base(dir), "--engine", "--finder-template", "checklist"], flag)).toBe(
+        0,
+      );
+      expect(JSON.parse(flag.out)).toMatchObject({ finderTemplate: "checklist" });
+      const after = io();
+      expect(
+        await main([...base(dir), "--engine", "--", "--finder-template", "checklist"], after),
+      ).toBe(0);
+      expect(JSON.parse(after.out)).toMatchObject({ finderTemplate: "checklist" });
+      const none = io();
+      expect(await main([...base(dir), "--engine"], none)).toBe(0);
+      expect(JSON.parse(none.out)).not.toHaveProperty("finderTemplate");
+    });
+  });
+
   it("scores a run folder against a case's key, as text or JSON", async () => {
     const dir = sampleCase();
     const run = makeRun({ findings: [{ id: "F-0001", file: "b.txt", title: "A bug" }] });

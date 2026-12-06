@@ -54,6 +54,14 @@ const stateAdaptations: readonly StateAdaptation[] = [
     // evidence kinds.
     state: (state) => state,
   },
+  {
+    // Version 9 adds the request's `finderTemplate` and the ledger entries'
+    // `areas`. An older run has neither, so it loads unchanged and keeps the
+    // current template it started with. The step exists so that an engine
+    // that knows only version 8 refuses a checklist run instead of resuming
+    // it with the current template, which would mix two prompts in one run.
+    state: (state) => state,
+  },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 

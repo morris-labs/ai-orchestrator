@@ -12,6 +12,7 @@ import {
   SeverityChangeRequestSchema,
   SeveritySchema,
   VendorFindingSchema,
+  isReviewArea,
   type AioEvent,
   type AgentRole,
   type Ceilings,
@@ -180,6 +181,14 @@ const HunkVerdictSchema = z.object({
   verdict: z.enum(["findings", "sound"]),
   /** One line: why the hunk is sound, or which findings it has. */
   reason: z.string(),
+  /**
+   * Under the checklist finder template: the review areas that the reviewer
+   * examined in the hunk. A code the engine doesn't know is dropped.
+   */
+  areas: z
+    .array(z.unknown())
+    .transform((list) => [...new Set(list.filter(isReviewArea))])
+    .optional(),
 });
 export type HunkVerdict = z.infer<typeof HunkVerdictSchema>;
 

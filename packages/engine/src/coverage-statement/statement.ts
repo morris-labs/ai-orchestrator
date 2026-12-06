@@ -4,6 +4,8 @@
 // statement" in the `docs/review-pipeline.md` file.
 import {
   evidenceKindOf,
+  finderTemplate,
+  REVIEW_AREAS,
   runDepth,
   yieldRules,
   YIELD_RULE_NAMES,
@@ -20,6 +22,8 @@ import {
   type RunTask,
   type StopReason,
 } from "@aio/contracts";
+import { fileKind } from "../group/classify.js";
+import { isLockfile } from "../group/symbols.js";
 import { matchesAny, matchesGlob } from "../policy/glob.js";
 import type { FindOutput } from "../state/steps.js";
 import { WHOLE_PROJECT_EXCLUDES } from "@aio/contracts";
@@ -271,6 +275,10 @@ function roundCoverage(records: CoverageRecords, round: CoverageRoundRecords): C
       missing: count("missing"),
     };
   }
+  const areas =
+    finderTemplate(records.state.request) === "checklist" && round.find
+      ? areasOf(records, round, round.find)
+      : undefined;
   const moreCalls = round.calls.filter((c) => /^find-.*-more\d+$/.test(c.key)).length;
   const continuationCalls = round.find?.tasks.some((t) => t.continuation)
     ? round.find.tasks.reduce((n, t) => n + (t.continuation?.calls ?? 0), 0)
@@ -284,11 +292,57 @@ function roundCoverage(records: CoverageRecords, round: CoverageRoundRecords): C
     reviewed,
     unreviewed,
     ...(hunks ? { hunks } : {}),
+    ...(areas ? { areas } : {}),
     continuations: {
       calls: continuationCalls,
       skipped: round.find?.tasks.filter((t) => t.continuation?.skipped).length ?? 0,
     },
   };
+}
+
+/** A hunk of a file that holds code, not prose or a lockfile, so a sound verdict names an area. */
+function holdsCode(file: string): boolean {
+  return fileKind(file) !== "doc" && !isLockfile(file);
+}
+
+/**
+ * The review areas of a round under the checklist template: for each area,
+ * the hunks a reviewer listed it for, the findings reviewers raised in it,
+ * and the round's findings in it that are confirmed or fixed.
+ */
+function areasOf(
+  records: CoverageRecords,
+  round: CoverageRoundRecords,
+  find: FindOutput,
+): NonNullable<CoverageRound["areas"]> {
+  const hunkAreas = new Map<string, Set<string>>();
+  const sound = new Map<string, { file: string; stated: boolean }>();
+  for (const t of find.tasks) {
+    for (const e of t.ledger.entries) {
+      const set = hunkAreas.get(e.hunkId) ?? new Set<string>();
+      for (const a of e.areas ?? []) set.add(a);
+      hunkAreas.set(e.hunkId, set);
+      if (e.verdict === "sound") {
+        const prev = sound.get(e.hunkId);
+        sound.set(e.hunkId, {
+          file: e.file,
+          stated: (prev?.stated ?? false) || (e.areas ?? []).length > 0,
+        });
+      }
+    }
+  }
+  const raised = find.tasks.flatMap((t) => t.findings.map((f) => f.category));
+  const confirmed = records.findings
+    .filter((f) => f.round === round.round && (f.verdict === "confirmed" || f.verdict === "fixed"))
+    .map((f) => f.category);
+  const list = REVIEW_AREAS.map((area) => ({
+    area,
+    hunks: [...hunkAreas.values()].filter((set) => set.has(area)).length,
+    findings: raised.filter((c) => c === area).length,
+    confirmed: confirmed.filter((c) => c === area).length,
+  })).filter((a) => a.hunks + a.findings + a.confirmed > 0);
+  const soundNoArea = [...sound.values()].filter((h) => !h.stated && holdsCode(h.file)).length;
+  return { list, soundNoArea };
 }
 
 function flowsOf(records: CoverageRecords): CoverageFlow[] {
@@ -643,6 +697,7 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
       wholeProject: state.request.scope === "whole",
       rounds: state.round,
       yieldRulesOff: YIELD_RULE_NAMES.filter((name) => !rules[name]),
+      finderTemplate: finderTemplate(state.request),
       roles: rolesOf(records),
     },
     intent: {

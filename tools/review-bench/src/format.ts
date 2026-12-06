@@ -1,6 +1,7 @@
 // The score report as plain text for a person.
 import type { AnswerKey } from "./key.js";
 import type { CostCell } from "./cost.js";
+import { MISS_SORT_TEXT, type MissSort } from "./miss-sort.js";
 import type { RecallCell, ScoreReport } from "./score.js";
 
 const LABELS = ["all", "settled", "P1", "P2", "P3", "nit"] as const;
@@ -53,6 +54,23 @@ export function formatReport(report: ScoreReport, key: AnswerKey): string {
   out.push("");
   const lost = report.entries.filter((e) => e.status === "missed" || e.status === "disproved");
   out.push(`Missed or disproved: ${lost.map((e) => e.id).join(", ") || "none"}`);
+  if (report.misses) {
+    const counts = (Object.keys(MISS_SORT_TEXT) as MissSort[])
+      .map((sort) => [sort, report.misses?.filter((m) => m.sort === sort).length ?? 0] as const)
+      .filter(([, n]) => n > 0)
+      .map(([sort, n]) => `${n} ${MISS_SORT_TEXT[sort]}`);
+    out.push(`Miss sort: ${counts.join(", ") || "no misses"}`);
+    for (const m of report.misses) {
+      const hunks =
+        m.hunks
+          .map(
+            (h) =>
+              `${h.hunkId} ${h.verdict} [${h.areas.join(", ")}]${h.reason ? ` ${h.reason}` : ""}`,
+          )
+          .join("; ") || "no hunk covers its lines";
+      out.push(`  ${m.id} ${MISS_SORT_TEXT[m.sort]}: ${hunks}`);
+    }
+  }
   const confirm = report.entries.filter((e) => e.confirm);
   if (confirm.length > 0) {
     out.push(`To confirm: ${confirm.map((e) => `${e.id} (${e.confirm})`).join("; ")}`);

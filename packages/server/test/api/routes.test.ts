@@ -2,6 +2,7 @@ import path from "node:path";
 import { UpgradeService } from "../../src/setup/upgrade.js";
 import {
   RUN_DERIVED_FLOWS_CAPABILITY,
+  RUN_FINDER_TEMPLATE_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
   RunIdSchema,
   projectContainerName,
@@ -798,6 +799,7 @@ describe("review routes", () => {
     expect((sent?.input.body as { flowReviews: unknown }).flowReviews).toEqual(flowReviews);
     expect(LINK_CAPABILITIES).toContain(RUN_FLOW_REVIEWS_CAPABILITY);
     expect(LINK_CAPABILITIES).toContain(RUN_DERIVED_FLOWS_CAPABILITY);
+    expect(LINK_CAPABILITIES).toContain(RUN_FINDER_TEMPLATE_CAPABILITY);
   });
 
   it("passes other projects' token samples into a preview", async () => {

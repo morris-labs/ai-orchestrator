@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scoreRun, type AnswerKey } from "../src/index.js";
+import { checkKey, formatReport, scoreRun, type AnswerKey } from "../src/index.js";
 import { makeRun } from "./fixture.js";
 
 const key: AnswerKey = {
@@ -264,5 +264,86 @@ describe("scoreRun", () => {
     expect(report.recall.all).toEqual({ total: 3, found: 1, raised: 1 });
     expect(report.recall.settled).toEqual({ total: 2, found: 0, raised: 0 });
     expect(report.entries.find((e) => e.id === "K-03")?.confirm).toBe("Design choice?");
+  });
+
+  describe("the miss sort", () => {
+    const entry = (id: string, file: string, start: number, areas?: string[]) => ({
+      id,
+      title: `Bug ${id}`,
+      files: [file],
+      symbol: "x",
+      severity: "P3" as const,
+      sources: ["hunt"],
+      ...(areas ? { areas } : {}),
+      match: {
+        files: [file],
+        all: [[`never-${id}`]],
+        lines: [{ file, start, end: start + 1 }],
+      },
+    });
+    const missKey: AnswerKey = {
+      case: "sample",
+      entries: [
+        entry("M-01", "src/a.ts", 10, ["state"]),
+        entry("M-02", "src/a.ts", 30, ["access"]),
+        entry("M-03", "src/b.ts", 5, ["logic"]),
+        entry("M-04", "src/c.ts", 2, ["errors"]),
+        entry("M-05", "src/a.ts", 30),
+      ],
+    };
+    const hunks = [
+      { id: "G01-H01", file: "src/a.ts", start: 8, end: 12 },
+      { id: "G01-H02", file: "src/a.ts", start: 28, end: 40 },
+      { id: "G01-H03", file: "src/b.ts", start: 1, end: 9 },
+      { id: "G01-H04", file: "src/c.ts", start: 1, end: 3 },
+    ];
+
+    it("sorts each missed entry by the ledger entries of the hunks its lines point to", async () => {
+      const dir = makeRun({
+        findings: [],
+        hunks,
+        ledger: [
+          { hunkId: "G01-H01", verdict: "sound", reason: "Checked.", areas: ["state", "logic"] },
+          { hunkId: "G01-H02", verdict: "sound", reason: "Checked.", areas: ["logic"] },
+          { hunkId: "G01-H03", verdict: "missing", areas: [] },
+          { hunkId: "G01-H04", verdict: "findings", areas: ["errors"] },
+        ],
+      });
+      const report = await scoreRun(dir, missKey);
+      const sorts = Object.fromEntries((report.misses ?? []).map((m) => [m.id, m.sort]));
+      expect(sorts).toEqual({
+        "M-01": "listed_and_sound",
+        "M-02": "area_not_listed",
+        "M-03": "no_ledger_entry",
+        "M-04": "listed_other_findings",
+        // An entry that names no area counts any listed area.
+        "M-05": "listed_and_sound",
+      });
+      expect(report.misses?.find((m) => m.id === "M-02")?.hunks).toEqual([
+        { hunkId: "G01-H02", verdict: "sound", areas: ["logic"], reason: "Checked." },
+      ]);
+      const text = formatReport(report, missKey);
+      expect(text).toContain(
+        "Miss sort: 2 listed and marked sound, 1 area not listed, 1 no ledger entry, 1 listed with other findings",
+      );
+      expect(text).toContain("M-02 area not listed: G01-H02 sound [logic] Checked.");
+    });
+
+    it("needs the areas of a key entry to be review area codes", () => {
+      expect(() => checkKey(missKey)).not.toThrow();
+      const bad = { ...missKey, entries: [{ ...missKey.entries[0]!, areas: ["security"] }] };
+      expect(() => checkKey(bad)).toThrow(/review area codes/);
+    });
+
+    it("is left out for a run whose ledger records no areas", async () => {
+      const dir = makeRun({
+        findings: [],
+        hunks,
+        ledger: [{ hunkId: "G01-H01", verdict: "sound", reason: "Checked." }],
+      });
+      const report = await scoreRun(dir, missKey);
+      expect(report.misses).toBeUndefined();
+      expect(formatReport(report, missKey)).not.toContain("Miss sort");
+    });
   });
 });

@@ -172,4 +172,24 @@ describe("coverageLines", () => {
       "- Runtime: the configuration, data, services, and deployment.",
     ]);
   });
+
+  it("lists the review areas of a round under the checklist template", () => {
+    const checklist = CoverageStatementSchema.parse({
+      ...statement,
+      settings: { ...statement.settings, finderTemplate: "checklist" },
+      rounds: [
+        {
+          ...statement.rounds[0],
+          areas: {
+            list: [{ area: "access", hunks: 3, findings: 1, confirmed: 0 }],
+            soundNoArea: 2,
+          },
+        },
+      ],
+    });
+    const lines = coverageLines(checklist);
+    expect(lines.find((l) => l.startsWith("Settings:"))).toContain("checklist finder template");
+    expect(lines).toContain("- Area access: 3 hunks examined, 1 finding raised, 0 confirmed.");
+    expect(lines).toContain("- Sound with no area stated: 2 hunks of code.");
+  });
 });

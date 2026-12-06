@@ -8,6 +8,7 @@ import { SeveritySchema, type Finding, type Severity } from "./findings.js";
 import type { Reach } from "./severity.js";
 import { ProfileSchema, RunDepthSchema, RunIntentSourceSchema, type StopReason } from "./runs.js";
 import { ModelTierChoiceSchema } from "./tiers.js";
+import { FinderTemplateSchema, ReviewAreaSchema } from "./review-areas.js";
 
 const CountSchema = z.number().int().nonnegative();
 
@@ -57,6 +58,25 @@ export const CoverageRoundSchema = z.object({
     .optional(),
   /** Continuation calls the reviewers made, and reviewers a yield rule stopped. */
   continuations: z.object({ calls: CountSchema, skipped: CountSchema }),
+  /**
+   * Under the checklist finder template: for each review area, the hunks
+   * that a reviewer listed it for, the findings that reviewers raised in it,
+   * and those confirmed or fixed; and the sound hunks of code files that
+   * state no area. Absent under the current template.
+   */
+  areas: z
+    .object({
+      list: z.array(
+        z.object({
+          area: ReviewAreaSchema,
+          hunks: CountSchema,
+          findings: CountSchema,
+          confirmed: CountSchema,
+        }),
+      ),
+      soundNoArea: CountSchema,
+    })
+    .optional(),
 });
 export type CoverageRound = z.infer<typeof CoverageRoundSchema>;
 
@@ -192,6 +212,8 @@ export const CoverageStatementSchema = z.object({
     wholeProject: z.boolean(),
     rounds: CountSchema,
     yieldRulesOff: z.array(z.string()),
+    /** The reviewers' finder template. Absent in statements from engines that predate it. */
+    finderTemplate: FinderTemplateSchema.optional(),
     roles: z.array(CoverageRoleSchema),
   }),
   intent: z.object({ supplied: z.boolean(), source: RunIntentSourceSchema.nullable() }),
@@ -342,6 +364,7 @@ export function coverageLines(s: CoverageStatement): string[] {
         ? `intent from ${INTENT_TEXT[s.intent.source ?? ""] ?? "the request"}`
         : "no statement of intent",
       ...(set.yieldRulesOff.length > 0 ? [`yield rules off: ${set.yieldRulesOff.join(", ")}`] : []),
+      ...(set.finderTemplate === "checklist" ? ["checklist finder template"] : []),
     ].join(", ")}.`,
   );
   if (set.roles.length > 0) {
@@ -372,6 +395,16 @@ export function coverageLines(s: CoverageStatement): string[] {
       out.push(
         `- Hunks: ${r.hunks.total}, with ${r.hunks.sound} sound, ${r.hunks.findings} with findings, and ${r.hunks.missing} with no verdict.`,
       );
+    }
+    if (r.areas) {
+      for (const a of r.areas.list) {
+        out.push(
+          `- Area ${a.area}: ${count(a.hunks, "hunk")} examined, ${count(a.findings, "finding")} raised, ${a.confirmed} confirmed.`,
+        );
+      }
+      if (r.areas.soundNoArea > 0) {
+        out.push(`- Sound with no area stated: ${count(r.areas.soundNoArea, "hunk")} of code.`);
+      }
     }
     if (r.continuations.calls > 0 || r.continuations.skipped > 0) {
       out.push(

@@ -32,7 +32,7 @@ import { z } from "zod";
 import { EngineStateSchema, type EngineState } from "./engine-state.js";
 import { adaptEngineReviewRange } from "./review-range-adaptation.js";
 import { adaptFindings, adaptRunState, CURRENT_RUN_STATE_VERSION } from "./state-version.js";
-import { appendJsonLine, readJson, writeJsonAtomic } from "./files.js";
+import { appendJsonLine, readJson, writeFileAtomic, writeJsonAtomic } from "./files.js";
 
 export class RunNotFoundError extends Error {
   constructor(readonly runId: string) {
@@ -85,6 +85,11 @@ export class RunStore {
 
   async writeJson(relative: string, value: unknown): Promise<void> {
     await writeJsonAtomic(this.path(relative), value);
+  }
+
+  /** Writes text to a file of the run folder, atomically. */
+  async writeText(relative: string, text: string): Promise<void> {
+    await writeFileAtomic(this.path(relative), text);
   }
 
   async readJson<T>(

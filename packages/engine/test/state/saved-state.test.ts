@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { evidenceKindOf, type Finding } from "@aio/contracts";
+import { evidenceKindOf, finderTemplate, type Finding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import type { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { RunStore } from "../../src/run/store.js";
@@ -47,6 +47,14 @@ describe("saved state compatibility", () => {
       calls: 1000,
       minutes: 600,
     });
+  });
+
+  it("loads a version 8 run with the current finder template, and keeps a version 9 run's", () => {
+    const v8 = adaptRunState(JSON.parse(readFileSync(join(fixtures, "v8.json"), "utf8")));
+    expect(v8.request.finderTemplate).toBeUndefined();
+    expect(finderTemplate(v8.request)).toBe("current");
+    const v9 = adaptRunState(JSON.parse(readFileSync(join(fixtures, "v9.json"), "utf8")));
+    expect(v9.request.finderTemplate).toBe("checklist");
   });
 
   it("keeps a version 5 run's derived flows and its choice to derive them", () => {

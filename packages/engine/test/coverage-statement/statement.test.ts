@@ -446,3 +446,62 @@ describe("buildCoverageStatement", () => {
     expect(s.summary).toMatch(/^Reviewed 1 of 3 file groups/);
   });
 });
+
+describe("the review areas under the checklist template", () => {
+  const raw = (category: string) => ({
+    title: "x",
+    file: "src/a.ts",
+    lines: [1, 2] as [number, number],
+    failure_case: "y",
+    category,
+    introduced: true,
+    severity: "P3" as const,
+    verdict: "pending" as const,
+  });
+
+  function checklistRecords(): CoverageRecords {
+    const own = task("G01-claude", "G01", [
+      ["G01-H01", "src/a.ts", "findings"],
+      ["G01-H02", "src/b.ts", "sound"],
+    ]);
+    own.ledger.entries[0]!.areas = ["state", "logic"];
+    own.ledger.entries[1]!.areas = [];
+    own.findings = [raw("logic"), raw("logic"), raw("correctness")] as never;
+    const docs = task("G03-claude", "G03", [["G03-H01", "docs/a.md", "sound"]]);
+    docs.ledger.entries[0]!.areas = [];
+    return records({
+      state: runState({}, { depth: "standard", finderTemplate: "checklist" }),
+      findings: [
+        finding("F-0001", { category: "logic", verdict: "confirmed" }),
+        finding("F-0002", { category: "logic", verdict: "disproved" }),
+      ],
+      rounds: [
+        {
+          ...records().rounds[0]!,
+          groups: [G01, G03],
+          find: { round: 1, tasks: [own, docs] },
+        },
+      ],
+    });
+  }
+
+  it("counts hunks examined, findings raised, and findings confirmed for each area", () => {
+    const s = buildCoverageStatement(checklistRecords());
+    expect(CoverageStatementSchema.parse(s)).toEqual(s);
+    expect(s.settings.finderTemplate).toBe("checklist");
+    expect(s.rounds[0]?.areas?.list).toEqual([
+      { area: "logic", hunks: 1, findings: 2, confirmed: 1 },
+      { area: "state", hunks: 1, findings: 0, confirmed: 0 },
+    ]);
+  });
+
+  it("counts a sound code hunk that states no area, but not a doc hunk", () => {
+    const s = buildCoverageStatement(checklistRecords());
+    expect(s.rounds[0]?.areas?.soundNoArea).toBe(1);
+  });
+
+  it("leaves the areas out under the current template", () => {
+    expect(buildCoverageStatement(records()).rounds[0]?.areas).toBeUndefined();
+    expect(buildCoverageStatement(records()).settings.finderTemplate).toBe("current");
+  });
+});

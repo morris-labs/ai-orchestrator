@@ -1095,6 +1095,14 @@ export class AgentCalls {
       model,
       signal: controller.signal,
     };
+    if (this.host.cache.prompt) {
+      await this.host.cache.prompt(spec.key, request.prompt).catch((error: unknown) => {
+        this.deps.log?.warn("Couldn't keep a call's prompt", {
+          key: spec.key,
+          error: describeError(error),
+        });
+      });
+    }
     try {
       // A named session is resumed whatever the method; a continuation needs one.
       call =

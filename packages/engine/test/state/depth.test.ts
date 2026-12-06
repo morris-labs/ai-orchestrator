@@ -977,6 +977,36 @@ describe("P3 triage", () => {
     expect(await triageBelowFloor(readOnly.ctx)).toBe(0);
   });
 
+  it("selects real P3 findings in a read-only run under the checklist template", async () => {
+    const prompts: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: (request) => {
+            prompts.push(request.prompt);
+            return { verdicts: [pick("F-0002")] };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      p3s,
+    );
+    ctx.state.roles.disprover = "copilot";
+    ctx.state.request.readOnly = true;
+    ctx.state.request.finderTemplate = "checklist";
+    await syncFloorLabels(ctx);
+    expect(await triageBelowFloor(ctx)).toBe(1);
+    expect(prompts).toHaveLength(1);
+    expect(ctx.findings[1]).toMatchObject({ verdict: "confirmed" });
+    expect(ctx.findings[0]).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "below_verify_floor",
+    });
+    const notices = ctx.state.notices?.join(" ") ?? "";
+    expect(notices).toContain("selected 1 as real");
+    expect(notices).not.toContain("fixer");
+  });
+
   it("fixes a selected P3 in a whole run with nothing above the floor", async () => {
     const fixed: string[] = [];
     let repo = "";
