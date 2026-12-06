@@ -215,6 +215,28 @@ describe("buildCoverageStatement", () => {
     expect(full.join(" ")).toContain("at the medium tier at most");
   });
 
+  it("says when disprovers' checkouts had no dependencies, so no check could run the code's packages", () => {
+    const base = records();
+    const none = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({ ...r, scriptEnvironment: { kind: "none" } })),
+    });
+    expect(none.notChecked.join(" ")).toMatch(/no installed dependencies and no setup commands/);
+    const failed = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({
+        ...r,
+        scriptEnvironment: { kind: "none", setupFailed: "pnpm install exited 1" },
+      })),
+    });
+    expect(failed.notChecked.join(" ")).toMatch(/setup commands failed/);
+    const linked = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({ ...r, scriptEnvironment: { kind: "linked" } })),
+    });
+    expect(linked.notChecked.join(" ")).not.toMatch(/dependencies/);
+  });
+
   it("counts candidates through merge, clusters, and verdicts", () => {
     const s = buildCoverageStatement(
       records({

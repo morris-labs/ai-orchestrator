@@ -149,9 +149,16 @@ describe("the find stage of a lean thorough run", () => {
       { hunkId: "G01-H01", verdict: "sound", reason: "Fine." },
       { hunkId: "G01-H02", verdict: "sound", reason: "Totals sum.", areas: ["logic"] },
     ];
-    const { prompts, out } = await find([[], [], []], {}, {
-      ledgers: [noAreas, [{ hunkId: "G01-H01", verdict: "sound", reason: "Fine.", areas: ["input"] }]],
-    });
+    const { prompts, out } = await find(
+      [[], [], []],
+      {},
+      {
+        ledgers: [
+          noAreas,
+          [{ hunkId: "G01-H01", verdict: "sound", reason: "Fine.", areas: ["input"] }],
+        ],
+      },
+    );
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("G01-H01");
     expect(prompts[1]).not.toContain("G01-H02");

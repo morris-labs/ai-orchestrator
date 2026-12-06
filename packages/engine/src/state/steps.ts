@@ -70,6 +70,8 @@ import {
   finderPrompt,
   fixerPrompt,
   ledgerFollowUpPrompt,
+  disproverShellCommands,
+  type ScriptEnvironmentPrompt,
   sweepPrompt,
   verifyClusterPrompt,
   type SweepPromptInput,
@@ -102,7 +104,7 @@ import {
   type VerifyResult,
 } from "../verify/verify.js";
 import { disproverSeverity } from "../verify/severity.js";
-import { ScriptEnvironment } from "../verify/environment.js";
+import { ScriptEnvironment, ScriptEnvironmentError } from "../verify/environment.js";
 import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
 import {
   AgentFailed,
@@ -118,7 +120,7 @@ import {
 } from "./context.js";
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
-import { EXCLUDED_FILE } from "../coverage-statement/load.js";
+import { EXCLUDED_FILE, SCRIPT_ENVIRONMENT_FILE } from "../coverage-statement/load.js";
 import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
 import {
   batchesAtThorough,
@@ -1101,12 +1103,43 @@ async function inScriptCheckout<T>(
   return scriptEnvironment(ctx).inCheckout(name, side, state, fn);
 }
 
-/** What the disprover prompt says about the rerun checkout's dependencies. */
-async function scriptEnvironmentPrompt(
+/**
+ * Gives the checkouts that disprovers read the project's dependencies, as
+ * the engine's script checkouts get them, and says what the disprover
+ * prompt can promise: with none to give, or a failed setup, the kind is
+ * `none`. Records the answer in the round's `script-environment.json` file
+ * for the coverage statement. Test commands with a `cwd` aren't offered,
+ * since a disprover runs them from the tip checkout.
+ */
+async function disproverEnvironment(
   ctx: RunContext,
-): Promise<{ kind: "setup" | "linked" | "none"; setup: string[] }> {
+  tipDir: string,
+  tip: CheckoutState,
+  base: CheckoutState | null | undefined,
+  baseWorktree: { ensure: () => Promise<string> } | null,
+): Promise<ScriptEnvironmentPrompt> {
   const env = scriptEnvironment(ctx);
-  return { kind: await env.kind(), setup: env.setupCommands() };
+  const setup = env.setupCommands();
+  const tests = ctx.policy.tests.filter((t) => !t.cwd).map((t) => t.command);
+  let out: ScriptEnvironmentPrompt = { kind: await env.kind(), setup, tests };
+  if (out.kind !== "none") {
+    try {
+      await env.linkInto(tipDir, "tip", tip);
+      if (base && baseWorktree) await env.linkInto(await baseWorktree.ensure(), "base", base);
+    } catch (error) {
+      if (!(error instanceof ScriptEnvironmentError)) throw error;
+      ctx.deps.log?.warn("The disprovers' checkouts have no dependencies: the setup failed", {
+        runId: ctx.state.id,
+        error: error.message.slice(0, 500),
+      });
+      out = { kind: "none", setup, setupFailed: error.message };
+    }
+  }
+  await ctx.store.writeJson(ctx.store.roundFile(ctx.round, SCRIPT_ENVIRONMENT_FILE), {
+    kind: out.kind,
+    ...(out.setupFailed ? { setupFailed: out.setupFailed } : {}),
+  });
+  return out;
 }
 
 /** Removes the verifier checkout before changing the named base. */
@@ -1761,7 +1794,10 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     baseSha: base?.commit ?? "",
     wholeProject: !base,
   };
-  const environment = pending.length > 0 ? await scriptEnvironmentPrompt(ctx) : undefined;
+  const environment =
+    pending.length > 0
+      ? await disproverEnvironment(ctx, repoPath, reviewRange.tipCheckout, base, baseWorktree)
+      : undefined;
   const deps = (id: string) => ({
     runner: ctx.deps.runner,
     range: verificationRange,
@@ -1950,6 +1986,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             repoPath,
             ...(baseDir ? { extraDirs: [baseDir] } : {}),
             scratchDir,
+            shellCommands: disproverShellCommands(scratchDir, environment),
             toolPolicy: "read-only",
             timeoutMs: Math.round(ctx.timeouts.disprover * growth),
             effort: batchEffort(findings.length),

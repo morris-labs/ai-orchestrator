@@ -141,7 +141,10 @@ export function hunksWithoutAreas(ledger: GroupLedger, hunks: readonly Hunk[]): 
     ledger.entries
       .filter(
         (e) =>
-          e.areas !== undefined && e.areas.length === 0 && e.verdict !== "missing" && holdsCode(e.file),
+          e.areas !== undefined &&
+          e.areas.length === 0 &&
+          e.verdict !== "missing" &&
+          holdsCode(e.file),
       )
       .map((e) => e.hunkId),
   );

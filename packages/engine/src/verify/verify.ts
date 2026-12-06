@@ -20,6 +20,7 @@ import type { AdapterRequest, CommandRunner, VerifyOutput } from "../core.js";
 import { policyPromptSection } from "../policy/rules.js";
 import {
   disproverPrompt,
+  disproverShellCommands,
   type RangeInfo,
   type ScriptEnvironmentPrompt,
 } from "../prompts/templates.js";
@@ -753,6 +754,7 @@ export async function verifyFinding(
     repoPath: deps.range.repoPath,
     ...(baseDir ? { extraDirs: [baseDir] } : {}),
     scratchDir,
+    shellCommands: disproverShellCommands(scratchDir, deps.environment),
     toolPolicy: "read-only",
     timeoutMs: deps.timeoutMs,
   });

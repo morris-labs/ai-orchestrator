@@ -86,6 +86,8 @@ export interface AdapterRequest {
   extraDirs?: string[];
   /** Directory where the agent may write scratch files even when read-only. */
   scratchDir?: string;
+  /** Shell command patterns a read-only agent may run, such as its script's interpreter. */
+  shellCommands?: string[];
   toolPolicy: ToolPolicy;
   /** With `toolPolicy` `confined`: folders that the agent must not read. */
   hiddenDirs?: string[];

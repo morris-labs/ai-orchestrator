@@ -79,6 +79,7 @@ export function toCliRequest(
     cwd: request.repoPath,
     ...(addDirs.length > 0 ? { addDirs } : {}),
     ...(request.scratchDir ? { scratchDir: request.scratchDir } : {}),
+    ...(request.shellCommands?.length ? { shellCommands: request.shellCommands } : {}),
     tools: request.toolPolicy,
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,

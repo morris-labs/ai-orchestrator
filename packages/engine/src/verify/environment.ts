@@ -106,6 +106,16 @@ export class ScriptEnvironment {
     }
   }
 
+  /**
+   * Links the side's dependencies into `dir`, an engine checkout of `state`
+   * that disprovers read, so a script or a test that a disprover runs there
+   * loads what the engine's rerun loads. Leaves a folder already there as it
+   * is. Throws `ScriptEnvironmentError` when the setup failed.
+   */
+  async linkInto(dir: string, side: "tip" | "base", state: CheckoutState): Promise<void> {
+    await linkDirs(await this.prepare(side, state), dir);
+  }
+
   /** Removes the prepared checkouts. The caller removes the folder itself. */
   async dispose(): Promise<void> {
     const all = [...this.checkouts.values()];

@@ -25,6 +25,9 @@ import type {
 /** The file in which a round records the changed files that exclude globs left out. */
 export const EXCLUDED_FILE = "excluded";
 
+/** The file in which a round records what the disprovers' checkouts held. */
+export const SCRIPT_ENVIRONMENT_FILE = "script-environment";
+
 async function readOptional<T>(store: RunStore, relative: string): Promise<T | undefined> {
   try {
     return await store.readJson<T>(relative);
@@ -93,6 +96,10 @@ export async function loadCoverageRecords(input: {
         ...(await readRecords(store, store.roundFile(n, "sweep-verify"))),
       ],
       calls: await loadCalls(store, n),
+      scriptEnvironment: await readOptional<{ kind: string; setupFailed?: string }>(
+        store,
+        store.roundFile(n, SCRIPT_ENVIRONMENT_FILE),
+      ),
     });
   }
   // A find file saved before `ReviewTaskResult.question` doesn't say which

@@ -266,33 +266,104 @@ const NO_BASE_RULE =
   "This run reviews the whole project, so every flaw counts. Judge each finding at the tip alone, and set `presentAtBase` to false.";
 
 /**
- * Where the engine reruns a reproduction script: a checkout of its own,
- * made from git, so it holds no ignored files. A script that needs the
- * repository's installed tools fails there and proves nothing.
+ * The rerun checkout when the script environment has nothing to give: the
+ * checkout under review has no installed dependencies and the policy no
+ * setup commands, or the setup failed. A checkout made from git holds no
+ * ignored files, so a script that needs the repository's installed tools
+ * fails there and proves nothing.
  */
-const SCRIPT_CHECKOUT_RULE =
-  "The engine reruns the script in a fresh checkout without installed dependencies: no `node_modules`, virtual environment, or build output, so the repository's own test runner, `tsx`, and packages aren't there. Use only the language's runtime and standard library. Node.js runs TypeScript in strip-only mode, which can't load enums, parameter properties, or namespaces; for such code, copy the logic under test into the script, or verify by reading the code. Set `script.runsCode` to true only when the script imports or runs the repository's code.";
+function noDependenciesRule(environment: ScriptEnvironmentPrompt | undefined): string {
+  const why = environment?.setupFailed
+    ? `The repository's setup commands failed (${environment.setupFailed.slice(0, 300)}), so the checkouts have no installed dependencies`
+    : "The checkouts have no installed dependencies, and the repository's policy has no setup commands";
+  return `${why}: the engine reruns the script in a fresh checkout without installed dependencies, with no \`node_modules\`, virtual environment, or build output. Neither you nor the engine can run the repository's test runner, \`tsx\`, or code that imports its packages. Use only the language's runtime and standard library. Node.js runs TypeScript in strip-only mode, which can't load enums, parameter properties, or namespaces; for such code, copy the logic under test into the script, or verify by reading the code. Set \`script.runsCode\` to true only when the script imports or runs the repository's code.`;
+}
 
 /** How the engine's script checkouts get the project's dependencies (`ScriptEnvironment`). */
 export interface ScriptEnvironmentPrompt {
   kind: "setup" | "linked" | "none";
   /** With `setup`: the policy's setup commands. */
   setup: readonly string[];
+  /** The policy's test commands that a disprover may run in the tip checkout. */
+  tests?: readonly string[];
+  /** Why the setup commands failed, when they did. The kind is then `none`. */
+  setupFailed?: string;
+}
+
+/** True when the checkouts can run code that needs the project's dependencies. */
+function hasDependencies(environment: ScriptEnvironmentPrompt | undefined): boolean {
+  return environment !== undefined && environment.kind !== "none";
 }
 
 /** What the rerun checkout holds, by how the script environment prepares it. */
 export function scriptCheckoutRule(environment: ScriptEnvironmentPrompt | undefined): string {
-  if (!environment || environment.kind === "none") return SCRIPT_CHECKOUT_RULE;
+  if (!environment || environment.kind === "none") return noDependenciesRule(environment);
   const how =
     environment.kind === "setup"
       ? `after the repository's setup commands ran there (${environment.setup.map((c) => `\`${c}\``).join(", ")})`
       : "with the dependency folders installed in the checkout under review, such as `node_modules`, linked in";
-  return `The engine reruns the script in a fresh checkout of the same commit, ${how}. Build output isn't there unless the setup made it. So the script can import the changed code, call it, or start the program, and use the repository's own test runner and helpers. Set \`script.runsCode\` to true when it does, and false when it only reads source text. A rerun that can't set up or can't load a dependency counts as not run, never as evidence.`;
+  return `The engine reruns the script in a fresh checkout of the same commit, ${how}; the checkouts you read have the same dependencies. Build output isn't there unless the setup made it. So the script can import the changed code, call it, or start the program, and use the repository's own test runner and helpers. Set \`script.runsCode\` to true when it does, and false when it only reads source text. A rerun that can't set up or can't load a dependency counts as not run, never as evidence.`;
 }
 
-/** The rule for a finding whose impact is a runtime behavior: an executed check comes first. */
-export function behaviorRule(ids: readonly string[] | null): string {
+/**
+ * How a disprover runs its own script, and the repository's tests when the
+ * checkouts have the dependencies. The commands match the shell commands
+ * that the disprover's call allows (`disproverShellCommands`).
+ */
+export function runScriptRule(input: {
+  range: Pick<RangeInfo, "repoPath">;
+  scratchDir: string;
+  baseWorktree: string | null;
+  environment?: ScriptEnvironmentPrompt;
+}): string {
+  const scratch = input.scratchDir.replace(/\/+$/, "");
+  const base = input.baseWorktree ? `, or with ${input.baseWorktree} in place of the tip` : "";
+  const lines = [
+    `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. The script must not write in a checkout; put any temporary file in the scratch directory.`,
+  ];
+  const tests = hasDependencies(input.environment) ? (input.environment?.tests ?? []) : [];
+  if (tests.length > 0) {
+    lines.push(
+      `To run the repository's tests, run ${tests.map((t) => `\`${t}\``).join(" or ")} from the tip checkout ${input.range.repoPath}, followed by the arguments that pick the tests.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** The interpreters a disprover may run its own script with. */
+export const SCRIPT_INTERPRETERS: readonly string[] = ["node", "python3", "bash", "sh"];
+
+/**
+ * The shell commands a disprover's call allows on top of the read-only ones,
+ * as `runScriptRule` names them: each interpreter on a script in the scratch
+ * directory, and the repository's test commands when the checkouts have the
+ * project's dependencies.
+ */
+export function disproverShellCommands(
+  scratchDir: string,
+  environment: ScriptEnvironmentPrompt | undefined,
+): string[] {
+  const dir = scratchDir.replace(/\/+$/, "");
+  const tests = hasDependencies(environment) ? (environment?.tests ?? []) : [];
+  return [
+    ...SCRIPT_INTERPRETERS.map((i) => `${i} ${dir}/*`),
+    ...tests.flatMap((t) => [t, `${t} *`]),
+  ];
+}
+
+/**
+ * The rule for a finding whose impact is a runtime behavior: an executed
+ * check comes first. Without dependencies, only code that runs on the
+ * language's runtime alone can be executed, so the rule says so.
+ */
+export function behaviorRule(
+  ids: readonly string[] | null,
+  environment?: ScriptEnvironmentPrompt,
+): string {
   const which = ids ? `Findings ${ids.join(", ")} claim` : "This finding claims";
+  if (!hasDependencies(environment)) {
+    return `${which} a runtime behavior. Where the code under test runs on the language's runtime alone, prefer an executed check: a script that runs that code and drives the failure case, exits 1 when the claimed failure happens and 0 when it doesn't, and sets \`script.runsCode\` to true. Where the code needs a package that isn't installed, verify by reading the code, and say in \`evidence\` that the checkout couldn't run it.`;
+  }
   return `${which} a runtime behavior. Prefer an executed check to reading: a test or script that runs the changed code and drives the failure case. Write it before you decide, so that it exits 1 when the claimed failure happens and 0 when it doesn't, and set \`script.runsCode\` to true. Return it with any verdict. The engine reruns it, and its result decides: a check that reproduces the failure behind a disproof, or runs clean behind a confirmation, leaves the finding pending.`;
 }
 
@@ -899,9 +970,10 @@ export function disproverPrompt(input: DisproverPromptInput): string {
         ? [
             `The repository at the tip is ${input.range.repoPath}. Don't edit it.`,
             `Where you can, write a reproduction script in the scratch directory ${input.scratchDir}, the only place you may write. The script must exit 1 when the flaw reproduces and 0 when it doesn't, must let any other failure exit with a different code, and must take the repository directory as its first argument.`,
-            "The engine runs your script against the tip; you might not be able to run it yourself. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content`.",
+            "The engine reruns your script against the tip. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content`.",
             scriptCheckoutRule(input.environment),
-            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null)] : []),
+            runScriptRule(input),
+            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null, input.environment)] : []),
             "Base your verdict on your own reading too: a script that doesn't run counts for nothing.",
             NO_BASE_RULE,
           ].join("\n")
@@ -909,9 +981,10 @@ export function disproverPrompt(input: DisproverPromptInput): string {
             `The repository at the tip is ${input.range.repoPath}. Don't edit it.`,
             `A checkout of the branch point (${input.range.baseSha}) is at ${input.baseWorktree}. Don't edit it.`,
             `Where you can, write a reproduction script in the scratch directory ${input.scratchDir}, the only place you may write. The script must exit 1 when the flaw reproduces and 0 when it doesn't, must let any other failure exit with a different code, and must take the repository directory as its first argument, so it runs against both checkouts.`,
-            "The engine runs your script against the tip and the base; you might not be able to run it yourself. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content` and the engine writes it.",
+            "The engine reruns your script against the tip and the base. Return its path relative to the scratch directory, or `null` when you verified by reading the code. When you can't write the file, put its text in `script.content` and the engine writes it.",
             scriptCheckoutRule(input.environment),
-            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null)] : []),
+            runScriptRule(input),
+            ...(isBehaviorImpact(f.severityFields) ? [behaviorRule(null, input.environment)] : []),
             "Base your verdict and `presentAtBase` on your own reading too: a script that doesn't run counts for nothing.",
             "Set `presentAtBase` to true when the same flaw exists in the base checkout.",
           ].join("\n"),
@@ -994,7 +1067,12 @@ function terseVerifySteps(input: {
   const executed =
     behavior.length === 0
       ? []
-      : [behaviorRule(input.findings.length === 1 ? null : behavior.map((f) => f.id))];
+      : [
+          behaviorRule(
+            input.findings.length === 1 ? null : behavior.map((f) => f.id),
+            input.environment,
+          ),
+        ];
   return [...terseScriptSteps(input), ...executed];
 }
 
@@ -1010,6 +1088,7 @@ function terseScriptSteps(input: {
       `Optional reproduction script: write it in ${input.scratchDir}, the only writable place, with a name unique to the finding. Exit 1 when the flaw reproduces, 0 when it doesn't, any other code otherwise. The first argument is the repository directory.`,
       "The engine runs the script at the tip. Return its path relative to the scratch directory, or `null` for code reading. If you can't write the file, put its text in `script.content`.",
       scriptCheckoutRule(input.environment),
+      runScriptRule(input),
       NO_BASE_RULE,
     ];
   }
@@ -1018,6 +1097,7 @@ function terseScriptSteps(input: {
     `Optional reproduction script: write it in ${input.scratchDir}, the only writable place, with a name unique to the finding. Exit 1 when the flaw reproduces, 0 when it doesn't, any other code otherwise. The first argument is the repository directory.`,
     "The engine runs the script at the tip and the base. Return its path relative to the scratch directory, or `null` for code reading. If you can't write the file, put its text in `script.content`.",
     scriptCheckoutRule(input.environment),
+    runScriptRule(input),
     "Base the verdict and `presentAtBase` on your own reading too: a script that doesn't run counts for nothing.",
   ];
 }

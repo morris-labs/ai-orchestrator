@@ -85,22 +85,29 @@ export const CLAUDE_WRITE_DENIED_FOR_READ_ONLY = [
  * `Edit(...)` path rules (a `Write(...)` rule matches nothing), and a path
  * that starts with `//` is absolute. Checked against Claude Code 2.1.310.
  */
-export function claudeReadOnlyPolicy(scratchDir?: string): {
+export function claudeReadOnlyPolicy(
+  scratchDir?: string,
+  shellCommands: readonly string[] = [],
+): {
   tools: string[];
   allowed: string[];
   disallowed: string[];
 } {
+  // A comma would split the tool list, so such a command isn't allowed.
+  const run = shellCommands
+    .filter((c) => c.trim() !== "" && !c.includes(","))
+    .map((c) => `Bash(${c})`);
   if (!scratchDir) {
     return {
       tools: CLAUDE_READ_ONLY_TOOLS,
-      allowed: CLAUDE_READ_ONLY_ALLOWED,
+      allowed: [...CLAUDE_READ_ONLY_ALLOWED, ...run],
       disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY,
     };
   }
   const dir = scratchDir.replace(/\/+$/, "");
   return {
     tools: [...CLAUDE_READ_ONLY_TOOLS, "Write"],
-    allowed: [...CLAUDE_READ_ONLY_ALLOWED, `Edit(/${dir}/**)`],
+    allowed: [...CLAUDE_READ_ONLY_ALLOWED, `Edit(/${dir}/**)`, ...run],
     disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY.filter((t) => t !== "Write"),
   };
 }
@@ -248,7 +255,7 @@ export class ClaudeAdapter extends CliAdapter {
         "none",
       );
     } else if (req.tools === "read-only") {
-      const policy = claudeReadOnlyPolicy(req.scratchDir);
+      const policy = claudeReadOnlyPolicy(req.scratchDir, req.shellCommands);
       args.push(
         "--tools",
         policy.tools.join(","),
