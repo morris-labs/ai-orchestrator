@@ -242,6 +242,8 @@ function ledgerFor(
       hunkId: h.id,
       verdict: hit ? "findings" : "sound",
       reason: hit ? "has findings" : "examined, sound",
+      // A checklist reviewer states the areas it examined; others ignore them.
+      areas: ["logic"],
     };
   });
 }
@@ -324,7 +326,10 @@ export class ScenarioAdapter implements VendorAdapter {
     await this.scenario.enter(this.vendor, "continueReview", request.prompt);
     const session = this.scenario.session(request.sessionId);
     if (!session) throw new Error(`unknown session ${request.sessionId}`);
-    if (request.prompt.startsWith("Your ledger has no verdict")) {
+    if (
+      request.prompt.startsWith("Your ledger has no verdict") ||
+      request.prompt.startsWith("Your ledger entries")
+    ) {
       const hunks = parseHunks(request.prompt);
       return result(
         this.vendor,

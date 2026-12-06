@@ -205,6 +205,38 @@ describe("buildCoverageStatement", () => {
     expect(s.notChecked.join(" ")).toMatch(/statement of intent/i);
   });
 
+  it("says a focused group of a lean thorough run kept the run's reviewer tier", () => {
+    const lean = buildCoverageStatement(
+      records({ state: runState({}, { thoroughShape: "lean" }) }),
+    ).skipped.map((k) => k.reason);
+    expect(lean.join(" ")).toContain("focused question");
+    expect(lean.join(" ")).not.toContain("medium tier");
+    const full = buildCoverageStatement(records()).skipped.map((k) => k.reason);
+    expect(full.join(" ")).toContain("at the medium tier at most");
+  });
+
+  it("says when disprovers' checkouts had no dependencies, so no check could run the code's packages", () => {
+    const base = records();
+    const none = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({ ...r, scriptEnvironment: { kind: "none" } })),
+    });
+    expect(none.notChecked.join(" ")).toMatch(/no installed dependencies and no setup commands/);
+    const failed = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({
+        ...r,
+        scriptEnvironment: { kind: "none", setupFailed: "pnpm install exited 1" },
+      })),
+    });
+    expect(failed.notChecked.join(" ")).toMatch(/setup commands failed/);
+    const linked = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({ ...r, scriptEnvironment: { kind: "linked" } })),
+    });
+    expect(linked.notChecked.join(" ")).not.toMatch(/dependencies/);
+  });
+
   it("counts candidates through merge, clusters, and verdicts", () => {
     const s = buildCoverageStatement(
       records({

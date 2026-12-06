@@ -2,6 +2,8 @@
 // gets must come back with a verdict, either findings or "examined, sound".
 import { isReviewArea, type Hunk, type VendorFinding } from "@aio/contracts";
 import type { HunkVerdict } from "../core.js";
+import { fileKind } from "../group/classify.js";
+import { isLockfile } from "../group/symbols.js";
 
 export type LedgerVerdict = "findings" | "sound" | "missing";
 
@@ -123,4 +125,28 @@ export function missingHunks(ledger: GroupLedger, hunks: readonly Hunk[]): Hunk[
     ledger.entries.filter((e) => e.verdict === "missing").map((e) => e.hunkId),
   );
   return hunks.filter((h) => missing.has(h.id));
+}
+
+/** True for a file that holds code, not prose or a lockfile, so a verdict on its hunk names an area. */
+export function holdsCode(file: string): boolean {
+  return fileKind(file) !== "doc" && !isLockfile(file);
+}
+
+/**
+ * The hunks of code that have a verdict but state no review area, in a
+ * ledger that keeps areas. Empty for a ledger without areas.
+ */
+export function hunksWithoutAreas(ledger: GroupLedger, hunks: readonly Hunk[]): Hunk[] {
+  const unstated = new Set(
+    ledger.entries
+      .filter(
+        (e) =>
+          e.areas !== undefined &&
+          e.areas.length === 0 &&
+          e.verdict !== "missing" &&
+          holdsCode(e.file),
+      )
+      .map((e) => e.hunkId),
+  );
+  return hunks.filter((h) => unstated.has(h.id));
 }

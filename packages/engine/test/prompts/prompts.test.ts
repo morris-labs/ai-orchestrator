@@ -247,6 +247,61 @@ describe("disprover prompts' reproduction scripts", () => {
     expect(disproverPrompt({ ...base, finding: docs, environment })).not.toMatch(/executed check/);
   });
 
+  it("tell the disprover how to run its own script against the checkouts", () => {
+    for (const baseWorktree of [null, "/base"]) {
+      const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
+      for (const prompt of [
+        disproverPrompt({ ...base, finding }),
+        disproverPrompt({ ...base, finding, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding] }),
+      ]) {
+        expect(prompt).toContain("`node /scratch/NAME /repo`");
+        expect(prompt).not.toMatch(/might not be able to run it/);
+      }
+    }
+  });
+
+  it("offer the repository's test commands only when the checkouts have its dependencies", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    const linked = { kind: "linked" as const, setup: [], tests: ["pnpm test"] };
+    for (const prompt of [
+      disproverPrompt({ ...base, finding, environment: linked }),
+      disproverPrompt({ ...base, finding, environment: linked, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [finding], environment: linked }),
+    ]) {
+      expect(prompt).toContain("`pnpm test`");
+    }
+    const none = { kind: "none" as const, setup: [], tests: ["pnpm test"] };
+    expect(disproverPrompt({ ...base, finding, environment: none })).not.toContain("`pnpm test`");
+  });
+
+  it("say, with no dependencies and no setup, that nothing can run code that needs packages", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    const behavior = {
+      ...finding,
+      severityFields: {
+        impact: "wrong_result" as const,
+        reach: "ordinary_sequence" as const,
+        kind: "product_bug" as const,
+      },
+    };
+    const none = { kind: "none" as const, setup: [] };
+    for (const prompt of [
+      disproverPrompt({ ...base, finding: behavior, environment: none }),
+      disproverPrompt({ ...base, finding: behavior, environment: none, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [behavior], environment: none }),
+    ]) {
+      expect(prompt).toMatch(/no setup commands/);
+      expect(prompt).toMatch(/neither you nor the engine can run/i);
+      expect(prompt).toMatch(/runtime alone/);
+      expect(prompt).not.toMatch(/before you decide/);
+    }
+    const failed = { kind: "none" as const, setup: ["pnpm install"], setupFailed: "exit 1" };
+    expect(disproverPrompt({ ...base, finding, environment: failed })).toMatch(
+      /setup commands failed/,
+    );
+  });
+
   it("ask a disproof by design for a citation", () => {
     const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
     for (const prompt of [

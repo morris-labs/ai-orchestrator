@@ -412,7 +412,9 @@ export function coverageLines(s: CoverageStatement): string[] {
         );
       }
       if (r.areas.soundNoArea > 0) {
-        out.push(`- Sound with no area stated: ${count(r.areas.soundNoArea, "hunk")} of code.`);
+        out.push(
+          `- Unexamined areas: ${count(r.areas.soundNoArea, "sound hunk")} of code ${r.areas.soundNoArea === 1 ? "states" : "state"} no area.`,
+        );
       }
     }
     if (r.continuations.calls > 0 || r.continuations.skipped > 0) {

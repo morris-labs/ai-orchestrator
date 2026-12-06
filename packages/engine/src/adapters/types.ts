@@ -37,6 +37,13 @@ export interface CliRequest<T = unknown> {
    * it the way its CLI allows (see the vendor assumption docs).
    */
   scratchDir?: string;
+  /**
+   * Shell commands a read-only agent may run on top of its read-only ones,
+   * as patterns in which `*` matches any text, such as a script interpreter
+   * on the scratch directory or the repository's test command. Each adapter
+   * grants them the way its CLI allows (see the vendor assumption docs).
+   */
+  shellCommands?: string[];
   tools: ToolAccess;
   /**
    * Folders that a `confined` call must not read, such as the repository and

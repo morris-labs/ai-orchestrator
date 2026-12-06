@@ -46,6 +46,7 @@ import { deriveFlows, isFlowSource, type FlowSource } from "../group/flows.js";
 import { roleTier, strongestGroupTier, tierRank } from "../group/tier.js";
 import {
   hunksForFinding,
+  hunksWithoutAreas,
   missingHunks,
   newLedger,
   recordVerdicts,
@@ -55,6 +56,8 @@ import { enclosingSymbol, fingerprint } from "../merge/fingerprint.js";
 import { findingsLog, mergeCandidates, type Candidate, type MergeResult } from "../merge/merge.js";
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
 import { checklistAreas } from "../prompts/checklist.js";
+import { checklistReviewSchema } from "../prompts/schema.js";
+import { ReviewOutputSchema } from "../core.js";
 import {
   batchDisproverPrompt,
   clusterPrompt,
@@ -67,6 +70,8 @@ import {
   finderPrompt,
   fixerPrompt,
   ledgerFollowUpPrompt,
+  disproverShellCommands,
+  type ScriptEnvironmentPrompt,
   sweepPrompt,
   verifyClusterPrompt,
   type SweepPromptInput,
@@ -99,7 +104,7 @@ import {
   type VerifyResult,
 } from "../verify/verify.js";
 import { disproverSeverity } from "../verify/severity.js";
-import { ScriptEnvironment } from "../verify/environment.js";
+import { ScriptEnvironment, ScriptEnvironmentError } from "../verify/environment.js";
 import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
 import {
   AgentFailed,
@@ -115,7 +120,7 @@ import {
 } from "./context.js";
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
-import { EXCLUDED_FILE } from "../coverage-statement/load.js";
+import { EXCLUDED_FILE, SCRIPT_ENVIRONMENT_FILE } from "../coverage-statement/load.js";
 import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
 import {
   batchesAtThorough,
@@ -486,7 +491,9 @@ export function focusedKinds(
 
 /**
  * The tier of a reviewer call: `callTier`, at most medium for a group whose
- * reviewer answers focused questions, even in a run with a fixed tier.
+ * reviewer answers focused questions, even in a run with a fixed tier. A
+ * lean thorough run keeps `callTier` for every reviewer: large under the
+ * `auto` tier, whatever the group holds, or the tier the request names.
  */
 function reviewerTier(
   ctx: RunContext,
@@ -500,7 +507,12 @@ function reviewerTier(
     groups,
     task.flow ? task.flow.changed : group ? group.files : undefined,
   );
-  if (!tier || tierRank(tier.tier) <= tierRank("medium") || !focusedKinds(ctx, group, task.flow)) {
+  if (
+    !tier ||
+    isLeanThorough(ctx.state.request) ||
+    tierRank(tier.tier) <= tierRank("medium") ||
+    !focusedKinds(ctx, group, task.flow)
+  ) {
     return tier;
   }
   return {
@@ -638,13 +650,18 @@ async function runReviewTask(
     groupId: task.groupId,
     allowFallback: true,
   };
+  // The checklist answer's own schema, so the CLI enforces each ledger
+  // entry's `areas` and an area code as a finding's category.
+  const output = areas
+    ? { output: { schema: ReviewOutputSchema, json: checklistReviewSchema(areas) } }
+    : {};
   const first = await ctx.callAgent<ReviewOutput>({
     ...base,
     ...(tier ? { tier } : {}),
     key: `find-${task.key}`,
     vendor: task.vendor,
     method: "review",
-    request: { prompt, repoPath, toolPolicy: "read-only", ...reviewerEffort },
+    request: { prompt, repoPath, toolPolicy: "read-only", ...reviewerEffort, ...output },
     estimateTokens: estimateTokens(prompt) + 4000,
   });
   const vendor = first.vendor;
@@ -682,10 +699,14 @@ async function runReviewTask(
 
   if (sessionId) {
     // At `standard`, a hunk with no verdict goes without one: one pass per group.
+    // A hunk of code whose entry states no area is asked about once.
+    let askedAreas = false;
     for (let i = 0; i < (standard ? 0 : LEDGER_FOLLOW_UPS); i++) {
       const missing = missingHunks(ledger, hunks);
-      if (missing.length === 0) break;
-      const followUp = ledgerFollowUpPrompt(missing, areas);
+      const noAreas = areas && !askedAreas ? hunksWithoutAreas(ledger, hunks) : [];
+      if (missing.length === 0 && noAreas.length === 0) break;
+      if (noAreas.length > 0) askedAreas = true;
+      const followUp = ledgerFollowUpPrompt(missing, areas, noAreas);
       const out = await ctx.callAgent<ReviewOutput>({
         ...base,
         ...(sessionTier ? { tier: sessionTier } : {}),
@@ -698,6 +719,7 @@ async function runReviewTask(
           toolPolicy: "read-only",
           sessionId,
           ...reviewerEffort,
+          ...output,
         },
         estimateTokens: estimateTokens(followUp) + 2000,
         allowFallback: false,
@@ -739,6 +761,7 @@ async function runReviewTask(
           toolPolicy: "read-only",
           sessionId,
           ...reviewerEffort,
+          ...output,
         },
         estimateTokens: estimateTokens(more) + 2000,
         allowFallback: false,
@@ -1080,12 +1103,43 @@ async function inScriptCheckout<T>(
   return scriptEnvironment(ctx).inCheckout(name, side, state, fn);
 }
 
-/** What the disprover prompt says about the rerun checkout's dependencies. */
-async function scriptEnvironmentPrompt(
+/**
+ * Gives the checkouts that disprovers read the project's dependencies, as
+ * the engine's script checkouts get them, and says what the disprover
+ * prompt can promise: with none to give, or a failed setup, the kind is
+ * `none`. Records the answer in the round's `script-environment.json` file
+ * for the coverage statement. Test commands with a `cwd` aren't offered,
+ * since a disprover runs them from the tip checkout.
+ */
+async function disproverEnvironment(
   ctx: RunContext,
-): Promise<{ kind: "setup" | "linked" | "none"; setup: string[] }> {
+  tipDir: string,
+  tip: CheckoutState,
+  base: CheckoutState | null | undefined,
+  baseWorktree: { ensure: () => Promise<string> } | null,
+): Promise<ScriptEnvironmentPrompt> {
   const env = scriptEnvironment(ctx);
-  return { kind: await env.kind(), setup: env.setupCommands() };
+  const setup = env.setupCommands();
+  const tests = ctx.policy.tests.filter((t) => !t.cwd).map((t) => t.command);
+  let out: ScriptEnvironmentPrompt = { kind: await env.kind(), setup, tests };
+  if (out.kind !== "none") {
+    try {
+      await env.linkInto(tipDir, "tip", tip);
+      if (base && baseWorktree) await env.linkInto(await baseWorktree.ensure(), "base", base);
+    } catch (error) {
+      if (!(error instanceof ScriptEnvironmentError)) throw error;
+      ctx.deps.log?.warn("The disprovers' checkouts have no dependencies: the setup failed", {
+        runId: ctx.state.id,
+        error: error.message.slice(0, 500),
+      });
+      out = { kind: "none", setup, setupFailed: error.message };
+    }
+  }
+  await ctx.store.writeJson(ctx.store.roundFile(ctx.round, SCRIPT_ENVIRONMENT_FILE), {
+    kind: out.kind,
+    ...(out.setupFailed ? { setupFailed: out.setupFailed } : {}),
+  });
+  return out;
 }
 
 /** Removes the verifier checkout before changing the named base. */
@@ -1740,7 +1794,10 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     baseSha: base?.commit ?? "",
     wholeProject: !base,
   };
-  const environment = pending.length > 0 ? await scriptEnvironmentPrompt(ctx) : undefined;
+  const environment =
+    pending.length > 0
+      ? await disproverEnvironment(ctx, repoPath, reviewRange.tipCheckout, base, baseWorktree)
+      : undefined;
   const deps = (id: string) => ({
     runner: ctx.deps.runner,
     range: verificationRange,
@@ -1929,6 +1986,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             repoPath,
             ...(baseDir ? { extraDirs: [baseDir] } : {}),
             scratchDir,
+            shellCommands: disproverShellCommands(scratchDir, environment),
             toolPolicy: "read-only",
             timeoutMs: Math.round(ctx.timeouts.disprover * growth),
             effort: batchEffort(findings.length),

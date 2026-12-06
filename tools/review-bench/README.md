@@ -128,6 +128,8 @@ The report gives the following values:
     for the hunk and marked it sound. This points at the model or its effort.
   - *Area not listed*: a reviewer examined the hunk but listed none of the
     entry's areas. This points at the prompt.
+  - *Unexamined areas*: reviewers examined the hunks but stated no area for
+    any of them, so the ledger can't say which areas they checked.
   - *No ledger entry*: no reviewer gave the hunk a verdict, or no hunk covers
     the lines. This points at grouping.
   - *Listed with other findings*: a reviewer listed one of the entry's areas

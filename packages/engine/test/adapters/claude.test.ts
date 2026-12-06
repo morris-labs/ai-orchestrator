@@ -286,6 +286,20 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   });
 
+  it("lets a read-only call run the shell commands it names, and no others", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), {
+        scratchDir: "/runs/r1/scratch/F-1",
+        shellCommands: ["node /runs/r1/scratch/F-1/*", "pnpm test"],
+      }),
+    );
+    const allowed = args[args.indexOf("--allowedTools") + 1]?.split(",");
+    expect(allowed).toContain("Bash(node /runs/r1/scratch/F-1/*)");
+    expect(allowed).toContain("Bash(pnpm test)");
+    expect(allowed).toContain("Bash(git log *)");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  });
+
   it("builds a read-only review", () => {
     const args = adapter.buildArgs(
       req(VendorFindingsOutputSchema, {

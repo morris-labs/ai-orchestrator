@@ -70,6 +70,19 @@ describe("ScriptEnvironment", () => {
     await env.dispose();
   });
 
+  it("links the dependencies into a checkout that a disprover reads, so its own runs load them", async () => {
+    const { dir, commit } = repo();
+    const env = environment(dir);
+    const read = join(tempDir("aio-env-read-"), "tip");
+    g(dir, "worktree", "add", "-q", "--detach", read, commit);
+    await env.linkInto(read, "tip", { commit, head: commit });
+    expect(node(read, "console.log(require('./main.js'))")).toBe("41");
+    expect(node(read, "console.log(require('./packages/app/index.js'))")).toBe("helper");
+    // A second call leaves the links as they are.
+    await env.linkInto(read, "tip", { commit, head: commit });
+    await env.dispose();
+  });
+
   it("has no dependencies to offer when the reviewed checkout has none and the policy no setup", async () => {
     const dir = tempDir("aio-env-bare-");
     g(dir, "init", "-q");

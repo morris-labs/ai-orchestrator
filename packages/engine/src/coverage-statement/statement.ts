@@ -3,6 +3,7 @@
 // person reads what the run did instead of a bare "clean". See "Coverage
 // statement" in the `docs/review-pipeline.md` file.
 import {
+  isLeanThorough,
   thoroughShape,
   evidenceKindOf,
   finderTemplate,
@@ -23,8 +24,7 @@ import {
   type RunTask,
   type StopReason,
 } from "@aio/contracts";
-import { fileKind } from "../group/classify.js";
-import { isLockfile } from "../group/symbols.js";
+import { holdsCode } from "../ledger/ledger.js";
 import { matchesAny, matchesGlob } from "../policy/glob.js";
 import type { FindOutput } from "../state/steps.js";
 import { WHOLE_PROJECT_EXCLUDES } from "@aio/contracts";
@@ -77,6 +77,12 @@ export interface CoverageRoundRecords {
   /** The round's disprover answers, verify stage then sweep verify, in order. */
   verify?: CoverageVerifyRecord[] | undefined;
   calls: CoverageCall[];
+  /**
+   * What the checkouts that the round's disprovers read held: `none` when
+   * they had no installed dependencies, with why the setup failed when it
+   * did. Absent when the round verified nothing, or in runs saved earlier.
+   */
+  scriptEnvironment?: { kind: string; setupFailed?: string } | undefined;
 }
 
 export interface CoverageRecords {
@@ -301,11 +307,6 @@ function roundCoverage(records: CoverageRecords, round: CoverageRoundRecords): C
   };
 }
 
-/** A hunk of a file that holds code, not prose or a lockfile, so a sound verdict names an area. */
-function holdsCode(file: string): boolean {
-  return fileKind(file) !== "doc" && !isLockfile(file);
-}
-
 /**
  * The review areas of a round under the checklist template: for each area,
  * the hunks a reviewer listed it for, the findings reviewers raised in it,
@@ -478,7 +479,8 @@ function skippedOf(
     if (question) {
       out.push({
         kind: "yield_rule",
-        reason: `${plural(question.groups, "group")} of only tests, config, or docs${at} got one focused question at the medium tier at most, not the full brief (yield rules).`,
+        // A lean thorough run keeps its reviewer tier for these groups.
+        reason: `${plural(question.groups, "group")} of only tests, config, or docs${at} got one focused question${isLeanThorough(state.request) ? "" : " at the medium tier at most"}, not the full brief (yield rules).`,
       });
     }
     if (r.continuations.skipped > 0) {
@@ -625,14 +627,31 @@ function behaviorLine(c: CoverageCandidates): string {
   return "Behavior: no executed check ran the change for this review; every verdict came from reading code.";
 }
 
+/**
+ * What the disprovers couldn't run because their checkouts had no installed
+ * dependencies, or nothing when every round's checkouts had them.
+ */
+function dependenciesLine(rounds: readonly CoverageRoundRecords[]): string[] {
+  const none = rounds.map((r) => r.scriptEnvironment).filter((e) => e?.kind === "none");
+  if (none.length === 0) return [];
+  const why = none.some((e) => e?.setupFailed)
+    ? "the repository's setup commands failed, so the disprovers' checkouts had no installed dependencies"
+    : "the disprovers' checkouts had no installed dependencies and no setup commands";
+  return [
+    `Dependencies: ${why}, so no script or test could run code that needs the project's packages or its test runner; only code that runs on the language's runtime alone could be executed.`,
+  ];
+}
+
 function notCheckedOf(
   state: RunState,
   first: CoverageRound | undefined,
   excluded: number,
   candidates: CoverageCandidates,
+  rounds: readonly CoverageRoundRecords[] = [],
 ): string[] {
   const out = [
     behaviorLine(candidates),
+    ...dependenciesLine(rounds),
     "Runtime: the configuration, data, services, and deployment that the code meets when it runs.",
   ];
   if (state.request.scope !== "whole") {
@@ -725,6 +744,6 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
     skipped: skippedOf(records, rounds, flows, candidates),
     candidates,
     cleanWithheld: withheld,
-    notChecked: notCheckedOf(state, first, excluded.length, candidates),
+    notChecked: notCheckedOf(state, first, excluded.length, candidates, records.rounds),
   };
 }
