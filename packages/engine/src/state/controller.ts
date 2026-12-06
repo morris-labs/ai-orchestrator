@@ -52,6 +52,10 @@ import { retryProblems, tipMovedNotice } from "./retry.js";
 import { disposeCheckouts, ensureWholeBase, syncFloorLabels } from "./steps.js";
 import { assignRoles } from "./profiles.js";
 import { reachedLimits } from "./budget.js";
+import { runningEngineVersion } from "../main/version.js";
+
+/** The run folder's record of the engine that started the run. */
+export const RUN_ENGINE_VERSION_FILE = "engine-version.json";
 
 /** The action doesn't fit the run's status; the API answers `invalid_state`. */
 export class InvalidStateError extends Error {
@@ -195,6 +199,13 @@ export class RunController {
       request.repoPath,
     );
     await ctx.persist();
+    // The engine version and content hash name the code that started the
+    // run, which the review benchmark records with each result. The file
+    // stays outside the run state, so it needs no state version.
+    await store.writeJson(RUN_ENGINE_VERSION_FILE, {
+      engineVersion: runningEngineVersion(),
+      recordedAt: now,
+    });
     await ctx.emitRun();
     return new RunController(ctx, location);
   }
