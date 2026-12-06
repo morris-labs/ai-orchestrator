@@ -306,6 +306,12 @@ describe("--machine", () => {
     // The default needs no capability, and the request leaves the field out.
     expect(await cli(args)).toBe(0);
     expect(server.requests.at(-1)?.body).not.toHaveProperty("finderTemplate");
+    // A named current template overrides the thorough depth's checklist default.
+    expect(await cli([...args, "--depth", "thorough", "--finder-template", "current"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      depth: "thorough",
+      finderTemplate: "current",
+    });
   });
 
   it("refuses two intent sources, an empty file, and a server too old for intent", async () => {

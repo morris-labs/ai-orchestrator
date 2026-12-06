@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema } from "../../src/core.js";
 import {
   continuationPrompt,
+  ledgerFollowUpPrompt,
   finderPrompt,
   type FinderPromptInput,
 } from "../../src/prompts/templates.js";
@@ -121,6 +122,25 @@ describe("the checklist file group reviewer", () => {
     expect(whole).toContain("Set `introduced` to true on every finding");
   });
 
+  it("asks for one finding per failure, each with its steps, wrong result, and expected result", () => {
+    expect(prompt).toContain(
+      "Report each distinct failure as its own finding, with its own input or steps, the wrong result, and the expected result.",
+    );
+    expect(prompt).toContain("When one hunk causes several failures, report each one.");
+    expect(prompt).toContain("A ledger `reason` never stands in for a finding");
+    const failureCase = (
+      schemaOf(prompt).properties.findings.items.properties as unknown as Record<
+        string,
+        { description: string }
+      >
+    ).failure_case;
+    expect(failureCase?.description).toMatch(/expected/);
+  });
+
+  it("is the same prompt at the thorough depth", () => {
+    expect(finderPrompt({ ...base, standard: false })).toBe(prompt);
+  });
+
   it("keeps the current compact prompt when the run selects the current template", () => {
     const current = finderPrompt({ ...base, template: "current" });
     expect(current).toContain("P1 or P2");
@@ -178,5 +198,26 @@ describe("the continuation prompt under the checklist template", () => {
     expect(more).toContain("failure case");
     expect(more).toContain('"areas"');
     expect(continuationPrompt({ reported: ["A"], standard: true })).toContain("P1 or P2");
+  });
+
+  it("asks for one finding per failure at either depth", () => {
+    const more = continuationPrompt({ reported: ["A"], template: "checklist" });
+    expect(more).toContain("one finding per distinct failure");
+    expect(continuationPrompt({ reported: ["A"], standard: true, template: "checklist" })).toBe(
+      more,
+    );
+  });
+});
+
+describe("the ledger follow-up under the checklist template", () => {
+  it("asks for the checklist's fields and areas", () => {
+    const follow = ledgerFollowUpPrompt(
+      [{ id: "G07-H01", file: "shop/orders.py", start: 10, end: 20 }],
+      ["logic", "state"],
+    );
+    expect(schemaOf(follow).properties.ledger.items.properties.areas.items.enum).toEqual([
+      "logic",
+      "state",
+    ]);
   });
 });

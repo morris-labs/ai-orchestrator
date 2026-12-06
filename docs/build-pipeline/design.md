@@ -867,7 +867,8 @@ larger builds read deeper:
 
 For what each setting does, see [Depth](../review-pipeline.md#depth),
 [Profiles](../review-pipeline.md#profiles), and
-[Model tiers](../review-pipeline.md#model-tiers). The run's verification
+[Model tiers](../review-pipeline.md#model-tiers). A `thorough` run has the
+`lean` shape, with the `checklist` finder template. The run's verification
 floor is always `P3`, so a `nit` that shares no cluster with a finding above
 it is listed without a disprover call. A build on one vendor keeps every call of the run on
 that vendor at any size, and the profile then has no effect.

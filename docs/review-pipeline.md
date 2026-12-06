@@ -30,17 +30,35 @@ Replace `BOX_ID` with the box whose branch you want to review. The run view and
 `aio review status RUN_ID` show the depth. A run from before depths existed has
 no `depth` field and stays `thorough`.
 
+The following table compares the depths. The `thorough` column describes the
+`lean` shape that every `thorough` run starts with since 3.18.0:
+
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
-| Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every plausible issue |
-| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups, and continuations after a first-pass product bug; one focused medium-tier pass on a group of only tests, config, or docs |
-| Group size limit | 1500 changed lines, with groups joined by feature | 400 changed lines, with no joining |
-| Disprover | One call per batch | One call per P1 or P2 cluster; one call per batch of a group's P3 and nit clusters |
-| Tiers in **Auto** | Medium; large for risk paths; small for docs only | The signals in [How a group gets its tier](#how-a-group-gets-its-tier) |
+| Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every flaw with a failure case, under the `checklist` [finder template](#finder-templates) |
+| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused medium-tier pass on a group of only tests, config, or docs |
+| Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
+| Disprover | One call per batch | One call per P1 or P2 cluster |
+| P3 findings | One [triage](#p3-triage) call in a run that fixes | One [triage](#p3-triage) call, in every run |
+| Tiers in **Auto** | Medium; large for risk paths; small for docs only | Large for file group and flow reviewers; medium for disprovers and sweeps; large for confirmers; the group's tier, at medium or above, for fixers |
 | Round cap | 2 | 25 |
 | Rounds after the first | Review only what changed since the last review | Review the whole range |
 | Clean | One round confirms nothing above `nit` | Two rounds in a row |
-| Verification floor | `P2` | None |
+| Verification floor | `P2` | `P2` |
+
+A read-only run stops after its first round at either depth.
+
+### The full thorough shape
+
+A `thorough` run saved before 3.18.0 (state version 9 or earlier) resumes with
+the `full` shape that it started with: 400-line groups with no joining, tiers
+from the signals in [How a group gets its tier](#how-a-group-gets-its-tier),
+with a disprover and a confirmer one tier above the group, every severity
+verified with no floor, continuations only while a pass adds a P1 or P2
+finding, and the `current` finder template. A request can name this shape with
+the `thoroughShape` field set to `full`; the CLI has no option for it. The
+[coverage statement](#coverage-statement) shows the shape after the depth, such
+as `thorough depth (lean)`.
 
 To change how hard reviewers think, set **Reviewer effort** in the launcher or
 pass `--reviewer-effort` with `minimal`, `low`, `medium`, `high`, `xhigh`, or
@@ -51,9 +69,10 @@ effort, preview the run in the Review app or run `aio review status RUN_ID`
 after the engine plans the reviews. Replace `RUN_ID` with the review run ID.
 
 Settings you name win over the depth: `--round-cap`, `--continuation-cap`,
-`--verify-floor`, `--tier`, `--role`, and `groupSizeLimit` in the policy file. To
-check every severity at `standard`, pass `--verify-floor all`, which the request
-stores as the `nit` floor. A post-push request keeps the cap of 25 unless you
+`--verify-floor`, `--tier`, `--role`, `--finder-template`, and `groupSizeLimit`
+in the policy file. A fixed tier, such as `--tier large`, applies to every role
+at either depth. To check every severity, pass `--verify-floor all`, which the
+request stores as the `nit` floor. A post-push request keeps the cap of 25 unless you
 name one. A pre-push run that continues after `aio review push` gets a separate cap
 of 25 for its post-push rounds, whatever its pre-push cap was. A policy file that
 doesn't name `groupSizeLimit` uses the limit of the depth, and the policy editor
@@ -90,9 +109,11 @@ prompt files, and the coverage statement and token history read only the
 ### Finder templates
 
 A run's finder template sets the prompt that file group and flow reviewers
-get at the `standard` depth. You pick it when a run starts. The default is
+get. You pick it when a run starts. The default at the `standard` depth is
 `current`, the prompt that [Reviewers at the standard depth](#reviewers-at-the-standard-depth)
-describes. The `checklist` template is an opt-in variant for A/B tests:
+describes. The default at `thorough` is `checklist`, which beat `current` in
+an A/B run on the benchmark case. The `checklist` template has the following
+parts:
 
 - **A checklist of 11 review areas.** Each area names the kind of code it
   applies to and asks questions that a reviewer answers by tracing the code:
@@ -105,6 +126,10 @@ describes. The `checklist` template is an opt-in variant for A/B tests:
   suite, the build, the install, or the program, not to write or run
   reproduction scripts or tests, and not to assign a severity label, suggest
   fixes, or comment on style. Other stages do that work.
+- **One finding per failure.** The reviewer reports each distinct failure as
+  its own finding, with its input or steps, the wrong result, and the
+  expected result. A hunk that causes several failures gets a finding for
+  each, and a ledger reason never stands in for a finding.
 - **No severity cutoff.** The reviewer reports every flaw that has a failure
   case, with its severity fields and no label. The prompt glosses each field
   value and carries no severity table. The engine computes the label, as it
@@ -122,8 +147,9 @@ describes. The `checklist` template is an opt-in variant for A/B tests:
 
 The static part of the prompt comes first and is the same for every call of
 a run, so that a vendor that caches by prefix can reuse it. A group of only
-tests, config, or docs keeps its focused question, and a `thorough` run
-refuses the `checklist` template.
+tests, config, or docs keeps its focused question. The prompt is the same at
+either depth, and a ledger follow-up asks for the checklist's fields and
+areas.
 
 To start a run with the checklist template, pass `--finder-template`:
 
@@ -890,8 +916,8 @@ each file and the list that excludes it, for up to 1,000 files.
 ## Pre-push stages
 
 Each round of a pre-push run goes through the following stages. The list
-describes the `thorough` [depth](#depth), and the `standard` depth changes some
-of them.
+describes the `full` shape of the `thorough` [depth](#depth); the `lean` shape
+and the `standard` depth change some of them, as the depth table shows.
 
 1. **Preflight**: resolves the range and records a baseline run of the
    repository's tests and lint commands from the policy file.
@@ -1203,7 +1229,10 @@ rule is on unless the run turns it off:
   product bug at P3 or above. A finding without severity fields counts by
   its severity. The round's `find.json` file records each reviewer's
   `continuation` field with its call count, and with `skipped`, the reason,
-  when the rule stopped it.
+  when the rule stopped it. Once continuations start, a reviewer stops after
+  a pass that adds no finding above `nit` under the `checklist` template, or
+  no P1 or P2 finding under `current`, and after `--continuation-cap` passes,
+  3 by default at `thorough`.
 - **`sweep`**: the sweep takes only confirmed product bugs at P3 or above as
   patterns. Test gaps, maintainability and docs findings, and nits stay out. With none, the sweep makes no call, and the round's `sweep.json`
   file records `skipped` with the reason.
@@ -1554,7 +1583,8 @@ floor, so it gets no label. To send held findings to the fixer again, retry with
 After verification, a `standard` run that fixes makes one bulk read-only call
 with the unchecked P3 findings below the floor. A read-only `standard` run
 does the same under the `checklist` [finder template](#finder-templates),
-whose reviewers report P3 findings: a selected finding becomes `confirmed`
+whose reviewers report P3 findings, and so does every `thorough` run of the
+`lean` shape: a selected finding becomes `confirmed`
 and appears in the confirmed list, and the rest stay pending and labeled,
 under it. The call goes to the disprover
 role's vendor at the medium tier and medium effort, and it splits only by token
@@ -1566,8 +1596,8 @@ Triage works as follows:
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
 - `nit` findings and pull request comments aren't included. A `thorough` run
-  skips triage, and so does a read-only run under the `current` finder
-  template.
+  of the `full` shape skips triage, and so does a read-only `standard` run
+  under the `current` finder template.
 - A refused call uses the fallback in [Retry a failed run](#retry-a-failed-run).
   Any other failure leaves the labels as they were, and the run goes on.
 - A resumed stage reuses the saved call. A notice gives the number of findings read
@@ -1590,6 +1620,7 @@ A run ends, or stops for you, when one of the following holds:
 | Clean | Two rounds in a row, or one at the `standard` depth, confirm no finding above `nit`. The branch is ready to push. Screens say "no confirmed findings left in what the run checked" and show the coverage statement. |
 | Clean above the floor | The same test as clean, with findings below the verification floor left unchecked. The result is `clean_above_floor`, not `clean`. |
 | Clean with follow-ups | The same test as clean, with findings that no vendor would check. The result is `clean_with_followups`. Check those findings yourself before you push. |
+| Findings reported | A read-only run ends its first round with confirmed findings above `nit`, which it can't fix. The result is `findings_reported`, whatever other findings wait for a person, and the coverage statement's outcome is `findings`. |
 | Round cap | The run reaches its round limit: 2 by default at the `standard` depth, and 25 at `thorough`. The run stops and asks you. |
 | Oscillation | A finding that a fix closed comes back. The run stops and asks you. |
 | Ceiling or limit | A vendor is over its ceiling or reported a limit, and no other vendor can take the role. The run pauses until the reset, or asks you when no reset time is known. A run with no live owner asks you at its second wait for a reset. |
@@ -1658,9 +1689,12 @@ The statement holds the following:
 ### When a run isn't called clean
 
 A run whose stop reason is `clean`, `clean_above_floor`,
-`clean_with_followups`, or `pr_clean` has the outcome `clean` only when none
-of the following holds. Otherwise, its outcome is `clean_withheld`, and the
-statement lists each case that holds:
+`clean_with_followups`, or `pr_clean` and that leaves a confirmed finding above
+`nit` unfixed has the outcome `findings`, such as a read-only run saved before
+the `findings_reported` stop reason, or a run whose fixer declined a finding.
+Otherwise, it has the outcome `clean` only when none of the following holds,
+and `clean_withheld` when one does, and the statement lists each case that
+holds:
 
 - A file group of round 1 has no reviewer that finished.
 - Two or more changed files write the same state, and no flow reviewer ran.
@@ -1670,7 +1704,8 @@ statement lists each case that holds:
 - A finding at P1 or P2 has no verdict.
 
 A run that waits for a decision other than `budget`, or that finished with
-another stop reason, such as `round_cap`, has the outcome `findings`. A run that hasn't ended, that stopped at
+another stop reason, such as `round_cap` or `findings_reported`, has the
+outcome `findings`. A run that hasn't ended, that stopped at
 a `budget` decision or after its `stopAfter` stage, or that failed or was
 cancelled has the outcome `incomplete`.
 

@@ -338,7 +338,7 @@ export interface FinderPromptInput {
   question?: readonly YieldKind[];
   /**
    * The run's finder template (`finderTemplate`). `checklist` gives a file
-   * group or flow reviewer at the `standard` depth the checklist prompt.
+   * group or flow reviewer the checklist prompt, at either depth.
    * Absent means `current`.
    */
   template?: FinderTemplate;
@@ -461,6 +461,7 @@ function join(parts: readonly string[]): string {
 
 /** The finder prompt: recall first, a verdict for every hunk, and the findings log. */
 export function finderPrompt(input: FinderPromptInput): string {
+  if (input.template === "checklist" && !input.question) return checklistFinderPrompt(input);
   if (input.standard) return terseFinderPrompt(input);
   const scope = finderScope(input);
   const focus = input.flow
@@ -593,9 +594,8 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
   ]);
 }
 
-/** The finder prompt at the `standard` depth. */
+/** The finder prompt of the current template at the `standard` depth. */
 function terseFinderPrompt(input: FinderPromptInput): string {
-  if (input.template === "checklist" && !input.question) return checklistFinderPrompt(input);
   const scope = finderScope(input);
   return join([
     input.range.wholeProject
@@ -646,7 +646,7 @@ export interface ContinuationPromptInput {
 
 /** Resumes the same reviewer to drain what it hasn't reported yet. */
 export function continuationPrompt(input: ContinuationPromptInput): string {
-  if (input.standard && input.template === "checklist" && !input.question) {
+  if (input.template === "checklist" && !input.question) {
     return join([
       CHECKLIST_CONTINUATION,
       TERSE_RULE,
@@ -684,14 +684,20 @@ export function continuationPrompt(input: ContinuationPromptInput): string {
   ]);
 }
 
-/** Sends hunks without a verdict back to the same session. */
-export function ledgerFollowUpPrompt(missing: readonly Hunk[]): string {
+/**
+ * Sends hunks without a verdict back to the same session. Under the
+ * checklist template, `areas` are the reviewer's areas, and the answer takes
+ * the checklist's fields.
+ */
+export function ledgerFollowUpPrompt(missing: readonly Hunk[], areas?: readonly string[]): string {
   return join([
     "Your ledger has no verdict for these hunks. Examine each one and return a ledger entry for it, plus any findings:",
     "",
     hunkList(missing),
     "",
-    jsonInstruction(REVIEW_OUTPUT_JSON_SCHEMA),
+    areas
+      ? terseJsonInstruction(checklistReviewSchema(areas))
+      : jsonInstruction(REVIEW_OUTPUT_JSON_SCHEMA),
   ]);
 }
 

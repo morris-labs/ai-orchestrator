@@ -29,6 +29,7 @@ function runState(patch: Partial<RunState> = {}, request: Record<string, unknown
       projectId: "example",
       repoPath: "/work/example-app",
       depth: "thorough",
+      thoroughShape: "full",
       modelTier: "auto",
       ...request,
     }),
@@ -168,6 +169,7 @@ describe("buildCoverageStatement", () => {
     const s = CoverageStatementSchema.parse(buildCoverageStatement(records()));
     expect(s.settings).toMatchObject({
       depth: "thorough",
+      thoroughShape: "full",
       profile: "balanced",
       modelTier: "auto",
       rounds: 1,
@@ -350,6 +352,34 @@ describe("buildCoverageStatement", () => {
     expect(clean.summary).toMatch(/^Reviewed 3 of 3 file groups \(4 files, 170 changed lines\)/);
     expect(clean.summary).toMatch(/no confirmed finding is left in what the run checked/i);
     expect(clean.summary).not.toMatch(/\bclean\b/);
+  });
+
+  it("reports findings, not clean, when confirmed findings are left, whatever the stop reason says", () => {
+    const left = [finding("F-0001", { verdict: "confirmed", severity: "P2" })];
+    // A read-only run saved before the findings_reported stop reason.
+    const older = buildCoverageStatement(
+      records({
+        state: runState({ stopReason: "clean_with_followups" }, { readOnly: true }),
+        findings: left,
+      }),
+    );
+    expect(older.outcome).toBe("findings");
+    expect(older.summary).toMatch(/ended with findings for a person/);
+    const reported = buildCoverageStatement(
+      records({
+        state: runState({ stopReason: "findings_reported" }, { readOnly: true }),
+        findings: left,
+      }),
+    );
+    expect(reported.outcome).toBe("findings");
+    // A confirmed nit leaves no finding for a person to act on.
+    const nit = buildCoverageStatement(
+      records({
+        state: runState({ derivedFlows: { flows: [], notes: [] } }),
+        findings: [finding("F-0001", { verdict: "confirmed", severity: "nit" })],
+      }),
+    );
+    expect(nit.outcome).toBe("clean");
   });
 
   it("withholds clean when files share state and no flow reviewer ran", () => {

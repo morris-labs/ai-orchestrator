@@ -254,6 +254,11 @@ export async function endRound(ctx: RunContext): Promise<StopReason | null> {
   const readOnly = ctx.state.request.readOnly;
   const cleanNeeded = runDepth(ctx.state.request) === "standard" ? 1 : 2;
   if ((readOnly || ctx.eng.cleanRounds >= cleanNeeded) && openFindings(ctx).length === 0) {
+    // A read-only run fixes nothing, so its confirmed findings stay for a
+    // person, and the run can't call itself clean.
+    if (readOnly && ctx.findings.some((f) => f.verdict === "confirmed" && aboveNit(f))) {
+      return "findings_reported";
+    }
     // Findings below the floor don't hold the run open, but nothing checked
     // or fixed them, so the run can't call itself clean.
     if (ctx.findings.some(waitsForPerson)) {

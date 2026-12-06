@@ -237,6 +237,24 @@ describe("scoreRun", () => {
     expect(cost.agentMinutes).toBe(4);
   });
 
+  it("credits one finding to every key entry that it matches", async () => {
+    const both: AnswerKey = {
+      case: "sample",
+      entries: [
+        key.entries[0]!,
+        { ...key.entries[0]!, id: "K-09", match: { files: ["src/undo.ts"], all: [["edit"]] } },
+      ],
+    };
+    const dir = makeRun({
+      findings: [{ id: "F-0001", file: "src/undo.ts", title: "Undo returns 500 after an edit" }],
+    });
+    const report = await scoreRun(dir, both);
+    expect(report.entries.map((e) => [e.id, e.status, e.findings])).toEqual([
+      ["K-01", "found", ["F-0001"]],
+      ["K-09", "found", ["F-0001"]],
+    ]);
+  });
+
   it("applies a person's labels over the automatic matches", async () => {
     const dir = makeRun({
       findings: [

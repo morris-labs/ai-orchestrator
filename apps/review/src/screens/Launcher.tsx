@@ -711,7 +711,7 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
             <legend>Depth</legend>
             <Field
               label="Depth"
-              hint="Standard asks for P1 and P2 findings, with one reviewer pass per group, batched verification, and at most 2 rounds. Thorough asks for every severity, with continuation passes, a disprover call per finding, and at most 25 rounds."
+              hint="Standard asks for P1 and P2 findings, with one reviewer pass per group, batched verification, and at most 2 rounds. Thorough gives large-tier reviewers the checklist prompt and continues them while they find P3 or worse, with a disprover call per P1 and P2 finding, one triage call for P3 findings, and at most 25 rounds."
             >
               <select
                 value={form.depth}

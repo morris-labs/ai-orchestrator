@@ -42,6 +42,36 @@ describe("the standard depth", () => {
   });
 });
 
+describe("the lean thorough shape", () => {
+  const options = { choice: "auto", persisting: true, depth: "thorough", lean: true } as const;
+  const at = (tier: "small" | "medium" | "large") => ({ tier, reason: "group" });
+
+  it("gives every reviewer the large tier, whatever its group asks for", () => {
+    expect(roleTier(at("small"), "reviewer", options).tier).toBe("large");
+    expect(roleTier(at("medium"), "reviewer", options).tier).toBe("large");
+    expect(roleTier(null, "reviewer", options).tier).toBe("large");
+  });
+
+  it("gives disprovers and sweepers medium, with no move up for persisting findings", () => {
+    expect(roleTier(at("large"), "disprover", options).tier).toBe("medium");
+    expect(roleTier(at("small"), "disprover", options).tier).toBe("medium");
+    expect(roleTier(at("large"), "sweeper", options).tier).toBe("medium");
+    expect(roleTier(null, "disprover", options).tier).toBe("medium");
+  });
+
+  it("gives a confirmer large and a fixer its group's tier, at medium or above", () => {
+    expect(roleTier(at("small"), "confirmer", options).tier).toBe("large");
+    expect(roleTier(at("small"), "fixer", options).tier).toBe("medium");
+    expect(roleTier(at("large"), "fixer", options).tier).toBe("large");
+  });
+
+  it("keeps a tier the run names for every role", () => {
+    const fixed = { ...options, choice: "medium" } as const;
+    expect(roleTier(at("medium"), "reviewer", fixed).tier).toBe("medium");
+    expect(roleTier(at("medium"), "disprover", { ...options, choice: "large" }).tier).toBe("large");
+  });
+});
+
 describe("fileTier", () => {
   it.each<[string, Partial<FileSignals>, string, RegExp]>([
     ["code", {}, "medium", /changes code/],

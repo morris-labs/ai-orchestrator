@@ -58,11 +58,28 @@ interface StoredCall {
 
 interface StoredState {
   status?: string;
+  stateVersion?: number;
   request?: Parameters<typeof runDepth>[0] & {
     scope?: string;
     reviewerEffort?: string;
     readOnly?: boolean;
+    thoroughShape?: string;
   };
+}
+
+/** The first state version whose thorough runs can be lean. */
+const LEAN_THOROUGH_STATE_VERSION = 10;
+
+/**
+ * True for a thorough run of the lean shape. The file isn't adapted here, so
+ * a thorough run saved before version 10, which has no shape, is full.
+ */
+function isLeanSample(state: StoredState): boolean {
+  return (
+    runDepth(state.request ?? {}) === "thorough" &&
+    (state.stateVersion ?? 1) >= LEAN_THOROUGH_STATE_VERSION &&
+    state.request?.thoroughShape !== "full"
+  );
 }
 
 interface StoredGroup {
@@ -130,6 +147,7 @@ async function measure(runId: string, dir: string): Promise<RunTokenSample | nul
   return {
     runId,
     depth: runDepth(state.request),
+    ...(isLeanSample(state) ? { leanThorough: true } : {}),
     scope: state.request.scope === "whole" ? "whole" : "range",
     effort: state.request.reviewerEffort ?? "default",
     readOnly: state.request.readOnly ?? false,

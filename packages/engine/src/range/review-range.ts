@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   FileGroupSchema,
   STANDARD_GROUP_SIZE_LIMIT,
+  isLeanThorough,
   runDepth,
   type PolicyFile,
   type RunRequest,
@@ -50,7 +51,7 @@ export type ReviewRange = z.infer<typeof ReviewRangeSchema>;
 export type ReviewRangeRequest = Pick<
   RunRequest,
   "repoPath" | "scope" | "modelTier" | "excludePaths" | "includeWorktree" | "exactBase"
-> & { depth?: RunDepth | undefined };
+> & { depth?: RunDepth | undefined; thoroughShape?: RunRequest["thoroughShape"] };
 
 /** Inputs shared by a saved run and its unsaved preview. */
 export interface ReviewRangeInput {
@@ -168,10 +169,11 @@ export async function resolveReviewRange(input: ReviewRangeInput): Promise<Revie
     policy,
   );
   const depth = runDepth(request);
+  // A lean thorough run groups files as the standard depth does.
   let groups = await groupFiles(files, {
     policy,
     readFile: (file) => git.show(range.tipCommit, file),
-    ...(depth === "standard"
+    ...(depth === "standard" || isLeanThorough(request)
       ? { coarse: true, sizeLimit: input.groupSizeLimit ?? STANDARD_GROUP_SIZE_LIMIT }
       : {}),
   });

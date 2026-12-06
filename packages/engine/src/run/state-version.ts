@@ -62,6 +62,7 @@ const stateAdaptations: readonly StateAdaptation[] = [
     // it with the current template, which would mix two prompts in one run.
     state: (state) => state,
   },
+  { state: fullThoroughShape },
 ];
 export const CURRENT_RUN_STATE_VERSION = 1 + stateAdaptations.length;
 
@@ -112,6 +113,22 @@ function yieldRulesOff(state: Record<string, unknown>): Record<string, unknown> 
       yieldRules: { lowYieldGroups: false, continuations: false, sweep: false, batchVerify: false },
     },
   };
+}
+
+/**
+ * Version 9 to 10: adds the request's `thoroughShape` and the
+ * `findings_reported` stop reason. A new thorough run is `lean` unless it
+ * names `full`, but a thorough run saved earlier started with the full shape,
+ * so it loads with `full` and resumes with the groups, tiers, and
+ * verification it started with. A run without a depth predates depths and is
+ * thorough. An engine that knows only version 9 refuses a version 10 run, so
+ * it can't resume a lean run with the full shape.
+ */
+function fullThoroughShape(state: Record<string, unknown>): Record<string, unknown> {
+  const request = state.request;
+  if (!isRecord(request) || "thoroughShape" in request) return state;
+  if (request.depth !== undefined && request.depth !== "thorough") return state;
+  return { ...state, request: { ...request, thoroughShape: "full" } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

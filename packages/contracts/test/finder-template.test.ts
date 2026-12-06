@@ -30,15 +30,18 @@ describe("the finder template", () => {
     expect(() => create({ finderTemplate: "fancy" })).toThrow();
   });
 
-  it("refuses the checklist template at the thorough depth", () => {
+  it("is checklist for a thorough request that names none", () => {
+    expect(finderTemplate(create({ depth: "thorough" }))).toBe("checklist");
+  });
+
+  it("accepts the checklist template at the thorough depth", () => {
     const r = RunRequestSchema.safeParse({
       projectId: "p",
       repoPath: "/repo",
       depth: "thorough",
       finderTemplate: "checklist",
     });
-    expect(r.success).toBe(false);
-    expect(JSON.stringify(r.error?.issues)).toContain("standard depth");
+    expect(r.success).toBe(true);
   });
 
   it("passes through the box review and drive review start requests", () => {
