@@ -77,6 +77,76 @@ the whole diff only when it is the only reviewer or you named it with `--role`.
 A reviewer that reports a P3 or a `nit` anyway gets the ordinary
 [verification floor](#verification-floor) treatment.
 
+### Prompts in the run folder
+
+The engine saves the rendered prompt of each agent call beside the call's
+record, in the `rounds/N/calls/KEY.prompt.txt` file of the run folder, just
+before the call starts. A retry replaces it. Read it to see exactly what a
+reviewer, disprover, or other role got. A prompt that includes a large diff
+takes as much space as the diff. The findings exports don't include the
+prompt files, and the coverage statement and token history read only the
+`.json` call records.
+
+### Finder templates
+
+A run's finder template sets the prompt that file group and flow reviewers
+get at the `standard` depth. You pick it when a run starts. The default is
+`current`, the prompt that [Reviewers at the standard depth](#reviewers-at-the-standard-depth)
+describes. The `checklist` template is an opt-in variant for A/B tests:
+
+- **A checklist of 11 review areas.** Each area names the kind of code it
+  applies to and asks questions that a reviewer answers by tracing the code:
+  `contract`, `logic`, `errors`, `state`, `access`, `input`, `exposure`,
+  `resources`, `concurrency`, `build`, and `intent`. A flow reviewer gets the
+  six cross-file areas: `contract`, `errors`, `state`, `access`,
+  `concurrency`, and `intent`, and a method that pairs the operations of
+  different features.
+- **A scope block first.** The prompt tells the reviewer not to run the test
+  suite, the build, the install, or the program, not to write or run
+  reproduction scripts or tests, and not to assign a severity label, suggest
+  fixes, or comment on style. Other stages do that work.
+- **No severity cutoff.** The reviewer reports every flaw that has a failure
+  case, with its severity fields and no label. The prompt glosses each field
+  value and carries no severity table. The engine computes the label, as it
+  does for every finding.
+- **Areas in the ledger.** Each ledger entry lists the `areas` that the
+  reviewer examined in the hunk, and a finding's `category` is an area code.
+  The engine adds a finding's area to each hunk that the finding touches. A
+  `sound` reason never describes a flaw or a doubt, and a hunk that the
+  reviewer didn't examine gets no entry, so it counts as `missing`.
+- **Continuations.** The continuation prompt asks for every remaining flaw
+  with a failure case, not P1 or P2 only, and a reviewer continues while a
+  continuation finds a finding above `nit`.
+- **P3 triage in a read-only run.** Reviewers report P3 findings, so a
+  read-only run triages them too. See [P3 triage](#p3-triage).
+
+The static part of the prompt comes first and is the same for every call of
+a run, so that a vendor that caches by prefix can reuse it. A group of only
+tests, config, or docs keeps its focused question, and a `thorough` run
+refuses the `checklist` template.
+
+To start a run with the checklist template, pass `--finder-template`:
+
+```bash
+aio review start --box BOX_ID --finder-template checklist
+
+```
+
+Replace `BOX_ID` with the box whose branch you want to review. In a box, run
+`aio-box-review start --finder-template checklist`, and from a driving box,
+`aio-drive review start PROJECT_ID --box BOX_ID --finder-template checklist`.
+The run request's field is `finderTemplate`. A server that predates the
+option lacks the `runs.finder-template.v1` capability, and `aio review start`
+refuses the option rather than start a run with the current template. The
+coverage statement names the template in its settings and adds one line for
+each review area: the hunks a reviewer listed it for, the findings raised in
+it, and those confirmed. It also counts the sound hunks of code files that
+state no area.
+
+To compare templates with the benchmark, run `tools/review-bench` with
+`--finder-template`, described in `tools/review-bench/README.md`. Saved runs
+move to state version 9; an older run loads with the current template.
+
 ### Groups at the standard depth
 
 The engine first groups each file with its tests and matched docs, then joins
@@ -1482,7 +1552,11 @@ floor, so it gets no label. To send held findings to the fixer again, retry with
 ### P3 triage
 
 After verification, a `standard` run that fixes makes one bulk read-only call
-with the unchecked P3 findings below the floor. The call goes to the disprover
+with the unchecked P3 findings below the floor. A read-only `standard` run
+does the same under the `checklist` [finder template](#finder-templates),
+whose reviewers report P3 findings: a selected finding becomes `confirmed`
+and appears in the confirmed list, and the rest stay pending and labeled,
+under it. The call goes to the disprover
 role's vendor at the medium tier and medium effort, and it splits only by token
 size. It asks which findings are real and worth fixing given their stated cost.
 Triage works as follows:
@@ -1491,12 +1565,15 @@ Triage works as follows:
   fixer, and records `floorBypassReason`.
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
-- `nit` findings and pull request comments aren't included. A `thorough` run and
-  a read-only run skip triage.
+- `nit` findings and pull request comments aren't included. A `thorough` run
+  skips triage, and so does a read-only run under the `current` finder
+  template.
 - A refused call uses the fallback in [Retry a failed run](#retry-a-failed-run).
   Any other failure leaves the labels as they were, and the run goes on.
 - A resumed stage reuses the saved call. A notice gives the number of findings read
-  and sent to the fixer.
+  and sent to the fixer, or in a read-only run, selected as real.
+
+To send P3 findings to a disprover each instead, pass `--verify-floor P3`.
 
 A finding at or above the floor that a disprover couldn't check stays pending
 and holds the run open, as it does without a floor. Pull request comments and failing checks that the
@@ -1543,14 +1620,18 @@ The statement holds the following:
 - **Outcome**: `clean`, `clean_withheld`, `findings`, or `incomplete`. For
   more information, see the following section.
 - **Settings**: the depth, profile, tier choice, verification floor, yield
-  rules turned off, and whether the run had a statement of intent.
+  rules turned off, the finder template, and whether the run had a statement
+  of intent.
 - **Roles**: the calls of each role, with the tiers and models they ran at,
   from the `rounds/N/calls/` files.
 - **Rounds**: for each round, the file groups that a full reviewer, a
   focused-question reviewer of a tests, config, or docs group, or a
   whole-diff reviewer finished; the groups that no reviewer finished, and
   why; the coverage ledger's hunks that came back sound, with findings, or
-  with no verdict; and the continuation calls.
+  with no verdict; under the `checklist` [finder template](#finder-templates),
+  the hunks examined, findings raised, and findings confirmed for each review
+  area, and the sound hunks of code that state no area; and the continuation
+  calls.
 - **Flows**: each flow reviewer of round 1, where it came from, the shared
   state that a derived flow follows, the changed files it covered, and
   whether it ran or read its diff with Git because the diff didn't fit.

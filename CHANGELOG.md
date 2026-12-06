@@ -6,6 +6,39 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A run request's `finderTemplate` field selects the prompt that file group
+  and flow reviewers get at the `standard` depth: `current`, the default, or
+  `checklist`, an opt-in variant to A/B test. The checklist template opens
+  with a scope block that leaves tests, builds, scripts, and severity labels
+  to other stages, asks the questions of 11 review areas (six for a flow
+  reviewer), and has no severity cutoff: reviewers report every flaw with a
+  failure case and its severity fields, and the engine computes the label.
+  `aio review start`, `aio-box-review start`, and `aio-drive review start`
+  take `--finder-template`, and `aio review start` needs a server with the
+  `runs.finder-template.v1` capability. Saved runs move to state version 9;
+  older runs load with the current template.
+- Under the checklist template, each ledger entry lists the review areas
+  that the reviewer examined in the hunk, a finding's `category` is an area
+  code, and the continuation prompt asks for every remaining flaw, not P1 or
+  P2 only. The coverage statement names the template and counts, for each
+  area, the hunks examined, findings raised, and findings confirmed, and the
+  sound hunks of code that state no area.
+- A read-only `standard` run under the checklist template triages its
+  unchecked P3 findings in one call, as a run that fixes does.
+- The engine saves each agent call's rendered prompt in the run folder's
+  `rounds/N/calls/KEY.prompt.txt` file, beside the call's record.
+- `tools/review-bench run` takes `--finder-template`, on the `aio` path and
+  with `--engine`, and the scorer sorts each missed key entry by the ledger
+  entries of the hunks it points to: area not listed, listed and marked
+  sound, listed with other findings, or no ledger entry. Key entries can name
+  their review `areas`.
+
+### Fixed
+
+- Token history reads only the `.json` call records of a run folder.
+
 ## [3.16.0] - 2026-12-05
 
 ### Added
