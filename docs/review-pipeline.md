@@ -36,11 +36,11 @@ The following table compares the depths. The `thorough` column describes the
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
 | Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every flaw with a failure case, under the `checklist` [finder template](#finder-templates) |
-| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused medium-tier pass on a group of only tests, config, or docs |
+| Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
 | Disprover | One call per batch | One call per P1 or P2 cluster |
 | P3 findings | One [triage](#p3-triage) call in a run that fixes | One [triage](#p3-triage) call, in every run |
-| Tiers in **Auto** | Medium; large for risk paths; small for docs only | Large for file group and flow reviewers; medium for disprovers and sweeps; large for confirmers; the group's tier, at medium or above, for fixers |
+| Tiers in **Auto** | Medium; large for risk paths; small for docs only | Large for every file group and flow reviewer pass, whatever the group holds; medium for disprovers and sweeps; large for confirmers; the group's tier, at medium or above, for fixers |
 | Round cap | 2 | 25 |
 | Rounds after the first | Review only what changed since the last review | Review the whole range |
 | Clean | One round confirms nothing above `nit` | Two rounds in a row |
@@ -136,9 +136,14 @@ parts:
   does for every finding.
 - **Areas in the ledger.** Each ledger entry lists the `areas` that the
   reviewer examined in the hunk, and a finding's `category` is an area code.
-  The engine adds a finding's area to each hunk that the finding touches. A
-  `sound` reason never describes a flaw or a doubt, and a hunk that the
-  reviewer didn't examine gets no entry, so it counts as `missing`.
+  Each checklist call passes the checklist's answer schema to the vendor's
+  CLI, which requires `areas` in every ledger entry. The engine adds a
+  finding's area to each hunk that the finding touches. When an entry for a
+  hunk of code still states no area, the first ledger follow-up asks once
+  for that hunk's areas, and the coverage statement counts the sound hunks
+  of code that still state none as unexamined areas. A `sound` reason never
+  describes a flaw or a doubt, and a hunk that the reviewer didn't examine
+  gets no entry, so it counts as `missing`.
 - **Continuations.** The continuation prompt asks for every remaining flaw
   with a failure case, not P1 or P2 only, and a reviewer continues while a
   continuation finds a finding above `nit`.
@@ -1209,9 +1214,10 @@ gaps included, raised no finding above P3. The yield rules move that spend to wh
 rule is on unless the run turns it off:
 
 - **`lowYieldGroups`**: at the `thorough` depth, a group whose files are all
-  tests, config, or docs gets one reviewer at the medium tier at most, even
-  in a run with a fixed tier, with one focused question for each kind of
-  file in place of the full brief:
+  tests, config, or docs gets one reviewer with one focused question for
+  each kind of file in place of the full brief. In a `full` thorough run,
+  that reviewer takes the medium tier at most, even in a run with a fixed
+  tier; a `lean` run gives it the same tier as every other reviewer:
   - Tests: does each test check what it claims, and what product behavior
     does it leave unchecked? A weak test is a `test_gap`, and a product bug
     that it hides is a `product_bug` of its own.
@@ -1472,10 +1478,9 @@ finding saved before evidence kinds counts a `script` verification as
 A disprover writes its script in a scratch directory. The script takes the
 repository directory as its first argument, exits with status 1 when the
 flaw reproduces, exits with status 0 when it doesn't, and exits with another
-status on any other failure. A disprover can't always run the script
-itself, so the engine reruns it in a fresh checkout of the tip, and of the
-base when it reproduced at the tip. The checkout gets the project's
-dependencies in one of the following ways:
+status on any other failure. The engine reruns the script in a fresh
+checkout of the tip, and of the base when it reproduced at the tip. The
+checkout gets the project's dependencies in one of the following ways:
 
 - When the [policy file](policy.md) lists `setup` commands, the engine runs
   them once for each side and commit, in a checkout of its own, and links
@@ -1484,7 +1489,29 @@ dependencies in one of the following ways:
   checkout under review, such as `node_modules`, `.venv`, and `venv`, into
   each script's checkout.
 - When neither gives any dependency folder, the script has only the
-  language's runtime and standard library. The disprover prompt says so.
+  language's runtime and standard library. The disprover prompt says that
+  nothing can run the repository's test runner or code that imports its
+  packages, and asks for an executed check only where the code runs on the
+  runtime alone. The coverage statement's **Not checked** list says so too.
+
+Before the disprovers start, the engine links the same dependency folders
+into the tip and base checkouts that they read, so a disprover can run its
+own script there before it answers, and gets the result that the engine's
+rerun gets. A Claude disprover may run these commands, and Codex runs
+commands in its own sandbox:
+
+- `node`, `python3`, `bash`, or `sh` on a script in its scratch directory,
+  such as `node SCRATCH_DIR/repro.mjs TIP_DIR`. Replace `SCRATCH_DIR` with
+  the scratch directory and `TIP_DIR` with the tip or base checkout that the
+  prompt names.
+- Each `tests` command of the policy file that has no `cwd`, with or
+  without arguments, from the tip checkout, when the checkouts have the
+  dependencies.
+
+A Copilot disprover can't write files or run commands in a read-only call,
+so it returns its script's text instead. A setup command that fails before
+the disprovers start leaves their checkouts without dependencies, and the
+prompt and the coverage statement name the failure.
 
 A rerun that the environment keeps from running the code isn't evidence for
 or against the finding. A setup command that fails or times out, a script

@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `lean` thorough run under the `auto` tier gives every file group and
+  flow reviewer pass the large tier, as 3.18.0 meant to. The
+  `lowYieldGroups` yield rule held a group of only tests, config, or docs
+  to the medium tier, so half the file group reviewers of a measured run
+  used the medium model. Such a group keeps its focused question, and the
+  coverage statement no longer says it took the medium tier.
+- Disprovers can run their own reproduction scripts. A Claude disprover may
+  run `node`, `python3`, `bash`, or `sh` on a script in its scratch
+  directory, and the policy's `tests` commands from the tip checkout when
+  the checkouts have the project's dependencies. Before the disprovers
+  start, the engine links those dependencies into the checkouts they read,
+  as it does for its own reruns. A run whose checkout under review has no
+  installed dependencies and whose policy has no `setup` commands says so
+  in the disprover prompt, asks for an executed check only where the code
+  runs on the language's runtime alone, and says so in the coverage
+  statement's **Not checked** list. A failed setup says the same with the
+  failure.
+- Each checklist reviewer call passes the checklist's answer schema to the
+  vendor's CLI, so the CLI requires `areas` in every ledger entry. Calls
+  passed the generic review schema, so most entries came back with no area.
+  The first ledger follow-up asks once for the areas of a hunk of code that
+  states none, the coverage statement lists sound hunks of code that still
+  state none as unexamined areas, and the review benchmark's miss sort has
+  an *unexamined areas* sort.
+
 ## [3.18.0] - 2026-12-06
 
 ### Changed
