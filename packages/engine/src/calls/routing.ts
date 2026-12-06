@@ -1,5 +1,6 @@
 // Model choice and a plain routing for callers without role rules of their own.
 import {
+  type AgentRole,
   BLOCKED_DEFAULT_FALLBACK,
   DEFAULT_TIER_MODELS,
   type ModelTier,
@@ -42,6 +43,8 @@ export interface BasicRoutingOptions {
   models?: EngineDeps["models"];
   /** The policy's tier mapping. */
   tierModels?: PolicyFile["tierModels"];
+  /** The turn cap for a call in a role that names none. Absent means no cap. */
+  maxTurns?: (role: AgentRole) => number | undefined;
 }
 
 /**
@@ -58,5 +61,6 @@ export function basicRouting(options: BasicRoutingOptions): CallRouting {
     moved: () => Promise.resolve(),
     model: (vendor, tier) => chooseTierModel(options.models, options.tierModels, vendor, tier),
     timeoutMs: () => options.timeoutMs,
+    ...(options.maxTurns ? { maxTurns: options.maxTurns } : {}),
   };
 }

@@ -123,7 +123,7 @@ describe("limit detection reads only the CLI's error channels", () => {
       claude.interpret(req, parser.summary(), modelText, "", 1, 1);
       expect.unreachable();
     } catch (error) {
-      expect((error as InstanceType<typeof AdapterError>).kind).toBe("process");
+      expect((error as InstanceType<typeof AdapterError>).kind).toBe("turn_limit");
     }
     // The real limit signal on stderr still counts.
     const limited = new AdapterError("claude", "limit", "usage limit", {

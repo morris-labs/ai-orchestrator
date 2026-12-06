@@ -156,11 +156,16 @@ describe("ClaudeAdapter.interpret", () => {
     }
   });
 
-  it("reports max turns as a process error", () => {
+  it("reports a call that stopped at its turn cap as a turn limit that names the cap", () => {
     const { summary, raw } = replay("claude-sample-max-turns.jsonl");
-    expect(() =>
-      adapter.interpret(req(VendorFindingsOutputSchema), summary, raw, "", 1, 10),
-    ).toThrow(/error_max_turns/);
+    try {
+      adapter.interpret(req(VendorFindingsOutputSchema, { maxTurns: 1 }), summary, raw, "", 1, 10);
+      expect.unreachable();
+    } catch (err) {
+      expect((err as AdapterError).kind).toBe("turn_limit");
+      expect((err as AdapterError).sessionId).toBe(summary.sessionId);
+      expect((err as Error).message).toMatch(/turn cap of 1/);
+    }
   });
 
   it("doesn't take the model's own text about a 401 for a sign-in failure", () => {
@@ -178,8 +183,8 @@ describe("ClaudeAdapter.interpret", () => {
       adapter.interpret(req(VendorFindingsOutputSchema), parser.summary(), "", "", 1, 10);
       expect.unreachable();
     } catch (err) {
-      expect((err as AdapterError).kind).toBe("process");
-      expect((err as Error).message).toMatch(/error_max_turns/);
+      expect((err as AdapterError).kind).toBe("turn_limit");
+      expect((err as Error).message).not.toMatch(/401/);
     }
   });
 

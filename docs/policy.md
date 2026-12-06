@@ -132,7 +132,7 @@ names the field that holds it.
 | `tierModels` | Map | Absent | Models per vendor and tier, such as `claude: { small: claude-haiku-5-5 }`, over the built-in mappings. The engine refuses a model that [review runs must not use](review-pipeline.md#blocked-models). |
 | `tierPaths` | List of rules | Absent | Model tiers for paths. Each rule has a `paths` list of globs and a `tier` of `small`, `medium`, or `large`. The first rule that matches a file wins. A `small` rule gives a file that holds code the `medium` tier. |
 | `sessions` | Map | Absent | When a build resumes an agent's session for a team chat message, and when it starts a fresh agent instead. `freshAboveTokens` (default `100000`) is the session size above which a cold session gets a fresh agent. `cacheWindowMinutes` sets how long each vendor's prompt cache lasts after a turn: `claude` (default `60`), `codex` (default `30`), and `copilot` (default `5`). For details, see [Session resume](build-pipeline/sessions.md). |
-| `calls` | Map | Absent | Limits on each agent call. `timeoutMinutes` maps a build seat, such as `developer`; a build call kind, `dispute` or `final-gate-fix`; or a review run role, `reviewer`, `disprover`, `confirmer`, `fixer`, or `sweeper`, to the whole minutes, from 1 to 1,440, that one call can run before the engine stops it. For a build call, the entry for its kind wins over the entry for its seat. Without an entry, a `dispute` call gets 15 minutes, a `final-gate-fix` call 30, another build call its role's `turnTimeoutMinutes`, and a review role the engine's default. For details, see [Call limits](#call-limits). |
+| `calls` | Map | Absent | Limits on each agent call. `timeoutMinutes` maps a build seat, such as `developer`; a build call kind, `dispute` or `final-gate-fix`; or a review run role, `reviewer`, `disprover`, `confirmer`, `fixer`, or `sweeper`, to the whole minutes, from 1 to 1,440, that one call can run before the engine stops it. For a build call, the entry for its kind wins over the entry for its seat. Without an entry, a `dispute` call gets 15 minutes, a `final-gate-fix` call 30, another build call its role's `turnTimeoutMinutes`, and a review role the engine's default. `maxTurns` maps a review run role to the most model turns, from 1 to 10,000, that one call of the role can take; without an entry, the role gets the engine's default. For details, see [Call limits](#call-limits). |
 
 ## How the pipeline uses the policy
 
@@ -216,6 +216,35 @@ calls:
     test-engineer: 45
     reviewer: 30
 ```
+
+### Turn caps
+
+Each Claude call in a review run also has a turn cap: the most model
+turns, each one model response, that the call can take. Claude Code stops
+a call at its cap, the call fails with a reason that names the cap, and
+the engine retries it once with the short-answer note, as it does for a
+time limit. The engine's caps sit well above the turns that real calls
+take, so a cap stops a call that loops, not one that works:
+
+| Review role | Default turn cap | 99th percentile of real calls |
+| :--- | :--- | :--- |
+| `reviewer` | 100 | 22 |
+| `disprover` | 50 | 10 |
+| `confirmer` | 50 | 7 |
+| `fixer` | 200 | 46 |
+| `sweeper` | 150 | 57 |
+
+To change a cap, set it under `calls.maxTurns`. For example, this policy
+gives each fixer call up to 300 turns:
+
+```yaml
+calls:
+  maxTurns:
+    fixer: 300
+```
+
+Build calls have no turn cap. The Codex and Copilot CLIs have no turn
+cap, so their calls are bounded by the time limit only.
 
 The Codex CLI has no setting for the model's output limit, so the engine
 can't lower it; the time limit bounds a Codex call instead. For the CLI

@@ -255,6 +255,48 @@ describe("AgentCalls for a caller that isn't a review run", () => {
     }
   });
 
+  it("gives a call its role's turn cap, and records and retries a call that reached it", async () => {
+    const repo = buildSampleRepo();
+    const requests: { prompt: string; maxTurns?: number }[] = [];
+    const ok = answering("claude") as unknown as { fix: () => Promise<unknown> };
+    const claude = {
+      vendor: "claude",
+      fix: (request: { prompt: string; maxTurns?: number }) => {
+        requests.push(request);
+        if (requests.length > 1) return ok.fix();
+        return Promise.reject(
+          new AdapterError("claude", "turn_limit", "The Claude call stopped at its turn cap of 7."),
+        );
+      },
+      detectLimit: () => null,
+    } as unknown as Parameters<typeof makeCaller>[0]["claude"];
+    const failures: FailedCallRecord[] = [];
+    const cache = Object.assign(new MemoryCache(), {
+      failed: (record: FailedCallRecord) => {
+        failures.push(record);
+        return Promise.resolve();
+      },
+    });
+    const routing = basicRouting({
+      fallbackOrder: ["claude"],
+      timeoutMs: 60_000,
+      maxTurns: (role) => (role === "fixer" ? 7 : undefined),
+    });
+    const { calls } = makeCaller({ claude }, cache, undefined, { routing });
+
+    await calls.call<Answer>(spec(repo, { vendor: "claude" }));
+
+    expect(requests.map((r) => r.maxTurns)).toEqual([7, 7]);
+    expect(requests[1]?.prompt).toContain(SHORT_ANSWER_NOTE_START);
+    expect(failures).toEqual([
+      expect.objectContaining({
+        outcome: "error",
+        cap: "turns",
+        error: expect.stringMatching(/turn cap of 7/),
+      }),
+    ]);
+  });
+
   it("adds the short-answer note to a call whose key failed at a limit before, such as after an escalation's retry", async () => {
     const repo = buildSampleRepo();
     const prompts: string[] = [];

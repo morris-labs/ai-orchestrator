@@ -59,6 +59,22 @@ describe("policy", () => {
     expect(PolicyFileSchema.safeParse({ version: 1, calls: { maxTokens: 5 } }).success).toBe(false);
   });
 
+  it("accepts turn caps by review role, as whole numbers", () => {
+    const calls = { timeoutMinutes: {}, maxTurns: { disprover: 40, fixer: 300 } };
+    expect(PolicyFileSchema.parse({ version: 1, calls }).calls).toEqual(calls);
+    for (const bad of [0, 2.5, 10_001]) {
+      const parsed = PolicyFileSchema.safeParse({
+        version: 1,
+        calls: { maxTurns: { reviewer: bad } },
+      });
+      expect(parsed.success).toBe(false);
+    }
+    // A build seat has no turn cap: only the review run roles do.
+    expect(
+      PolicyFileSchema.safeParse({ version: 1, calls: { maxTurns: { developer: 50 } } }).success,
+    ).toBe(false);
+  });
+
   it("rejects an unknown version and an unknown key", () => {
     expect(PolicyFileSchema.safeParse({ version: 2 }).success).toBe(false);
     expect(PolicyFileSchema.safeParse({ version: 1, risk_paths: ["src/**"] }).success).toBe(false);

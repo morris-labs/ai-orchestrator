@@ -1,15 +1,22 @@
-// The limits of one agent call: how long it can run, from the policy file's
-// `calls.timeoutMinutes` and the engine's defaults, and what a call that hit
-// a limit tells the model when it runs again.
+// The limits of one agent call: how long it can run and how many model
+// turns it can take, from the policy file's `calls` limits and the engine's
+// defaults, and what a call that hit a limit tells the model when it runs
+// again.
 //
-// A call stops at a limit in one of two ways: the engine stops it at its
-// time limit, or the vendor stops it at the model's output limit, such as
-// Codex's `max_output_tokens`. Either way the call fails with a reason that
+// A call stops at a limit in one of three ways: the engine stops it at its
+// time limit, the vendor stops it at the model's output limit, such as
+// Codex's `max_output_tokens`, or the CLI stops it at its turn cap, such as
+// Claude Code's `--max-turns`. Each way, the call fails with a reason that
 // names the limit, and the next call under the same key gets a note that
 // asks for a short answer, so the retry doesn't repeat the same unbounded
 // turn.
 import type { CallLimits, PolicyFile } from "@aio/contracts";
-import { DEFAULT_TIMEOUTS, type RoleTimeouts } from "../core.js";
+import {
+  DEFAULT_TIMEOUTS,
+  DEFAULT_TURN_CAPS,
+  type RoleTimeouts,
+  type RoleTurnCaps,
+} from "../core.js";
 import { CallTimeout } from "./errors.js";
 
 /**
@@ -58,8 +65,26 @@ export function reviewTimeouts(
   return timeouts;
 }
 
-/** The limit a call stopped at: its time limit or the model's output limit. */
-export type CallCap = "time" | "output";
+/**
+ * The turn cap of each review run role: the policy's `calls.maxTurns`
+ * entry for the role, then `base`, the engine's own setting, then
+ * `DEFAULT_TURN_CAPS`.
+ */
+export function reviewTurnCaps(
+  policy: Pick<PolicyFile, "calls">,
+  base: Partial<RoleTurnCaps> = {},
+): RoleTurnCaps {
+  const caps: RoleTurnCaps = { ...DEFAULT_TURN_CAPS, ...base };
+  const set = policy.calls?.maxTurns ?? {};
+  for (const role of Object.keys(caps) as (keyof RoleTurnCaps)[]) {
+    const turns = set[role];
+    if (turns !== undefined) caps[role] = turns;
+  }
+  return caps;
+}
+
+/** The limit a call stopped at: its time limit, the model's output limit, or its turn cap. */
+export type CallCap = "time" | "output" | "turns";
 
 /** The limit that `error` reports the call stopped at, or `null` for any other failure. */
 export function callCap(error: unknown): CallCap | null {
@@ -67,6 +92,7 @@ export function callCap(error: unknown): CallCap | null {
   const kind = (error as { kind?: unknown } | null)?.kind;
   if (kind === "timeout") return "time";
   if (kind === "output_limit") return "output";
+  if (kind === "turn_limit") return "turns";
   return null;
 }
 
@@ -78,7 +104,9 @@ export function shortAnswerNote(cap: CallCap): string {
   const limit =
     cap === "output"
       ? "the model's output limit, so its answer never ended"
-      : "its time limit before it answered";
+      : cap === "turns"
+        ? "its turn cap before it answered"
+        : "its time limit before it answered";
   return [
     SHORT_ANSWER_NOTE_START,
     `An earlier run of this call stopped at ${limit}.`,

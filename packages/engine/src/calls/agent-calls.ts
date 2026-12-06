@@ -1086,8 +1086,10 @@ export class AgentCalls {
       timer.unref?.();
     });
     const { sessionId, timeoutMs: _t, effort: _e, ...rest } = spec.request;
+    const maxTurns = rest.maxTurns ?? this.host.routing.maxTurns?.(spec.role);
     const request = {
       ...rest,
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),
       ...(effort ? { effort } : {}),

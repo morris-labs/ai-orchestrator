@@ -8,11 +8,12 @@ import {
   DEFAULT_CALL_KIND_MINUTES,
   callCap,
   reviewTimeouts,
+  reviewTurnCaps,
   seatTimeoutMinutes,
   shortAnswerNote,
   SHORT_ANSWER_NOTE_START,
 } from "../../src/calls/index.js";
-import { DEFAULT_TIMEOUTS } from "../../src/core.js";
+import { DEFAULT_TIMEOUTS, DEFAULT_TURN_CAPS } from "../../src/core.js";
 
 describe("seatTimeoutMinutes", () => {
   const role = { name: "test-engineer", turnTimeoutMinutes: 60 };
@@ -45,11 +46,30 @@ describe("reviewTimeouts", () => {
   });
 });
 
+describe("reviewTurnCaps", () => {
+  it("gives each review role a turn cap that the policy, then the engine, can change", () => {
+    expect(reviewTurnCaps(PolicyFileSchema.parse({ version: 1 }))).toEqual({
+      reviewer: 100,
+      disprover: 50,
+      confirmer: 50,
+      fixer: 200,
+      sweeper: 150,
+    });
+    const policy = PolicyFileSchema.parse({ version: 1, calls: { maxTurns: { disprover: 20 } } });
+    expect(reviewTurnCaps(policy, { disprover: 30, fixer: 80 })).toEqual({
+      ...DEFAULT_TURN_CAPS,
+      disprover: 20,
+      fixer: 80,
+    });
+  });
+});
+
 describe("callCap", () => {
   it("names the cap a failed call hit", () => {
     expect(callCap(new AdapterError("codex", "output_limit", "stopped"))).toBe("output");
     expect(callCap(new AdapterError("codex", "timeout", "ran past"))).toBe("time");
     expect(callCap(new CallTimeout(1000))).toBe("time");
+    expect(callCap(new AdapterError("claude", "turn_limit", "stopped"))).toBe("turns");
     expect(callCap(new AdapterError("codex", "process", "exit 1"))).toBeNull();
     expect(callCap(new Error("other"))).toBeNull();
   });
@@ -58,5 +78,6 @@ describe("callCap", () => {
     expect(shortAnswerNote("output")).toMatch(new RegExp(`^${SHORT_ANSWER_NOTE_START}`));
     expect(shortAnswerNote("output")).toMatch(/output limit/);
     expect(shortAnswerNote("time")).toMatch(/time limit/);
+    expect(shortAnswerNote("turns")).toMatch(/turn cap/);
   });
 });
