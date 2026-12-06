@@ -1,7 +1,7 @@
 // The answer key of a benchmark case: the bugs a review of the case should
 // find, with hints that let the scorer match findings to them.
 import { readFileSync } from "node:fs";
-import type { Severity } from "@aio/contracts";
+import { REVIEW_AREAS, isReviewArea, type Severity } from "@aio/contracts";
 
 /** How the scorer recognizes a finding as a report of one key entry. */
 export interface MatchHints {
@@ -34,6 +34,11 @@ export interface KeyEntry {
   sources: string[];
   /** Why a person must confirm the entry before it counts. Absent when it's settled. */
   confirm?: string;
+  /**
+   * The review areas of the checklist finder template that the bug falls
+   * under, such as `state`, for the miss sort. Absent: any listed area counts.
+   */
+  areas?: string[];
   match: MatchHints;
 }
 
@@ -63,6 +68,9 @@ export function checkKey(key: AnswerKey, where = "the answer key"): void {
     ids.add(e.id);
     if (!SEVERITIES.includes(e.severity)) {
       throw new Error(`${label}: severity must be one of ${SEVERITIES.join(", ")}.`);
+    }
+    if (e.areas !== undefined && (!Array.isArray(e.areas) || !e.areas.every(isReviewArea))) {
+      throw new Error(`${label}: areas must list review area codes: ${REVIEW_AREAS.join(", ")}.`);
     }
     if (!Array.isArray(e.match?.files) || e.match.files.length === 0) {
       throw new Error(`${label}: match.files must name at least one file.`);

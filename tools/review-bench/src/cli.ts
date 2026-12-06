@@ -6,7 +6,13 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { EngineRunCreateSchema, type RunBudget, type RunStopAfter } from "@aio/contracts";
+import {
+  EngineRunCreateSchema,
+  FinderTemplateSchema,
+  type FinderTemplate,
+  type RunBudget,
+  type RunStopAfter,
+} from "@aio/contracts";
 import { makeBundle, prepareCheckout, readCase } from "./bundle.js";
 import { formatReport } from "./format.js";
 import { loadKey } from "./key.js";
@@ -80,9 +86,10 @@ export const USAGE = `Usage:
   review-bench bundle (--case ID | --case-dir DIR) --source REPO
   review-bench run (--case ID | --case-dir DIR) --project PROJECT_ID
       (--budget-tokens N | --budget-calls N | --budget-minutes N)...
-      [--stop-after find|verify] [--intent-file FILE] [--work-dir DIR] [--aio PATH]
-      [--dry-run] [-- AIO_REVIEW_START_OPTIONS...]
-  review-bench run ... --engine [-- --depth D --tier T --verify-floor S --vendor V]
+      [--stop-after find|verify] [--intent-file FILE] [--finder-template current|checklist]
+      [--work-dir DIR] [--aio PATH] [--dry-run] [-- AIO_REVIEW_START_OPTIONS...]
+  review-bench run ... --engine
+      [-- --depth D --tier T --verify-floor S --vendor V --finder-template F]
       Inside a box: starts the run on the box's engine, without aio or the server.
 
 Cases: t4-pipeline, t4-baseline. A run refuses to start without a budget.
@@ -198,6 +205,7 @@ async function run(args: string[], io: Io): Promise<number> {
       "budget-minutes": { type: "string" },
       "stop-after": { type: "string" },
       "intent-file": { type: "string" },
+      "finder-template": { type: "string" },
       aio: { type: "string" },
       engine: { type: "boolean" },
       "dry-run": { type: "boolean" },
@@ -211,6 +219,11 @@ async function run(args: string[], io: Io): Promise<number> {
   if (stopAfter !== undefined && stopAfter !== "find" && stopAfter !== "verify") {
     throw new UsageError("--stop-after takes find or verify.");
   }
+  const template = values["finder-template"];
+  if (template !== undefined && !FinderTemplateSchema.safeParse(template).success) {
+    throw new UsageError("--finder-template takes current or checklist.");
+  }
+  const finderTemplate = template as FinderTemplate | undefined;
   const budget: Partial<RunBudget> = {};
   const tokens = count("--budget-tokens", values["budget-tokens"]);
   const calls = count("--budget-calls", values["budget-calls"]);
@@ -228,6 +241,7 @@ async function run(args: string[], io: Io): Promise<number> {
     budget,
     ...(stopAfter ? { stopAfter: stopAfter as RunStopAfter } : {}),
     ...(values["intent-file"] ? { intentFile: resolve(values["intent-file"]) } : {}),
+    ...(finderTemplate ? { finderTemplate } : {}),
     extra: positionals,
   });
   if (values.engine) {
@@ -252,6 +266,7 @@ async function run(args: string[], io: Io): Promise<number> {
         budget,
         ...(stopAfter ? { stopAfter: stopAfter as RunStopAfter } : {}),
         ...(intentText !== undefined ? { intentText } : {}),
+        ...(finderTemplate ? { finderTemplate } : {}),
         extra: positionals,
         runId: ulid(),
       });

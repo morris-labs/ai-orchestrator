@@ -44,6 +44,8 @@ Each entry in a `key.json` file describes one bug:
 - `confirm`: present when a person must confirm the entry before it counts.
   The scorer reports these entries apart, as the `settled` recall leaves them
   out.
+- `areas`: optional; the review areas of the `checklist` finder template
+  that the bug falls under, such as `["state"]`, for the miss sort.
 - `match`: the hints that the scorer uses to match findings.
 
 ### How matching works
@@ -118,6 +120,21 @@ The report gives the following values:
   token, as the run budget does; calls by role, round, and kind; failed
   calls; wall minutes from the first event to the last; and the agent calls'
   own minutes.
+- **Miss sort**: for a run whose coverage ledger records review areas, which
+  runs under the `checklist` finder template do, each missed entry sorted by
+  the ledger entries of the hunks that its `match.lines` point to, or of
+  every hunk of its `match.files` when it has no lines:
+  - *Listed and marked sound*: a reviewer listed one of the entry's `areas`
+    for the hunk and marked it sound. This points at the model or its effort.
+  - *Area not listed*: a reviewer examined the hunk but listed none of the
+    entry's areas. This points at the prompt.
+  - *No ledger entry*: no reviewer gave the hunk a verdict, or no hunk covers
+    the lines. This points at grouping.
+  - *Listed with other findings*: a reviewer listed one of the entry's areas
+    for the hunk and raised findings there, none of which matches the entry.
+
+  An entry without `areas` counts any area that a reviewer listed. The report
+  lists each miss with the hunk IDs, verdicts, areas, and reasons.
 
 ### Reference score
 
@@ -171,6 +188,10 @@ The following options are useful:
   With `find`, the candidates stay pending, and the scorer reports them as
   raised.
 - `--intent-file FILE`: gives reviewers the owner's brief.
+- `--finder-template current` or `--finder-template checklist`: sets the
+  prompt that file group and flow reviewers get at the `standard` depth. See
+  "Finder templates" in `docs/review-pipeline.md`. You can also pass it after
+  `--`.
 - Options after `--` go to `aio review start` unchanged, such as `--depth`,
   `--tier`, `--verify-floor`, and `--no-derive-flows`.
 
@@ -196,7 +217,7 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
 ```
 
 With `--engine`, the options after `--` take only `--depth`, `--tier`,
-`--verify-floor`, and `--vendor`. The `--vendor` option gives every role to
+`--verify-floor`, `--vendor`, and `--finder-template`. The `--vendor` option gives every role to
 one vendor, as `aio review start --vendor` does. With `--dry-run`, the runner
 prints the request body without a checkout or a run.
 
@@ -212,6 +233,23 @@ Replace the following:
 
 - `PROJECT_ROOT`: the root folder of the project that ran the review.
 - `RUN_ID`: the run ID that the runner printed.
+
+To compare the finder templates, start the same case with each template and
+otherwise the same options. For example, to measure the find stage under the
+`checklist` template:
+
+```bash
+node tools/review-bench/dist/main.js run --case t4-pipeline \
+    --project PROJECT_ID \
+    --budget-tokens 7000000 --budget-calls 60 --budget-minutes 120 \
+    --stop-after find --finder-template checklist \
+    -- --depth standard --vendor claude
+
+```
+
+A read-only run under the `checklist` template triages its P3 findings in one
+call. To send each P3 cluster to a disprover instead, so that P3 findings can
+reach `confirmed` on their own evidence, add `--verify-floor P3` after `--`.
 
 To compare variants, decide the rule before the runs. For example, adopt a
 change when, on both cases, the key bugs in the top 10 don't drop and weighted

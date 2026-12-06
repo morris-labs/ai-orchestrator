@@ -5,6 +5,7 @@ import type { Severity, Verdict } from "@aio/contracts";
 import { readCost, type RunCost } from "./cost.js";
 import type { AnswerKey } from "./key.js";
 import { matchesEntry, type MatchableFinding } from "./match.js";
+import { sortMisses, type Miss } from "./miss-sort.js";
 
 /** A finding as the scorer reads it from `findings.json`. */
 export interface RunFinding extends MatchableFinding {
@@ -81,6 +82,12 @@ export interface ScoreReport {
   severityAccuracy: SeverityAccuracy;
   outsideKey: OutsideKey;
   cost: RunCost;
+  /**
+   * Each missed entry, sorted by what the coverage ledger says about the
+   * hunks it points to (`sortMisses`). Absent when the run's ledger records
+   * no review areas.
+   */
+  misses?: Miss[];
 }
 
 /** Reads the findings of a run folder, in the shape the engine saves or a bare list. */
@@ -158,8 +165,13 @@ export async function scoreRun(
   const foundRanks = entries
     .filter((e) => e.status === "found" && e.finalRank !== null)
     .map((e) => e.finalRank as number);
+  const misses = sortMisses(
+    runDir,
+    key.entries.filter((k) => entries.find((e) => e.id === k.id)?.status === "missed"),
+  );
   return {
     case: key.case,
+    ...(misses ? { misses } : {}),
     entries,
     recall: recallOf(key, entries),
     ranks: {

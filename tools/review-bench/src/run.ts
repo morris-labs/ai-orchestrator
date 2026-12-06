@@ -1,5 +1,5 @@
 // Plans a bounded benchmark review run of one case through `aio review start`.
-import type { RunBudget, RunStopAfter } from "@aio/contracts";
+import type { FinderTemplate, RunBudget, RunStopAfter } from "@aio/contracts";
 import { TIP_BRANCH, type CaseDef } from "./bundle.js";
 
 export interface StartOptions {
@@ -11,6 +11,8 @@ export interface StartOptions {
   budget: Partial<RunBudget>;
   stopAfter?: RunStopAfter;
   intentFile?: string;
+  /** The reviewers' prompt (`--finder-template`). Absent leaves the run's default. */
+  finderTemplate?: FinderTemplate;
   /** More `aio review start` options, such as `--depth standard`. */
   extra?: string[];
 }
@@ -70,6 +72,7 @@ export function planStart(o: StartOptions): string[] {
     ...(b.minutes !== undefined ? ["--budget-minutes", String(b.minutes)] : []),
     ...(o.stopAfter ? ["--stop-after", o.stopAfter] : []),
     ...(o.intentFile ? ["--intent-file", o.intentFile] : []),
+    ...(o.finderTemplate ? ["--finder-template", o.finderTemplate] : []),
     ...(o.extra ?? []),
   ];
 }
@@ -80,6 +83,7 @@ const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
   "--tier": "modelTier",
   "--verify-floor": "verifyFloor",
   "--vendor": "singleVendor",
+  "--finder-template": "finderTemplate",
 };
 
 export interface EngineStartOptions extends StartOptions {
@@ -93,8 +97,8 @@ export interface EngineStartOptions extends StartOptions {
  * The body of the engine's `POST /api/v1/runs` that starts the case's run
  * without the server: the same bounds as `planStart` (read-only, one round,
  * the case's exact range, and the budget), the run ID, and the statement of
- * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`, and
- * `--vendor`. Throws when the budget names no limit or `extra` holds another
+ * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`,
+ * `--vendor`, and `--finder-template`. Throws when the budget names no limit or `extra` holds another
  * option. The engine checks the rest of the request.
  */
 export function planEngineStart(o: EngineStartOptions): Record<string, unknown> {
@@ -138,6 +142,7 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     },
     ...(o.stopAfter ? { stopAfter: o.stopAfter } : {}),
     ...(o.intentText !== undefined ? { intent: { source: "owner", text: o.intentText } } : {}),
+    ...(o.finderTemplate ? { finderTemplate: o.finderTemplate } : {}),
     ...options,
     // One vendor takes every role, as `aio review start --vendor` sends it.
     ...(vendor
