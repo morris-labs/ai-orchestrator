@@ -11,6 +11,8 @@ import type { KeyEntry } from "./key.js";
  *
  * - `area_not_listed`: a reviewer examined a hunk but listed none of the
  *   entry's areas, which points at the prompt.
+ * - `unexamined_areas`: reviewers examined the hunks but stated no area for
+ *   any of them, so the ledger can't say which areas they checked.
  * - `listed_and_sound`: a reviewer listed an area of the entry for a hunk and
  *   marked it sound, which points at the model or its effort.
  * - `listed_other_findings`: a reviewer listed an area of the entry for a
@@ -21,11 +23,16 @@ import type { KeyEntry } from "./key.js";
  * An entry that names no `areas` counts any area a reviewer listed.
  */
 export type MissSort =
-  "area_not_listed" | "listed_and_sound" | "listed_other_findings" | "no_ledger_entry";
+  | "area_not_listed"
+  | "unexamined_areas"
+  | "listed_and_sound"
+  | "listed_other_findings"
+  | "no_ledger_entry";
 
 export const MISS_SORT_TEXT: Readonly<Record<MissSort, string>> = {
   listed_and_sound: "listed and marked sound",
   area_not_listed: "area not listed",
+  unexamined_areas: "unexamined areas",
   no_ledger_entry: "no ledger entry",
   listed_other_findings: "listed with other findings",
 };
@@ -131,7 +138,9 @@ export function sortMisses(runDir: string, missed: readonly KeyEntry[]): Miss[] 
       : examined.some(listed)
         ? "listed_other_findings"
         : examined.length > 0
-          ? "area_not_listed"
+          ? examined.every((h) => h.areas.length === 0)
+            ? "unexamined_areas"
+            : "area_not_listed"
           : "no_ledger_entry";
     return { id: entry.id, sort, hunks: pointed };
   });

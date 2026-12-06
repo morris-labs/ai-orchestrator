@@ -689,12 +689,28 @@ export function continuationPrompt(input: ContinuationPromptInput): string {
  * checklist template, `areas` are the reviewer's areas, and the answer takes
  * the checklist's fields.
  */
-export function ledgerFollowUpPrompt(missing: readonly Hunk[], areas?: readonly string[]): string {
+export function ledgerFollowUpPrompt(
+  missing: readonly Hunk[],
+  areas?: readonly string[],
+  noAreas: readonly Hunk[] = [],
+): string {
   return join([
-    "Your ledger has no verdict for these hunks. Examine each one and return a ledger entry for it, plus any findings:",
-    "",
-    hunkList(missing),
-    "",
+    ...(missing.length > 0
+      ? [
+          "Your ledger has no verdict for these hunks. Examine each one and return a ledger entry for it, plus any findings:",
+          "",
+          hunkList(missing),
+          "",
+        ]
+      : []),
+    ...(noAreas.length > 0
+      ? [
+          "Your ledger entries for these hunks of code list no `areas`. Return each entry again with the codes of the checklist areas that apply to the hunk and that you examined, plus any findings you didn't report:",
+          "",
+          hunkList(noAreas),
+          "",
+        ]
+      : []),
     areas
       ? terseJsonInstruction(checklistReviewSchema(areas))
       : jsonInstruction(REVIEW_OUTPUT_JSON_SCHEMA),

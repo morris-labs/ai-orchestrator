@@ -206,6 +206,6 @@ describe("coverageLines", () => {
     const lines = coverageLines(checklist);
     expect(lines.find((l) => l.startsWith("Settings:"))).toContain("checklist finder template");
     expect(lines).toContain("- Area access: 3 hunks examined, 1 finding raised, 0 confirmed.");
-    expect(lines).toContain("- Sound with no area stated: 2 hunks of code.");
+    expect(lines).toContain("- Unexamined areas: 2 sound hunks of code state no area.");
   });
 });

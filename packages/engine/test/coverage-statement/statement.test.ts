@@ -205,6 +205,16 @@ describe("buildCoverageStatement", () => {
     expect(s.notChecked.join(" ")).toMatch(/statement of intent/i);
   });
 
+  it("says a focused group of a lean thorough run kept the run's reviewer tier", () => {
+    const lean = buildCoverageStatement(
+      records({ state: runState({}, { thoroughShape: "lean" }) }),
+    ).skipped.map((k) => k.reason);
+    expect(lean.join(" ")).toContain("focused question");
+    expect(lean.join(" ")).not.toContain("medium tier");
+    const full = buildCoverageStatement(records()).skipped.map((k) => k.reason);
+    expect(full.join(" ")).toContain("at the medium tier at most");
+  });
+
   it("counts candidates through merge, clusters, and verdicts", () => {
     const s = buildCoverageStatement(
       records({

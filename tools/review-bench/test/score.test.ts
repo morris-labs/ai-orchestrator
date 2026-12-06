@@ -347,6 +347,22 @@ describe("scoreRun", () => {
       expect(text).toContain("M-02 area not listed: G01-H02 sound [logic] Checked.");
     });
 
+    it("sorts a miss whose examined hunks state no area at all as unexamined areas", async () => {
+      const dir = makeRun({
+        findings: [],
+        hunks,
+        ledger: [
+          { hunkId: "G01-H01", verdict: "sound", reason: "Checked.", areas: [] },
+          { hunkId: "G01-H02", verdict: "sound", reason: "Checked.", areas: ["logic"] },
+        ],
+      });
+      const report = await scoreRun(dir, missKey);
+      const sorts = Object.fromEntries((report.misses ?? []).map((m) => [m.id, m.sort]));
+      expect(sorts["M-01"]).toBe("unexamined_areas");
+      expect(sorts["M-02"]).toBe("area_not_listed");
+      expect(formatReport(report, missKey)).toContain("1 unexamined areas");
+    });
+
     it("needs the areas of a key entry to be review area codes", () => {
       expect(() => checkKey(missKey)).not.toThrow();
       const bad = { ...missKey, entries: [{ ...missKey.entries[0]!, areas: ["security"] }] };

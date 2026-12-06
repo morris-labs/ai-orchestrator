@@ -46,6 +46,7 @@ import { deriveFlows, isFlowSource, type FlowSource } from "../group/flows.js";
 import { roleTier, strongestGroupTier, tierRank } from "../group/tier.js";
 import {
   hunksForFinding,
+  hunksWithoutAreas,
   missingHunks,
   newLedger,
   recordVerdicts,
@@ -55,6 +56,8 @@ import { enclosingSymbol, fingerprint } from "../merge/fingerprint.js";
 import { findingsLog, mergeCandidates, type Candidate, type MergeResult } from "../merge/merge.js";
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
 import { checklistAreas } from "../prompts/checklist.js";
+import { checklistReviewSchema } from "../prompts/schema.js";
+import { ReviewOutputSchema } from "../core.js";
 import {
   batchDisproverPrompt,
   clusterPrompt,
@@ -486,7 +489,9 @@ export function focusedKinds(
 
 /**
  * The tier of a reviewer call: `callTier`, at most medium for a group whose
- * reviewer answers focused questions, even in a run with a fixed tier.
+ * reviewer answers focused questions, even in a run with a fixed tier. A
+ * lean thorough run keeps `callTier` for every reviewer: large under the
+ * `auto` tier, whatever the group holds, or the tier the request names.
  */
 function reviewerTier(
   ctx: RunContext,
@@ -500,7 +505,12 @@ function reviewerTier(
     groups,
     task.flow ? task.flow.changed : group ? group.files : undefined,
   );
-  if (!tier || tierRank(tier.tier) <= tierRank("medium") || !focusedKinds(ctx, group, task.flow)) {
+  if (
+    !tier ||
+    isLeanThorough(ctx.state.request) ||
+    tierRank(tier.tier) <= tierRank("medium") ||
+    !focusedKinds(ctx, group, task.flow)
+  ) {
     return tier;
   }
   return {
@@ -638,13 +648,18 @@ async function runReviewTask(
     groupId: task.groupId,
     allowFallback: true,
   };
+  // The checklist answer's own schema, so the CLI enforces each ledger
+  // entry's `areas` and an area code as a finding's category.
+  const output = areas
+    ? { output: { schema: ReviewOutputSchema, json: checklistReviewSchema(areas) } }
+    : {};
   const first = await ctx.callAgent<ReviewOutput>({
     ...base,
     ...(tier ? { tier } : {}),
     key: `find-${task.key}`,
     vendor: task.vendor,
     method: "review",
-    request: { prompt, repoPath, toolPolicy: "read-only", ...reviewerEffort },
+    request: { prompt, repoPath, toolPolicy: "read-only", ...reviewerEffort, ...output },
     estimateTokens: estimateTokens(prompt) + 4000,
   });
   const vendor = first.vendor;
@@ -682,10 +697,14 @@ async function runReviewTask(
 
   if (sessionId) {
     // At `standard`, a hunk with no verdict goes without one: one pass per group.
+    // A hunk of code whose entry states no area is asked about once.
+    let askedAreas = false;
     for (let i = 0; i < (standard ? 0 : LEDGER_FOLLOW_UPS); i++) {
       const missing = missingHunks(ledger, hunks);
-      if (missing.length === 0) break;
-      const followUp = ledgerFollowUpPrompt(missing, areas);
+      const noAreas = areas && !askedAreas ? hunksWithoutAreas(ledger, hunks) : [];
+      if (missing.length === 0 && noAreas.length === 0) break;
+      if (noAreas.length > 0) askedAreas = true;
+      const followUp = ledgerFollowUpPrompt(missing, areas, noAreas);
       const out = await ctx.callAgent<ReviewOutput>({
         ...base,
         ...(sessionTier ? { tier: sessionTier } : {}),
@@ -698,6 +717,7 @@ async function runReviewTask(
           toolPolicy: "read-only",
           sessionId,
           ...reviewerEffort,
+          ...output,
         },
         estimateTokens: estimateTokens(followUp) + 2000,
         allowFallback: false,
@@ -739,6 +759,7 @@ async function runReviewTask(
           toolPolicy: "read-only",
           sessionId,
           ...reviewerEffort,
+          ...output,
         },
         estimateTokens: estimateTokens(more) + 2000,
         allowFallback: false,

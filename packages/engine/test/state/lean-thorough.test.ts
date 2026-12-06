@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { FindingInputSchema, type FileGroup, type Finding, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
-import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
+import { ReviewOutputSchema, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
 import { runFind, syncFloorLabels, triageBelowFloor } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
 
@@ -37,23 +37,30 @@ const flaw = (title: string, reach = "unusual_input_or_timing", kind = "product_
 });
 
 /** A reviewer that answers each pass in turn with `passes`, then with nothing. */
-function reviewer(passes: unknown[][], prompts: string[], models: string[]): VendorAdapter {
+function reviewer(
+  passes: unknown[][],
+  prompts: string[],
+  models: string[],
+  requests: AdapterRequest[] = [],
+  ledgers: unknown[][] = [],
+): VendorAdapter {
   let pass = 0;
-  const call = async (request: { prompt: string; model?: string }) => {
+  const call = async (request: AdapterRequest) => {
     prompts.push(request.prompt);
     models.push(request.model ?? "");
-    const findings = passes[pass++] ?? [];
+    requests.push(request);
+    const findings = passes[pass] ?? [];
+    const ledger =
+      ledgers[pass] ??
+      (pass === 0
+        ? [
+            { hunkId: "G01-H01", verdict: "findings", reason: "", areas: ["logic"] },
+            { hunkId: "G01-H02", verdict: "sound", reason: "Totals sum.", areas: ["logic"] },
+          ]
+        : []);
+    pass += 1;
     return {
-      output: ReviewOutputSchema.parse({
-        findings,
-        ledger:
-          pass === 1
-            ? [
-                { hunkId: "G01-H01", verdict: "findings", reason: "", areas: ["logic"] },
-                { hunkId: "G01-H02", verdict: "sound", reason: "Totals sum.", areas: ["logic"] },
-              ]
-            : [],
-      }),
+      output: ReviewOutputSchema.parse({ findings, ledger }),
       model: request.model ?? "claude",
       sessionId: "session",
       tokens: { in: 1, out: 1 },
@@ -70,22 +77,41 @@ function reviewer(passes: unknown[][], prompts: string[], models: string[]): Ven
   } as unknown as VendorAdapter;
 }
 
-async function find(passes: unknown[][], request: Record<string, unknown> = {}) {
+async function find(
+  passes: unknown[][],
+  request: Record<string, unknown> = {},
+  options: { group?: FileGroup; ledgers?: unknown[][] } = {},
+) {
   const prompts: string[] = [];
   const models: string[] = [];
+  const requests: AdapterRequest[] = [];
   const made = await makeRun({
-    adapters: { claude: reviewer(passes, prompts, models) },
+    adapters: { claude: reviewer(passes, prompts, models, requests, options.ledgers) },
     request: { thoroughShape: "lean", modelTier: "auto", ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;
   ctx.state.roles.reviewer = ["claude"];
-  const out = await runFind(ctx, [group]);
-  const record = JSON.parse(
-    readFileSync(ctx.store.path("rounds/1/calls/find-G01-claude.json"), "utf8"),
-  ) as { tier?: { tier: string } };
-  return { prompts, out, ctx, tier: record.tier?.tier };
+  const out = await runFind(ctx, [options.group ?? group]);
+  const tierOf = (key: string) =>
+    (
+      JSON.parse(readFileSync(ctx.store.path(`rounds/1/calls/${key}.json`), "utf8")) as {
+        tier?: { tier: string };
+      }
+    ).tier?.tier;
+  return { prompts, requests, out, ctx, tier: tierOf("find-G01-claude"), tierOf };
 }
+
+/** A group of only tests, which a yield rule once held to the medium tier. */
+const testsGroup: FileGroup = {
+  ...group,
+  files: ["test/orders.test.ts"],
+  hunks: [
+    { id: "G01-H01", file: "test/orders.test.ts", start: 1, end: 5 },
+    { id: "G01-H02", file: "test/orders.test.ts", start: 20, end: 30 },
+  ],
+  tierReason: "test/orders.test.ts: a test",
+};
 
 describe("the find stage of a lean thorough run", () => {
   it("gives the reviewer the checklist prompt on the large tier when the request names neither", async () => {
@@ -93,6 +119,53 @@ describe("the find stage of a lean thorough run", () => {
     expect(ctx.state.request.finderTemplate).toBe("checklist");
     expect(prompts[0]).toContain("## Checklist");
     expect(tier).toBe("large");
+  });
+
+  it("gives a group of only tests the large tier, first pass and continuations alike", async () => {
+    const testFlaw = { ...flaw("Test asserts the wrong total"), file: "test/orders.test.ts" };
+    const { tierOf, prompts } = await find(
+      [[testFlaw], [{ ...testFlaw, title: "Second distinct flaw" }]],
+      {},
+      { group: testsGroup },
+    );
+    expect(prompts.length).toBeGreaterThan(1);
+    expect(tierOf("find-G01-claude")).toBe("large");
+    expect(tierOf("find-G01-claude-more1")).toBe("large");
+  });
+
+  it("has every checklist reviewer call's answer schema require the areas of each ledger entry", async () => {
+    const { requests } = await find([[flaw("Empty cart totals NaN")], []]);
+    expect(requests.length).toBeGreaterThan(1);
+    for (const r of requests) {
+      const json = r.output?.json as {
+        properties: { ledger: { items: { required: string[] } } };
+      };
+      expect(json.properties.ledger.items.required).toContain("areas");
+    }
+  });
+
+  it("asks once for the areas of a sound code hunk whose entry states none", async () => {
+    const noAreas = [
+      { hunkId: "G01-H01", verdict: "sound", reason: "Fine." },
+      { hunkId: "G01-H02", verdict: "sound", reason: "Totals sum.", areas: ["logic"] },
+    ];
+    const { prompts, out } = await find([[], [], []], {}, {
+      ledgers: [noAreas, [{ hunkId: "G01-H01", verdict: "sound", reason: "Fine.", areas: ["input"] }]],
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("G01-H01");
+    expect(prompts[1]).not.toContain("G01-H02");
+    expect(prompts[1]).toMatch(/areas/);
+    expect(out.tasks[0]?.ledger.entries.map((e) => e.areas)).toEqual([["input"], ["logic"]]);
+  });
+
+  it("asks only once when the answer still states no areas", async () => {
+    const noAreas = [
+      { hunkId: "G01-H01", verdict: "sound", reason: "Fine." },
+      { hunkId: "G01-H02", verdict: "sound", reason: "Totals sum." },
+    ];
+    const { prompts } = await find([[], [], []], {}, { ledgers: [noAreas, noAreas, noAreas] });
+    expect(prompts).toHaveLength(2);
   });
 
   it("keeps a tier and a template the request names", async () => {

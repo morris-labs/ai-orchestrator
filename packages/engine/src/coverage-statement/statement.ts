@@ -3,6 +3,7 @@
 // person reads what the run did instead of a bare "clean". See "Coverage
 // statement" in the `docs/review-pipeline.md` file.
 import {
+  isLeanThorough,
   thoroughShape,
   evidenceKindOf,
   finderTemplate,
@@ -23,8 +24,7 @@ import {
   type RunTask,
   type StopReason,
 } from "@aio/contracts";
-import { fileKind } from "../group/classify.js";
-import { isLockfile } from "../group/symbols.js";
+import { holdsCode } from "../ledger/ledger.js";
 import { matchesAny, matchesGlob } from "../policy/glob.js";
 import type { FindOutput } from "../state/steps.js";
 import { WHOLE_PROJECT_EXCLUDES } from "@aio/contracts";
@@ -301,11 +301,6 @@ function roundCoverage(records: CoverageRecords, round: CoverageRoundRecords): C
   };
 }
 
-/** A hunk of a file that holds code, not prose or a lockfile, so a sound verdict names an area. */
-function holdsCode(file: string): boolean {
-  return fileKind(file) !== "doc" && !isLockfile(file);
-}
-
 /**
  * The review areas of a round under the checklist template: for each area,
  * the hunks a reviewer listed it for, the findings reviewers raised in it,
@@ -478,7 +473,8 @@ function skippedOf(
     if (question) {
       out.push({
         kind: "yield_rule",
-        reason: `${plural(question.groups, "group")} of only tests, config, or docs${at} got one focused question at the medium tier at most, not the full brief (yield rules).`,
+        // A lean thorough run keeps its reviewer tier for these groups.
+        reason: `${plural(question.groups, "group")} of only tests, config, or docs${at} got one focused question${isLeanThorough(state.request) ? "" : " at the medium tier at most"}, not the full brief (yield rules).`,
       });
     }
     if (r.continuations.skipped > 0) {
