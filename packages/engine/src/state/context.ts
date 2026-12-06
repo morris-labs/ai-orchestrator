@@ -31,11 +31,13 @@ import {
   type EngineDeps,
   type EventDraft,
   type RoleTimeouts,
+  type RoleTurnCaps,
 } from "../core.js";
 import {
   AgentCalls,
   chooseTierModel,
   reviewTimeouts,
+  reviewTurnCaps,
   type AgentCallHost,
   type AgentCallSpec,
   type AgentOutcome,
@@ -115,6 +117,10 @@ export class RunContext {
   get timeouts(): RoleTimeouts {
     return reviewTimeouts(this.policy, this.deps.timeouts);
   }
+  /** The turn cap of each role's calls: the policy's `calls.maxTurns`, then the engine's. */
+  get turnCaps(): RoleTurnCaps {
+    return reviewTurnCaps(this.policy, this.deps.maxTurns);
+  }
   /** The shared agent-call core, with this run as its host. */
   readonly agents: AgentCalls;
   /** Engine-only policy settings, such as the comment authors to trust. */
@@ -174,6 +180,7 @@ export class RunContext {
       model: (vendor, tier, role) =>
         chooseCallModel(this.deps.models, this.policy.tierModels, vendor, tier, role),
       timeoutMs: (role) => this.timeouts[role],
+      maxTurns: (role) => this.turnCaps[role],
     };
     return {
       id: this.state.id,

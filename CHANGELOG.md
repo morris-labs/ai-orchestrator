@@ -21,6 +21,13 @@ section's heading must have the form `## [X.Y.Z]`.
   versions, and prompt kinds that differ.
 - The engine writes an `engine-version.json` file to each run folder with the
   engine version and content hash that started the run.
+- Each Claude call in a review run has a turn cap per role, which the
+  policy's `calls.maxTurns` can change: 100 turns for a reviewer, 50 for a
+  disprover or a confirmer, 200 for a fixer, and 150 for a sweeper, well
+  above the 99th percentile of real calls. A call that reaches its cap fails
+  as a call that hit a limit: the engine records the cap on the failed
+  call, retries it once with a note that asks for a short answer, and fails
+  the stage if the retry fails too. Codex and Copilot have no turn cap.
 
 ### Fixed
 

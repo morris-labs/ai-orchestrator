@@ -84,6 +84,7 @@ export function toCliRequest(
     tools: request.toolPolicy,
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,
+    ...(request.maxTurns !== undefined ? { maxTurns: request.maxTurns } : {}),
     ...(request.model !== undefined ? { model: request.model } : {}),
     ...(request.effort !== undefined ? { effort: request.effort } : {}),
     ...(request.signal !== undefined ? { signal: request.signal } : {}),

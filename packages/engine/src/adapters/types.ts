@@ -76,7 +76,10 @@ export interface CliRequest<T = unknown> {
   jsonSchema?: Record<string, unknown>;
   /** Claude only: the most the call may spend, in US dollars. */
   maxBudgetUsd?: number;
-  /** Claude only: the most agent turns the call may take. */
+  /**
+   * The most model turns the call may take. Claude only: Codex and Copilot
+   * have no such cap. A call that reaches it fails with `turn_limit`.
+   */
   maxTurns?: number;
   /** Cancels the call; the process is killed. */
   signal?: AbortSignal;
@@ -168,6 +171,8 @@ export type AdapterErrorKind =
   | "timeout"
   /** The vendor stopped the answer at the model's output limit, such as Codex's `max_output_tokens`. */
   | "output_limit"
+  /** The CLI stopped the call at its turn cap (`maxTurns`), such as Claude Code's `error_max_turns`. */
+  | "turn_limit"
   | "cancelled"
   | "output"
   | "process"

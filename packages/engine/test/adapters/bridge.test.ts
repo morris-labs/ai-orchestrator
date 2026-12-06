@@ -40,6 +40,11 @@ describe("toCliRequest", () => {
     expect("sessionId" in req).toBe(false);
   });
 
+  it("passes the call's turn cap on, and none when the call has none", () => {
+    expect(toCliRequest("verify", { ...base, maxTurns: 50 }).maxTurns).toBe(50);
+    expect("maxTurns" in toCliRequest("verify", base)).toBe(false);
+  });
+
   it("passes the team chat attachment on, and none when the call has none", () => {
     const team = { server: "aio_team", url: "http://127.0.0.1:1/mcp", token: "t", tools: ["x"] };
     expect(toCliRequest("fix", { ...base, team }).team).toBe(team);

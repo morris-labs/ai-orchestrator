@@ -467,6 +467,17 @@ export class ClaudeAdapter extends CliAdapter {
           },
         );
       }
+      // A call that reached its turn cap stopped before it answered, which
+      // the engine records and retries as a call that hit a limit.
+      if (res?.subtype === "error_max_turns" || res?.terminal_reason === "max_turns") {
+        const cap = req.maxTurns !== undefined ? `its turn cap of ${req.maxTurns}` : "its turn cap";
+        throw new AdapterError(
+          "claude",
+          "turn_limit",
+          `The Claude call stopped at ${cap} (error_max_turns) before it answered.`,
+          { exitCode, raw: stdout, sessionId },
+        );
+      }
       // Sign-in failures come from the same channels; a failed turn's text is
       // the model's, and a review of auth code says "401 Unauthorized" there.
       const auth = summary.apiError === "authentication_failed" || AUTH_PATTERN.test(errorText);

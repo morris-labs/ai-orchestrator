@@ -94,6 +94,11 @@ export interface AdapterRequest {
   /** With `toolPolicy` `confined`: folders that the agent must not read. */
   hiddenDirs?: string[];
   timeoutMs: number;
+  /**
+   * The most model turns the call can take, where the vendor's CLI has such
+   * a cap. Absent, the caller's routing gives the role's cap, if any.
+   */
+  maxTurns?: number;
   /** A model name for the vendor's CLI, or absent for the vendor's default. */
   model?: string;
   /** The reasoning effort, or absent for the vendor's default. */
@@ -553,6 +558,24 @@ export const DEFAULT_TIMEOUTS: RoleTimeouts = {
   sweeper: 10 * 60_000,
 };
 
+/** The most model turns that one call of each review run role can take. */
+export type RoleTurnCaps = Record<keyof RoleTimeouts, number>;
+
+/**
+ * The engine's turn caps, set well above the turns that real calls took:
+ * across 2,245 Claude calls in 47 review runs, the 99th percentile was 22
+ * turns for a reviewer, 10 for a disprover, 7 for a confirmer, 46 for a
+ * fixer, and 57 for a sweeper. A cap stops a call that loops, not one that
+ * works.
+ */
+export const DEFAULT_TURN_CAPS: RoleTurnCaps = {
+  reviewer: 100,
+  disprover: 50,
+  confirmer: 50,
+  fixer: 200,
+  sweeper: 150,
+};
+
 export interface EngineDeps {
   adapters: AdapterSet;
   broker: LeaseBroker;
@@ -567,6 +590,8 @@ export interface EngineDeps {
   /** Ceilings attached to usage samples. Defaults to `DEFAULT_CEILINGS`. */
   ceilings?: Ceilings;
   timeouts?: Partial<RoleTimeouts>;
+  /** Turn caps per review run role over `DEFAULT_TURN_CAPS`. The policy's `calls.maxTurns` wins. */
+  maxTurns?: Partial<RoleTurnCaps>;
   /** Model per vendor, or absent for each CLI's default. Refused when it names a blocked model. */
   models?: Partial<Record<Vendor, string>>;
   /** Container name for `RunState.container`. */

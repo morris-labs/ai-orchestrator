@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FindingInputSchema, type Finding, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
-import type { AdapterRequest, VendorAdapter } from "../../src/core.js";
+import { DEFAULT_TURN_CAPS, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
 import { verifyPending } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
@@ -82,6 +82,25 @@ async function verify(repo?: string, tests: string[] = [], setup: string[] = [])
   await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
   return { ctx, requests };
 }
+
+describe("a disprover's turn cap", () => {
+  it("is the engine's default for the role unless the policy sets one", async () => {
+    const { requests } = await verify();
+    expect(requests[0]?.maxTurns).toBe(DEFAULT_TURN_CAPS.disprover);
+
+    const capped: AdapterRequest[] = [];
+    const { ctx } = await makeRun({
+      adapters: { claude: disprover(capped) },
+      request: { thoroughShape: "lean", singleVendor: "claude" },
+    });
+    ctx.policy = { ...ctx.policy, calls: { timeoutMinutes: {}, maxTurns: { disprover: 12 } } };
+    ctx.state.round = 1;
+    ctx.findings = [finding(ctx.state.id)];
+    await ctx.store.saveGroups([], 1);
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(capped[0]?.maxTurns).toBe(12);
+  });
+});
 
 describe("a disprover's environment", () => {
   it("may run its own script in the scratch directory with a script interpreter", async () => {

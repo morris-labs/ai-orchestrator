@@ -151,10 +151,11 @@ export interface FailedCallRecord {
   step?: string;
   outcome: "error" | "timeout" | "limited" | "cancelled";
   /**
-   * The limit the call stopped at: its time limit, or the model's output
-   * limit. The next call under the same key asks for a short answer.
+   * The limit the call stopped at: its time limit, the model's output
+   * limit, or its turn cap. The next call under the same key asks for a
+   * short answer.
    */
-  cap?: "time" | "output";
+  cap?: "time" | "output" | "turns";
   error: string;
   tokens: { in: number; out: number; fresh?: number; cacheWrite?: number; cacheRead?: number };
   elapsedMs: number;
@@ -236,6 +237,11 @@ export interface CallRouting {
   ): { model: string | undefined; note: string | null };
   /** The timeout for a call in `role` that names none. */
   timeoutMs(role: AgentRole): number;
+  /**
+   * The turn cap for a call in `role` that names none, or `undefined` for
+   * no cap. Absent means no call gets a cap.
+   */
+  maxTurns?(role: AgentRole): number | undefined;
 }
 
 /** The state of one call, for a caller that keeps a task list. */
