@@ -10,11 +10,25 @@ import {
   SEVERITY_FIELD_GUIDE,
   SEVERITY_TABLE,
   type Finding,
+  type FinderTemplate,
   type Hunk,
   type RunIntent,
   type Severity,
 } from "@aio/contracts";
 import type { FindingsLogEntry } from "../merge/merge.js";
+import {
+  CHECKLIST_CONTINUATION,
+  CHECKLIST_EFFORT,
+  CHECKLIST_FIELD_RULE,
+  CHECKLIST_FLOW_METHOD,
+  CHECKLIST_GROUP_METHOD,
+  CHECKLIST_REPORT_RULES,
+  CHECKLIST_SCOPE,
+  checklistAreas,
+  checklistLedgerText,
+  checklistLines,
+  severityFieldLines,
+} from "./checklist.js";
 import type { YieldKind } from "../state/yield.js";
 import {
   CLUSTER_OUTPUT_JSON_SCHEMA,
@@ -29,6 +43,7 @@ import {
   TERSE_SWEEP_SCHEMA,
   TERSE_VERIFY_BATCH_SCHEMA,
   TERSE_VERIFY_SCHEMA,
+  checklistReviewSchema,
   jsonInstruction,
   terseJsonInstruction,
 } from "./schema.js";
@@ -321,6 +336,12 @@ export interface FinderPromptInput {
    * brief. Absent for every other reviewer.
    */
   question?: readonly YieldKind[];
+  /**
+   * The run's finder template (`finderTemplate`). `checklist` gives a file
+   * group or flow reviewer at the `standard` depth the checklist prompt.
+   * Absent means `current`.
+   */
+  template?: FinderTemplate;
 }
 
 /** The focused question for each kind of low-yield file. */
@@ -513,8 +534,68 @@ function introducedRule(range: RangeInfo): string {
     : "Set `introduced` to false when the flaw already exists in the base version.";
 }
 
+/**
+ * The finder prompt of the checklist template (`finderTemplate:
+ * "checklist"`): the static part first (scope, method, checklist, report
+ * rules, severity fields, and ledger), then the per-call part.
+ */
+function checklistFinderPrompt(input: FinderPromptInput): string {
+  const flow = input.flow !== undefined;
+  const areas = checklistAreas(flow);
+  const review = input.range.wholeProject
+    ? `Review ${finderScope(input)} in round ${input.round} of the project at ${input.range.tipSha} in ${input.range.repoPath}.`
+    : `Review ${finderScope(input)} in round ${input.round}: ${input.range.baseSha}..${input.range.tipSha} in ${input.range.repoPath}.`;
+  return join([
+    `${CHECKLIST_SCOPE}\n`,
+    section(
+      "Method",
+      `${flow ? CHECKLIST_FLOW_METHOD : CHECKLIST_GROUP_METHOD}\n\n${CHECKLIST_EFFORT}`,
+    ),
+    section("Checklist", checklistLines(areas).join("\n")),
+    section(
+      "Report",
+      [
+        ...CHECKLIST_REPORT_RULES,
+        introducedRule(input.range),
+        INTENT_RANK_RULE,
+        FINDER_INTENT_RULE,
+        TERSE_RULE,
+      ]
+        .map((r) => `- ${r}`)
+        .join("\n"),
+    ),
+    section("Severity fields", [...severityFieldLines(), "", CHECKLIST_FIELD_RULE].join("\n")),
+    section("Ledger", checklistLedgerText(flow)),
+    section(
+      "This review",
+      [
+        review,
+        input.fixDiffOnly
+          ? "The diff holds only what the fixer changed after the last review. Check those changes, not the rest of the branch."
+          : "",
+      ].join("\n"),
+    ),
+    input.flow
+      ? section(
+          `Flow: ${input.flow.title}`,
+          `${input.flow.brief}\n\nFiles of the flow:\n${input.files.map((f) => `- ${f}`).join("\n")}`,
+        )
+      : "",
+    intentSection(input.intent),
+    section("Hunks", hunkList(input.hunks)),
+    section(
+      "Closed findings",
+      `Report one again only if the flaw remains after its fix.\n\n${formatFindingsLog(input.findingsLog, true)}`,
+    ),
+    section("Repository policy", input.policySection),
+    diffSection(input),
+    terseJsonInstruction(checklistReviewSchema(areas)),
+  ]);
+}
+
 /** The finder prompt at the `standard` depth. */
 function terseFinderPrompt(input: FinderPromptInput): string {
+  if (input.template === "checklist" && !input.question) return checklistFinderPrompt(input);
   const scope = finderScope(input);
   return join([
     input.range.wholeProject
@@ -557,10 +638,23 @@ export interface ContinuationPromptInput {
   standard?: boolean;
   /** The focused questions of a low-yield group's reviewer (`FinderPromptInput.question`). */
   question?: readonly YieldKind[];
+  /** The run's finder template; `checklist` drops the P1 and P2 cutoff. */
+  template?: FinderTemplate;
+  /** The reviewer's areas under the checklist template: all of them, or a flow's. */
+  areas?: readonly string[];
 }
 
 /** Resumes the same reviewer to drain what it hasn't reported yet. */
 export function continuationPrompt(input: ContinuationPromptInput): string {
+  if (input.standard && input.template === "checklist" && !input.question) {
+    return join([
+      CHECKLIST_CONTINUATION,
+      TERSE_RULE,
+      "Already reported:",
+      input.reported.length > 0 ? input.reported.map((t) => `- ${t}`).join("\n") : "- (nothing)",
+      terseJsonInstruction(checklistReviewSchema(input.areas ?? checklistAreas(false))),
+    ]);
+  }
   if (input.standard) {
     return join([
       "Keep reviewing. List findings the severity table ranks P1 or P2 that aren't on your list yet; empty `findings` only when none remain. Repeat ledger entries only for changed verdicts.",

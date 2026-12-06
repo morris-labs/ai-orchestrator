@@ -175,6 +175,13 @@ export interface CallCache {
    * Optional: without it, only a retry within the same call knows.
    */
   failures?(key: string): Promise<FailedCallRecord[]>;
+  /**
+   * Keeps the rendered prompt that a call under `key` sends, just before the
+   * call starts, so that a person can read what was sent. A retry replaces
+   * it. Optional: a caller without one keeps no prompt. A failure to keep it
+   * never fails the call.
+   */
+  prompt?(key: string, text: string): Promise<void>;
 }
 
 /** How the caller shows a wait for a limit, a ceiling, or a person's pause. */

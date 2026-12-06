@@ -25,6 +25,7 @@ import {
   RunIntentSchema,
   RunStopAfterSchema,
 } from "./runs.js";
+import { FinderTemplateSchema } from "./review-areas.js";
 
 /** Where the server mounts a container's broker directory, read-only. */
 export const BROKER_MOUNT = "/run/aio-broker";
@@ -189,6 +190,8 @@ export const BrokerReviewStartRequestSchema = z
     stopAfter: RunStopAfterSchema.optional(),
     /** The run's `intent`: what the change is meant to do. */
     intent: RunIntentSchema.optional(),
+    /** The run's `finderTemplate`: the prompt that its reviewers get. */
+    finderTemplate: FinderTemplateSchema.optional(),
   })
   .strict();
 export type BrokerReviewStartRequest = z.infer<typeof BrokerReviewStartRequestSchema>;
@@ -354,6 +357,8 @@ export const BrokerDriveReviewStartRequestSchema = z
     stopAfter: RunStopAfterSchema.optional(),
     /** The run's `intent`: what the change is meant to do. */
     intent: RunIntentSchema.optional(),
+    /** The run's `finderTemplate`: the prompt that its reviewers get. */
+    finderTemplate: FinderTemplateSchema.optional(),
   })
   .strict();
 export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStartRequestSchema>;

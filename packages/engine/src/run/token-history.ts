@@ -92,7 +92,8 @@ async function measure(runId: string, dir: string): Promise<RunTokenSample | nul
   const kinds = new Map<Vendor, Kinds>();
   for (const round of await listDir(join(dir, "rounds"))) {
     const callsDir = join(dir, "rounds", round, "calls");
-    for (const name of await listDir(callsDir)) {
+    // The folder also holds each call's prompt as text; only `.json` files are records.
+    for (const name of (await listDir(callsDir)).filter((n) => n.endsWith(".json"))) {
       const call = (await readJson(join(callsDir, name))) as StoredCall | null;
       if (!call?.tokens) continue;
       calls += 1;

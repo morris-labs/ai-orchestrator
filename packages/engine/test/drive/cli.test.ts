@@ -263,6 +263,20 @@ describe("parseDriveArgs", () => {
     expect(
       parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--intent-pr"]),
     ).toMatchObject({ request: { intent: { source: "pull_request" } } });
+    expect(
+      parseDriveArgs([
+        "review",
+        "start",
+        GRANTED,
+        "--box",
+        TARGET,
+        "--finder-template",
+        "checklist",
+      ]),
+    ).toMatchObject({ request: { finderTemplate: "checklist" } });
+    expect(() =>
+      parseDriveArgs(["review", "start", GRANTED, "--box", TARGET, "--finder-template", "x"]),
+    ).toThrow(/--finder-template takes current or checklist/);
     expect(parseDriveArgs(["review", "start", GRANTED, "--box", TARGET])).toMatchObject({
       request: { projectId: GRANTED, targetBox: TARGET },
       wait: false,

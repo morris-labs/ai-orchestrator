@@ -6,6 +6,7 @@ export * from "./findings.js";
 export * from "./coverage.js";
 export * from "./severity.js";
 export * from "./yield.js";
+export * from "./review-areas.js";
 export * from "./runs.js";
 export * from "./tasks.js";
 export * from "./build-events.js";

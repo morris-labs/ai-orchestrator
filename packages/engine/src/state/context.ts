@@ -152,6 +152,9 @@ export class RunContext {
       read: async <T>(key: string) =>
         (await this.store.readJson<AgentOutcome<T>>(this.callFile(key))) ?? null,
       write: (key, outcome) => this.store.writeJson(this.callFile(key), outcome),
+      // Beside the call's record, as text that no reader of `.json` files picks up.
+      prompt: (key, text) =>
+        this.store.writeText(this.callFile(key).replace(/\.json$/, ".prompt.txt"), text),
     };
     const build = this.state.request.build;
     const routing: CallRouting = {

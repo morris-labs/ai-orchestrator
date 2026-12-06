@@ -11,6 +11,7 @@ import {
   evidenceKindOf,
   resolveReviewEffort,
   runDepth,
+  finderTemplate,
   taskLabel,
   waitsForPerson,
   yieldRules,
@@ -52,6 +53,7 @@ import {
 import { enclosingSymbol, fingerprint } from "../merge/fingerprint.js";
 import { findingsLog, mergeCandidates, type Candidate, type MergeResult } from "../merge/merge.js";
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
+import { checklistAreas } from "../prompts/checklist.js";
 import {
   batchDisproverPrompt,
   clusterPrompt,
@@ -592,6 +594,10 @@ async function runReviewTask(
   const repoPath = await readOnlyRepo(ctx);
   // A low-yield group's reviewer answers focused questions (yield rules).
   const question = focusedKinds(ctx, group, flow);
+  // The checklist template applies to file group and flow reviewers at the
+  // standard depth; a focused-question group keeps its own prompt.
+  const checklist = standard && !question && finderTemplate(ctx.state.request) === "checklist";
+  const areas = checklist ? checklistAreas(flow !== undefined) : undefined;
   const promptInput = {
     range: { ...reviewRange.promptRange, repoPath },
     round: ctx.round,
@@ -607,6 +613,7 @@ async function runReviewTask(
     ...(flow ? { flow: { title: flow.review.title, brief: flow.review.brief } } : {}),
     intent: ctx.state.request.intent,
     ...(question ? { question } : {}),
+    ...(checklist ? { template: "checklist" as const } : {}),
   };
   let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
@@ -638,7 +645,7 @@ async function runReviewTask(
   const collected: VendorFinding[] = [...first.output.findings];
   const seen = new Set(collected.map(dedupeKey));
   let ledger = recordVerdicts(
-    newLedger(task.groupId, hunks),
+    newLedger(task.groupId, hunks, { areas: checklist }),
     hunks,
     label,
     first.output.ledger,
@@ -711,6 +718,7 @@ async function runReviewTask(
         reported: collected.map((f) => f.title),
         standard,
         ...(question ? { question } : {}),
+        ...(areas ? { template: "checklist" as const, areas } : {}),
       });
       const out = await ctx.callAgent<ReviewOutput>({
         ...base,
@@ -732,7 +740,12 @@ async function runReviewTask(
       if (continuation) continuation.calls += 1;
       keepTier(out);
       const fresh = absorb(out.output);
-      if (!fresh.some((f) => f.severity === "P1" || f.severity === "P2")) break;
+      // Under the checklist template a reviewer reports P3 findings too, so
+      // it continues while a continuation finds one.
+      const counts = checklist
+        ? (f: VendorFinding) => f.severity !== "nit"
+        : (f: VendorFinding) => f.severity === "P1" || f.severity === "P2";
+      if (!fresh.some(counts)) break;
     }
   }
   return {
@@ -2073,11 +2086,15 @@ const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 /**
  * Asks one read-only call which unchecked P3 findings below the floor are real
  * and worth fixing. Those become confirmed and go to the fixer; the rest stay
- * pending and labeled. Only `standard` runs that fix do this, and a failed call
- * leaves the labels and the run as they were. Returns the number selected.
+ * pending and labeled. Only `standard` runs do this: runs that fix, and
+ * read-only runs under the checklist finder template, whose reviewers report
+ * P3 findings. A failed call leaves the labels and the run as they were.
+ * Returns the number selected.
  */
 export async function triageBelowFloor(ctx: RunContext): Promise<number> {
-  if (ctx.state.request.readOnly || runDepth(ctx.state.request) !== "standard") return 0;
+  const request = ctx.state.request;
+  if (runDepth(request) !== "standard") return 0;
+  if (request.readOnly && finderTemplate(request) !== "checklist") return 0;
   const triaged = new Set(ctx.eng.triaged);
   // A cluster member follows its representative's triage, so the call reads
   // only representatives.
@@ -2175,7 +2192,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   ).length;
   await addNotice(
     ctx,
-    `A triage call read ${ids.length} P3 ${ids.length === 1 ? "finding" : "findings"} below the verification floor and sent ${selected} to the fixer.`,
+    `A triage call read ${ids.length} P3 ${ids.length === 1 ? "finding" : "findings"} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}.`,
   );
   return selected;
 }

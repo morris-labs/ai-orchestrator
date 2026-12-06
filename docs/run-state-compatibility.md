@@ -60,6 +60,18 @@ can carry an `environmentError` field. An engine that knows only version 7
 refuses a version 8 run, so it can't strip the evidence kinds from its
 findings.
 
+Version 9 adds the request's `finderTemplate` field. A run saved earlier
+has no template and loads with the `current` one, so it resumes with the
+reviewer prompt it started with. Under the `checklist` template, each ledger
+entry in a round's `find.json` and `ledger.json` files carries an `areas`
+field; it's optional, so older files load unchanged. An engine that knows
+only version 8 refuses a version 9 run, so it can't resume a checklist run
+with the current template and mix two prompts in one run.
+
+Each agent call's rendered prompt goes to a `rounds/N/calls/KEY.prompt.txt`
+file beside the call's record. Readers of the `calls` folder read only its
+`.json` files, so the prompt files change no saved format.
+
 The cluster step before verify adds the `clusters`, `clustered`, `split`, and
 `answeredBy` fields to a round's `verify-batches.json` and
 `sweep-verify-batches.json` files, and records each member's representative

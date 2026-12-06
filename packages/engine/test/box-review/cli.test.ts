@@ -6,7 +6,12 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RunRequestSchema, type Finding, type RunState } from "@aio/contracts";
-import { boxReviewMain, formatResult, parseBoxReviewArgs } from "../../src/box-review/cli.js";
+import {
+  BOX_REVIEW_USAGE,
+  boxReviewMain,
+  formatResult,
+  parseBoxReviewArgs,
+} from "../../src/box-review/cli.js";
 import { tempDir } from "../tmp.js";
 import { coverageStatement } from "../api/fixtures.js";
 
@@ -225,8 +230,17 @@ describe("parseBoxReviewArgs", () => {
     );
   });
 
+  it("reads the finder template, and leaves it out when none is given", () => {
+    expect(parseBoxReviewArgs(["start", "--finder-template", "checklist"])).toMatchObject({
+      request: { finderTemplate: "checklist" },
+    });
+    expect(parseBoxReviewArgs(["start"])).not.toHaveProperty("request.finderTemplate");
+    expect(BOX_REVIEW_USAGE).toContain("--finder-template");
+  });
+
   it.each([
     [[]],
+    [["start", "--finder-template", "fancy"]],
     [["start", "--depth", "deep"]],
     [["start", "--vendor", "gemini"]],
     [["start", "--budget-calls", "0"]],

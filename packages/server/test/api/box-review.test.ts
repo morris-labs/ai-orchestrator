@@ -164,6 +164,16 @@ describe("box review through the broker", () => {
     expect(created(h.engine)[0]!.input.body).toMatchObject({ intent });
   });
 
+  it("passes the finder template to the run", async () => {
+    const { h, socket } = await setup();
+    const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {
+      boxId: box.id,
+      finderTemplate: "checklist",
+    });
+    expect(res.status).toBe(201);
+    expect(created(h.engine)[0]!.input.body).toMatchObject({ finderTemplate: "checklist" });
+  });
+
   it("refuses another branch", async () => {
     const { h, socket } = await setup();
     const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {

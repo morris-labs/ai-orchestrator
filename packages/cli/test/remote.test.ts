@@ -291,6 +291,23 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).not.toHaveProperty("intent");
   });
 
+  it("sends the finder template to a server that forwards it, and refuses an older one", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--finder-template", "checklist"])).toBe(2);
+    expect(err).toContain("too old to set --finder-template");
+    expect(calls()).toEqual([]);
+    expect(await cli([...args, "--finder-template", "fancy"])).toBe(2);
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.finder-template.v1"] }] },
+    });
+    expect(await cli([...args, "--finder-template", "checklist"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ finderTemplate: "checklist" });
+    // The default needs no capability, and the request leaves the field out.
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("finderTemplate");
+  });
+
   it("refuses two intent sources, an empty file, and a server too old for intent", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];

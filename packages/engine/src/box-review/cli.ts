@@ -12,6 +12,7 @@ import {
   evidenceKindText,
   stopReasonText,
   runIntentFromFlags,
+  FinderTemplateSchema,
   ProfileSchema,
   RunDepthSchema,
   RunStopAfterSchema,
@@ -19,6 +20,7 @@ import {
   type BrokerReviewRunResponse,
   type BrokerReviewStartRequest,
   type Finding,
+  type FinderTemplate,
   type RunBudget,
   type RunIntent,
   type RunState,
@@ -32,7 +34,7 @@ export const BOX_REVIEW_USAGE = `Usage:
                        [--budget-tokens N] [--budget-calls N]
                        [--budget-minutes N] [--stop-after STAGE]
                        [--intent TEXT | --intent-file FILE | --intent-pr]
-                       [--no-wait] [--json]
+                       [--finder-template TEMPLATE] [--no-wait] [--json]
   aio-box-review status RUN_ID [--wait] [--json]
   aio-box-review help
 
@@ -73,6 +75,12 @@ Options:
                     Read the statement of intent from FILE.
   --intent-pr       Use the open pull request's title and description as
                     the statement of intent.
+  --finder-template TEMPLATE
+                    current (the default) or checklist: the prompt that
+                    file group and flow reviewers get at the standard
+                    depth. checklist asks the questions of a checklist of
+                    review areas and reports every flaw with a failure
+                    case, with no P1 and P2 cutoff.
   --no-wait         Print the run's ID and return without waiting.
   --json            Print the run and its findings as JSON.
 
@@ -158,6 +166,7 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
       if (!parsed.success) throw new Error(`--vendor takes claude, codex, or copilot, not ${v}.`);
       request.vendor = parsed.data;
     } else if (first === "start" && budgetArg(request, arg, value)) continue;
+    else if (first === "start" && finderTemplateArg(request, arg, value)) continue;
     else if (first === "start" && intentArg(intent, arg, value)) continue;
     else if (arg.startsWith("--")) throw new Error(`${first} doesn't take ${arg}.`);
     else positional.push(arg);
@@ -261,6 +270,25 @@ export function budgetArg(
   const parsed = RunStopAfterSchema.safeParse(v);
   if (!parsed.success) throw new Error(`--stop-after takes find or verify, not ${v}.`);
   request.stopAfter = parsed.data;
+  return true;
+}
+
+/**
+ * Reads `--finder-template TEMPLATE` into `request`. Returns false for any
+ * other option. `aio-drive review start` takes it too.
+ */
+export function finderTemplateArg(
+  request: { finderTemplate?: FinderTemplate },
+  arg: string,
+  value: () => string,
+): boolean {
+  if (arg !== "--finder-template") return false;
+  const v = value();
+  const parsed = FinderTemplateSchema.safeParse(v);
+  if (!parsed.success) {
+    throw new Error(`--finder-template takes current or checklist, not ${v}.`);
+  }
+  request.finderTemplate = parsed.data;
   return true;
 }
 
