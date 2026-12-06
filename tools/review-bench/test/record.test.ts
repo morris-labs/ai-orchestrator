@@ -163,7 +163,7 @@ describe("buildRecord", () => {
         {
           key: "verify-F-0001",
           role: "disprover",
-          time: "2026-01-05T10:30:00.000Z",
+          time: "2026-01-05T10:12:00.000Z",
           tokens: { fresh: 50, cacheWrite: 0, cacheRead: 0, out: 5 },
         },
       ],
@@ -213,7 +213,7 @@ describe("buildRecord", () => {
         outsideKey: 1,
         weightedTokens: 225,
         calls: 2,
-        wallMinutes: 30,
+        wallMinutes: 12,
         evidence: { executed: 1, reading: 1, "static-script": 1 },
       },
       keys: { "K-01": "found", "K-02": "disproved" },

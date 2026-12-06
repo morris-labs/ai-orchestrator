@@ -22,6 +22,14 @@ section's heading must have the form `## [X.Y.Z]`.
 - The engine writes an `engine-version.json` file to each run folder with the
   engine version and content hash that started the run.
 
+### Fixed
+
+- `review-bench` wall minutes leave out each gap of more than 15 minutes
+  between events while no agent call runs, so a run that waited paused, or
+  stopped until someone cancelled it, no longer reports days of wall time.
+- The `review-bench` README gives the `t4-pipeline` key's 14 entries and the
+  reference score against them.
+
 ## [3.18.4] - 2026-12-06
 
 ### Fixed

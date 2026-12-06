@@ -25,6 +25,8 @@ export interface FixtureCall {
   role: "reviewer" | "disprover" | "confirmer" | "fixer" | "sweeper";
   time: string;
   elapsedMs?: number;
+  /** When the call started; adds an `agent.started` event at that time. */
+  startedAt?: string;
   tokens: { fresh: number; cacheWrite: number; cacheRead: number; out: number };
 }
 
@@ -130,8 +132,22 @@ export function makeRun(run: FixtureRun): string {
       JSON.stringify({ type: "agent.started", time: "2026-01-05T10:00:00.000Z", round: 1, ...s }),
     );
   }
-  for (const c of run.calls ?? []) {
+  (run.calls ?? []).forEach((c, i) => {
     const r = c.round ?? 1;
+    const agentId = `RUN-A${i + 1}`;
+    if (c.startedAt) {
+      events.push(
+        JSON.stringify({
+          type: "agent.started",
+          time: c.startedAt,
+          runId: "RUN",
+          agentId,
+          vendor: "claude",
+          role: c.role,
+          round: r,
+        }),
+      );
+    }
     mkdirSync(join(dir, "rounds", String(r), "calls"), { recursive: true });
     writeFileSync(
       join(dir, "rounds", String(r), "calls", `${c.key}.json`),
@@ -142,6 +158,7 @@ export function makeRun(run: FixtureRun): string {
         type: "agent.finished",
         time: c.time,
         runId: "RUN",
+        agentId,
         vendor: "claude",
         role: c.role,
         round: r,
@@ -150,7 +167,7 @@ export function makeRun(run: FixtureRun): string {
         tokens: tokensOf(c),
       }),
     );
-  }
+  });
   writeFileSync(join(dir, "events.jsonl"), events.map((e) => `${e}\n`).join(""));
   return dir;
 }

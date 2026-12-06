@@ -16,7 +16,7 @@ The benchmark has the following cases, in the `cases` folder:
 
 | Case | Repository | Base | Tip | Key entries |
 | :--- | :--- | :--- | :--- | ---: |
-| `t4-pipeline` | T4 household chores app, built by the build pipeline | `6d16c7d7` | `8569c71c` | 15 |
+| `t4-pipeline` | T4 household chores app, built by the build pipeline | `6d16c7d7` | `8569c71c` | 14 |
 | `t4-baseline` | T4 household chores app, built by one agent | `f9008f79` | `b2a65738` | 12 |
 
 Each case folder holds the following files:
@@ -118,8 +118,11 @@ The report gives the following values:
   precision review.
 - **Cost**: weighted tokens, which count a cache read at 0.1 of a fresh input
   token, as the run budget does; calls by role, round, and kind; failed
-  calls; wall minutes from the first event to the last; and the agent calls'
-  own minutes.
+  calls; wall minutes; and the agent calls' own minutes. Wall minutes add up
+  the time between consecutive events, but leave out each gap of more than
+  15 minutes while no agent call runs, such as a pause, a wait for a person,
+  or a stopped run that someone cancels later. A gap that a running call
+  spans counts, however long.
 - **Miss sort**: for a run whose coverage ledger records review areas, which
   runs under the `checklist` finder template do, each missed entry sorted by
   the ledger entries of the hunks that its `match.lines` point to, or of
@@ -143,16 +146,16 @@ The report gives the following values:
 The W5 deep review of `t4-pipeline` (thorough depth, all large tier, verify
 floor `nit`, round 1 plus a cancelled round 2) scores as follows:
 
-- Recall: 10 of 15 entries, 8 of 11 settled entries, 3 of 6 at `P2`.
+- Recall: 10 of 14 entries, all of them settled, 3 of 6 at `P2`.
 - Found: Undo returns 500 after an edit (K-01), Undo restores a stale
   assignee (K-02), and the HEAD request auth bypass (K-04), among others.
 - Disproved: changing N on an after-completion chore (K-06, finding
   F-0201).
-- Missed: K-05, K-11, K-12, and K-13.
+- Missed: K-05, K-11, and K-12.
 - Ranks: one key bug in the final list's top 10. K-01 ranks 70th and K-02
   ranks 103rd of 354, both at `P3`, under the key's `P2`.
 - Cost: 122,457,160 weighted tokens in 869 calls, 96,605,468 of them in
-  round 1.
+  round 1, over 89.1 wall minutes.
 
 ## Record and compare results
 

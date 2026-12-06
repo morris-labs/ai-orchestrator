@@ -210,7 +210,7 @@ describe("scoreRun", () => {
         {
           key: "verify-F-0001",
           role: "disprover",
-          time: "2026-01-01T10:30:00.000Z",
+          time: "2026-01-01T10:20:00.000Z",
           round: 2,
           elapsedMs: 120_000,
           tokens: { fresh: 0, cacheWrite: 800, cacheRead: 0, out: 0 },
@@ -233,8 +233,43 @@ describe("scoreRun", () => {
       "find (flow)": { calls: 1, weightedTokens: 1000 },
       verify: { calls: 1, weightedTokens: 1000 },
     });
-    expect(cost.wallMinutes).toBe(30);
+    expect(cost.wallMinutes).toBe(20);
     expect(cost.agentMinutes).toBe(4);
+  });
+
+  describe("wall minutes", () => {
+    const call = (time: string, startedAt?: string) => ({
+      key: "find-G01-claude",
+      role: "reviewer" as const,
+      time,
+      ...(startedAt ? { startedAt } : {}),
+      tokens: { fresh: 1, cacheWrite: 0, cacheRead: 0, out: 0 },
+    });
+
+    it("leaves out a gap of more than 15 minutes between events while no call runs", async () => {
+      const dir = makeRun({
+        findings: [],
+        calls: [
+          call("2026-01-01T10:00:00.000Z"),
+          call("2026-01-01T10:10:00.000Z"),
+          // The run waited, paused, for most of a day before it went on.
+          call("2026-01-01T22:00:00.000Z"),
+          call("2026-01-01T22:05:00.000Z"),
+        ],
+      });
+      expect((await scoreRun(dir, key)).cost.wallMinutes).toBe(15);
+    });
+
+    it("keeps a long quiet gap while a call runs", async () => {
+      const dir = makeRun({
+        findings: [],
+        calls: [
+          call("2026-01-01T10:00:00.000Z"),
+          call("2026-01-01T10:45:00.000Z", "2026-01-01T10:05:00.000Z"),
+        ],
+      });
+      expect((await scoreRun(dir, key)).cost.wallMinutes).toBe(45);
+    });
   });
 
   it("credits one finding to every key entry that it matches", async () => {
