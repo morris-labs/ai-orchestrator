@@ -9,9 +9,8 @@ import { tempDir } from "../tmp.js";
 
 // The child process imports the built module. Node.js 22 can't run a
 // TypeScript source file, and the source imports use `.js` specifiers that
-// only a bundler or a TypeScript-aware loader resolves. `pnpm test` builds
-// every package first; run `pnpm --filter @aio/engine build` before a
-// bare `vitest run`.
+// only a bundler or a TypeScript-aware loader resolves. The suite's global
+// setup, test/build-dist.ts, builds dist/ before any test runs.
 const environModule = fileURLToPath(new URL("../../dist/main/environ.js", import.meta.url));
 
 describe("moveSecretsOutOfEnviron", () => {
