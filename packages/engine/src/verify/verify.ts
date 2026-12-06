@@ -16,11 +16,12 @@ import {
   type Vendor,
 } from "@aio/contracts";
 import { VENDOR_ROLES } from "@aio/contracts";
-import type { AdapterRequest, CommandRunner, VerifyOutput } from "../core.js";
+import type { AdapterRequest, CommandRunner, ContinueRequest, VerifyOutput } from "../core.js";
 import { policyPromptSection } from "../policy/rules.js";
 import {
   disproverPrompt,
   disproverShellCommands,
+  scriptFollowUpPrompt,
   type RangeInfo,
   type ScriptEnvironmentPrompt,
 } from "../prompts/templates.js";
@@ -710,13 +711,47 @@ export interface VerifyDeps {
     vendor: Vendor,
     finding: Finding,
     request: AdapterRequest,
-  ) => Promise<{
-    vendor: Vendor;
-    model: string;
-    output: VerifyOutput;
-    /** Tool calls that failed during the call, from the vendor's event stream. */
-    toolErrors?: string[];
-  } | null>;
+  ) => Promise<DisproverAnswer | null>;
+  /**
+   * Resumes the disprover's session with one follow-up prompt, under the
+   * same tools as the first call (`needsScriptFollowUp`). Absent means the
+   * engine sends no follow-up. `null` means no answer came.
+   */
+  continueDisprover?: (
+    vendor: Vendor,
+    finding: Finding,
+    request: ContinueRequest,
+  ) => Promise<DisproverAnswer | null>;
+}
+
+/** A disprover's answer for one finding, with what the call reported. */
+export interface DisproverAnswer {
+  vendor: Vendor;
+  model: string;
+  output: VerifyOutput;
+  /** Tool calls that failed during the call, from the vendor's event stream. */
+  toolErrors?: string[];
+  /** The vendor session, which a follow-up resumes; absent or `null` when there is none. */
+  sessionId?: string | null;
+}
+
+/**
+ * Whether a disprover's answer earns the one follow-up that asks for a
+ * script: the finding claims a runtime behavior, the tip checkout has the
+ * project's dependencies, and the answer is a verdict a rerun can check, yet
+ * names no script. A disproof by design rests on intent, not on a run, and
+ * `unverified` or an intent question has nothing for a script to decide.
+ */
+export function needsScriptFollowUp(
+  finding: Pick<Finding, "severityFields">,
+  output: VerifyOutput,
+  environment: ScriptEnvironmentPrompt | undefined,
+): boolean {
+  if (output.script !== null) return false;
+  if (!isBehaviorImpact(finding.severityFields)) return false;
+  if (!environment || environment.kind === "none") return false;
+  if (output.verdict === "confirmed") return true;
+  return output.verdict === "disproved" && output.disproofBasis !== "by_design";
 }
 
 export interface VerifyResult {
@@ -749,16 +784,36 @@ export async function verifyFinding(
     ...(deps.members ? { members: deps.members } : {}),
     ...(deps.environment ? { environment: deps.environment } : {}),
   });
-  const answer = await deps.callDisprover(vendor, finding, {
+  const request: AdapterRequest = {
     prompt,
     repoPath: deps.range.repoPath,
     ...(baseDir ? { extraDirs: [baseDir] } : {}),
     scratchDir,
     shellCommands: disproverShellCommands(scratchDir, deps.environment),
+    ...(deps.environment?.readDirs?.length ? { readDirs: [...deps.environment.readDirs] } : {}),
     toolPolicy: "read-only",
     timeoutMs: deps.timeoutMs,
-  });
-  if (!answer) return null;
+  };
+  const first = await deps.callDisprover(vendor, finding, request);
+  if (!first) return null;
+  let answer = first;
+  // One follow-up at most: a disprover that still returns no script keeps
+  // its first answer, and the verdict rests on its reading.
+  if (
+    first.sessionId &&
+    deps.continueDisprover &&
+    needsScriptFollowUp(finding, first.output, deps.environment)
+  ) {
+    const next = await deps.continueDisprover(first.vendor, finding, {
+      ...request,
+      prompt: scriptFollowUpPrompt(scratchDir),
+      sessionId: first.sessionId,
+    });
+    if (next?.output.script) {
+      const toolErrors = [...(first.toolErrors ?? []), ...(next.toolErrors ?? [])];
+      answer = { ...next, ...(toolErrors.length > 0 ? { toolErrors } : {}) };
+    }
+  }
   return judgeAnswer(finding, answer, scratchDir, deps);
 }
 

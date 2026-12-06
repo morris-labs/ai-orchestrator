@@ -293,6 +293,12 @@ export interface ScriptEnvironmentPrompt {
    * The tip keeps its dependencies and its kind.
    */
   baseSetupFailed?: string;
+  /**
+   * The folders that the checkouts' linked dependency folders point to. They
+   * lie outside the checkouts, so the disprover's call is allowed to read
+   * them (`AdapterRequest.readDirs`). The prompt doesn't name them.
+   */
+  readDirs?: readonly string[];
 }
 
 /** True when the checkouts can run code that needs the project's dependencies. */
@@ -327,6 +333,7 @@ export function runScriptRule(input: {
   const base = input.baseWorktree ? `, or with ${input.baseWorktree} in place of the tip` : "";
   const lines = [
     `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. The script must not write in a checkout; put any temporary file in the scratch directory.`,
+    "That form is allowed even after another command is denied. A denied command doesn't stop the script: write it, or return its text in `script.content`, and the engine reruns it. To run Git in another checkout, use `git -C DIR` with that checkout's path, not `cd`.",
   ];
   const tests = hasDependencies(input.environment) ? (input.environment?.tests ?? []) : [];
   if (tests.length > 0) {
@@ -369,9 +376,22 @@ export function behaviorRule(
 ): string {
   const which = ids ? `Findings ${ids.join(", ")} claim` : "This finding claims";
   if (!hasDependencies(environment)) {
-    return `${which} a runtime behavior. Where the code under test runs on the language's runtime alone, prefer an executed check: a script that runs that code and drives the failure case, exits 1 when the claimed failure happens and 0 when it doesn't, and sets \`script.runsCode\` to true. Where the code needs a package that isn't installed, verify by reading the code, and say in \`evidence\` that the checkout couldn't run it.`;
+    return `${which} a runtime behavior. Where the code under test runs on the language's runtime alone, prefer an executed check: a script that runs that code and drives the failure case, exits 1 when the claimed failure happens and 0 when it doesn't, and sets \`script.runsCode\` to true. Return it even when you can't run it: the engine reruns it. Where the code needs a package that isn't installed, verify by reading the code, and say in \`evidence\` that the checkout couldn't run it.`;
   }
-  return `${which} a runtime behavior. Prefer an executed check to reading: a test or script that runs the changed code and drives the failure case. Write it before you decide, so that it exits 1 when the claimed failure happens and 0 when it doesn't, and set \`script.runsCode\` to true. Return it with any verdict. The engine reruns it, and its result decides: a check that reproduces the failure behind a disproof, or runs clean behind a confirmation, leaves the finding pending.`;
+  return `${which} a runtime behavior. Prefer an executed check to reading: a test or script that runs the changed code and drives the failure case. Write it before you decide, even when you can't run it, so that it exits 1 when the claimed failure happens and 0 when it doesn't, and set \`script.runsCode\` to true. Return it with any verdict. The engine reruns it, and its result decides: a check that reproduces the failure behind a disproof, or runs clean behind a confirmation, leaves the finding pending.`;
+}
+
+/**
+ * The one follow-up a disprover gets, in the same session, when it returned
+ * no script for a finding that claims a runtime behavior in checkouts that
+ * can run the code (`needsScriptFollowUp`).
+ */
+export function scriptFollowUpPrompt(scratchDir: string): string {
+  const scratch = scratchDir.replace(/\/+$/, "");
+  return [
+    `Your answer has no script, but this finding claims a runtime behavior and the checkouts can run the code. Write the script in ${scratch} now, or put its text in \`script.content\`. You don't need to run it: the engine reruns it, and a denied command earlier doesn't matter.`,
+    "Answer again in full, with the same fields. When running code can't show the claim, keep `script` null and say why in `evidence`.",
+  ].join("\n");
 }
 
 /** What a reviewer reads in a whole-project run. */

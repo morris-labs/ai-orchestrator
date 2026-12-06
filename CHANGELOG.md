@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude disprovers no longer give up on reproduction scripts after one
+  denied shell command. A read-only Claude call may read the folders that a
+  checkout's linked `node_modules` folder points to, so commands such as
+  `ls node_modules/.bin` pass Claude Code's own read-only checks, and may run
+  read-only Git subcommands in each checkout it reads with `git -C DIR`, and
+  `grep` with a pattern that ends in a `$` anchor. The
+  disprover prompt says that a denied command doesn't stop the script, that
+  the script's run form stays allowed, and that a behavior finding needs the
+  script even when the disprover can't run it, because the engine reruns it.
+  When a disprover that checks one finding still returns no script for a
+  behavior finding in checkouts that can run the code, the engine asks once
+  more in the same session.
+
 ## [3.18.3] - 2026-12-06
 
 ### Fixed

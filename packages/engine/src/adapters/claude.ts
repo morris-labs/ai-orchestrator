@@ -65,6 +65,10 @@ export const CLAUDE_READ_ONLY_ALLOWED = [
   "Bash(git blame *)",
   "Bash(git status *)",
   "Bash(git ls-files *)",
+  // Claude Code's own check refuses a pattern that ends with `$`. `grep`
+  // has no option that writes a file or runs a program, and Claude Code
+  // still refuses substitutions, redirects, and paths outside the folders.
+  "Bash(grep *)",
 ];
 
 export const CLAUDE_WRITE_DENIED_FOR_READ_ONLY = [
@@ -78,36 +82,74 @@ export const CLAUDE_WRITE_DENIED_FOR_READ_ONLY = [
   "Bash(*--textconv*)",
 ];
 
+/** The read-only Git subcommands a read-only role may run in another checkout with `git -C`. */
+export const CLAUDE_READ_ONLY_GIT = ["diff", "log", "show", "blame", "status", "ls-files"];
+
+/** What a read-only call may read besides its working folder. */
+export interface ClaudeReadOnlyAccess {
+  /**
+   * The checkouts the call reads, such as its working folder and the base
+   * checkout. Each gets `git -C DIR SUBCOMMAND` rules for the read-only Git
+   * subcommands.
+   */
+  checkouts?: readonly string[];
+  /** Folders the call may read through `Bash`, such as where `node_modules` links point. */
+  readDirs?: readonly string[];
+}
+
 /**
  * The tool lists for a read-only call. With a scratch directory, `Write` is
  * available but allowed only under that directory: `dontAsk` denies every
  * call no allow rule covers. File-writing tools take their permission from
  * `Edit(...)` path rules (a `Write(...)` rule matches nothing), and a path
  * that starts with `//` is absolute. Checked against Claude Code 2.1.310.
+ *
+ * Claude Code allows read-only shell commands, such as `ls`, `cat`, `head`,
+ * `grep`, `rg`, `sed -n`, `find` without `-exec` or `-delete`, and `cd`,
+ * when every path they name is inside a working folder, and it checks each
+ * part of a compound or piped command. So the list names no such command,
+ * which keeps Claude Code's own checks for writes and program runs, except
+ * `grep`, whose `$` anchor those checks refuse. Checked against Claude Code
+ * 2.1.337 under `dontAsk`:
+ *
+ * - A path through a link that points outside the working folders, such as
+ *   a linked `node_modules` folder, is denied unless a `Read(...)` rule
+ *   covers the link's target, so `readDirs` gets such rules.
+ * - `git -C DIR log` matches no `git log *` rule, so each checkout gets
+ *   rules with its exact path. Git options before the subcommand, such as
+ *   `-c`, match none of them.
+ * - `cd DIR && git ...` into another folder is denied whatever the rules.
  */
 export function claudeReadOnlyPolicy(
   scratchDir?: string,
   shellCommands: readonly string[] = [],
+  access: ClaudeReadOnlyAccess = {},
 ): {
   tools: string[];
   allowed: string[];
   disallowed: string[];
 } {
-  // A comma would split the tool list, so such a command isn't allowed.
-  const run = shellCommands
-    .filter((c) => c.trim() !== "" && !c.includes(","))
-    .map((c) => `Bash(${c})`);
-  if (!scratchDir) {
+  const trim = (d: string) => d.replace(/\/+$/, "");
+  // A comma would split the tool list, so such a command or path isn't allowed.
+  const usable = (s: string) => s.trim() !== "" && !s.includes(",");
+  const run = shellCommands.filter(usable).map((c) => `Bash(${c})`);
+  const scratch = scratchDir ? trim(scratchDir) : null;
+  const checkouts = [...new Set((access.checkouts ?? []).filter(usable).map(trim))].filter(
+    (d) => d !== scratch,
+  );
+  const git = checkouts.flatMap((d) => CLAUDE_READ_ONLY_GIT.map((s) => `Bash(git -C ${d} ${s} *)`));
+  const reads = (access.readDirs ?? []).filter(usable).map((d) => `Read(/${trim(d)}/**)`);
+  const allowed = [...CLAUDE_READ_ONLY_ALLOWED, ...git, ...reads];
+  if (!scratch) {
     return {
       tools: CLAUDE_READ_ONLY_TOOLS,
-      allowed: [...CLAUDE_READ_ONLY_ALLOWED, ...run],
+      allowed: [...allowed, ...run],
       disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY,
     };
   }
-  const dir = scratchDir.replace(/\/+$/, "");
   return {
     tools: [...CLAUDE_READ_ONLY_TOOLS, "Write"],
-    allowed: [...CLAUDE_READ_ONLY_ALLOWED, `Edit(/${dir}/**)`, ...run],
+    allowed: [...allowed, `Edit(/${scratch}/**)`, ...run],
     disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY.filter((t) => t !== "Write"),
   };
 }
@@ -255,7 +297,10 @@ export class ClaudeAdapter extends CliAdapter {
         "none",
       );
     } else if (req.tools === "read-only") {
-      const policy = claudeReadOnlyPolicy(req.scratchDir, req.shellCommands);
+      const policy = claudeReadOnlyPolicy(req.scratchDir, req.shellCommands, {
+        checkouts: [req.cwd, ...(req.addDirs ?? [])],
+        ...(req.readDirs ? { readDirs: req.readDirs } : {}),
+      });
       args.push(
         "--tools",
         policy.tools.join(","),

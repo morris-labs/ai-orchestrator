@@ -348,6 +348,93 @@ describe("verifyFinding with executed checks and the rerun environment", () => {
     expect(result?.decision.evidence).toMatch(/Engine rerun at base: not run/);
   });
 
+  describe("when the disprover returns no script for a behavior finding", () => {
+    const linked = { kind: "linked" as const, setup: [] };
+    const reading = out({ verification: "code-reading", evidence: "Read src/a.js:4." });
+    const scripted = out({
+      script: { path: "check.sh", interpreter: "sh", content: "exit 1\n", runsCode: true },
+    });
+
+    function withFollowUp(first: VerifyOutput, second: VerifyOutput | null) {
+      const asked: Array<{ prompt: string; sessionId: string; scratchDir?: string }> = [];
+      return {
+        asked,
+        deps: {
+          ...deps(first),
+          environment: linked,
+          callDisprover: () =>
+            Promise.resolve({
+              vendor: "claude" as const,
+              model: "m",
+              output: first,
+              sessionId: "s-1",
+            }),
+          continueDisprover: (
+            _v: string,
+            _f: Finding,
+            request: { prompt: string; sessionId: string; scratchDir?: string },
+          ) => {
+            asked.push(request);
+            return Promise.resolve(
+              second ? { vendor: "claude" as const, model: "m", output: second } : null,
+            );
+          },
+        },
+      };
+    }
+
+    it("asks once in the same session, and reruns the script the answer returns", async () => {
+      const { asked, deps: d } = withFollowUp(reading, scripted);
+      const result = await verifyFinding(finding, "claude", d);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.sessionId).toBe("s-1");
+      expect(asked[0]?.scratchDir).toBe(d.scratchDirFor());
+      expect(asked[0]?.prompt).toMatch(/no script/);
+      expect(asked[0]?.prompt).toMatch(/engine reruns it/);
+      expect(result?.tipRun?.exitCode).toBe(1);
+      expect(result?.decision).toMatchObject({ verdict: "confirmed", evidenceKind: "executed" });
+    });
+
+    it("keeps the first answer when the follow-up returns no script either", async () => {
+      const { asked, deps: d } = withFollowUp(reading, out({ verdict: "disproved" }));
+      const result = await verifyFinding(finding, "claude", d);
+      expect(asked).toHaveLength(1);
+      expect(result?.tipRun).toBeNull();
+      expect(result?.decision).toMatchObject({ verdict: "confirmed", evidenceKind: "reading" });
+    });
+
+    it("doesn't ask when the checkouts can't run the code, or the answer can't use a script", async () => {
+      const cases: Array<[VerifyOutput, Partial<{ environment: unknown }>, Finding]> = [
+        [scripted, {}, finding],
+        [reading, { environment: { kind: "none", setup: [] } }, finding],
+        [out({ verdict: "unverified", evidence: "x" }), {}, finding],
+        [out({ verdict: "intent_question", question: "q?" }), {}, finding],
+        [
+          out({ verdict: "disproved", evidence: "By design.", disproofBasis: "by_design" }),
+          {},
+          finding,
+        ],
+        [
+          reading,
+          {},
+          {
+            ...finding,
+            severityFields: {
+              impact: "misleading_message",
+              reach: "ordinary_sequence",
+              kind: "docs",
+            },
+          },
+        ],
+      ];
+      for (const [first, extra, f] of cases) {
+        const { asked, deps: d } = withFollowUp(first, scripted);
+        await verifyFinding(f, "claude", { ...d, ...extra } as typeof d);
+        expect(asked).toHaveLength(0);
+      }
+    });
+  });
+
   it("asks a person when a disproof calls the behavior intended without a valid citation", async () => {
     const output = out({
       verdict: "disproved",

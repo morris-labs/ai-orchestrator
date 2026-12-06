@@ -44,6 +44,12 @@ export interface CliRequest<T = unknown> {
    * grants them the way its CLI allows (see the vendor assumption docs).
    */
   shellCommands?: string[];
+  /**
+   * Folders outside `cwd` and `addDirs` that a read-only agent may read
+   * through its shell, such as where a checkout's linked `node_modules`
+   * folder points. Adapters whose CLI checks shell paths grant them.
+   */
+  readDirs?: string[];
   tools: ToolAccess;
   /**
    * Folders that a `confined` call must not read, such as the repository and

@@ -300,6 +300,47 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   });
 
+  it("lets a read-only call run read-only git in each checkout it reads, by exact path", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), {
+        cwd: "/tmp/aio-tip-r1/",
+        addDirs: ["/tmp/aio-base-r1", "/runs/r1/scratch/F-1"],
+        scratchDir: "/runs/r1/scratch/F-1",
+      }),
+    );
+    const allowed = args[args.indexOf("--allowedTools") + 1]?.split(",") ?? [];
+    for (const dir of ["/tmp/aio-tip-r1", "/tmp/aio-base-r1"]) {
+      for (const sub of ["diff", "log", "show", "blame", "status", "ls-files"]) {
+        expect(allowed).toContain(`Bash(git -C ${dir} ${sub} *)`);
+      }
+    }
+    // `grep` can't write or run programs, so a pattern such as `^a$` that
+    // Claude Code's own check refuses is allowed. `rg --pre` runs a program.
+    expect(allowed).toContain("Bash(grep *)");
+    expect(allowed.some((r) => r.startsWith("Bash(rg"))).toBe(false);
+    // No Git rule for the scratch directory, and none that leaves the path open.
+    expect(allowed.filter((r) => r.includes("scratch") && r.startsWith("Bash(git"))).toEqual([]);
+    expect(allowed.filter((r) => r.startsWith("Bash(git -C *"))).toEqual([]);
+    // The rules that stop Git from writing files or running programs still apply.
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe(
+      "Edit,NotebookEdit,Bash(*--output*),Bash(*--ext-diff*),Bash(*--textconv*)",
+    );
+  });
+
+  it("lets a read-only call read the folders its checkouts' dependency links point to", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), {
+        cwd: "/tmp/aio-tip-r1",
+        readDirs: ["/tmp/aio-scripts-r1/prepared-tip/node_modules/", "/bad,dir"],
+      }),
+    );
+    const allowed = args[args.indexOf("--allowedTools") + 1]?.split(",") ?? [];
+    expect(allowed).toContain("Read(//tmp/aio-scripts-r1/prepared-tip/node_modules/**)");
+    expect(allowed.some((r) => r.includes("/bad"))).toBe(false);
+    // Reading a folder grants no writes there.
+    expect(allowed.some((r) => r.startsWith("Edit(//tmp/aio-scripts-r1"))).toBe(false);
+  });
+
   it("builds a read-only review", () => {
     const args = adapter.buildArgs(
       req(VendorFindingsOutputSchema, {

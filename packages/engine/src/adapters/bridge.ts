@@ -80,6 +80,7 @@ export function toCliRequest(
     ...(addDirs.length > 0 ? { addDirs } : {}),
     ...(request.scratchDir ? { scratchDir: request.scratchDir } : {}),
     ...(request.shellCommands?.length ? { shellCommands: request.shellCommands } : {}),
+    ...(request.readDirs?.length ? { readDirs: request.readDirs } : {}),
     tools: request.toolPolicy,
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,
