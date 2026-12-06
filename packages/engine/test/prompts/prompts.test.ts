@@ -300,6 +300,17 @@ describe("disprover prompts' reproduction scripts", () => {
     expect(disproverPrompt({ ...base, finding, environment: failed })).toMatch(
       /setup commands failed/,
     );
+    const baseFailed = {
+      kind: "setup" as const,
+      setup: ["pnpm install"],
+      tests: ["pnpm test"],
+      baseSetupFailed: "no package.json",
+    };
+    const prompt = disproverPrompt({ ...base, finding, environment: baseFailed });
+    expect(prompt).toMatch(/after the repository's setup commands ran there/);
+    expect(prompt).toMatch(/base checkout has no installed dependencies/);
+    expect(prompt).toContain("`pnpm test`");
+    expect(prompt).not.toMatch(/neither you nor the engine can run/i);
   });
 
   it("ask a disproof by design for a citation", () => {

@@ -327,6 +327,27 @@ describe("verifyFinding with executed checks and the rerun environment", () => {
     expect(result?.decision).toMatchObject({ verdict: "confirmed", evidenceKind: "reading" });
   });
 
+  it("keeps the tip rerun when only the base checkout couldn't be set up", async () => {
+    const output = out({
+      script: { path: "check.sh", interpreter: "sh", content: "exit 1\n", runsCode: true },
+    });
+    const base = deps(output);
+    const result = await verifyFinding(finding, "codex", {
+      ...base,
+      inScriptCheckout: <T>(side: "tip" | "base", fn: (dir: string) => Promise<T>) =>
+        side === "base"
+          ? Promise.reject(new ScriptEnvironmentError("The setup command failed in the base."))
+          : base.inScriptCheckout(side, fn),
+    });
+    expect(result?.tipRun?.exitCode).toBe(1);
+    expect(result?.baseRun).toMatchObject({
+      notStarted: true,
+      environmentError: "The setup command failed in the base.",
+    });
+    expect(result?.decision).toMatchObject({ verdict: "confirmed", evidenceKind: "executed" });
+    expect(result?.decision.evidence).toMatch(/Engine rerun at base: not run/);
+  });
+
   it("asks a person when a disproof calls the behavior intended without a valid citation", async () => {
     const output = out({
       verdict: "disproved",

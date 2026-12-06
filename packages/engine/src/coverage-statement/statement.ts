@@ -80,9 +80,10 @@ export interface CoverageRoundRecords {
   /**
    * What the checkouts that the round's disprovers read held: `none` when
    * they had no installed dependencies, with why the setup failed when it
-   * did. Absent when the round verified nothing, or in runs saved earlier.
+   * did, and `baseSetupFailed` when the setup failed only at the base.
+   * Absent when the round verified nothing, or in runs saved earlier.
    */
-  scriptEnvironment?: { kind: string; setupFailed?: string } | undefined;
+  scriptEnvironment?: { kind: string; setupFailed?: string; baseSetupFailed?: string } | undefined;
 }
 
 export interface CoverageRecords {
@@ -628,18 +629,27 @@ function behaviorLine(c: CoverageCandidates): string {
 }
 
 /**
- * What the disprovers couldn't run because their checkouts had no installed
- * dependencies, or nothing when every round's checkouts had them.
+ * What the disprovers couldn't run because their checkouts, or only the base
+ * checkout, had no installed dependencies, or nothing when every round's
+ * checkouts had them.
  */
 function dependenciesLine(rounds: readonly CoverageRoundRecords[]): string[] {
-  const none = rounds.map((r) => r.scriptEnvironment).filter((e) => e?.kind === "none");
-  if (none.length === 0) return [];
-  const why = none.some((e) => e?.setupFailed)
-    ? "the repository's setup commands failed, so the disprovers' checkouts had no installed dependencies"
-    : "the disprovers' checkouts had no installed dependencies and no setup commands";
-  return [
-    `Dependencies: ${why}, so no script or test could run code that needs the project's packages or its test runner; only code that runs on the language's runtime alone could be executed.`,
-  ];
+  const environments = rounds.map((r) => r.scriptEnvironment);
+  const none = environments.filter((e) => e?.kind === "none");
+  if (none.length > 0) {
+    const why = none.some((e) => e?.setupFailed)
+      ? "the repository's setup commands failed, so the disprovers' checkouts had no installed dependencies"
+      : "the disprovers' checkouts had no installed dependencies and no setup commands";
+    return [
+      `Dependencies: ${why}, so no script or test could run code that needs the project's packages or its test runner; only code that runs on the language's runtime alone could be executed.`,
+    ];
+  }
+  if (environments.some((e) => e?.baseSetupFailed)) {
+    return [
+      "Dependencies: the repository's setup commands failed in the base checkout, so no check at the base could run code that needs the project's packages, and the engine's reruns there counted as not run; checks at the tip had the dependencies.",
+    ];
+  }
+  return [];
 }
 
 function notCheckedOf(

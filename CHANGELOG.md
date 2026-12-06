@@ -6,6 +6,17 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A policy `setup` command that fails only in the base checkout, such as
+  `pnpm install` at a base that has no `package.json` file, no longer takes
+  the dependencies away from the tip. The tip checkout keeps its linked
+  dependencies and its test commands, the disprover prompt says that only
+  the base checkout has no installed dependencies, and the round's
+  `script-environment.json` file records the failure as `baseSetupFailed`.
+  The coverage statement's **Not checked** list says that checks at the
+  base couldn't run the project's packages while checks at the tip could.
+
 ## [3.18.1] - 2026-12-06
 
 ### Fixed

@@ -96,10 +96,11 @@ export async function loadCoverageRecords(input: {
         ...(await readRecords(store, store.roundFile(n, "sweep-verify"))),
       ],
       calls: await loadCalls(store, n),
-      scriptEnvironment: await readOptional<{ kind: string; setupFailed?: string }>(
-        store,
-        store.roundFile(n, SCRIPT_ENVIRONMENT_FILE),
-      ),
+      scriptEnvironment: await readOptional<{
+        kind: string;
+        setupFailed?: string;
+        baseSetupFailed?: string;
+      }>(store, store.roundFile(n, SCRIPT_ENVIRONMENT_FILE)),
     });
   }
   // A find file saved before `ReviewTaskResult.question` doesn't say which
