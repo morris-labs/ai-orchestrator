@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.18.1] - 2026-12-06
+
 ### Fixed
 
 - A `lean` thorough run under the `auto` tier gives every file group and
