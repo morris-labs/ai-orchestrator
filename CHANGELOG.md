@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-06
+
 ### Changed
 
 - The `thorough` depth has a lean shape: it groups files as `standard` does,
