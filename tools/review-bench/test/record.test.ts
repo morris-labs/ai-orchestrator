@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+import { buildRecord, promptIdentity, scoreRun, type AnswerKey } from "../src/index.js";
+import { makeRun } from "./fixture.js";
+
+const finder = (repo: string, diff: string) =>
+  [
+    "You review a code change for defects.",
+    `The repository is at ${repo}, base 6d16c7d7473f1dddb0fe4688ee649ad7f83d895b.`,
+    "## Diff",
+    diff,
+    "Report every flaw.",
+  ].join("\n");
+
+const verify = (id: string, title: string, rule = "Disprove it if you can.") =>
+  ["You check one finding.", `- ${id} P2 src/a.ts:1-2 ${title}`, rule].join("\n");
+
+function runWith(repo: string, prompts: Record<string, string>): string {
+  return makeRun({
+    findings: [],
+    state: { id: "RUN", request: { repoPath: repo } },
+    prompts,
+  });
+}
+
+describe("promptIdentity", () => {
+  it("gives two runs of one template the same identity, whatever their data", () => {
+    const a = runWith("/work/a", {
+      "find-G01-claude": finder("/work/a", "+const x = 1;"),
+      "find-G02-claude": finder("/work/a", "+const y = 2;"),
+      "verify-F-0001": verify("F-0001", "Undo fails"),
+      "verify-F-0002": verify("F-0002", "Export leaks"),
+    });
+    const b = runWith("/work/b", {
+      "find-G01-claude": finder("/work/b", "+let z = 3;"),
+      "find-G02-claude": finder("/work/b", "+let w = 4;"),
+      "find-G03-claude": finder("/work/b", "+let v = 5;"),
+      "verify-F-0009": verify("F-0009", "Sign-in loops"),
+      "verify-F-0010": verify("F-0010", "Week page is stale"),
+    });
+    const ia = promptIdentity(a);
+    const ib = promptIdentity(b);
+    expect(ia.id).not.toBeNull();
+    expect(ia.id).toBe(ib.id);
+    expect(ia.kinds["find (group)"]?.prompts).toBe(2);
+    expect(ib.kinds["find (group)"]?.prompts).toBe(3);
+    expect(ia.kinds.verify?.hash).toBe(ib.kinds.verify?.hash);
+  });
+
+  it("changes the identity of the kind whose template text changed, and only that kind", () => {
+    const base = {
+      "find-G01-claude": finder("/work/a", "+const x = 1;"),
+      "find-G02-claude": finder("/work/a", "+const y = 2;"),
+    };
+    const a = runWith("/work/a", {
+      ...base,
+      "verify-F-0001": verify("F-0001", "Undo fails"),
+      "verify-F-0002": verify("F-0002", "Export leaks"),
+    });
+    const b = runWith("/work/a", {
+      ...base,
+      "verify-F-0001": verify("F-0001", "Undo fails", "Disprove it only with evidence."),
+      "verify-F-0002": verify("F-0002", "Export leaks", "Disprove it only with evidence."),
+    });
+    const ia = promptIdentity(a);
+    const ib = promptIdentity(b);
+    expect(ia.id).not.toBe(ib.id);
+    expect(ia.kinds["find (group)"]?.hash).toBe(ib.kinds["find (group)"]?.hash);
+    expect(ia.kinds.verify?.hash).not.toBe(ib.kinds.verify?.hash);
+  });
+
+  it("leaves out finding lines, so a lone prompt's identity doesn't depend on the findings", () => {
+    const triage = (ids: string[]) =>
+      [
+        "Sort these findings.",
+        ...ids.map((id) => `- ${id} src/a.ts:1 Something`),
+        "Answer in JSON.",
+      ].join("\n");
+    const a = runWith("/w", { "triage-1": triage(["F-0001", "F-0002"]) });
+    const b = runWith("/w", { "triage-1": triage(["F-0007"]) });
+    expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
+  });
+
+  it("has no identity for a run that saved no prompts", () => {
+    const dir = makeRun({ findings: [] });
+    expect(promptIdentity(dir)).toEqual({ id: null, kinds: {} });
+  });
+});
+
+const key: AnswerKey = {
+  case: "sample",
+  entries: [
+    {
+      id: "K-01",
+      title: "Undo fails",
+      files: ["src/undo.ts"],
+      symbol: "undo",
+      severity: "P2",
+      sources: ["hunt"],
+      match: { files: ["src/undo.ts"], all: [["undo"]] },
+    },
+    {
+      id: "K-02",
+      title: "Week page is stale",
+      files: ["src/week.ts"],
+      symbol: "WeekPage",
+      severity: "P3",
+      sources: ["hunt"],
+      confirm: "Check the page by hand.",
+      match: { files: ["src/week.ts"], all: [["week"]] },
+    },
+  ],
+};
+
+describe("buildRecord", () => {
+  it("records the run's settings, models, engine version, prompt identity, and metrics", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/undo.ts", title: "Undo fails after an edit", severity: "P2" },
+        { id: "F-0002", file: "src/week.ts", title: "Week page", verdict: "disproved" },
+        { id: "F-0003", file: "src/other.ts", title: "Other", verdict: "pending" },
+        { id: "F-0004", file: "src/more.ts", title: "More", severity: "P3" },
+      ],
+      findingFields: {
+        "F-0001": { evidenceKind: "executed", verification: "script" },
+        "F-0002": { verification: "code-reading" },
+        "F-0003": { intentQuestion: "Must a Member see archived Chores?" },
+        "F-0004": { verification: "script" },
+      },
+      state: {
+        id: "01ABC",
+        status: "finished",
+        createdAt: "2026-01-05T10:00:00.000Z",
+        stateVersion: 10,
+        profile: "offload",
+        request: {
+          repoPath: "/work/a",
+          depth: "thorough",
+          profile: "offload",
+          modelTier: "auto",
+          verifyFloor: "P2",
+          roundCap: 1,
+          continuationCap: 3,
+          singleVendor: "claude",
+          finderTemplate: "checklist",
+          budget: { weightedTokens: 40000000, calls: 200, minutes: 150 },
+          roles: { reviewer: ["claude"], disprover: "claude" },
+          intent: { source: "owner", text: "A long brief." },
+        },
+      },
+      engineVersion: "3.18.4+0123456789ab",
+      started: [
+        { role: "reviewer", tier: "large", vendor: "claude", model: "claude-opus-5-5" },
+        { role: "reviewer", tier: "large", vendor: "claude", model: "claude-opus-5-5" },
+        { role: "disprover", tier: "medium", vendor: "claude", model: "claude-sonnet-5-5" },
+      ],
+      calls: [
+        {
+          key: "find-G01-claude",
+          role: "reviewer",
+          time: "2026-01-05T10:00:00.000Z",
+          tokens: { fresh: 100, cacheWrite: 0, cacheRead: 0, out: 10 },
+        },
+        {
+          key: "verify-F-0001",
+          role: "disprover",
+          time: "2026-01-05T10:30:00.000Z",
+          tokens: { fresh: 50, cacheWrite: 0, cacheRead: 0, out: 5 },
+        },
+      ],
+      prompts: { "find-G01-claude": "Review this." },
+    });
+    const report = await scoreRun(dir, key);
+    const record = buildRecord(dir, report, { scoredAt: "2026-01-06T00:00:00.000Z" });
+    expect(record).toMatchObject({
+      case: "sample",
+      runId: "01ABC",
+      runDir: dir,
+      date: "2026-01-05T10:00:00.000Z",
+      scoredAt: "2026-01-06T00:00:00.000Z",
+      status: "finished",
+      engineVersion: "3.18.4+0123456789ab",
+      settings: {
+        depth: "thorough",
+        thoroughShape: "lean",
+        finderTemplate: "checklist",
+        vendor: "claude",
+        profile: "offload",
+        modelTier: "auto",
+        verifyFloor: "P2",
+        roundCap: 1,
+        continuationCap: 3,
+        budget: { weightedTokens: 40000000, calls: 200, minutes: 150 },
+      },
+      models: {
+        "reviewer/large": { "claude/claude-opus-5-5": 2 },
+        "disprover/medium": { "claude/claude-sonnet-5-5": 1 },
+      },
+      prompt: { id: promptIdentity(dir).id },
+      metrics: {
+        found: 1,
+        raised: 1,
+        total: 2,
+        settledFound: 1,
+        settledTotal: 1,
+        recall: { P2: { found: 1, total: 1 }, P3: { found: 0, total: 1 } },
+        top10: 1,
+        lastRank: 1,
+        severityMet: 1,
+        severityJudged: 1,
+        confirmed: 2,
+        disproved: 1,
+        intentQuestions: 1,
+        outsideKey: 1,
+        weightedTokens: 225,
+        calls: 2,
+        wallMinutes: 30,
+        evidence: { executed: 1, reading: 1, "static-script": 1 },
+      },
+      keys: { "K-01": "found", "K-02": "disproved" },
+    });
+  });
+
+  it("records what an old run lacks as null, without failing", async () => {
+    const dir = makeRun({
+      findings: [{ id: "F-0001", file: "src/undo.ts", title: "Undo fails" }],
+      state: {
+        id: "01OLD",
+        status: "cancelled",
+        createdAt: "2025-12-01T00:00:00.000Z",
+        stateVersion: 2,
+        request: { repoPath: "/w", modelTier: "large", profile: "balanced" },
+      },
+    });
+    const record = buildRecord(dir, await scoreRun(dir, key));
+    expect(record.engineVersion).toBeNull();
+    expect(record.prompt.id).toBeNull();
+    expect(record.settings).toMatchObject({
+      depth: "thorough",
+      thoroughShape: "full",
+      finderTemplate: "current",
+      budget: null,
+      vendor: null,
+    });
+  });
+
+  it("names the run by its folder when the run has no state file", async () => {
+    const dir = makeRun({ findings: [] });
+    const record = buildRecord(dir, await scoreRun(dir, key));
+    expect(record.runId).toBe(dir.split("/").at(-1));
+    expect(record.date).toBeNull();
+    expect(record.settings.depth).toBeNull();
+  });
+});

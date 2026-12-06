@@ -1,0 +1,106 @@
+// The identity of the prompt templates that a run used, derived from the
+// prompts it saved under `rounds/N/calls/*.prompt.txt`.
+//
+// The engine builds its prompts in code, so no template text exists apart
+// from the prompts themselves. A saved prompt mixes template text with run
+// data: the diff, file paths, findings, and the checkout. For each kind of
+// call, the lines that every prompt of that kind shares are the template,
+// together with data that stays fixed for one case, such as the intent
+// brief. The identity hashes those shared lines after it replaces the
+// checkout path, the run ID, and commit hashes with placeholders and drops
+// every line that names a finding ID, so that a kind with one prompt, such
+// as triage, doesn't hash the run's findings.
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { callKind } from "./cost.js";
+
+/** The template hash of one kind of call. */
+export interface PromptKindIdentity {
+  /** How many saved prompts of the kind the run has. */
+  prompts: number;
+  /** A short hash of the lines that every prompt of the kind shares. */
+  hash: string;
+}
+
+export interface PromptIdentity {
+  /** A short hash over every kind's hash, or `null` when the run saved no prompts. */
+  id: string | null;
+  kinds: Record<string, PromptKindIdentity>;
+}
+
+const SUFFIX = ".prompt.txt";
+
+/** The kind of call a saved prompt's key names, with ledger follow-ups apart from continuations. */
+export function promptKind(key: string): string {
+  if (/^find-.*-ledger\d+$/.test(key)) return "ledger follow-up";
+  return callKind(key);
+}
+
+function shortHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 12);
+}
+
+function readRequestRepo(runDir: string): string | undefined {
+  const file = join(runDir, "state.json");
+  if (!existsSync(file)) return undefined;
+  try {
+    const state = JSON.parse(readFileSync(file, "utf8")) as { request?: { repoPath?: unknown } };
+    const repo = state.request?.repoPath;
+    return typeof repo === "string" && repo !== "" ? repo : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const FINDING_ID = /\bF-\d{3,}\b/;
+const COMMIT = /\b[0-9a-f]{7,40}\b/g;
+
+/** The lines of a saved prompt with the run's own names replaced and finding lines dropped. */
+function normalizedLines(text: string, repo: string | undefined, runId: string): string[] {
+  let t = text;
+  if (repo) t = t.split(repo).join("<REPO>");
+  if (runId) t = t.split(runId).join("<RUN>");
+  t = t.replace(COMMIT, "<SHA>");
+  return t.split("\n").filter((line) => !FINDING_ID.test(line));
+}
+
+/** The lines of the first prompt that every other prompt has too, in the first prompt's order. */
+function sharedLines(prompts: readonly string[][]): string[] {
+  const [first, ...rest] = prompts;
+  if (!first) return [];
+  const sets = rest.map((p) => new Set(p));
+  return first.filter((line) => sets.every((s) => s.has(line)));
+}
+
+/** Derives the prompt identity of the run in `runDir` from its saved prompts. */
+export function promptIdentity(runDir: string): PromptIdentity {
+  const repo = readRequestRepo(runDir);
+  const runId = basename(runDir);
+  const byKind = new Map<string, string[][]>();
+  const roundsDir = join(runDir, "rounds");
+  const rounds = existsSync(roundsDir) ? readdirSync(roundsDir).sort() : [];
+  for (const round of rounds) {
+    const calls = join(roundsDir, round, "calls");
+    if (!existsSync(calls)) continue;
+    for (const name of readdirSync(calls).sort()) {
+      if (!name.endsWith(SUFFIX)) continue;
+      const kind = promptKind(name.slice(0, -SUFFIX.length));
+      const lines = normalizedLines(readFileSync(join(calls, name), "utf8"), repo, runId);
+      const list = byKind.get(kind) ?? [];
+      list.push(lines);
+      byKind.set(kind, list);
+    }
+  }
+  const kinds: Record<string, PromptKindIdentity> = {};
+  for (const kind of [...byKind.keys()].sort()) {
+    const prompts = byKind.get(kind) ?? [];
+    kinds[kind] = { prompts: prompts.length, hash: shortHash(sharedLines(prompts).join("\n")) };
+  }
+  const names = Object.keys(kinds);
+  if (names.length === 0) return { id: null, kinds };
+  return {
+    id: shortHash(names.map((k) => `${k}\0${kinds[k]?.hash}`).join("\n")),
+    kinds,
+  };
+}

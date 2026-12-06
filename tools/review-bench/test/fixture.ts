@@ -4,6 +4,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BenchRecord } from "../src/index.js";
 
 export interface FixtureFinding {
   id: string;
@@ -38,6 +39,16 @@ export interface FixtureRun {
   hunks?: Array<{ id: string; file: string; start: number; end: number }>;
   /** Round 1's ledger entries, for ledger.json, as one reviewer's. */
   ledger?: Array<{ hunkId: string; verdict: string; reason?: string; areas?: string[] }>;
+  /** Saved prompts by call key, such as `find-G01-claude`, written to round 1's `calls` folder. */
+  prompts?: Record<string, string>;
+  /** The run's `state.json`, as the engine saves it. */
+  state?: Record<string, unknown>;
+  /** `agent.started` events, one per call that started. */
+  started?: Array<{ role: string; tier: string; vendor: string; model: string }>;
+  /** The engine version that the engine records in `engine-version.json`. */
+  engineVersion?: string;
+  /** More fields for each finding, by finding id. */
+  findingFields?: Record<string, Record<string, unknown>>;
 }
 
 export function makeRun(run: FixtureRun): string {
@@ -56,6 +67,7 @@ export function makeRun(run: FixtureRun): string {
     alsoReportedBy: [],
     history: [],
     ...(f.duplicateOf ? { duplicateOf: f.duplicateOf } : {}),
+    ...run.findingFields?.[f.id],
   }));
   writeFileSync(join(dir, "findings.json"), JSON.stringify({ stateVersion: 1, findings }));
   const round = join(dir, "rounds", "1");
@@ -102,7 +114,22 @@ export function makeRun(run: FixtureRun): string {
       ]),
     );
   }
+  for (const [key, text] of Object.entries(run.prompts ?? {})) {
+    writeFileSync(join(round, "calls", `${key}.prompt.txt`), text);
+  }
+  if (run.state) writeFileSync(join(dir, "state.json"), JSON.stringify(run.state));
+  if (run.engineVersion) {
+    writeFileSync(
+      join(dir, "engine-version.json"),
+      JSON.stringify({ engineVersion: run.engineVersion, recordedAt: "2026-01-05T10:00:00.000Z" }),
+    );
+  }
   const events: string[] = [];
+  for (const s of run.started ?? []) {
+    events.push(
+      JSON.stringify({ type: "agent.started", time: "2026-01-05T10:00:00.000Z", round: 1, ...s }),
+    );
+  }
   for (const c of run.calls ?? []) {
     const r = c.round ?? 1;
     mkdirSync(join(dir, "rounds", String(r), "calls"), { recursive: true });
@@ -131,4 +158,56 @@ export function makeRun(run: FixtureRun): string {
 function tokensOf(c: FixtureCall) {
   const t = c.tokens;
   return { in: t.fresh + t.cacheWrite + t.cacheRead, ...t };
+}
+
+/** A result record with sample values, changed by `over`. */
+export function sampleRecord(over: Partial<BenchRecord> = {}): BenchRecord {
+  return {
+    case: "sample",
+    runId: "01RUNA",
+    runDir: "/runs/01RUNA",
+    date: "2026-01-05T10:00:00.000Z",
+    scoredAt: "2026-01-06T00:00:00.000Z",
+    status: "finished",
+    engineVersion: "3.18.4+0123456789ab",
+    settings: {
+      depth: "thorough",
+      thoroughShape: "lean",
+      finderTemplate: "checklist",
+      vendor: "claude",
+      profile: "offload",
+      modelTier: "auto",
+      verifyFloor: "P2",
+      roundCap: 1,
+      continuationCap: 3,
+      stopAfter: null,
+      budget: { weightedTokens: 40000000 },
+    },
+    models: { "reviewer/large": { "claude/claude-opus-5-5": 24 } },
+    prompt: { id: "aaaaaaaaaaaa", kinds: { verify: { prompts: 20, hash: "111111111111" } } },
+    metrics: {
+      found: 9,
+      raised: 10,
+      total: 15,
+      settledFound: 7,
+      settledTotal: 11,
+      recall: { P2: { total: 6, found: 3, raised: 3 }, P3: { total: 9, found: 6, raised: 7 } },
+      top10: 4,
+      lastRank: 31,
+      finalListLength: 35,
+      severityMet: 8,
+      severityJudged: 9,
+      confirmed: 35,
+      disproved: 0,
+      intentQuestions: 6,
+      outsideKey: 26,
+      weightedTokens: 21_500_000,
+      calls: 88,
+      failedCalls: 0,
+      wallMinutes: 12.6,
+      evidence: { reading: 35 },
+    },
+    keys: { "K-01": "found", "K-02": "missed" },
+    ...over,
+  };
 }

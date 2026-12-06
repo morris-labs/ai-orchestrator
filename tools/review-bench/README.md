@@ -154,6 +154,90 @@ floor `nit`, round 1 plus a cancelled round 2) scores as follows:
 - Cost: 122,457,160 weighted tokens in 869 calls, 96,605,468 of them in
   round 1.
 
+## Record and compare results
+
+Each time `score` scores a run, it also writes a result record to the
+results file. The record holds the following values:
+
+- The case, the run ID, the run folder, the run's start date, the score
+  date, and the run's status.
+- The engine version and content hash that started the run, from the
+  run folder's `engine-version.json` file. An engine that predates the file
+  doesn't write it, so the engine version of its runs is empty.
+- The run's settings: depth, thorough shape, finder template, vendor,
+  profile, model tier, verify floor, round cap, continuation cap, stop
+  stage, and budget. A run without a depth is `thorough`, a thorough run
+  without a shape is `full` before state version 10 and `lean` from it, and
+  a run without a finder template used `current`, as the engine reads them.
+- The models that the run called, by role and tier, with call counts, from
+  the run's `agent.started` events.
+- The prompt identity. See [Prompt identity](#prompt-identity).
+- The metrics of the score report: found, raised, and settled recall, `P2`
+  and `P3` recall, key bugs in the top 10, the last found rank, severity
+  met, confirmed and disproved findings, intent questions, confirmed
+  findings outside the key, weighted tokens, calls, wall minutes, findings
+  by evidence kind, and each key entry's status.
+
+The results file is `.aio/review-bench/results.jsonl` in the main checkout of
+the Git repository that you run the command in, so every linked worktree
+shares one file. Git ignores the `.aio` folder. Outside a Git repository, the
+file goes under the current folder. To use another file, set the
+`REVIEW_BENCH_RESULTS` environment variable, or give `--results FILE`, which
+takes precedence. To score without a record, add `--no-record`.
+
+The file holds one record per case and run. When you score a run again, such
+as after a key change, its new record takes the place of the old one.
+
+To list the recorded runs of a case as a table, run the following command in
+the repository root:
+
+```bash
+node tools/review-bench/dist/main.js results --case t4-pipeline
+
+```
+
+Leave out `--case` to list every case. To get the records as JSON, add
+`--json`. In the table, `Sev` is severity met over found entries, `Conf` and
+`Disp` count confirmed and disproved findings, `IQ` counts intent questions,
+`Out` counts confirmed findings outside the key, `Mtok` is millions of
+weighted tokens, and `Exec` counts findings whose verdict rests on an
+executed check.
+
+To compare two recorded runs, run the following command:
+
+```bash
+node tools/review-bench/dist/main.js compare RUN_A RUN_B
+
+```
+
+Replace `RUN_A` and `RUN_B` with run IDs, or with enough of the start of
+each to name one recorded run. The comparison lists the key entries whose
+status changed, each metric with its change from `RUN_A` to `RUN_B`, the
+settings, models, and engine versions that differ, and the call kinds whose
+prompts differ.
+
+### Prompt identity
+
+The engine builds its prompts in code, so a run records no template text
+apart from the prompts it saves in `rounds/N/calls/*.prompt.txt`. The scorer
+derives the prompt identity from those saved prompts:
+
+1. It sorts the prompts by call kind: find (group), find (flow),
+   continuation, ledger follow-up, cluster, verify, triage, sweep, and other.
+1. In each prompt, it replaces the checkout path, the run ID, and commit
+   hashes with placeholders, and drops every line that names a finding ID.
+1. For each kind, it keeps the lines that every prompt of the kind shares,
+   which are the template text and the case's fixed data, such as the intent
+   brief, and hashes them.
+1. The run's identity is a hash over the kinds and their hashes.
+
+Two runs of one case under the same templates get the same hash for each
+kind. A template change changes the hash of each kind it touches, and
+`compare` names those kinds. Text that the engine writes from the run's
+environment counts as prompt text, such as the note that the setup commands
+failed, so it can change a kind's hash too. A run that saved no prompts,
+such as one from before saved prompts, has no prompt identity.
+
 ## Start a benchmark run
 
 The runner checks the case out of its bundle and starts a review through

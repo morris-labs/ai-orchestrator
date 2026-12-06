@@ -1,5 +1,5 @@
-// The review-bench command: score a run, make a case bundle, or start a
-// bounded benchmark run.
+// The review-bench command: score a run, list or compare the recorded
+// results, make a case bundle, or start a bounded benchmark run.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,10 @@ import {
 } from "@aio/contracts";
 import { makeBundle, prepareCheckout, readCase } from "./bundle.js";
 import { formatReport } from "./format.js";
+import { formatComparison, formatResultsTable } from "./format-results.js";
 import { loadKey } from "./key.js";
+import { buildRecord, type BenchRecord } from "./record.js";
+import { defaultResultsFile, readResults, RESULTS_ENV, saveResult } from "./results.js";
 import { planEngineStart, planStart } from "./run.js";
 import { scoreRun, type Labels } from "./score.js";
 
@@ -28,8 +31,10 @@ export interface Io {
    * status. Throws when the command can't start, such as when it doesn't exist.
    */
   exec(cmd: string, args: string[]): number;
-  /** The environment, for the engine's port and token file. */
+  /** The environment, for the engine's port and token file and the results file. */
   env: Readonly<Record<string, string | undefined>>;
+  /** The working folder, which picks the default results file. Default: the process's. */
+  cwd?: string;
   /** Sends `body` as JSON in a POST request and returns the status and the response text. */
   postJson(
     url: string,
@@ -82,7 +87,11 @@ export function ulid(now: number = Date.now()): string {
 export const CASES_DIR = fileURLToPath(new URL("../cases/", import.meta.url));
 
 export const USAGE = `Usage:
-  review-bench score (--case ID | --case-dir DIR | --key FILE) [--labels FILE] [--json] RUN_DIR
+  review-bench score (--case ID | --case-dir DIR | --key FILE) [--labels FILE] [--json]
+      [--results FILE | --no-record] RUN_DIR
+  review-bench results [--case ID] [--results FILE] [--json]
+  review-bench compare [--case ID] [--results FILE] RUN_A RUN_B
+      RUN_A and RUN_B are recorded run IDs, or the start of one.
   review-bench bundle (--case ID | --case-dir DIR) --source REPO
   review-bench run (--case ID | --case-dir DIR) --project PROJECT_ID
       (--budget-tokens N | --budget-calls N | --budget-minutes N)...
@@ -93,6 +102,8 @@ export const USAGE = `Usage:
       Inside a box: starts the run on the box's engine, without aio or the server.
 
 Cases: t4-pipeline, t4-baseline. A run refuses to start without a budget.
+Results: score records each run in the results file: --results FILE, else
+REVIEW_BENCH_RESULTS, else .aio/review-bench/results.jsonl in the main checkout.
 `;
 
 class UsageError extends Error {}
@@ -123,8 +134,13 @@ async function score(args: string[], io: Io): Promise<number> {
       key: { type: "string" },
       labels: { type: "string" },
       json: { type: "boolean" },
+      results: { type: "string" },
+      "no-record": { type: "boolean" },
     },
   });
+  if (values.results && values["no-record"]) {
+    throw new UsageError("Give --results or --no-record, not both.");
+  }
   const runDir = positionals[0];
   if (!runDir || positionals.length > 1) throw new UsageError("Give one run folder.");
   const keyFile = values.key
@@ -136,6 +152,77 @@ async function score(args: string[], io: Io): Promise<number> {
     : undefined;
   const report = await scoreRun(resolve(runDir), key, labels ? { labels } : {});
   io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report, key));
+  if (!values["no-record"]) {
+    const file = resultsFileOf(values.results, io);
+    saveResult(file, buildRecord(resolve(runDir), report));
+    // The note goes to stderr, so that --json output stays one JSON document.
+    io.stderr(`Recorded the result in ${file}.\n`);
+  }
+  return 0;
+}
+
+/** The results file: `--results`, else the environment's, else the default for the working folder. */
+function resultsFileOf(option: string | undefined, io: Io): string {
+  if (option) return resolve(option);
+  const fromEnv = io.env[RESULTS_ENV];
+  if (fromEnv) return resolve(fromEnv);
+  return defaultResultsFile(io.cwd ?? process.cwd());
+}
+
+function recordsOf(values: { results?: string; case?: string }, io: Io): BenchRecord[] {
+  const file = resultsFileOf(values.results, io);
+  const records = readResults(file, (w) => io.stderr(`review-bench: ${w}\n`));
+  return values.case ? records.filter((r) => r.case === values.case) : records;
+}
+
+function results(args: string[], io: Io): number {
+  const { values } = parseArgs({
+    args,
+    options: {
+      case: { type: "string" },
+      results: { type: "string" },
+      json: { type: "boolean" },
+    },
+  });
+  const records = recordsOf(values, io);
+  if (values.json) {
+    io.stdout(`${JSON.stringify(records, null, 2)}\n`);
+  } else if (records.length === 0) {
+    const file = resultsFileOf(values.results, io);
+    io.stdout(`No results recorded in ${file}${values.case ? ` for ${values.case}` : ""}.\n`);
+  } else {
+    io.stdout(formatResultsTable(records));
+  }
+  return 0;
+}
+
+/** The one record whose run ID is `prefix`, or starts with it. */
+function findRecord(records: readonly BenchRecord[], prefix: string): BenchRecord {
+  const exact = records.filter((r) => r.runId === prefix);
+  const matches = exact.length > 0 ? exact : records.filter((r) => r.runId.startsWith(prefix));
+  if (matches.length === 0) throw new Error(`No recorded run starts with ${prefix}.`);
+  if (matches.length > 1) {
+    const names = matches.map((r) => `${r.runId} (${r.case})`).join(", ");
+    throw new Error(
+      `${prefix} names more than one recorded run: ${names}. Give more of the ID, or --case.`,
+    );
+  }
+  return matches[0] as BenchRecord;
+}
+
+function compare(args: string[], io: Io): number {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      case: { type: "string" },
+      results: { type: "string" },
+    },
+  });
+  if (positionals.length !== 2) throw new UsageError("Give two run IDs to compare.");
+  const records = recordsOf(values, io);
+  const [a, b] = positionals.map((p) => findRecord(records, p)) as [BenchRecord, BenchRecord];
+  io.stdout(formatComparison(a, b));
   return 0;
 }
 
@@ -305,6 +392,10 @@ export async function main(argv: string[], io: Io = processIo): Promise<number> 
     switch (command) {
       case "score":
         return await score(rest, io);
+      case "results":
+        return results(rest, io);
+      case "compare":
+        return compare(rest, io);
       case "bundle":
         return bundle(rest, io);
       case "run":
