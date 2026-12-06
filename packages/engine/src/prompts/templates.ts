@@ -286,8 +286,13 @@ export interface ScriptEnvironmentPrompt {
   setup: readonly string[];
   /** The policy's test commands that a disprover may run in the tip checkout. */
   tests?: readonly string[];
-  /** Why the setup commands failed, when they did. The kind is then `none`. */
+  /** Why the setup commands failed at the tip, when they did. The kind is then `none`. */
   setupFailed?: string;
+  /**
+   * Why the setup commands failed at the base, when they failed there only.
+   * The tip keeps its dependencies and its kind.
+   */
+  baseSetupFailed?: string;
 }
 
 /** True when the checkouts can run code that needs the project's dependencies. */
@@ -302,7 +307,9 @@ export function scriptCheckoutRule(environment: ScriptEnvironmentPrompt | undefi
     environment.kind === "setup"
       ? `after the repository's setup commands ran there (${environment.setup.map((c) => `\`${c}\``).join(", ")})`
       : "with the dependency folders installed in the checkout under review, such as `node_modules`, linked in";
-  return `The engine reruns the script in a fresh checkout of the same commit, ${how}; the checkouts you read have the same dependencies. Build output isn't there unless the setup made it. So the script can import the changed code, call it, or start the program, and use the repository's own test runner and helpers. Set \`script.runsCode\` to true when it does, and false when it only reads source text. A rerun that can't set up or can't load a dependency counts as not run, never as evidence.`;
+  const rule = `The engine reruns the script in a fresh checkout of the same commit, ${how}; the checkouts you read have the same dependencies. Build output isn't there unless the setup made it. So the script can import the changed code, call it, or start the program, and use the repository's own test runner and helpers. Set \`script.runsCode\` to true when it does, and false when it only reads source text. A rerun that can't set up or can't load a dependency counts as not run, never as evidence.`;
+  if (!environment.baseSetupFailed) return rule;
+  return `${rule} The setup commands failed in the base checkout (${environment.baseSetupFailed.slice(0, 300)}), so the base checkout has no installed dependencies: a script judged at the base can use only the language's runtime and standard library, and the engine's rerun at the base counts as not run.`;
 }
 
 /**

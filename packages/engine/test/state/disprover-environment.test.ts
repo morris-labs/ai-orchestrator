@@ -59,14 +59,18 @@ function disprover(requests: AdapterRequest[]): VendorAdapter {
   } as unknown as VendorAdapter;
 }
 
-async function verify(repo?: string, tests: string[] = []) {
+async function verify(repo?: string, tests: string[] = [], setup: string[] = []) {
   const requests: AdapterRequest[] = [];
   const { ctx } = await makeRun({
     adapters: { claude: disprover(requests) },
     request: { thoroughShape: "lean", singleVendor: "claude" },
     ...(repo ? { repo } : {}),
   });
-  ctx.policy = { ...ctx.policy, tests: tests.map((command) => ({ command })) };
+  ctx.policy = {
+    ...ctx.policy,
+    tests: tests.map((command) => ({ command })),
+    setup: setup.map((command) => ({ command })),
+  };
   ctx.state.round = 1;
   ctx.findings = [finding(ctx.state.id)];
   await ctx.store.saveGroups([], 1);
@@ -106,5 +110,29 @@ describe("a disprover's environment", () => {
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" })).toBe(
       "",
     );
+  });
+
+  it("keeps the tip's dependencies when the setup fails only in the base checkout", async () => {
+    const repo = buildSampleRepo();
+    appendFileSync(join(repo, ".git", "info", "exclude"), "\nnode_modules/\n");
+    // Only the tip has the docs/reports.md file, so the setup fails at the base.
+    const { ctx, requests } = await verify(
+      repo,
+      ["pnpm test"],
+      [
+        "test -f docs/reports.md && mkdir -p node_modules/dep && echo 1 > node_modules/dep/index.js",
+      ],
+    );
+    const request = requests[0];
+    expect(existsSync(join(request?.repoPath ?? "", "node_modules", "dep", "index.js"))).toBe(true);
+    expect(request?.shellCommands).toContain("pnpm test");
+    expect(request?.prompt).not.toMatch(/the checkouts have no installed dependencies/i);
+    expect(request?.prompt).toMatch(/base checkout has no installed dependencies/);
+    const record = await ctx.store.readJson<Record<string, unknown>>(
+      ctx.store.roundFile(1, "script-environment"),
+    );
+    expect(record).toMatchObject({ kind: "setup" });
+    expect(record?.baseSetupFailed).toMatch(/base checkout/);
+    expect(record?.setupFailed).toBeUndefined();
   });
 });

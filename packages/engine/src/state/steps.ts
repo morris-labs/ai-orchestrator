@@ -1106,10 +1106,13 @@ async function inScriptCheckout<T>(
 /**
  * Gives the checkouts that disprovers read the project's dependencies, as
  * the engine's script checkouts get them, and says what the disprover
- * prompt can promise: with none to give, or a failed setup, the kind is
- * `none`. Records the answer in the round's `script-environment.json` file
- * for the coverage statement. Test commands with a `cwd` aren't offered,
- * since a disprover runs them from the tip checkout.
+ * prompt can promise: with none to give, or a failed setup at the tip, the
+ * kind is `none`. A setup that fails only at the base leaves the tip as it
+ * is and sets `baseSetupFailed`, since the base of a change can lack what
+ * the setup needs, such as a manifest that the change adds. Records the
+ * answer in the round's `script-environment.json` file for the coverage
+ * statement. Test commands with a `cwd` aren't offered, since a disprover
+ * runs them from the tip checkout.
  */
 async function disproverEnvironment(
   ctx: RunContext,
@@ -1122,22 +1125,37 @@ async function disproverEnvironment(
   const setup = env.setupCommands();
   const tests = ctx.policy.tests.filter((t) => !t.cwd).map((t) => t.command);
   let out: ScriptEnvironmentPrompt = { kind: await env.kind(), setup, tests };
+  const failure = (error: unknown, message: string): string => {
+    if (!(error instanceof ScriptEnvironmentError)) throw error;
+    ctx.deps.log?.warn(message, { runId: ctx.state.id, error: error.message.slice(0, 500) });
+    return error.message;
+  };
   if (out.kind !== "none") {
     try {
       await env.linkInto(tipDir, "tip", tip);
-      if (base && baseWorktree) await env.linkInto(await baseWorktree.ensure(), "base", base);
     } catch (error) {
-      if (!(error instanceof ScriptEnvironmentError)) throw error;
-      ctx.deps.log?.warn("The disprovers' checkouts have no dependencies: the setup failed", {
-        runId: ctx.state.id,
-        error: error.message.slice(0, 500),
-      });
-      out = { kind: "none", setup, setupFailed: error.message };
+      const why = failure(
+        error,
+        "The disprovers' checkouts have no dependencies: the setup failed",
+      );
+      out = { kind: "none", setup, setupFailed: why };
+    }
+  }
+  if (out.kind !== "none" && base && baseWorktree) {
+    try {
+      await env.linkInto(await baseWorktree.ensure(), "base", base);
+    } catch (error) {
+      const why = failure(
+        error,
+        "The disprovers' base checkout has no dependencies: the setup failed there",
+      );
+      out = { ...out, baseSetupFailed: why };
     }
   }
   await ctx.store.writeJson(ctx.store.roundFile(ctx.round, SCRIPT_ENVIRONMENT_FILE), {
     kind: out.kind,
     ...(out.setupFailed ? { setupFailed: out.setupFailed } : {}),
+    ...(out.baseSetupFailed ? { baseSetupFailed: out.baseSetupFailed } : {}),
   });
   return out;
 }

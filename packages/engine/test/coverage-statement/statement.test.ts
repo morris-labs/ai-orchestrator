@@ -237,6 +237,21 @@ describe("buildCoverageStatement", () => {
     expect(linked.notChecked.join(" ")).not.toMatch(/dependencies/);
   });
 
+  it("says when only the base checkout had no dependencies because its setup failed", () => {
+    const base = records();
+    const s = buildCoverageStatement({
+      ...base,
+      rounds: base.rounds.map((r) => ({
+        ...r,
+        scriptEnvironment: { kind: "setup", baseSetupFailed: "no package.json" },
+      })),
+    });
+    const text = s.notChecked.join(" ");
+    expect(text).toMatch(/setup commands failed in the base checkout/);
+    expect(text).toMatch(/tip/);
+    expect(text).not.toMatch(/disprovers' checkouts had no installed dependencies/);
+  });
+
   it("counts candidates through merge, clusters, and verdicts", () => {
     const s = buildCoverageStatement(
       records({
