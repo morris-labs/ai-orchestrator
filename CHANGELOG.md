@@ -6,6 +6,30 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `review-bench score` writes a result record of each run to a results file,
+  `.aio/review-bench/results.jsonl` in the main checkout by default, with
+  `--results FILE` or the `REVIEW_BENCH_RESULTS` variable to choose another
+  and `--no-record` to skip it. The record holds the run's settings, the
+  models it called, the engine version, a prompt identity derived from the
+  run's saved prompts, and the score's metrics. Scoring a run again replaces
+  its record.
+- `review-bench results` lists the recorded runs as a table, by case, and
+  `review-bench compare RUN_A RUN_B` shows two runs side by side: key entries
+  whose status changed, metric changes, and the settings, models, engine
+  versions, and prompt kinds that differ.
+- The engine writes an `engine-version.json` file to each run folder with the
+  engine version and content hash that started the run.
+
+### Fixed
+
+- `review-bench` wall minutes leave out each gap of more than 15 minutes
+  between events while no agent call runs, so a run that waited paused, or
+  stopped until someone cancelled it, no longer reports days of wall time.
+- The `review-bench` README gives the `t4-pipeline` key's 14 entries and the
+  reference score against them.
+
 ## [3.18.4] - 2026-12-06
 
 ### Fixed

@@ -7,3 +7,7 @@ export * from "./bundle.js";
 export * from "./run.js";
 export * from "./format.js";
 export * from "./cli.js";
+export * from "./prompt-identity.js";
+export * from "./record.js";
+export * from "./results.js";
+export * from "./format-results.js";

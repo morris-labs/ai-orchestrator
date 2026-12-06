@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { EventSchema, FindingSchema, RunStateSchema } from "@aio/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { silentLogger } from "../../src/main/logger.js";
+import { runningEngineVersion } from "../../src/main/version.js";
 import { bridgeAdapters } from "../../src/adapters/bridge.js";
 import { GrantingBroker, MemoryEventSink } from "../../src/core.js";
 import { createMockAdapters } from "../../src/main/adapters.js";
@@ -148,6 +149,13 @@ describe("EngineRunManager", () => {
     expect(state.error).toBeUndefined();
     expect(ctx.runs.activeRunCount()).toBe(0);
     for (const event of ctx.events.events) EventSchema.parse(event);
+  });
+
+  it("records the engine version that started the run in the run folder", () => {
+    const file = new RunStore(repo, RUN_A).path("engine-version.json");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    expect(saved.engineVersion).toBe(runningEngineVersion());
+    expect(typeof saved.recordedAt).toBe("string");
   });
 
   it("keeps the vendor's symbol and settles the confirmed and disproved findings", async () => {

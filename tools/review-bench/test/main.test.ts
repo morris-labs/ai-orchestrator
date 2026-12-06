@@ -3,8 +3,21 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { main, makeBundle, processIo, type Io } from "../src/index.js";
-import { makeRun } from "./fixture.js";
+import {
+  main,
+  makeBundle,
+  processIo,
+  readResults,
+  RESULTS_ENV,
+  saveResult,
+  type Io,
+} from "../src/index.js";
+import { makeRun, sampleRecord } from "./fixture.js";
+
+/** A results file in a new temporary folder, so that no test writes the real one. */
+function resultsFile(): string {
+  return join(mkdtempSync(join(tmpdir(), "review-bench-results-")), "results.jsonl");
+}
 
 interface Posted {
   url: string;
@@ -206,12 +219,105 @@ describe("main", () => {
   it("scores a run folder against a case's key, as text or JSON", async () => {
     const dir = sampleCase();
     const run = makeRun({ findings: [{ id: "F-0001", file: "b.txt", title: "A bug" }] });
-    const text = io();
+    const text = io({ [RESULTS_ENV]: resultsFile() });
     expect(await main(["score", "--case-dir", dir, run], text)).toBe(0);
     expect(text.out).toContain("Recall (found / total): all 1/1");
-    const json = io();
+    const json = io({ [RESULTS_ENV]: resultsFile() });
     expect(await main(["score", "--case-dir", dir, "--json", run], json)).toBe(0);
     expect(JSON.parse(json.out).entries[0]).toMatchObject({ id: "K-01", status: "found" });
+  });
+
+  describe("the result records", () => {
+    const scoreInto = async (file: string, run: string, ...more: string[]) => {
+      const box = io();
+      const code = await main(
+        ["score", "--case-dir", sampleCase(), "--results", file, ...more, run],
+        box,
+      );
+      return { code, box };
+    };
+
+    it("records each scored run once, and replaces the record when the run is scored again", async () => {
+      const file = resultsFile();
+      const run = makeRun({ findings: [{ id: "F-0001", file: "b.txt", title: "A bug" }] });
+      const first = await scoreInto(file, run);
+      expect(first.code).toBe(0);
+      expect(first.box.err).toContain(`Recorded the result in ${file}.`);
+      await scoreInto(file, run);
+      const records = readResults(file);
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({ case: "sample", keys: { "K-01": "found" } });
+    });
+
+    it("takes the results file from the environment, and records nothing with --no-record", async () => {
+      const file = resultsFile();
+      const run = makeRun({ findings: [] });
+      const box = io({ [RESULTS_ENV]: file });
+      expect(await main(["score", "--case-dir", sampleCase(), run], box)).toBe(0);
+      expect(readResults(file)).toHaveLength(1);
+      const other = resultsFile();
+      const quiet = io({ [RESULTS_ENV]: other });
+      expect(await main(["score", "--case-dir", sampleCase(), "--no-record", run], quiet)).toBe(0);
+      expect(existsSync(other)).toBe(false);
+      expect(quiet.err).not.toContain("Recorded");
+    });
+
+    it("prints a table of the recorded runs, filtered by case", async () => {
+      const file = resultsFile();
+      saveResult(file, sampleRecord());
+      saveResult(file, sampleRecord({ runId: "01RUNB", case: "other" }));
+      const box = io({ [RESULTS_ENV]: file });
+      expect(await main(["results", "--case", "sample"], box)).toBe(0);
+      const lines = box.out.trimEnd().split("\n");
+      expect(lines[0]).toMatch(/^Run\s+Date\s+Case\s+Settings/);
+      expect(box.out).toContain("01RUNA");
+      expect(box.out).not.toContain("01RUNB");
+      expect(box.out).toContain("9/15");
+      expect(box.out).toContain("thorough-lean checklist offload");
+    });
+
+    it("says so when no run is recorded", async () => {
+      const box = io({ [RESULTS_ENV]: resultsFile() });
+      expect(await main(["results"], box)).toBe(0);
+      expect(box.out).toMatch(/No results recorded in .*results\.jsonl\./);
+    });
+
+    it("compares two runs: key changes, metric deltas, settings, and prompt identity", async () => {
+      const file = resultsFile();
+      saveResult(file, sampleRecord());
+      saveResult(
+        file,
+        sampleRecord({
+          runId: "01RUNB",
+          keys: { "K-01": "found", "K-02": "found" },
+          settings: { ...sampleRecord().settings, verifyFloor: "P3" },
+          prompt: { id: "bbbbbbbbbbbb", kinds: { verify: { prompts: 18, hash: "222222222222" } } },
+          metrics: { ...sampleRecord().metrics, found: 10, weightedTokens: 20_000_000 },
+        }),
+      );
+      const box = io({ [RESULTS_ENV]: file });
+      expect(await main(["compare", "01RUNA", "01RUNB"], box)).toBe(0);
+      expect(box.out).toContain("K-02: missed -> found");
+      expect(box.out).not.toContain("K-01:");
+      expect(box.out).toMatch(/Found\s+9\s+10\s+\+1/);
+      expect(box.out).toMatch(/Weighted tokens\s+21,500,000\s+20,000,000\s+-1,500,000/);
+      expect(box.out).toMatch(/verifyFloor\s+P2\s+P3/);
+      expect(box.out).toMatch(/verify\s+111111111111\s+222222222222/);
+    });
+
+    it("finds a run by an ID prefix, and refuses a prefix that names two runs", async () => {
+      const file = resultsFile();
+      saveResult(file, sampleRecord());
+      saveResult(file, sampleRecord({ runId: "01RUNB" }));
+      const ok = io({ [RESULTS_ENV]: file });
+      expect(await main(["compare", "01RUNA", "01RUNB"], ok)).toBe(0);
+      const ambiguous = io({ [RESULTS_ENV]: file });
+      expect(await main(["compare", "01RUN", "01RUNB"], ambiguous)).toBe(2);
+      expect(ambiguous.err).toContain("01RUN names more than one recorded run");
+      const missing = io({ [RESULTS_ENV]: file });
+      expect(await main(["compare", "01RUNA", "01NONE"], missing)).toBe(2);
+      expect(missing.err).toContain("No recorded run starts with 01NONE");
+    });
   });
 
   it("says why when the aio command can't start", async () => {

@@ -20,7 +20,11 @@ export interface RunCost {
   byRound: Record<string, CostCell>;
   /** By call-file key: find (group), find (flow), continuation, cluster, verify, triage, sweep, other. */
   byKind: Record<string, CostCell>;
-  /** From the first event to the last, waits included. */
+  /**
+   * The run's active minutes: the time between consecutive events, without
+   * a gap longer than `IDLE_GAP_MINUTES` while no agent call runs, such as a
+   * pause or a wait for a person. See `activeMinutes()`.
+   */
   wallMinutes: number;
   /** The sum of the agent calls' own elapsed times. */
   agentMinutes: number;
@@ -67,6 +71,42 @@ export function callKind(key: string): string {
 }
 
 const TIME = /"time":"([^"]+)"/;
+const AGENT_ID = /"agentId":"([^"]+)"/;
+
+/**
+ * The longest gap between two events that counts as active time when no
+ * agent call runs across it. A running run writes events at least every
+ * few minutes; a longer silence with no call in flight means that the run
+ * was paused, waited for a person, or stopped until someone cancelled it.
+ */
+export const IDLE_GAP_MINUTES = 15;
+
+/** One event's time, and whether it starts or finishes an agent call. */
+export interface TimedEvent {
+  ms: number;
+  agentStarted?: string;
+  agentFinished?: string;
+}
+
+/**
+ * Sums the gaps between consecutive events, in time order, and leaves out
+ * each gap longer than `IDLE_GAP_MINUTES` while no agent call is in flight.
+ * A gap that a running call spans always counts, however long, so a long
+ * call that writes no events stays in.
+ */
+export function activeMinutes(events: readonly TimedEvent[]): number {
+  const sorted = [...events].sort((a, b) => a.ms - b.ms);
+  const running = new Set<string>();
+  let activeMs = 0;
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const e = sorted[i] as TimedEvent;
+    if (e.agentStarted) running.add(e.agentStarted);
+    if (e.agentFinished) running.delete(e.agentFinished);
+    const gap = (sorted[i + 1] as TimedEvent).ms - e.ms;
+    if (gap <= IDLE_GAP_MINUTES * 60_000 || running.size > 0) activeMs += gap;
+  }
+  return Math.round((activeMs / 60_000) * 10) / 10;
+}
 
 /**
  * Reads the run's cost. `events.jsonl` gives every call, failed ones
@@ -85,18 +125,21 @@ export async function readCost(runDir: string, rounds: readonly number[]): Promi
     wallMinutes: 0,
     agentMinutes: 0,
   };
-  let first = Infinity;
-  let last = -Infinity;
+  const timed: TimedEvent[] = [];
   let agentMs = 0;
   const eventsFile = join(runDir, "events.jsonl");
   if (existsSync(eventsFile)) {
     const lines = createInterface({ input: createReadStream(eventsFile), crlfDelay: Infinity });
     for await (const line of lines) {
-      const time = TIME.exec(line.slice(0, 400))?.[1];
-      if (time) {
-        const ms = Date.parse(time);
-        if (ms < first) first = ms;
-        if (ms > last) last = ms;
+      const head = line.slice(0, 1000);
+      const time = TIME.exec(head)?.[1];
+      const ms = time ? Date.parse(time) : NaN;
+      if (Number.isFinite(ms)) {
+        const agentId = AGENT_ID.exec(head)?.[1];
+        const event: TimedEvent = { ms };
+        if (agentId && head.includes('"type":"agent.started"')) event.agentStarted = agentId;
+        if (agentId && head.includes('"type":"agent.finished"')) event.agentFinished = agentId;
+        timed.push(event);
       }
       if (!line.includes('"type":"agent.finished"')) continue;
       const e = JSON.parse(line) as {
@@ -128,7 +171,7 @@ export async function readCost(runDir: string, rounds: readonly number[]): Promi
       add(cost.byKind, callKind(name.slice(0, -5)), weigh(call.vendor ?? "claude", call.tokens));
     }
   }
-  if (Number.isFinite(first)) cost.wallMinutes = Math.round(((last - first) / 60_000) * 10) / 10;
+  cost.wallMinutes = activeMinutes(timed);
   cost.agentMinutes = Math.round((agentMs / 60_000) * 10) / 10;
   return cost;
 }
