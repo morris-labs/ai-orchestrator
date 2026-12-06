@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.18.4] - 2026-12-06
+
 ### Fixed
 
 - Claude disprovers no longer give up on reproduction scripts after one
