@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-07
+
 ### Added
 
 - The Codex adapter can run review roles as the review user through the
