@@ -1700,7 +1700,8 @@ export class BoxService {
    * has boxes (`conflict`); with `force`, removes the box records first and
    * refuses while one of them runs (`box_running`). Never deletes the
    * project folder, a worktree, or a transcript. Stops the project's idle
-   * container, which would otherwise linger until its keeper times out.
+   * container, which would otherwise linger until its keeper times out, and
+   * removes the container's review volume.
    */
   async removeProject(
     projectId: string,
@@ -1723,6 +1724,7 @@ export class BoxService {
     } catch {
       // No container, or Docker is away; the record goes either way.
     }
+    await this.deps.projects.removeReviewVolume(project.id);
     this.repos.projects.delete(project.id);
     // A project's ID comes from its folder, so a grant left behind would
     // cover a project added again at the same folder.

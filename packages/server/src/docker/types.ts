@@ -205,6 +205,11 @@ export interface DockerClient {
   /** Removes a container; a missing container is not an error. */
   removeContainer(nameOrId: string, options?: { force?: boolean }): Promise<void>;
   /**
+   * Removes a named volume; a missing volume is not an error. Throws
+   * `DockerApiError` with status 409 while a container uses it.
+   */
+  removeVolume(name: string): Promise<void>;
+  /**
    * Runs a command in a container. Throws `DockerApiError` with status 404
    * when the container does not exist and 409 when it is not running.
    */

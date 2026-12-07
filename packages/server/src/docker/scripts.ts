@@ -67,13 +67,28 @@ export const SESSION_START_SCRIPT =
 export const SUDOERS_FILE = "/etc/sudoers.d/aio";
 
 /**
+ * The user that runs review agents and the untrusted code they start, in
+ * images that have it (see the review layer in `image/Dockerfile`).
+ */
+export const REVIEW_USER = "aio-review";
+
+/** The folders in the home that the root setup step closes to the review user (`0700`). */
+export const REVIEW_CLOSED_HOME_DIRS = [".ai-orchestrator", ".cache", ".config", ".local", ".npm"];
+
+/** The line the root setup step prints when the image has no review user. */
+export const REVIEW_SETUP_NO_USER = "no-review-user";
+
+/** The first word of each line the root setup step prints for a folder whose mode it left alone. */
+export const REVIEW_SETUP_SKIPPED = "review-skipped";
+
+/**
  * The container's root setup step, which the server runs once with
  * `docker exec --user root` right after it starts a project container,
  * before any session. It never calls sudo. Arguments: `$1` is the container
- * user, `$2` the user's home directory, `$3` the sudoers file, and the rest
- * the container paths of the bind mounts. Standard input carries one line:
- * the SHA-512 crypt hash of the sudo password, or an empty line for sudo
- * off.
+ * user, `$2` the user's home directory, `$3` the sudoers file, `$4` the
+ * review user, and the rest the container paths of the bind mounts.
+ * Standard input carries one line: the SHA-512 crypt hash of the sudo
+ * password, or an empty line for sudo off.
  *
  * First, it gives the user the directories docker created as root above a
  * bind mount. Docker creates every missing parent of a mount's container
@@ -87,6 +102,23 @@ export const SUDOERS_FILE = "/etc/sudoers.d/aio";
  * recurses, skips any path with a symbolic link in it, and ignores every
  * failure.
  *
+ * Next, when the image has the review user, it opens the home to the review
+ * user for traversal only and closes what that user must not list, so the
+ * user reaches project roots and toolchains and nothing else in the home.
+ * The container user owns each folder, so its own access stays the same:
+ *
+ * - The home directory becomes `0711` (was `0750`).
+ * - Each parent of a mount path below the home, such as `~/Bin`, loses its
+ *   read and write bits for group and others (`0755` becomes `0711`).
+ * - `REVIEW_CLOSED_HOME_DIRS` in the home become `0700`.
+ *
+ * These are folders of the container's own layer, so the change never
+ * reaches the host. It changes no folder that is a symbolic link, is a
+ * mount point, or sits inside a mount (as `findmnt` reports), and prints
+ * `REVIEW_SETUP_SKIPPED` and the path for each. It skips a missing folder
+ * silently and ignores every failure. On an image without the review user,
+ * it changes nothing and prints `REVIEW_SETUP_NO_USER`.
+ *
  * Then it sets the sudo policy. It always removes the sudoers file first,
  * so an older image's passwordless rule never survives. With a hash, it
  * installs the hash in `/etc/shadow` with `chpasswd -e` and writes a rule
@@ -95,7 +127,7 @@ export const SUDOERS_FILE = "/etc/sudoers.d/aio";
  * through 12 when a policy step fails; the server then removes the
  * container.
  */
-export const ROOT_SETUP_SCRIPT = `U="$1"; H="$2"; F="$3"; shift 3
+export const ROOT_SETUP_SCRIPT = `U="$1"; H="$2"; F="$3"; R="$4"; shift 4
 for p in "$@"; do
   d=$(dirname -- "$p")
   while [ "$d" != / ] && [ "$d" != . ]; do
@@ -113,6 +145,24 @@ for p in "$@"; do
     d=$(dirname -- "$d")
   done
 done
+if id -u -- "$R" >/dev/null 2>&1; then
+  m() {
+    [ -e "$2" ] || [ -L "$2" ] || return 0
+    if [ ! -L "$2" ] && [ -d "$2" ] && [ "$(realpath -e -- "$2" 2>/dev/null)" = "$2" ] &&
+       [ "$(findmnt -n -o TARGET -T "$2" 2>/dev/null)" = / ] && chmod "$1" -- "$2" 2>/dev/null; then :
+    else echo "${REVIEW_SETUP_SKIPPED} $2"; fi
+  }
+  for p in "$@"; do
+    d=$(dirname -- "$p")
+    while :; do
+      case "$d" in "$H"/*) m go-rw "$d"; d=$(dirname -- "$d") ;; *) break ;; esac
+    done
+  done
+  m 0711 "$H"
+  for d in ${REVIEW_CLOSED_HOME_DIRS.join(" ")}; do m 0700 "$H/$d"; done
+else
+  echo ${REVIEW_SETUP_NO_USER}
+fi
 HASH=
 IFS= read -r HASH || :
 rm -f -- "$F" "$F.tmp" || { echo "can't remove $F" >&2; exit 12; }
@@ -156,12 +206,34 @@ export function rootSetupExec(
   passwordHash: string | null,
 ): { cmd: string[]; user: string; env: string[]; workingDir: string; stdin: string } {
   return {
-    cmd: ["/bin/sh", "-c", ROOT_SETUP_SCRIPT, "_", user, home, SUDOERS_FILE, ...mountPaths],
+    cmd: [
+      "/bin/sh",
+      "-c",
+      ROOT_SETUP_SCRIPT,
+      "_",
+      user,
+      home,
+      SUDOERS_FILE,
+      REVIEW_USER,
+      ...mountPaths,
+    ],
     user: "root",
     env: [...ROOT_SETUP_ENV],
     workingDir: "/",
     stdin: `${passwordHash ?? ""}\n`,
   };
+}
+
+/**
+ * What the root setup step's standard output says about the review user:
+ * whether the image has one, and the folders whose mode the step left
+ * alone, each once.
+ */
+export function reviewSetupNotes(stdout: string): { reviewUser: boolean; skipped: string[] } {
+  const lines = stdout.split("\n");
+  const prefix = `${REVIEW_SETUP_SKIPPED} `;
+  const skipped = lines.filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length));
+  return { reviewUser: !lines.includes(REVIEW_SETUP_NO_USER), skipped: [...new Set(skipped)] };
 }
 
 /**

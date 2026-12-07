@@ -76,6 +76,29 @@ export type BrokerLaunch =
 /** The hosts file entry that makes `host.docker.internal` resolve on a native Linux engine. */
 export const HOST_GATEWAY_ENTRY = `${BROKER_TCP_HOST}:host-gateway`;
 
+/**
+ * Where the review user, `aio-review`, keeps its home, account folders,
+ * scratch folders, and clones in the container. The image makes the tree;
+ * the container mounts a named volume here (`reviewVolumeName`).
+ */
+export const REVIEW_MOUNT = "/var/lib/aio-review";
+
+/**
+ * The named Docker volume of a project container's review user folder:
+ * `aio-review-CONTAINER`. A named volume, never a host folder, so no file
+ * with the review user's uid lands in your folders. It outlives the
+ * container, so review sessions resume after a restart, and goes with the
+ * project.
+ */
+export function reviewVolumeName(container: string): string {
+  return `aio-review-${container}`;
+}
+
+/** The bind string that mounts a container's review volume at `REVIEW_MOUNT`. */
+export function reviewVolumeBind(container: string): string {
+  return `${reviewVolumeName(container)}:${REVIEW_MOUNT}`;
+}
+
 /** The `aio.sudo` label value for a container with or without a sudo password. */
 export function sudoLabel(passwordSet: boolean): "password" | "off" {
   return passwordSet ? "password" : "off";
@@ -342,6 +365,10 @@ export function buildLaunchSpec(
   const userBinds = new Set(merged.map((m) => mountBind(m, hostOs)));
   binds.push(...userBinds);
   binds.push(bindOf(path.join(paths.stateDir, input.container), STATE_MOUNT));
+  // Docker fills a new, empty volume from the image's tree, with its owners
+  // and modes. An image without the review user leaves the volume empty
+  // and unused.
+  binds.push(reviewVolumeBind(input.container));
   // Read-only, so the container can't remove or replace the socket or the
   // TCP token; connecting to the socket needs no write access. The
   // directory, not the socket, is mounted, so a socket the server recreates

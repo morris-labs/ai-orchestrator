@@ -284,6 +284,15 @@ export class DockerodeClient implements DockerClient {
     }
   }
 
+  async removeVolume(name: string): Promise<void> {
+    try {
+      await this.docker.getVolume(name).remove();
+    } catch (err) {
+      if (statusOf(err) === 404) return;
+      rethrow(err);
+    }
+  }
+
   async exec(container: string, options: ExecOptions): Promise<ExecResult> {
     const exec = await call(() =>
       this.docker.getContainer(container).exec({

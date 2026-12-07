@@ -35,10 +35,18 @@ import {
   mountBind,
   mountContainerPaths,
   prepareLaunchHost,
+  reviewVolumeBind,
+  reviewVolumeName,
   sudoLabel,
   tcpMapsLabel,
 } from "../docker/launch.js";
-import { HOME_LINKS_SCRIPT, rootSetupExec, skippedHomeLinks } from "../docker/scripts.js";
+import {
+  HOME_LINKS_SCRIPT,
+  REVIEW_USER,
+  reviewSetupNotes,
+  rootSetupExec,
+  skippedHomeLinks,
+} from "../docker/scripts.js";
 import {
   liveSessions,
   mountsFile,
@@ -619,6 +627,9 @@ export class ProjectService {
       if (haveBroker !== this.lastBroker.transport)
         diffs.push(`broker ${haveBroker} -> ${this.lastBroker.transport}`);
     }
+    // A container from before the review volume has no place for the review
+    // user's files, so review agents in it can't run as that user.
+    if (!inspect.binds.includes(reviewVolumeBind(name))) diffs.push("review isolation off -> on");
     // A container from before the label has the old image's passwordless sudo.
     const haveSudo = inspect.labels[LABELS.sudo] ?? "passwordless";
     const wantSudo = sudoLabel(this.deps.settings.get().sudoPasswordRef !== undefined);
@@ -825,6 +836,24 @@ export class ProjectService {
     this.publishContainer(projectId, name, "removed");
   }
 
+  /**
+   * Removes the review volume of a project's container, for a project that
+   * goes away. Call it after `stopContainer`: Docker refuses to remove a
+   * volume a container still uses. Logs a failure instead of throwing, so
+   * the project's removal goes on; `docker volume rm` clears a leftover.
+   */
+  async removeReviewVolume(projectId: string): Promise<void> {
+    const volume = reviewVolumeName(projectContainerName(projectId));
+    try {
+      await this.deps.docker.removeVolume(volume);
+    } catch (err) {
+      this.deps.log?.(
+        `Couldn't remove the review volume ${volume}: ${(err as Error).message}. ` +
+          `Remove it with "docker volume rm ${volume}".`,
+      );
+    }
+  }
+
   private publishContainer(projectId: string, container: string, state: ContainerState): void {
     const endpoint = this.repos.engines.get(projectId);
     const health = this.deps.hooks().engineHealth(container);
@@ -912,6 +941,21 @@ export class ProjectService {
       throw new ApiError(
         "internal",
         `The container's sudo setup failed, so the container was removed: ${reason}`,
+      );
+    }
+    const name = this.containerName(project);
+    const notes = reviewSetupNotes(r.stdout);
+    if (!notes.reviewUser) {
+      this.deps.log?.(
+        `${name}: the image has no review user (${REVIEW_USER}), so review agents run as ` +
+          `${this.deps.env.user}. Rebuild the image to run them as the review user.`,
+      );
+    }
+    if (notes.skipped.length > 0) {
+      this.deps.log?.(
+        `${name}: the root setup step left the mode of ${notes.skipped.join(", ")} as it was, ` +
+          `because each is a link, a mount point, or inside a mount. The review user might ` +
+          `reach more, or less, than it should.`,
       );
     }
   }
