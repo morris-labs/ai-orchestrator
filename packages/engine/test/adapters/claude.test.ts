@@ -436,7 +436,17 @@ describe("ClaudeAdapter.buildArgs", () => {
     });
   });
 
-  it("passes no MCP flags without the bus", () => {
+  it("gives a read-only or confined call no MCP server of the account", () => {
+    // Without the flag, Claude Code loads the account's plugin and claude.ai
+    // servers, whose tool definitions fill most of each turn's context.
+    for (const tools of ["read-only", "confined"] as const) {
+      const args = adapter.buildArgs(req(z.object({}), { tools }));
+      expect(args).toContain("--strict-mcp-config");
+      expect(args).not.toContain("--mcp-config");
+    }
+  });
+
+  it("passes no MCP flags to a write call without the bus", () => {
     const args = adapter.buildArgs(req(z.object({}), { tools: "write" }));
     expect(args).not.toContain("--mcp-config");
     expect(args).not.toContain("--allowedTools");
