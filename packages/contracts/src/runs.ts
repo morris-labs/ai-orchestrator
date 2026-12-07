@@ -3,6 +3,7 @@
 // `<project>/.aio/runs/<run id>/`, and the server mirrors them.
 import { z } from "zod";
 import {
+  AccountIdSchema,
   CommitShaSchema,
   CountSchema,
   EffortSchema,
@@ -10,6 +11,7 @@ import {
   IsoDateTimeSchema,
   RunIdSchema,
   VendorSchema,
+  parseAccountId,
   type Vendor,
 } from "./common.js";
 import { BuildIdSchema } from "./build-events.js";
@@ -474,6 +476,77 @@ export function takesRequirementsInventory(request: {
   return request.requirementsInventory === true;
 }
 
+/**
+ * The account of each vendor that a run's calls use: an account id
+ * (`VENDOR/NAME`) of that vendor. A vendor left out uses its default. The
+ * same shape as a box's `accounts` (`BoxAccountsSchema`).
+ */
+export interface RunAccounts {
+  claude?: string | undefined;
+  codex?: string | undefined;
+  copilot?: string | undefined;
+}
+// The annotation keeps the inferred type of `serverRoutes`, which holds the
+// run request several times, under the compiler's size limit.
+export const RunAccountsSchema: z.ZodType<RunAccounts, z.ZodTypeDef, unknown> = z
+  .object({
+    claude: runVendorAccountId("claude").optional(),
+    codex: runVendorAccountId("codex").optional(),
+    copilot: runVendorAccountId("copilot").optional(),
+  })
+  .strict();
+
+/**
+ * An account id of `vendor`. `records.ts` has its own, but importing it here
+ * would close an import cycle through `coverage.ts`.
+ */
+function runVendorAccountId(vendor: Vendor) {
+  return AccountIdSchema.refine((id) => id.startsWith(`${vendor}/`), {
+    message: `must be a ${vendor} account id, such as ${vendor}/personal`,
+  });
+}
+
+/**
+ * The link capability of a server that checks and honours a run request's
+ * `accounts`. An older server drops the field, and the run uses the default
+ * accounts, so a client sends the field only to a server that lists this.
+ */
+export const RUN_ACCOUNTS_CAPABILITY = "runs.accounts.v1";
+
+/**
+ * The account id that `vendor`'s calls in a run use, or `undefined` for the
+ * vendor's default. Every layer that picks a run's account asks this, so
+ * they agree.
+ */
+export function runAccountId(
+  request: { accounts?: RunAccounts | undefined },
+  vendor: Vendor,
+): string | undefined {
+  return request.accounts?.[vendor];
+}
+
+/**
+ * The `accounts` field from the CLIs' repeatable `--account VENDOR=NAME`
+ * option, which also takes `VENDOR/NAME`. Throws an error whose message a
+ * CLI shows for a bad value or two accounts of one vendor. Returns
+ * `undefined` when none is given.
+ */
+export function runAccountsFromFlags(values: readonly string[]): RunAccounts | undefined {
+  const out: Record<string, string> = {};
+  for (const value of values) {
+    const id = value.replace("=", "/");
+    const parsed = parseAccountId(id);
+    if (!parsed || value.indexOf("=") !== value.lastIndexOf("=")) {
+      throw new Error(`Invalid account ${value}; use VENDOR=NAME, such as claude=work.`);
+    }
+    if (out[parsed.vendor] !== undefined) {
+      throw new Error(`Two ${parsed.vendor} accounts given; a run uses one account per vendor.`);
+    }
+    out[parsed.vendor] = id;
+  }
+  return Object.keys(out).length > 0 ? RunAccountsSchema.parse(out) : undefined;
+}
+
 /** A run request with every default resolved, as `RunState.request` stores it. */
 export const ResolvedRunRequestSchema = z.object({
   projectId: z.string().min(1),
@@ -610,6 +683,13 @@ export const ResolvedRunRequestSchema = z.object({
    * intent takes no inventory.
    */
   requirementsInventory: z.boolean().optional(),
+  /**
+   * The account each vendor's calls use, by account id (`VENDOR/NAME`), such
+   * as `{ claude: "claude/work" }` (`RunAccountsSchema`). A vendor left out
+   * uses its default account, read at each call as before. Read it through
+   * `runAccountId()`.
+   */
+  accounts: RunAccountsSchema.optional(),
   /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.

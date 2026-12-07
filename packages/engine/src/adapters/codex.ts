@@ -92,7 +92,8 @@ export class CodexAdapter extends CliAdapter {
   }
 
   /** `codexHome` takes the account folder's place, so the child and the rollout lookup agree. */
-  protected override accountDir(): string | undefined {
+  protected override accountDir(account?: string): string | undefined {
+    if (account !== undefined) return super.accountDir(account);
     return this.codexOptions.codexHome ?? super.accountDir();
   }
 

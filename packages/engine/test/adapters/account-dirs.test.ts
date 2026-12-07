@@ -346,3 +346,84 @@ describe("the folder a call runs on", () => {
     ]);
   });
 });
+
+describe("a run's own account", () => {
+  const dirs = {
+    claude: "/data/accounts/claude/personal",
+    codex: "/data/accounts/codex/personal",
+    accounts: {
+      "claude/personal": "/data/accounts/claude/personal",
+      "claude/work": "/data/accounts/claude/work",
+      "codex/personal": "/data/accounts/codex/personal",
+    },
+  };
+
+  it("reads every account's folder from the server's file", () => {
+    const dir = tempDir("account-dirs-");
+    const file = join(dir, ENGINE_ACCOUNT_DIRS_FILE);
+    writeFileSync(file, JSON.stringify(dirs));
+    expect(readAccountDirs(file).accounts?.["claude/work"]).toBe("/data/accounts/claude/work");
+    writeFileSync(file, JSON.stringify({ accounts: { "claude/work": "relative" } }));
+    const warnings: string[] = [];
+    expect(readAccountDirs(file, (m) => warnings.push(m))).toEqual({});
+    expect(warnings).toEqual([expect.stringMatching(/accounts entry .* isn't valid/)]);
+  });
+
+  it("runs a call that names an account in that account's folder", async () => {
+    const dir = tempDir("account-env-");
+    const { cli, seen } = recordingCli(dir);
+    const file = join(dir, ENGINE_ACCOUNT_DIRS_FILE);
+    writeFileSync(file, JSON.stringify(dirs));
+    const claude = new ClaudeAdapter({ command: cli, accountDir: accountDirSources(file).claude });
+    await claude.review({ ...request(dir), account: "claude/work" }).catch(() => 0);
+    await claude.review(request(dir)).catch(() => 0);
+    expect(seenFor(seen, "claude")).toEqual([
+      "/data/accounts/claude/work",
+      "/data/accounts/claude/personal",
+    ]);
+  });
+
+  it("refuses a call whose account the server doesn't list, and never falls back", async () => {
+    const dir = tempDir("account-env-");
+    const { cli, seen } = recordingCli(dir);
+    const file = join(dir, ENGINE_ACCOUNT_DIRS_FILE);
+    writeFileSync(file, JSON.stringify(dirs));
+    const codex = new CodexAdapter({ command: cli, accountDir: accountDirSources(file).codex });
+    await expect(codex.review({ ...request(dir), account: "codex/work" })).rejects.toMatchObject({
+      kind: "auth",
+      message: expect.stringContaining("The account codex/work isn't available in this container"),
+    });
+    await expect(codex.review({ ...request(dir), account: "claude/work" })).rejects.toMatchObject(
+      { kind: "auth" },
+    );
+    expect(() => readFileSync(seen, "utf8")).toThrow();
+  });
+
+  it("labels Claude usage with the account id of an account folder", () => {
+    class LabelProbe extends ClaudeAdapter {
+      label(): string {
+        return this.account;
+      }
+    }
+    const root = tempDir("account-label-");
+    const work = join(root, "accounts", "claude", "work");
+    mkdirSync(work, { recursive: true });
+    writeFileSync(
+      join(work, ".claude.json"),
+      JSON.stringify({ oauthAccount: { emailAddress: "work@example.com" } }),
+    );
+    expect(new LabelProbe({ accountDir: work }).label()).toBe("claude/work");
+  });
+
+  it("names the account id of each call for a launcher", () => {
+    class IdProbe extends CodexAdapter {
+      id(account?: string): string | undefined {
+        return this.accountIdFor({ ...request("/"), account, accountFolder: this.accountDir() });
+      }
+    }
+    const probe = new IdProbe({ accountDir: "/data/accounts/codex/personal" });
+    expect(probe.id("codex/work")).toBe("codex/work");
+    expect(probe.id()).toBe("codex/personal");
+    expect(new IdProbe({ accountDir: "/data/elsewhere" }).id()).toBeUndefined();
+  });
+});

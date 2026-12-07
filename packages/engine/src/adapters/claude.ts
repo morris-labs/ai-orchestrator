@@ -244,12 +244,17 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   /**
-   * The usage label: `options.account`, else the email in `.claude.json`
-   * of the folder the call uses (`CLAUDE_CONFIG_DIR`, else the home folder).
+   * The usage label: `options.account`, else the account id when the folder
+   * the call uses is an account's (`claude/NAME`), else the email in that
+   * folder's `.claude.json` (`CLAUDE_CONFIG_DIR`, else the home folder). The
+   * id keeps a run on a non-default account from counting against the
+   * default, which the server files an email under.
    */
   protected override accountFor(req?: CliRequest<unknown>): string {
     if (this.options.account !== undefined) return this.options.account;
     const dir = this.configDir(req);
+    const id = this.accountIn(dir);
+    if (id !== undefined) return id;
     return (dir ? claudeAccount(join(dir, ".claude.json")) : claudeAccount()) ?? "claude-default";
   }
 
