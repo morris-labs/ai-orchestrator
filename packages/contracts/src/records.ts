@@ -104,6 +104,7 @@ import { isUncPath, type HostOs } from "./containerPaths.js";
 import { BrokerTransportSettingSchema } from "./broker.js";
 import { UsageWatchPatchSchema, UsageWatchSchema } from "./usage-watch.js";
 import { ContainerResourcesPatchSchema, ContainerResourcesSchema } from "./container-resources.js";
+import { ReviewIsolationModeSchema } from "./review-isolation.js";
 
 /** Every shared container name and box id starts with this prefix. */
 export const CONTAINER_PREFIX = "aio-agent-";
@@ -785,6 +786,12 @@ export const GlobalSettingsSchema = z
      * defaults; see `ContainerResourcesSchema`.
      */
     containerResources: ContainerResourcesSchema.optional(),
+    /**
+     * Whether review roles run as the review user; see
+     * `ReviewIsolationModeSchema`. Absent means `auto`. Each run reads it at
+     * its start, so a change applies to the next run.
+     */
+    reviewIsolation: ReviewIsolationModeSchema.optional(),
   })
   .strict();
 export type GlobalSettings = z.infer<typeof GlobalSettingsSchema>;
@@ -930,6 +937,8 @@ export const GlobalSettingsPatchSchema = z
      * Applies to containers created afterward; `null` goes back to `auto`.
      */
     brokerTransport: BrokerTransportSettingSchema.nullable(),
+    /** Applies to runs that start afterward; `null` goes back to `auto`. */
+    reviewIsolation: ReviewIsolationModeSchema.nullable(),
     /**
      * Only the vendors it names change; `null` clears a default. The server
      * refuses an id that names no account.

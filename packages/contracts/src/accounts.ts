@@ -17,6 +17,7 @@ import {
   type Platform,
 } from "./common.js";
 import { CeilingSchema } from "./records.js";
+import { ReviewIsolationModeSchema } from "./review-isolation.js";
 
 /** The folder, relative to the data directory, that holds every account folder. */
 export const ACCOUNTS_DIR = "accounts";
@@ -72,6 +73,11 @@ export const EngineProjectSettingsSchema = z
      * project root, or absolute.
      */
     policyPath: z.string().min(1),
+    /**
+     * The `reviewIsolation` setting, which each run reads at its start.
+     * Absent means `auto`.
+     */
+    reviewIsolation: ReviewIsolationModeSchema.optional(),
   })
   .strip();
 export type EngineProjectSettings = z.infer<typeof EngineProjectSettingsSchema>;

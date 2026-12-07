@@ -23,6 +23,7 @@
 import { z } from "zod";
 import { SeatPlacementSchema } from "./placements.js";
 import { ModelTierSchema } from "./tiers.js";
+import { ReviewLauncherProbeSchema } from "./review-isolation.js";
 import { CountSchema, IsoDateTimeSchema, PortSchema, RunIdSchema, VendorSchema } from "./common.js";
 import { FindingSchema, FindingHistoryVerdictSchema } from "./findings.js";
 import {
@@ -192,6 +193,8 @@ export const EngineInfoSchema = z.object({
   healthy: z.boolean(),
   /** Whether `version` equals the server's expected version; `null` until known. */
   versionMatches: z.boolean().nullable(),
+  /** The engine's review launcher probe, from its health route. Absent until known. */
+  reviewIsolation: ReviewLauncherProbeSchema.optional(),
 });
 export type EngineInfo = z.infer<typeof EngineInfoSchema>;
 

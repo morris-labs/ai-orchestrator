@@ -16,6 +16,12 @@ import {
 } from "./runs.js";
 import { ModelTierChoiceSchema } from "./tiers.js";
 import { FinderTemplateSchema, ReviewAreaSchema } from "./review-areas.js";
+import {
+  CONTAINER_USER_WARNING,
+  RunIsolationSchema,
+  type RunIsolation,
+} from "./review-isolation.js";
+import { RoleSchema, type Role } from "./runs.js";
 
 const CountSchema = z.number().int().nonnegative();
 
@@ -199,6 +205,34 @@ export const CoverageCandidatesSchema = z.object({
 });
 export type CoverageCandidates = z.infer<typeof CoverageCandidatesSchema>;
 
+/** A role that moved to Claude because its vendor can't run as the review user. */
+export interface CoverageReroute {
+  role: Role;
+  from: string[];
+  /** The first round the move applies to. */
+  round: number;
+}
+
+/**
+ * The user the run's review roles ran as, and the roles that moved to
+ * Claude to run as the review user.
+ */
+export interface CoverageIsolation {
+  /** `RunState.isolation`; absent for a run from before the setting. */
+  run?: RunIsolation | undefined;
+  /** `role.reassigned` events with the reason `isolation`, in order. */
+  reroutes?: CoverageReroute[] | undefined;
+}
+// The annotation keeps the inferred type of `serverRoutes`, which holds the
+// statement, under the compiler's size limit.
+export const CoverageIsolationSchema: z.ZodType<CoverageIsolation, z.ZodTypeDef, unknown> =
+  z.object({
+    run: RunIsolationSchema.optional(),
+    reroutes: z
+      .array(z.object({ role: RoleSchema, from: z.array(z.string().min(1)), round: CountSchema }))
+      .optional(),
+  });
+
 /**
  * What a review run checked, from its own records. `outcome` replaces the
  * bare word "clean": `clean` only when the run ended clean and none of the
@@ -255,6 +289,12 @@ export const CoverageStatementSchema = z.object({
   cleanWithheld: z.array(z.string()),
   /** What no part of the run checked. */
   notChecked: z.array(z.string()),
+  /**
+   * The user the run's review roles ran as, and the roles that moved to
+   * Claude because their vendor can't run as the review user. Absent from
+   * statements made before review isolation.
+   */
+  isolation: CoverageIsolationSchema.optional(),
 });
 export type CoverageStatement = z.infer<typeof CoverageStatementSchema>;
 
@@ -505,6 +545,31 @@ export function coverageLines(s: CoverageStatement): string[] {
       `Script reruns: ${sc.total}: ${sc.reproduced} reproduced the flaw, ${sc.clean} ran clean, ${sc.failed} failed, and ${sc.notRun} didn't run.`,
     );
   }
+  out.push(...isolationLines(s));
   out.push("Not checked:", ...s.notChecked.map((n) => `- ${n}`));
+  return out;
+}
+
+/**
+ * Which user the review roles ran as, with a warning when it was the
+ * container user, and the roles that moved to Claude to run as the review
+ * user. Nothing for a statement from before review isolation.
+ */
+function isolationLines(s: CoverageStatement): string[] {
+  const run = s.isolation?.run;
+  if (s.isolation === undefined) return [];
+  const out: string[] = [];
+  if (run === undefined) {
+    out.push(`Warning: ${CONTAINER_USER_WARNING} (the run predates the reviewIsolation setting).`);
+  } else if (run.effective === "review-user") {
+    out.push(`Isolation: review roles ran as the review user, aio-review (setting ${run.mode}).`);
+  } else {
+    out.push(`Warning: ${CONTAINER_USER_WARNING} (setting ${run.mode}): ${run.reason}`);
+  }
+  for (const r of s.isolation.reroutes ?? []) {
+    out.push(
+      `- The ${r.role} role moved from ${joinAnd(r.from)} to Claude in round ${r.round}, to run as the review user.`,
+    );
+  }
   return out;
 }
