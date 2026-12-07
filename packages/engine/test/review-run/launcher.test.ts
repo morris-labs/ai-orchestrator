@@ -28,6 +28,7 @@ case "$1" in
   env) env ;;
   token) cat <&3 ;;
   cat) cat ;;
+  big) head -c 3000000 /dev/zero; echo done-writing >&2 ;;
   exit) exit "$2" ;;
   selfkill) kill -USR1 $$; sleep 5 ;;
   limits) ulimit -u; ulimit -c; umask; pwd ;;
@@ -231,6 +232,26 @@ describe("call", () => {
     );
     expect(r.code).toBe(0);
     expect(Buffer.from(r.stdout, "latin1")).toEqual(prompt);
+  });
+
+  it("relays all output to a caller that reads slowly", async () => {
+    // The launcher's own standard output is nonblocking once Node has used
+    // it, so a program that inherited it would get EAGAIN and lose output.
+    const l = layout();
+    const child = spawn(process.execPath, [HARNESS, l.config, "call"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const closed = new Promise<number | null>((resolve) => child.on("close", resolve));
+    let size = 0;
+    let err = "";
+    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    child.stdin.end(header({ callId: callId(), argv: ["big"] }));
+    await new Promise((r) => setTimeout(r, 1000));
+    child.stdout.on("data", (d: Buffer) => (size += d.length));
+    const code = await closed;
+    expect(err).toBe("done-writing\n");
+    expect(size).toBe(3_000_000);
+    expect(code).toBe(0);
   });
 
   it("hands the Claude token on descriptor 3 and keeps it out of the environment", async () => {

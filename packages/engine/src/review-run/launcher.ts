@@ -213,6 +213,11 @@ interface ChildSpec {
   env: Record<string, string>;
   stdio: StdioOptions;
   timeoutMs?: number;
+  /**
+   * Copies the child's piped standard output and error to the launcher's
+   * own, byte for byte, and waits for them to drain before resolving.
+   */
+  relayOutput?: boolean;
   /** Runs once the child has a pid, before any other step. */
   onSpawn?: (pid: number, child: ReturnType<typeof spawn>) => void;
 }
@@ -273,10 +278,48 @@ function runChild(deps: LauncherDeps, spec: ChildSpec): Promise<number> {
       if (spec.timeoutMs !== undefined)
         limitTimer = setTimeout(() => stop("SIGTERM"), spec.timeoutMs);
     });
+    // While output still flows, the relay waits for it. It gives up on pipes
+    // that a process outside the group holds once nothing has flowed for
+    // the grace period.
+    let idleTimer: NodeJS.Timeout | undefined;
+    let onIdle: (() => void) | undefined;
+    const touch = () => {
+      if (onIdle === undefined) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(onIdle, deps.graceMs);
+    };
+    if (spec.relayOutput) {
+      const relays: Array<[NodeJS.ReadableStream | null, NodeJS.WritableStream]> = [
+        [child.stdout, process.stdout],
+        [child.stderr, process.stderr],
+      ];
+      for (const [from, to] of relays) {
+        if (!from) continue;
+        from.on("data", touch);
+        to.on("drain", touch);
+        from.pipe(to, { end: false });
+      }
+    }
     child.once("exit", (code, signal) => {
       if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
       settle();
-      resolve(code ?? 128 + signalNumber(signal ?? "SIGTERM"));
+      const status = code ?? 128 + signalNumber(signal ?? "SIGTERM");
+      if (!spec.relayOutput) {
+        resolve(status);
+        return;
+      }
+      const finish = () => {
+        clearTimeout(idleTimer);
+        onIdle = undefined;
+        resolve(status);
+      };
+      onIdle = () => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish();
+      };
+      child.once("close", finish);
+      touch();
     });
   });
 }
@@ -315,9 +358,13 @@ async function call(deps: LauncherDeps, caller: Caller): Promise<number> {
     const program = req.kind === "command" ? (req.argv[0] as string) : paths.programs[req.kind];
     const args = req.kind === "command" ? req.argv.slice(1) : req.argv;
     const token = req.secrets.oauthToken;
+    // The program gets its own output pipes, which the launcher relays: Node
+    // makes the launcher's standard output and error nonblocking, and a
+    // program that inherited them would get EAGAIN from a slow reader.
     const stdio: StdioOptions =
-      token === undefined ? ["pipe", "inherit", "inherit"] : ["pipe", "inherit", "inherit", "pipe"];
+      token === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"];
     return await runChild(deps, {
+      relayOutput: true,
       program: paths.programs.prlimit,
       args: [
         `--nproc=${req.nproc}:${req.nproc}`,
