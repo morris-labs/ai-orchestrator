@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.25.1] - 2026-12-07
+
 ### Fixed
 
 - The image build no longer fails its review user check with "prime can't
