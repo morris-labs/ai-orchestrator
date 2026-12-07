@@ -402,6 +402,17 @@ class WorkflowTest(unittest.TestCase):
 
 
 class ImageTest(unittest.TestCase):
+
+    def test_review_check_tests_access_with_the_kernel(self):
+        # The uutils test in Ubuntu 26.04 ignores supplementary groups, so a
+        # permission test run as another user must use the shell's builtin,
+        # which asks the kernel. The container user reaches the setuid
+        # programs only through the aio-trusted supplementary group.
+        script = (ROOT / "image/review/check-review-user.sh").read_text()
+        for line in script.splitlines():
+            if re.search(r"(runuser|run_as)\b.*(--\s+|\s)(/usr/bin/)?test\s+-[rwx]\b", line):
+                self.fail(f"external test checks access as another user: {line.strip()}")
+        self.assertIn("bash -c '[ -x \"$1\" ]'", script)
     def test_base_is_pinned_by_digest(self):
         text = DOCKERFILE.read_text()
         self.assertRegex(text, r"(?m)^FROM ubuntu:26\.04@sha256:[0-9a-f]{64}$")
@@ -651,7 +662,9 @@ class ImageTest(unittest.TestCase):
                 (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
             version = read_versions()["AIO_ENGINE_VERSION"]
             (tmp / f"image/dist/aio-engine-{version}.tgz").write_bytes(b"")
-            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data")}
+            # An empty AIO_BUILD_CGROUP_PARENT turns the parent off, so the
+            # result doesn't depend on whether this host has aio.slice.
+            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""}
             out = subprocess.run(
                 [str(tmp / "scripts/build-image.sh"), "--print", "--tag", "aio-test"],
                 check=True, capture_output=True, text=True, env=env,

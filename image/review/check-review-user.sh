@@ -92,7 +92,12 @@ for program in su chsh chfn passwd gpasswd mount umount sudo.ws; do
 done
 for program in su passwd sudo.ws; do
   [ -e "/usr/bin/$program" ] || fail "/usr/bin/$program is missing"
-  runuser -u "$user" -- test -x "/usr/bin/$program" || fail "$user can't run /usr/bin/$program"
+  # Bash's own test, not /usr/bin/test: the uutils test in Ubuntu 26.04
+  # ignores supplementary groups, and the user reaches these programs only
+  # through aio-trusted. Bash asks the kernel, which counts every group.
+  # shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
+  runuser -u "$user" -- bash -c '[ -x "$1" ]' _ "/usr/bin/$program" ||
+    fail "$user can't run /usr/bin/$program"
 done
 open="$(find / -xdev -type f -perm -4000 -perm -0001 2>/dev/null)"
 [ -z "$open" ] || fail "setuid programs that every user can run: $open"

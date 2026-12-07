@@ -221,7 +221,14 @@ class SudoRuleTest(unittest.TestCase):
         self.assertEqual(command, "/usr/local/libexec/aio-review-run")
 
     def test_visudo_accepts_the_rule(self):
-        visudo = shutil.which("visudo") or (
+        # The image pins sudo.ws, so check with its visudo when this host
+        # has one: a host whose visudo is sudo-rs rejects settings the image
+        # relies on, such as log_output.
+        visudo = next(
+            (path for path in (shutil.which("visudo.ws"), "/usr/sbin/visudo.ws")
+             if path and os.access(path, os.X_OK)),
+            None,
+        ) or shutil.which("visudo") or (
             "/usr/sbin/visudo" if os.access("/usr/sbin/visudo", os.X_OK) else None
         )
         if visudo is None:
@@ -332,7 +339,13 @@ class EngineLauncherTest(unittest.TestCase):
         )
         self.assertIn('test "${call_out}" = review-call-ok', layer)
         # The call leaves no record or temporary folder in the image.
-        self.assertIn('test -z "$(ls -A /var/lib/aio-review/calls /var/lib/aio-review/tmp)"', layer)
+        # `ls -A` on two folders prints a header for each, so its output is
+        # never empty; `find -mindepth 1` prints only what's inside them.
+        self.assertIn(
+            'test -z "$(find /var/lib/aio-review/calls /var/lib/aio-review/tmp -mindepth 1 -print -quit)"',
+            layer,
+        )
+        self.assertNotIn("ls -A /var/lib/aio-review", layer)
         order = [
             layer.index(s)
             for s in ("aio-review-run probe", "aio-review-run call)", "rm -rf /tmp/aio-dist")

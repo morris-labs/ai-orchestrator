@@ -324,8 +324,9 @@ RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; bu
       | runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run call)" && \
     { test "${call_out}" = review-call-ok || \
       { echo "the review launcher's call check printed: ${call_out}" >&2; exit 1; }; } && \
-    { test -z "$(ls -A /var/lib/aio-review/calls /var/lib/aio-review/tmp)" || \
-      { echo "the review launcher's call check left files in /var/lib/aio-review" >&2; exit 1; }; } && \
+    { test -z "$(find /var/lib/aio-review/calls /var/lib/aio-review/tmp -mindepth 1 -print -quit)" || \
+      { echo "the review launcher's call check left files in /var/lib/aio-review:" >&2; \
+        ls -laR /var/lib/aio-review/calls /var/lib/aio-review/tmp >&2; exit 1; }; } && \
     rm -rf /tmp/aio-dist
 
 # The keeper scripts the server runs: keeper.sh is the container's PID 1
