@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.19.1] - 2026-12-07
+
 ### Fixed
 
 - A P3 triage answer must give a verdict for every finding it reads:
