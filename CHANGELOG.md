@@ -39,6 +39,12 @@ section's heading must have the form `## [X.Y.Z]`.
   user, the file modes, the sudo rule, and what `sudo` allows each user,
   and fails when a check fails.
 
+### Fixed
+
+- `scripts/build-image.sh` reads `tar --version` without piping it into
+  `grep -q`, which under `pipefail` could report GNU tar as another tar
+  and fail ShellCheck 0.12 (SC2337).
+
 ## [3.19.1] - 2026-12-07
 
 ### Fixed

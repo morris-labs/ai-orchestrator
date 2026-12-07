@@ -310,7 +310,7 @@ if [[ "$PACK" == auto && -f "$ROOT/pnpm-workspace.yaml" ]]; then
   # by all. pnpm deploy can leave folders at mode 0700.
   chmod -R u=rwX,go=rX "$DEPLOY/engine"
   # GNU tar and bsdtar (macOS, Windows) name the owner options differently.
-  if tar --version 2> /dev/null | grep -q 'GNU tar'; then
+  if grep -q 'GNU tar' < <(tar --version 2> /dev/null); then
     tar -C "$DEPLOY" --owner=0 --group=0 --numeric-owner -czf "$ENGINE_TARBALL" engine
   else
     tar -C "$DEPLOY" --uid 0 --gid 0 --numeric-owner -czf "$ENGINE_TARBALL" engine
