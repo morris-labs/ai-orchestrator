@@ -2,8 +2,9 @@
 // `aio` CLI against them.
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -79,6 +80,59 @@ export function startProcess(file: string, env: NodeJS.ProcessEnv): Proc {
   return { child, output: () => text, exited };
 }
 
+/**
+ * The longest base folder, in bytes, that keeps the stack's Unix sockets,
+ * such as the server's secrets broker socket under its data directory,
+ * within the 107-byte limit.
+ */
+export const MAX_SOCKET_BASE_BYTES = 32;
+
+/**
+ * The folder the stack goes in: the system temporary folder, or `/tmp`
+ * when that folder's path is too long for the stack's sockets, such as in
+ * a sandbox that sets a deep `TMPDIR`.
+ */
+export function tempBase(system: string = os.tmpdir()): string {
+  if (Buffer.byteLength(system) <= MAX_SOCKET_BASE_BYTES) return system;
+  try {
+    accessSync("/tmp", constants.W_OK);
+    return "/tmp";
+  } catch {
+    // No short folder to use: the server refuses to start and says why.
+    return system;
+  }
+}
+
+/**
+ * Waits until `proc` prints `marker`. Throws at once, with the process's
+ * output, when it exits first, and throws on timeout.
+ */
+export async function waitForOutput(
+  proc: Proc,
+  what: string,
+  marker: string,
+  timeoutMs?: number,
+): Promise<void> {
+  let exit: number | null | undefined;
+  void proc.exited.then((code) => (exit = code));
+  await waitFor(
+    what,
+    () => {
+      if (proc.output().includes(marker)) return true;
+      if (exit !== undefined) {
+        throw new ExitedError(
+          `Gave up waiting for ${what}: the process exited with code ${exit}. Its output:\n${proc.output()}`,
+        );
+      }
+      return undefined;
+    },
+    timeoutMs,
+  );
+}
+
+/** Ends a `waitFor` at once instead of at its timeout. */
+class ExitedError extends Error {}
+
 /** Calls `check` until it returns a value other than `undefined`, or throws on timeout. */
 export async function waitFor<T>(
   what: string,
@@ -92,6 +146,7 @@ export async function waitFor<T>(
       const value = await check();
       if (value !== undefined) return value;
     } catch (err) {
+      if (err instanceof ExitedError) throw err;
       last = err;
     }
     if (Date.now() > until) {
