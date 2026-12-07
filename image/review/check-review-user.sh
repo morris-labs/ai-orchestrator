@@ -95,6 +95,7 @@ for program in su passwd sudo.ws; do
   # Bash's own test, not /usr/bin/test: the uutils test in Ubuntu 26.04
   # ignores supplementary groups, and the user reaches these programs only
   # through aio-trusted. Bash asks the kernel, which counts every group.
+  # shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
   runuser -u "$user" -- bash -c '[ -x "$1" ]' _ "/usr/bin/$program" ||
     fail "$user can't run /usr/bin/$program"
 done
