@@ -293,6 +293,10 @@ export class MemoryDocker implements DockerClient {
     this.containers.delete(c.spec.name);
   }
 
+  async removeVolume(name: string): Promise<void> {
+    this.record("removeVolume", name);
+  }
+
   async exec(container: string, options: ExecOptions): Promise<ExecResult> {
     this.record("exec", container, options);
     // The daemon refuses an exec in a missing or stopped container, and

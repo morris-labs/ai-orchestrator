@@ -229,6 +229,7 @@ describe("the launch spec on Windows", () => {
       "D:/data/shared:/shared",
       "E:/archive:/archive",
       `C:/Users/tester/.ai-orchestrator/state/${C}:/run/aio`,
+      `aio-review-${C}:/var/lib/aio-review`,
       expect.stringMatching(
         /^C:\/Users\/tester\/\.ai-orchestrator\/broker\/[0-9a-f]{16}:\/run\/aio-broker:ro$/,
       ),

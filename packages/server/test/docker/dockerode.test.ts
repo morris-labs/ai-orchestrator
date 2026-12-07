@@ -55,6 +55,23 @@ describe("DockerodeClient errors", () => {
     ).rejects.toMatchObject({ dockerStatus: 409 });
   });
 
+  it("treats a missing volume as removed, and throws a volume in use as a conflict", async () => {
+    const removed: string[] = [];
+    const ok = { getVolume: (name: string) => ({ remove: async () => removed.push(name) }) };
+    await new DockerodeClient(ok as unknown as Docker).removeVolume("aio-review-x");
+    expect(removed).toEqual(["aio-review-x"]);
+    const gone = daemonError(404, "get aio-review-x: no such volume");
+    const missing = { getVolume: () => ({ remove: async () => Promise.reject(gone) }) };
+    await expect(
+      new DockerodeClient(missing as unknown as Docker).removeVolume("aio-review-x"),
+    ).resolves.toBeUndefined();
+    const inUse = daemonError(409, "remove aio-review-x: volume is in use");
+    const busy = { getVolume: () => ({ remove: async () => Promise.reject(inUse) }) };
+    await expect(
+      new DockerodeClient(busy as unknown as Docker).removeVolume("aio-review-x"),
+    ).rejects.toMatchObject({ code: "conflict", dockerStatus: 409 });
+  });
+
   it("throws a 404 as not_found", async () => {
     const client = new DockerodeClient(failingDocker(daemonError(404, "No such container: x")));
     const err = await client.exec("x", { cmd: ["true"] }).catch((e: unknown) => e);

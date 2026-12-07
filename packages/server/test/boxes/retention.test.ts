@@ -365,6 +365,29 @@ describe("removing a project", () => {
     expect(fs.existsSync(dir)).toBe(true);
   });
 
+  it("removes the project container's review volume, and the record even when that fails", async () => {
+    const h = makeHarness();
+    const dir = h.dir("proj");
+    const box = await h.core.boxes.create({ targetDir: dir, layout: "root" });
+    await h.core.boxes.stop(box.id);
+    await h.core.boxes.removeProject(box.projectId, { force: true });
+    expect(h.docker.callsOf("removeVolume").map((c) => c.args[0])).toEqual([
+      `aio-review-${box.container}`,
+    ]);
+
+    const lines: string[] = [];
+    const h2 = makeHarness({ log: (m) => lines.push(m) });
+    const project = h2.core.projects.create({ root: h2.dir("other") });
+    h2.docker.removeVolume = async () => {
+      throw new Error("Docker: volume is in use");
+    };
+    await expect(h2.core.boxes.removeProject(project.id)).resolves.toMatchObject({
+      removed: true,
+    });
+    expect(h2.core.db.projects.get(project.id)).toBeUndefined();
+    expect(lines.some((l) => l.includes("volume is in use"))).toBe(true);
+  });
+
   it("keeps the transcripts", async () => {
     const h = makeHarness();
     const dir = h.dir("proj");

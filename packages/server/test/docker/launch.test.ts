@@ -8,6 +8,7 @@ import {
   mountContainerPaths,
   prepareLaunchHost,
   linkTargetsOutside,
+  reviewVolumeName,
   tcpMapsLabel,
   toDockerRunArgs,
   type LaunchInput,
@@ -160,6 +161,7 @@ describe("buildLaunchSpec", () => {
         "/data/shared:/shared",
         "/home/tester/Bin/.project_archive:/home/tester/Bin/.project_archive",
         `/home/tester/.ai-orchestrator/state/${C}:/run/aio`,
+        `aio-review-${C}:/var/lib/aio-review`,
         `/home/tester/.ai-orchestrator/broker/${brokerDirName(C)}:/run/aio-broker:ro`,
         `/home/tester/.ai-orchestrator/engine-config/${brokerDirName(C)}:/run/aio-config:ro`,
       ],
@@ -183,6 +185,29 @@ describe("buildLaunchSpec", () => {
     });
   });
 
+  it("mounts the container's own review volume at the review user's folder", () => {
+    const spec = buildLaunchSpec(env, input, { accountLinkTargets: [], hasGitconfig: false });
+    // A named volume, never a host folder, so no file of the review user's
+    // uid lands on the host. The name follows the container's, so the
+    // volume outlives a container restart and belongs to one project.
+    expect(spec.binds).toContain(`aio-review-${C}:/var/lib/aio-review`);
+    expect(reviewVolumeName(C)).toBe(`aio-review-${C}`);
+    expect(toDockerRunArgs(spec)).toEqual(
+      expect.arrayContaining(["-v", `aio-review-${C}:/var/lib/aio-review`]),
+    );
+  });
+
+  it("drops a person's mount at the review user's folder", () => {
+    const spec = buildLaunchSpec(
+      env,
+      { ...input, mounts: [{ host: "/data/review", container: "/var/lib/aio-review" }] },
+      { accountLinkTargets: [], hasGitconfig: false },
+    );
+    expect(spec.binds.filter((b) => b.includes(":/var/lib/aio-review"))).toEqual([
+      `aio-review-${C}:/var/lib/aio-review`,
+    ]);
+  });
+
   it("omits GIT_CONFIG_GLOBAL and the symlink bind when absent", () => {
     const spec = buildLaunchSpec(
       env,
@@ -190,7 +215,7 @@ describe("buildLaunchSpec", () => {
       { accountLinkTargets: [], hasGitconfig: false },
     );
     expect(spec.env.some((e) => e.startsWith("GIT_CONFIG_GLOBAL="))).toBe(false);
-    expect(spec.binds).toHaveLength(9);
+    expect(spec.binds).toHaveLength(10);
     expect(Object.keys(spec.portBindings)).toEqual(["20411/tcp"]);
     expect(spec.labels["aio.secret-names"]).toBe("");
   });

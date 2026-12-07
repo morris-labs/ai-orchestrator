@@ -18,6 +18,21 @@ section's heading must have the form `## [X.Y.Z]`.
   refuses ids that a host user or group has, that are 0, or that the image
   user has. The image also installs `/etc/aio-review/gitconfig` for the
   review user's git commands.
+- Each project container mounts a named Docker volume,
+  `aio-review-CONTAINER`, at `/var/lib/aio-review`, so the review user's
+  files never land in a host folder. The volume outlives container
+  restarts, and removing the project removes it. A container started
+  before this change shows as stale with `review isolation off -> on`.
+- On an image with the review user, the root setup step makes the
+  container's home `0711` (was `0750`), takes the group and other read and
+  write bits off each folder in the home that holds a mount, such as
+  `~/Bin`, and makes `~/.ai-orchestrator`, `~/.cache`, `~/.config`,
+  `~/.local`, and `~/.npm` `0700`. The container user owns each folder, so
+  its own access doesn't change. The step changes only folders in the
+  container's own layer, never a link, a mount point, or a folder inside a
+  mount, and the server logs each folder it left alone. On an image
+  without the review user, the step changes no mode, and the server logs
+  that review agents run as the container user.
 
 - Reviewers, the sweep, and disprovers read a rule that a finding about a
   secret or personal data gives its location and the kind of value, and

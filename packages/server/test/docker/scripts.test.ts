@@ -12,12 +12,15 @@ import {
   HOME_LINKS_SCRIPT,
   KEEPER_PATH,
   KEEPER_SCRIPT,
+  REVIEW_SETUP_NO_USER,
+  REVIEW_USER,
   ROOT_SETUP_SCRIPT,
   SESSION_START_SCRIPT,
   START_SESSION_PATH,
   STATE_MOUNT,
   SUDOERS_FILE,
   buildSessionCommand,
+  reviewSetupNotes,
   rootSetupExec,
   sessionStartCmd,
   sharedKeeperCommand,
@@ -28,16 +31,37 @@ import {
 /**
  * Fake root tools in `dir/bin`: every directory reads as root-owned, and
  * `chown`, `usermod`, `visudo`, and `chpasswd` only record their calls (and
- * `chpasswd` its input) in `dir/calls.log`.
+ * `chpasswd` its input) in `dir/calls.log`. `id` knows the review user only
+ * with `reviewUser`. `findmnt -T PATH` prints the longest of `mounts` that
+ * holds PATH, else `/`, as for a folder in the container's own layer.
  */
-function fakeRootTools(dir: string, options: { chpasswdFails?: boolean } = {}) {
+function fakeRootTools(
+  dir: string,
+  options: { chpasswdFails?: boolean; reviewUser?: boolean; mounts?: string[] } = {},
+) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
+  const mounts = join(dir, "mounts");
+  writeFileSync(mounts, (options.mounts ?? []).map((m) => `${m}\n`).join(""));
   const tool = (name: string, body: string) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   tool("stat", "echo 0");
+  tool(
+    "id",
+    options.reviewUser
+      ? `[ "$3" = ${REVIEW_USER} ] && echo 64900 && exit 0; exec /usr/bin/id "$@"`
+      : `[ "$3" = ${REVIEW_USER} ] && exit 1; exec /usr/bin/id "$@"`,
+  );
+  tool(
+    "findmnt",
+    [
+      'for a in "$@"; do p="$a"; done; best=/',
+      `while IFS= read -r m; do case "$p/" in "$m"/*) [ \${#m} -gt \${#best} ] || [ "$best" = / ] && best="$m" ;; esac; done < '${mounts}'`,
+      'echo "$best"',
+    ].join("\n"),
+  );
   for (const name of ["chown", "usermod", "visudo"]) {
     tool(name, `printf '%s\\n' "${name} $*" >> '${log}'`);
   }
@@ -50,19 +74,67 @@ function fakeRootTools(dir: string, options: { chpasswdFails?: boolean } = {}) {
   return { bin, log };
 }
 
-/** Runs the root setup step with the fake tools first on PATH. */
+/** Runs the root setup step with the fake tools first on PATH; returns its standard output. */
 function runRootSetup(
   bin: string,
   sudoers: string,
   home: string,
   stdin: string,
   mountPaths: string[],
-): void {
-  execFileSync("/bin/sh", ["-c", ROOT_SETUP_SCRIPT, "_", "tester", home, sudoers, ...mountPaths], {
-    input: stdin,
-    env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+): string {
+  return execFileSync(
+    "/bin/sh",
+    ["-c", ROOT_SETUP_SCRIPT, "_", "tester", home, sudoers, REVIEW_USER, ...mountPaths],
+    {
+      input: stdin,
+      encoding: "utf8",
+      env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+}
+
+/** The permission bits of `p`, in octal. */
+function modeOf(p: string): string {
+  return (fs.lstatSync(p).mode & 0o777).toString(8);
+}
+
+/**
+ * A fake container home outside /tmp, so the /tmp rule of the owner fix
+ * doesn't reach it: the home at `0750`, the folders the review setup
+ * closes, the toolchain folders it leaves open, and a project under `Bin`,
+ * all at `0755`.
+ */
+function fakeHome(): string {
+  const home = mkdtempSync(join("/var/tmp", "aio-review-home-"));
+  fs.chmodSync(home, 0o750);
+  for (const d of [
+    ".ai-orchestrator/accounts",
+    ".cache",
+    ".config",
+    ".local",
+    ".npm",
+    ".nvm",
+    ".sdkman",
+    "Bin/app",
+  ]) {
+    mkdirSync(join(home, d), { recursive: true });
+  }
+  for (const d of [
+    ".ai-orchestrator",
+    ".ai-orchestrator/accounts",
+    ".cache",
+    ".config",
+    ".local",
+    ".npm",
+    ".nvm",
+    ".sdkman",
+    "Bin",
+    "Bin/app",
+  ]) {
+    fs.chmodSync(join(home, d), 0o755);
+  }
+  return home;
 }
 
 function sha256(text: string): string {
@@ -131,6 +203,7 @@ describe("scripts", () => {
       "tester",
       "/home/tester",
       SUDOERS_FILE,
+      REVIEW_USER,
       "/tmp/a/b",
     ]);
     expect(exec.stdin).toBe(`${hash}\n`);
@@ -262,6 +335,103 @@ describe("scripts", () => {
       expect(fs.existsSync(sudoers)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("opens the home to traversal and closes the folders the review user must not list", () => {
+    const dir = mkdtempSync(join(tmpdir(), "review-modes-"));
+    const home = fakeHome();
+    try {
+      const { bin } = fakeRootTools(dir, {
+        reviewUser: true,
+        mounts: [join(home, "Bin", "app"), join(home, ".ai-orchestrator", "accounts")],
+      });
+      const out = runRootSetup(bin, join(dir, "sudoers"), home, "\n", [
+        join(home, "Bin", "app"),
+        join(home, ".ai-orchestrator", "accounts"),
+      ]);
+      expect(modeOf(home)).toBe("711");
+      for (const d of [".ai-orchestrator", ".cache", ".config", ".local", ".npm"]) {
+        expect([d, modeOf(join(home, d))]).toEqual([d, "700"]);
+      }
+      // A mount's parent lists nothing, but known names still resolve.
+      expect(modeOf(join(home, "Bin"))).toBe("711");
+      // The review user runs these toolchains.
+      expect(modeOf(join(home, ".nvm"))).toBe("755");
+      expect(modeOf(join(home, ".sdkman"))).toBe("755");
+      // Mounts are host folders: never changed.
+      expect(modeOf(join(home, "Bin", "app"))).toBe("755");
+      expect(modeOf(join(home, ".ai-orchestrator", "accounts"))).toBe("755");
+      expect(reviewSetupNotes(out)).toEqual({ reviewUser: true, skipped: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("changes no mode on an image without the review user, and says so", () => {
+    const dir = mkdtempSync(join(tmpdir(), "review-modes-"));
+    const home = fakeHome();
+    try {
+      const { bin, log } = fakeRootTools(dir, { reviewUser: false });
+      const sudoers = join(dir, "sudoers");
+      const out = runRootSetup(bin, sudoers, home, "\n", [join(home, "Bin", "app")]);
+      expect(modeOf(home)).toBe("750");
+      for (const d of [".ai-orchestrator", ".cache", ".config", ".local", ".npm", "Bin"]) {
+        expect([d, modeOf(join(home, d))]).toEqual([d, "755"]);
+      }
+      expect(out.split("\n")).toContain(REVIEW_SETUP_NO_USER);
+      expect(reviewSetupNotes(out)).toEqual({ reviewUser: false, skipped: [] });
+      // The sudo policy still applies.
+      const calls = readFileSync(log, "utf8").trim().split("\n");
+      expect(calls.filter((c) => !c.startsWith("chown "))).toEqual(["usermod -p ! -- tester"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a mounted home, a link, and folders inside a mount as they are, and reports them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "review-modes-"));
+    const home = fakeHome();
+    const elsewhere = mkdtempSync(join("/var/tmp", "aio-review-elsewhere-"));
+    try {
+      fs.chmodSync(elsewhere, 0o755);
+      rmSync(join(home, ".cache"), { recursive: true });
+      fs.symlinkSync(elsewhere, join(home, ".cache"));
+      rmSync(join(home, ".npm"), { recursive: true });
+      // A mount nested in the project mount: its parents are host folders.
+      mkdirSync(join(home, "Bin", "app", "vendor", "lib"), { recursive: true });
+      fs.chmodSync(join(home, "Bin", "app", "vendor"), 0o755);
+      const { bin } = fakeRootTools(dir, { reviewUser: true, mounts: [join(home, "Bin", "app")] });
+      const out = runRootSetup(bin, join(dir, "sudoers"), home, "\n", [
+        join(home, "Bin", "app"),
+        join(home, "Bin", "app", "vendor", "lib"),
+      ]);
+      expect(modeOf(join(home, "Bin", "app", "vendor"))).toBe("755");
+      expect(modeOf(join(home, "Bin", "app"))).toBe("755");
+      expect(fs.lstatSync(join(home, ".cache")).isSymbolicLink()).toBe(true);
+      expect(modeOf(elsewhere)).toBe("755");
+      // A folder that doesn't exist is no problem and no note.
+      const notes = reviewSetupNotes(out);
+      expect(notes.reviewUser).toBe(true);
+      expect(notes.skipped.sort()).toEqual(
+        [join(home, ".cache"), join(home, "Bin", "app"), join(home, "Bin", "app", "vendor")].sort(),
+      );
+
+      // A home that is itself a mount keeps its mode, and so does all of it.
+      fs.chmodSync(home, 0o750);
+      fs.chmodSync(join(home, ".config"), 0o755);
+      mkdirSync(join(dir, "m"));
+      const mounted = fakeRootTools(join(dir, "m"), { reviewUser: true, mounts: [home] });
+      const out2 = runRootSetup(mounted.bin, join(dir, "sudoers"), home, "\n", []);
+      expect(modeOf(home)).toBe("750");
+      expect(modeOf(join(home, ".config"))).toBe("755");
+      expect(reviewSetupNotes(out2).skipped).toContain(home);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
 

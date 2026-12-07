@@ -11,7 +11,7 @@ import {
   projectSlug,
 } from "../../src/projects/ids.js";
 import { freeLoopbackPort, loopbackPortFree } from "../../src/projects/service.js";
-import { ROOT_SETUP_SCRIPT, SUDOERS_FILE } from "../../src/docker/scripts.js";
+import { REVIEW_USER, ROOT_SETUP_SCRIPT, SUDOERS_FILE } from "../../src/docker/scripts.js";
 import { engineTokenFile, projectSettingsFile, readMountsFile } from "../../src/docker/state.js";
 import type { ExecOptions } from "../../src/docker/types.js";
 import { containerHome } from "../../src/records/env.js";
@@ -251,6 +251,7 @@ describe("ProjectService", () => {
       h.env.user,
       containerHome(h.env),
       SUDOERS_FILE,
+      REVIEW_USER,
       p.root,
       path.join(h.home, ".ai-orchestrator", "accounts"),
     ]);
@@ -376,6 +377,47 @@ describe("ProjectService", () => {
     delete h.docker.containers.get(r.container)!.spec.labels["aio.sudo"];
     h.core.settings.patch({ sudoPasswordRef: null });
     expect(await h.core.projects.staleDifferences(p)).toEqual(["sudo passwordless -> off"]);
+  });
+
+  it("logs an image without the review user and folders the root setup step left alone", async () => {
+    const lines: string[] = [];
+    const h = makeHarness({ log: (m) => lines.push(m) });
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    h.docker.execHandler = (_c, options) =>
+      options.user === "root" ? { exitCode: 0, stdout: "no-review-user\n", stderr: "" } : undefined;
+    const r = await h.core.projects.ensureContainer(p.id);
+    expect(r.created).toBe(true);
+    expect(lines.filter((l) => l.includes("review user"))).toEqual([
+      `${r.container}: the image has no review user (aio-review), so review agents run as ${h.env.user}. Rebuild the image to run them as the review user.`,
+    ]);
+
+    lines.length = 0;
+    await h.core.projects.stopContainer(p.id);
+    h.docker.execHandler = (_c, options) =>
+      options.user === "root"
+        ? {
+            exitCode: 0,
+            stdout: "review-skipped /home/tester\nreview-skipped /home/tester/.cache\n",
+            stderr: "",
+          }
+        : undefined;
+    await h.core.projects.ensureContainer(p.id);
+    expect(lines.filter((l) => l.includes("review user"))).toEqual([
+      `${r.container}: the root setup step left the mode of /home/tester, /home/tester/.cache as it was, because each is a link, a mount point, or inside a mount. The review user might reach more, or less, than it should.`,
+    ]);
+  });
+
+  it("reports a container without the review volume as stale, and keeps the volume across restarts", async () => {
+    const h = makeHarness();
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    expect(await h.core.projects.staleDifferences(p)).toEqual([]);
+    // A container that a server from before the review volume created.
+    const spec = h.docker.containers.get(r.container)!.spec;
+    spec.binds = spec.binds.filter((b) => !b.endsWith(":/var/lib/aio-review"));
+    expect(await h.core.projects.staleDifferences(p)).toEqual(["review isolation off -> on"]);
+    await h.core.projects.stopContainer(p.id);
+    expect(h.docker.callsOf("removeVolume")).toEqual([]);
   });
 
   it("reports a container with secrets in its environment as stale", async () => {
