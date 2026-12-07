@@ -190,6 +190,22 @@ describe("coverageLines", () => {
     );
   });
 
+  it("names the accounts a run asked for", () => {
+    const own = CoverageStatementSchema.parse({
+      ...statement,
+      settings: {
+        ...statement.settings,
+        accounts: { claude: "claude/work", codex: "codex/personal" },
+      },
+    });
+    expect(coverageLines(own).find((l) => l.startsWith("Settings:"))).toContain(
+      ", accounts claude/work and codex/personal",
+    );
+    expect(coverageLines(statement).find((l) => l.startsWith("Settings:"))).not.toContain(
+      "accounts",
+    );
+  });
+
   it("names the shape of a thorough run", () => {
     const lean = CoverageStatementSchema.parse({
       ...statement,

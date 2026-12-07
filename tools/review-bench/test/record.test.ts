@@ -174,6 +174,7 @@ describe("buildRecord", () => {
           singleVendor: "claude",
           finderTemplate: "checklist",
           requirementsInventory: true,
+          accounts: { claude: "claude/work" },
           budget: { weightedTokens: 40000000, calls: 200, minutes: 150 },
           roles: { reviewer: ["claude"], disprover: "claude" },
           intent: { source: "owner", text: "A long brief." },
@@ -216,6 +217,7 @@ describe("buildRecord", () => {
         thoroughShape: "lean",
         finderTemplate: "checklist",
         requirementsInventory: true,
+        accounts: { claude: "claude/work" },
         vendor: "claude",
         profile: "offload",
         modelTier: "auto",
@@ -272,6 +274,7 @@ describe("buildRecord", () => {
       thoroughShape: "full",
       finderTemplate: "current",
       requirementsInventory: false,
+      accounts: null,
       budget: null,
       vendor: null,
     });

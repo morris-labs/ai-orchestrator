@@ -6,6 +6,7 @@ import type {
   AgentRole,
   BuildStep,
   ModelTier,
+  RunAccounts,
   Seat,
   SeatPlacement,
   SpecialtyName,
@@ -300,6 +301,13 @@ export interface AgentCallHost {
    * means every vendor with an adapter.
    */
   vendors?(): readonly Vendor[] | null;
+  /**
+   * The account each vendor's calls use, as a review run's request names it
+   * (`RunRequest.accounts`). Read at every call and lease, through
+   * `runAccountId()`. Absent, or a vendor it leaves out, means the vendor's
+   * default account.
+   */
+  accounts?(): RunAccounts | null | undefined;
   /**
    * The read-only call guard: `ignore` lists paths calls may write, and
    * `restore` returns a way to reset a worktree that holds only the

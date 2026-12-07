@@ -93,11 +93,51 @@ export abstract class CliAdapter implements CliVendorAdapter {
     };
   }
 
-  /** The account folder from `options.accountDir`, or `undefined`. */
-  protected accountDir(): string | undefined {
+  /**
+   * The account folder from `options.accountDir`, or `undefined`. Without
+   * `account`, the vendor's default; with an account id, that account's
+   * folder, or `undefined` when the source doesn't know it. A fixed folder
+   * serves only the account it belongs to.
+   */
+  protected accountDir(account?: string): string | undefined {
     const source = this.options.accountDir;
-    const dir = typeof source === "function" ? source() : source;
+    const dir =
+      typeof source === "function"
+        ? source(account)
+        : account === undefined || this.accountIn(source) === account
+          ? source
+          : undefined;
     return dir === undefined || dir === "" ? undefined : dir;
+  }
+
+  /**
+   * The folder of a call that names `account`, or the default folder when it
+   * names none. Throws an `auth` error for an account of another vendor or
+   * one this container can't use: the call must never fall back to another
+   * account, which would bill or sign in as someone else.
+   */
+  private callAccountDir(account: string | undefined): string | undefined {
+    if (account === undefined) return this.accountDir();
+    const dir = account.startsWith(`${this.vendor}/`) ? this.accountDir(account) : undefined;
+    if (dir === undefined) {
+      throw new AdapterError(
+        this.vendor,
+        "auth",
+        `The account ${account} isn't available in this container for ${this.vendor} calls. Check that the account exists with "aio accounts list", and restart the project container if it was added after the container started.`,
+      );
+    }
+    return dir;
+  }
+
+  /**
+   * The account id (`VENDOR/NAME`) of one call: the account the request
+   * names, else the account whose folder `dispatch` chose for it. `undefined`
+   * means the call runs on a folder that isn't an account's, such as the
+   * CLI's home folder. A launcher that runs the CLI as another user takes
+   * this id.
+   */
+  protected accountIdFor(req: CliRequest<unknown>): string | undefined {
+    return req.account ?? this.accountIn(req.accountFolder);
   }
 
   /**
@@ -218,11 +258,12 @@ export abstract class CliAdapter implements CliVendorAdapter {
     // the session's folder, such as a build after an engine restart, names it.
     const pinned = continuing && this.sessionFolders.has(req.sessionId as string);
     const named = continuing && req.sessionFolder !== undefined;
+    // Any other call takes the folder of the account it names, else the default.
     const accountFolder = pinned
       ? this.sessionFolders.get(req.sessionId as string)
       : named
         ? (req.sessionFolder ?? undefined)
-        : this.accountDir();
+        : this.callAccountDir(req.account);
     const { sessionFolder: _folder, ...rest } = req;
     const request = {
       ...rest,

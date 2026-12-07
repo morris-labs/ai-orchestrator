@@ -24,6 +24,9 @@ import {
   RUN_INTENT_CAPABILITY,
   RUN_FINDER_TEMPLATE_CAPABILITY,
   RUN_REQUIREMENTS_INVENTORY_CAPABILITY,
+  RUN_ACCOUNTS_CAPABILITY,
+  runAccountsFromFlags,
+  type RunAccounts,
   FinderTemplateSchema,
   type FinderTemplate,
   runIntentFromFlags,
@@ -1541,6 +1544,12 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       "--requirements-inventory",
       "Before the find stage, list the requirements of the statement of intent in one call, and give each reviewer the requirements that its files implement. Needs a statement of intent. Default: off.",
     )
+    .option(
+      "--account <vendor=name>",
+      "Run a vendor's calls on this account, such as claude=work (repeatable, one per vendor). VENDOR/NAME works too. Default: each vendor's default account.",
+      collect,
+      [],
+    )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1579,6 +1588,12 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       // The request names the roles and the cross-vendor choice that the
       // single vendor implies, so the run view shows them as sent.
       const roles = single ? singleVendorRoles(single) : named;
+      let accounts: RunAccounts | undefined;
+      try {
+        accounts = runAccountsFromFlags(o.account as string[]);
+      } catch (err) {
+        throw new UsageError((err as Error).message);
+      }
       const c = client();
       const remote = await target();
       let projectId: string | undefined = o.project;
@@ -1654,6 +1669,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (inventory) {
         needs.push(["--requirements-inventory", RUN_REQUIREMENTS_INVENTORY_CAPABILITY]);
       }
+      if (accounts) needs.push(["--account", RUN_ACCOUNTS_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1708,6 +1724,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(yieldRules ? { yieldRules } : {}),
           ...(template ? { finderTemplate: template } : {}),
           ...(inventory ? { requirementsInventory: true } : {}),
+          ...(accounts ? { accounts } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

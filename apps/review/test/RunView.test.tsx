@@ -166,6 +166,26 @@ describe("RunView", () => {
     expect(await screen.findByText(/depth thorough/)).toBeInTheDocument();
   });
 
+  it("names the accounts a run asked for, and nothing for a run on the defaults", async () => {
+    const base = lastRun();
+    const run: RunState = {
+      ...base,
+      request: { ...base.request, accounts: { claude: "claude/work", codex: "codex/personal" } },
+    };
+    renderWithStore(<RunView runId={RUN_ID} />, handlers(run));
+    expect(
+      await screen.findByText(
+        "Accounts: claude/work and codex/personal. Other vendors use their default accounts.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the accounts note out for a run on the default accounts", async () => {
+    renderWithStore(<RunView runId={RUN_ID} />, handlers());
+    await screen.findByText(/depth thorough/);
+    expect(screen.queryByText(/^Accounts:/)).toBeNull();
+  });
+
   it("qualifies a clean stop and shows what the run checked", async () => {
     const run: RunState = {
       ...lastRun(),

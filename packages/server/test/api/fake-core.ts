@@ -106,6 +106,8 @@ export function createFakeCore(): FakeCore {
         return { project: { ...project, name: patch.name ?? project.name }, staleBoxes: [] };
       },
       restartContainer: async () => (record("projects.restartContainer"), bulk),
+      useRunAccounts: async (_id, accounts) =>
+        void record(`projects.useRunAccounts:${Object.values(accounts).join(",")}`),
       remove: async (id, force) => {
         record(`projects.remove:${id}:${String(force)}`);
         return { removed: true, boxes: [] };

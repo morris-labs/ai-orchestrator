@@ -52,6 +52,7 @@ import type {
   ProjectUpdateSchema,
   PurgeResultSchema,
   BoxUpdateResultSchema,
+  RunAccounts,
 } from "@aio/contracts";
 import type { ImageUpgradeFacts } from "../setup/upgrade-plan.js";
 import type Docker from "dockerode";
@@ -117,6 +118,12 @@ export interface CoreProjects {
   get(projectId: string): Promise<ProjectSummary>;
   update(projectId: string, patch: ProjectUpdate): Promise<ProjectUpdateResult>;
   restartContainer(projectId: string): Promise<BulkResult>;
+  /**
+   * Readies the project container for a review run that names its own
+   * accounts: lists them in its account folders file, and throws
+   * `conflict` for one the container can't use.
+   */
+  useRunAccounts(projectId: string, accounts: RunAccounts): Promise<void>;
   recreateContainer?(projectId: string): Promise<void>;
   /** Throws `conflict` for a project with boxes unless `force`, and `box_running` while one runs. */
   remove(projectId: string, force: boolean): Promise<{ removed: boolean; boxes: string[] }>;

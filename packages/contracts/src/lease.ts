@@ -22,7 +22,7 @@
 //    usage, which the server records against the account.
 import { z } from "zod";
 import { CountSchema, IsoDateTimeSchema, VendorSchema } from "./common.js";
-import { AgentRoleSchema } from "./runs.js";
+import { AgentRoleSchema, RunAccountsSchema } from "./runs.js";
 import { callOwnerFields } from "./build-events.js";
 
 export const LeaseRequestSchema = z.object({
@@ -39,6 +39,12 @@ export const LeaseRequestSchema = z.object({
    * or one with no working CLI. Absent means no restriction.
    */
   exclude: z.array(VendorSchema).optional(),
+  /**
+   * The accounts the run's calls use, as the run request names them
+   * (`RunRequest.accounts`). The server checks the ceiling of each vendor's
+   * named account instead of all its accounts. Absent means the defaults.
+   */
+  accounts: RunAccountsSchema.optional(),
 });
 export type LeaseRequest = z.infer<typeof LeaseRequestSchema>;
 

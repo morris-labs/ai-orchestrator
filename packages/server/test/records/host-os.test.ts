@@ -253,9 +253,21 @@ describe("the launch spec on Windows", () => {
       settings: {
         get: () => ({ accountsMode: "accounts", accountDefaults: { codex: "codex/work" } }),
       },
+      repos: {
+        accounts: {
+          list: () => [
+            { id: "codex/work", vendor: "codex", name: "work" },
+            { id: "claude/work", vendor: "claude", name: "work" },
+          ],
+        },
+      },
     } as never);
     expect(service.accountDirs()).toEqual({
       codex: "/mnt/host/c/Users/tester/.ai-orchestrator/accounts/codex/work",
+      accounts: {
+        "codex/work": "/mnt/host/c/Users/tester/.ai-orchestrator/accounts/codex/work",
+        "claude/work": "/mnt/host/c/Users/tester/.ai-orchestrator/accounts/claude/work",
+      },
     });
   });
 

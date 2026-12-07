@@ -14,6 +14,12 @@ export interface RecordSettings {
   finderTemplate: string | null;
   /** Whether the run took the requirements inventory. Absent from records made before the option. */
   requirementsInventory?: boolean | null;
+  /**
+   * The account of each vendor that the run asked for, by account id, or
+   * `null` for a run on the default accounts. Absent from records made before
+   * the option.
+   */
+  accounts?: Record<string, string> | null;
   /** The single vendor, the one vendor that every role uses, or `mixed`. */
   vendor: string | null;
   profile: string | null;
@@ -124,6 +130,7 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
       thoroughShape: null,
       finderTemplate: null,
       requirementsInventory: null,
+      accounts: null,
       vendor: null,
       profile: null,
       modelTier: null,
@@ -150,6 +157,10 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
     finderTemplate: str(request.finderTemplate) ?? "current",
     // The inventory is off unless the request turned it on.
     requirementsInventory: request.requirementsInventory === true,
+    accounts:
+      request.accounts && typeof request.accounts === "object"
+        ? (request.accounts as Record<string, string>)
+        : null,
     vendor: vendorOf(request),
     profile: str(request.profile),
     modelTier: str(request.modelTier),

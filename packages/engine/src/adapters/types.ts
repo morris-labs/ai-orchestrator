@@ -85,6 +85,14 @@ export interface CliRequest<T = unknown> {
   signal?: AbortSignal;
   /** Called for each usage sample as it arrives, before the call ends. */
   onUsage?: (sample: UsageSample) => void;
+  /**
+   * The account a fresh call uses, as an account id (`VENDOR/NAME`), such as
+   * a review run's own account (`runAccountId()`). Absent means the vendor's
+   * default. The adapter takes the folder from the server's list and fails
+   * the call when the list doesn't hold the account. A resumed session stays
+   * in the folder that holds it.
+   */
+  account?: string;
   /** The account folder of this call, which the adapter's `dispatch` sets once. */
   accountFolder?: string | undefined;
   /**

@@ -101,6 +101,7 @@ export function apiCoreOf(server: ServerCore, dockerApi: Docker): Core {
       get: async (projectId) => projects.summary(projects.get(projectId)),
       update: (projectId, patch) => projects.update(projectId, patch),
       restartContainer: (projectId) => boxes.restartProjectContainer(projectId),
+      useRunAccounts: async (projectId, accounts) => projects.useRunAccounts(projectId, accounts),
       recreateContainer: async (projectId) => {
         const container = projects.containerName(projects.get(projectId));
         for (const box of boxes.list(projectId)) {

@@ -205,6 +205,8 @@ export class RunContext {
         const single = this.state.request.singleVendor;
         return single ? [single] : null;
       },
+      // The run's own accounts, from the stored request, so a resumed run keeps them.
+      accounts: () => this.state.request.accounts,
       treeGuard: {
         ignore: [this.store.dir],
         restore: (repoPath) => {

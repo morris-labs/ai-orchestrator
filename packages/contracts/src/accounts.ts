@@ -76,12 +76,19 @@ export const EngineProjectSettingsSchema = z
   .strip();
 export type EngineProjectSettings = z.infer<typeof EngineProjectSettingsSchema>;
 
-/** The content of `ENGINE_ACCOUNT_DIRS_FILE`: an absolute folder per vendor. */
+/**
+ * The content of `ENGINE_ACCOUNT_DIRS_FILE`: the default account folder of
+ * each vendor, and in `accounts` the folder of every account that the
+ * container can use, by account id. A review run that names an account
+ * (`RunRequest.accounts`) takes its folder from `accounts`; the engine never
+ * takes a folder from a request.
+ */
 export const EngineAccountDirsSchema = z
   .object({
     claude: z.string().startsWith("/").optional(),
     codex: z.string().startsWith("/").optional(),
     copilot: z.string().startsWith("/").optional(),
+    accounts: z.record(AccountIdSchema, z.string().startsWith("/")).optional(),
   })
   .strip();
 export type EngineAccountDirs = z.infer<typeof EngineAccountDirsSchema>;

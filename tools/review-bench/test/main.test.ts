@@ -248,6 +248,44 @@ describe("main", () => {
     });
   });
 
+  describe("a run's own accounts", () => {
+    const base = (dir: string) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--budget-tokens",
+      "1000",
+      "--dry-run",
+    ];
+
+    it("goes to aio review start after --", async () => {
+      const box = io();
+      expect(await main([...base(sampleCase()), "--", "--account", "claude=work"], box)).toBe(0);
+      expect(box.out).toContain("--account claude=work");
+    });
+
+    it("goes into the engine's run request after --, one account per vendor", async () => {
+      const box = io();
+      const args = [...base(sampleCase()), "--engine", "--"];
+      expect(
+        await main([...args, "--account", "claude=work", "--account=codex/personal"], box),
+      ).toBe(0);
+      expect(JSON.parse(box.out)).toMatchObject({
+        accounts: { claude: "claude/work", codex: "codex/personal" },
+      });
+      const twice = io();
+      expect(
+        await main([...args, "--account", "claude=work", "--account", "claude=personal"], twice),
+      ).toBe(2);
+      expect(twice.err).toContain("Two claude accounts given");
+      const none = io();
+      expect(await main([...base(sampleCase()), "--engine"], none)).toBe(0);
+      expect(JSON.parse(none.out)).not.toHaveProperty("accounts");
+    });
+  });
+
   it("scores a run folder against a case's key, as text or JSON", async () => {
     const dir = sampleCase();
     const run = makeRun({ findings: [{ id: "F-0001", file: "b.txt", title: "A bug" }] });

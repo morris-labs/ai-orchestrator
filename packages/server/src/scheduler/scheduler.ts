@@ -8,7 +8,7 @@
 // them on the vendor they name, and the engine waits for a vendor's reset when
 // the vendor itself refuses. A call that names any other build ID is a plain
 // call, so a request can't buy the exemption with a build ID alone.
-import { VENDOR_ROLES } from "@aio/contracts";
+import { VENDOR_ROLES, runAccountId } from "@aio/contracts";
 import type {
   AioEvent,
   Ceilings,
@@ -175,7 +175,8 @@ export class Scheduler {
     const runId = req.runId;
     const healthKey = runId ?? `build:${req.buildId ?? req.leaseId}`;
     const usage = this.opts.usage;
-    const requested = usage.isOver(req.vendor, ceilings);
+    // A run that names its own account of a vendor is held back only by that account.
+    const requested = usage.isOver(req.vendor, ceilings, runAccountId(req, req.vendor));
     if (!requested.over) return this.grant(req, req.vendor, now);
 
     if (req.role === "fixer") {
@@ -202,7 +203,7 @@ export class Scheduler {
     const failing = capable.filter((v) => !candidates.includes(v));
     const resets: string[] = requested.resetAt ? [requested.resetAt] : [];
     for (const vendor of candidates) {
-      const state = usage.isOver(vendor, ceilings);
+      const state = usage.isOver(vendor, ceilings, runAccountId(req, vendor));
       if (!state.over) {
         if (runId !== null) this.announce(req, runId, vendor);
         return this.grant(req, vendor, now);

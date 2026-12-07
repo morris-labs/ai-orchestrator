@@ -199,8 +199,13 @@ separately to each account when both will stay in use.
 Each box chooses one account per vendor. Pass `--account VENDOR/NAME` to
 `aio box new`, use the account controls in the apps, or run
 `aio box account BOX ACCOUNT`. A vendor with no explicit choice uses its
-default. Review runs use vendor defaults. A changed choice applies to the
-next session; existing sessions keep the account they started with.
+default. A changed choice applies to the next session; existing sessions
+keep the account they started with.
+
+Review runs use vendor defaults unless a run names its own account of a
+vendor: pass `--account VENDOR=NAME` to `aio review start`, or choose one in
+the Review app's launcher. For more information, see
+[Choose a run's accounts](review-pipeline.md#choose-a-runs-accounts).
 
 The box model catalog reads account defaults from the selected vendor's
 configuration. Claude uses the `settings.json` file and adds model suggestions

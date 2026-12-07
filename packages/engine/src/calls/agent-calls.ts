@@ -10,6 +10,7 @@ import {
   isBlockedRequestedModel,
   isBlockedReviewModel,
   resolveReviewEffort,
+  runAccountId,
   type AgentRole,
   type Effort,
   type UsageSample,
@@ -173,6 +174,14 @@ export class AgentCalls {
   /** True when this engine has an adapter for `vendor` and the caller allows it. */
   usable(vendor: Vendor): boolean {
     return this.deps.adapters[vendor] !== undefined && this.allowed(vendor);
+  }
+
+  /**
+   * The account id that the caller's calls on `vendor` use, or `undefined`
+   * for the vendor's default. Every call and lease asks here, so they agree.
+   */
+  accountOf(vendor: Vendor): string | undefined {
+    return runAccountId({ accounts: this.host.accounts?.() ?? undefined }, vendor);
   }
 
   /** True unless the caller limits its calls to other vendors, as a single-vendor run does. */
@@ -497,6 +506,7 @@ export class AgentCalls {
       const ledger = host.ledger();
       ledger.counters.lease += 1;
       const requested = `${host.id}-L${ledger.counters.lease}`;
+      const accounts = host.accounts?.() ?? undefined;
       // Saved before the request: the server answers a repeated lease id
       // with its first response, so an engine that stops while this request
       // is out must not send the same id for its next call.
@@ -511,6 +521,7 @@ export class AgentCalls {
             role,
             estimate: { tokens: Math.max(0, Math.round(estimateTokens)) },
             ...(exclude.length > 0 ? { exclude } : {}),
+            ...(accounts !== undefined ? { accounts } : {}),
           },
           this.signal,
         );
@@ -1087,8 +1098,10 @@ export class AgentCalls {
     });
     const { sessionId, timeoutMs: _t, effort: _e, ...rest } = spec.request;
     const maxTurns = rest.maxTurns ?? this.host.routing.maxTurns?.(spec.role);
+    const account = this.accountOf(adapter.vendor);
     const request = {
       ...rest,
+      ...(account !== undefined ? { account } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),
