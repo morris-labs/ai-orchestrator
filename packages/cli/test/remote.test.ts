@@ -332,6 +332,30 @@ describe("--machine", () => {
     expect(server.requests.at(-1)?.body).not.toHaveProperty("requirementsInventory");
   });
 
+  it("sends a run's accounts to a server that honours them, and refuses an older one", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--account", "claude=work"])).toBe(2);
+    expect(err).toContain("too old to set --account");
+    expect(calls()).toEqual([]);
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.accounts.v1"] }] },
+    });
+    expect(
+      await cli([...args, "--account", "claude=work", "--account", "codex/personal"]),
+    ).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({
+      accounts: { claude: "claude/work", codex: "codex/personal" },
+    });
+    expect(await cli([...args, "--account", "claude=work", "--account", "claude=personal"])).toBe(
+      2,
+    );
+    expect(err).toContain("Two claude accounts given; a run uses one account per vendor.");
+    // The defaults need no field.
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("accounts");
+  });
+
   it("refuses two intent sources, an empty file, and a server too old for intent", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
