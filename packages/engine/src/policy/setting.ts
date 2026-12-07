@@ -79,8 +79,10 @@ export function reviewIsolationSource(
       return DEFAULT_REVIEW_ISOLATION;
     }
     try {
-      return EngineProjectSettingsSchema.parse(JSON.parse(text)).reviewIsolation ??
-        DEFAULT_REVIEW_ISOLATION;
+      return (
+        EngineProjectSettingsSchema.parse(JSON.parse(text)).reviewIsolation ??
+        DEFAULT_REVIEW_ISOLATION
+      );
     } catch {
       once(`${file} isn't valid, so runs use reviewIsolation auto.`);
       return DEFAULT_REVIEW_ISOLATION;

@@ -10,10 +10,7 @@ import { join, sep } from "node:path";
 import { FindingInputSchema, type Finding, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { toCliRequest } from "../../src/adapters/bridge.js";
-import {
-  IsolationRefused,
-  decideRunIsolation,
-} from "../../src/adapters/isolation.js";
+import { IsolationRefused, decideRunIsolation } from "../../src/adapters/isolation.js";
 import type { ReviewIsolationStatus, ReviewRunner } from "../../src/adapters/review-runner.js";
 import type { AdapterRequest, EngineReviewIsolation, VendorAdapter } from "../../src/core.js";
 import { EngineError } from "../../src/api/core-interface.js";
