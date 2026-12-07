@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readHostTokenSamples } from "../../src/usage/token-samples.js";
+import { tempDir } from "../tmp.js";
 
 const sample = (runId: string) => ({
   runId,
@@ -19,7 +19,7 @@ const sample = (runId: string) => ({
 });
 
 function project(runs: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), "aio-token-samples-"));
+  const root = tempDir("aio-token-samples-");
   for (const [id, content] of Object.entries(runs)) {
     const dir = join(root, ".aio", "runs", id);
     mkdirSync(dir, { recursive: true });
@@ -41,7 +41,7 @@ describe("readHostTokenSamples", () => {
   });
 
   it("skips damaged files, foreign run ids, links, and runs with no sample", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "aio-token-samples-"));
+    const outside = tempDir("aio-token-samples-");
     writeFileSync(join(outside, "target.json"), JSON.stringify(sample("01L")));
     const root = project({
       "01A": "{",
@@ -58,7 +58,7 @@ describe("readHostTokenSamples", () => {
   });
 
   it("returns nothing for a root with no runs", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-samples-"));
+    const root = tempDir("aio-token-samples-");
     await expect(readHostTokenSamples([root, join(root, "missing")], "")).resolves.toEqual([]);
   });
 });

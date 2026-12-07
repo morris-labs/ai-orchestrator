@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./tmp.js";
 import { describe, expect, it } from "vitest";
 import { defaultResultsFile, readResults, saveResult } from "../src/index.js";
 import { sampleRecord } from "./fixture.js";
 
 describe("the results file", () => {
   it("adds records, and replaces a run's record when the run is scored again", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "review-bench-results-")), "a", "results.jsonl");
+    const file = join(tempDir("review-bench-results-"), "a", "results.jsonl");
     expect(readResults(file)).toEqual([]);
     saveResult(file, sampleRecord());
     saveResult(file, sampleRecord({ runId: "01RUNB" }));
@@ -20,14 +20,14 @@ describe("the results file", () => {
   });
 
   it("keeps one run's records for two cases apart", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "review-bench-results-")), "results.jsonl");
+    const file = join(tempDir("review-bench-results-"), "results.jsonl");
     saveResult(file, sampleRecord());
     saveResult(file, sampleRecord({ case: "other" }));
     expect(readResults(file)).toHaveLength(2);
   });
 
   it("skips a line it can't read and says so", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "review-bench-results-")), "results.jsonl");
+    const file = join(tempDir("review-bench-results-"), "results.jsonl");
     writeFileSync(file, `not json\n${JSON.stringify(sampleRecord())}\n`);
     const warnings: string[] = [];
     expect(readResults(file, (w) => warnings.push(w))).toHaveLength(1);
@@ -35,7 +35,7 @@ describe("the results file", () => {
   });
 
   it("lives in the main checkout's .aio folder, also when you work in a linked worktree", () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "review-bench-repo-")));
+    const root = realpathSync(tempDir("review-bench-repo-"));
     const g = (cwd: string, ...a: string[]) =>
       execFileSync("git", ["-c", "user.name=Bench", "-c", "user.email=bench@example.com", ...a], {
         cwd,
@@ -52,7 +52,7 @@ describe("the results file", () => {
   });
 
   it("falls back to the working folder outside a Git repository", () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "review-bench-plain-")));
+    const dir = realpathSync(tempDir("review-bench-plain-"));
     expect(defaultResultsFile(dir)).toBe(join(dir, ".aio", "review-bench", "results.jsonl"));
   });
 });
