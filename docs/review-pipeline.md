@@ -584,6 +584,114 @@ isn't listed instead of falling back to the default. The option needs a
 server that lists the `runs.accounts.v1` capability; `aio review start`
 refuses `--account` for an older one.
 
+## Review isolation
+
+Review roles run the code under review: its tests and package scripts, a
+disprover's reproduction scripts, and any command that a prompt in the code
+talks an agent into. To keep that code away from the project's secrets and
+sign-ins, review roles run as a second user in the project container, the
+review user `aio-review`, which can't reach the secrets broker, the engine
+token, the account folders, or the box sessions. For why it works this way,
+see ADR 0010 in `docs/adr/`.
+
+### What runs as whom
+
+The following table shows which user each part of a run runs as when the
+run's review roles run as the review user:
+
+| Part | User | Why |
+| :--- | :--- | :--- |
+| Reviewers, disprovers, the confirmer, the sweep, clustering, and other read-only calls | Review user | They read the code and can run it. |
+| Disprover scratch folders, script reruns, and `setup` commands of the verify stage | Review user | They run untrusted scripts, on the review volume. |
+| Fixers and other calls that write the checkout | Container user | The review user can't write the checkout. |
+| The test and lint gate | Container user | It runs in the checkout that the fixer writes. |
+| Calls with the team chat bus, and confined calls | Container user | The bus refuses another uid, and a confined call keeps its tool lists. |
+| Codex review roles | Review user, or Claude as the review user | A Codex call that can't run as the review user moves to Claude. |
+| Copilot review roles | Claude as the review user | Copilot has no path that runs as the review user. |
+
+When a role moves to Claude, the run records the move with the reason
+`isolation` in its state and in its `role.reassigned` event, and the
+coverage statement lists it.
+
+### The reviewIsolation setting
+
+The `reviewIsolation` setting decides whether a run's review roles run as
+the review user. It holds one of the following values:
+
+- **`auto`**: the default. Review roles run as the review user when the
+  image has the review launcher. On an image without it, such as one built
+  before the review user, they run as the container user, and the coverage
+  statement warns about it.
+- **`required`**: review roles run as the review user, or the run doesn't
+  start. A run that can't isolate fails to start with the reason and the
+  fix.
+- **`off`**: review roles run as the container user, as before the review
+  user. The engine doesn't probe the launcher, run its `reap` mode, or
+  sweep the review volume at startup.
+
+In `auto` and `required`, a launcher that refuses the call, or that belongs
+to another engine build, refuses the run: on an image that has the review
+user, a review role never falls back to the container user. A run reads
+the setting once, at its start, and records the result as its `isolation`
+field: the mode, the user its review roles run as, and the reason. A run
+keeps that user when it resumes, after an engine restart too. A run from
+before the setting has no record and ran as the container user.
+
+To see the setting, run the following command:
+
+```bash
+aio review isolation
+
+```
+
+To change it, run the following command:
+
+```bash
+aio review isolation MODE
+
+```
+
+Replace `MODE` with `auto`, `required`, or `off`. The setting is global, the
+server hands it to every project's engine, and the next run of each project
+follows it. There's no override per run.
+
+An engine that runs beside another in the same container, such as a
+benchmark engine, must start with `AIO_REVIEW_ISOLATION=off` in its
+environment. The launcher's `reap` mode, which the engine runs at startup,
+kills every process of the review user, including the other engine's
+calls. The variable takes `auto`, `required`, or `off`, and overrides the
+setting for every run of that engine.
+
+### Check review isolation
+
+To see the setting and whether each project's engine can run review roles
+as the review user, run `aio doctor`:
+
+```bash
+aio doctor
+
+```
+
+The **review isolation** row shows the setting. Each **review launcher
+PROJECT_ID** row shows one engine's launcher probe under that setting:
+
+- **`ok`**: review roles run as `aio-review`.
+- **`warn`**: review roles run as the container user, because the setting
+  is `off`, the engine runs with `AIO_REVIEW_ISOLATION=off`, or the image
+  has no launcher under `auto`.
+- **`fail`**: the next run refuses to start, because the launcher refuses
+  or belongs to another engine build, or the image has no launcher under
+  `required`. Rebuild the `aio-agent` image with `scripts/build-image.sh`
+  and restart the project's container.
+
+The **Review isolation** line of `aio review status RUN_ID` shows the user
+that the run's review roles ran as. The Review app shows the same user as
+a badge next to the run's status, with a warning for the container user.
+Replace `RUN_ID` with the run's ID.
+
+For a checklist that checks the review user after an install, see
+`docs/review-isolation-checklist.md`.
+
 ## Usage ceilings
 
 Usage belongs to an account, not a container, so the server keeps one
@@ -1870,6 +1978,12 @@ The statement holds the following:
   clean (exit status 0), failed (another exit status, a timeout, or a
   signal), or didn't run (a missing script, a setup that failed, or a
   dependency the script couldn't load).
+- **Isolation**: the user that the run's review roles ran as, and the
+  `reviewIsolation` setting. A run whose review roles ran as the container
+  user carries a warning, with the reason, that they could read the
+  container's credentials. The roles that moved to Claude to run as the
+  review user follow, with the vendor they left and the round. For more
+  information, see [Review isolation](#review-isolation).
 - **Not checked**: what no part of the run checked, such as behavior,
   runtime, files outside the diff, and intent when the run had none. The
   behavior line counts the verdicts that rest on an executed check; with

@@ -298,6 +298,10 @@ When the broker can't answer, the engine logs a warning and starts the
 program without the values. A vendor CLI signed in with its own account
 keeps working; one that needs a key reports a sign-in error.
 
+A Codex call that runs as the review user gets a copy of the account's
+sign-in file with an empty refresh token, which the launcher deletes when
+the account's last call ends.
+
 A Claude call that runs as the review user never gets the account's
 sign-in file. When the broker serves `ANTHROPIC_API_KEY`, the call gets
 the key. Otherwise the engine reads the account's access token itself,
@@ -313,19 +317,43 @@ user holds that token for the length of each call. See
 
 ### What the broker doesn't protect
 
-Every process in a project container runs as the same user. Any process
-there, including repository code that a test command or a review runs, can
-ask the broker for any secret the project lists, and can read a value from
-the environment of a process that received it. The broker keeps values out
-of `docker inspect`, out of every session's environment, and out of
-processes that don't ask, and it logs who asked. It doesn't hide a listed
-secret from the agent or from repository code. List only the secrets a
-project needs.
+Every process that runs as the container user, including the agent in a
+box, fixers, the test and lint gate, and repository code that they run,
+can ask the broker for any secret the project lists, and can read a value
+from the environment of a process that received it. The broker keeps
+values out of `docker inspect`, out of every session's environment, and
+out of processes that don't ask, and it logs who asked. It doesn't hide a
+listed secret from the agent or from repository code that runs as the
+container user. List only the secrets a project needs.
 
 The vendor sign-ins aren't 1Password secrets and don't go through the
-broker. Containers mount `DATA_DIR/accounts`, so processes in a project
-container can read and change sign-ins in those account folders. The host
-user's personal vendor directories aren't mounted. See [Accounts](accounts.md).
+broker. Containers mount `DATA_DIR/accounts`, so processes that run as the
+container user can read and change sign-ins in those account folders. The
+host user's personal vendor directories aren't mounted. See
+[Accounts](accounts.md).
+
+### Review roles and the review user
+
+A review run's reviewers, disprovers, and the scripts of its verify stage
+read and run the code under review. Under the `reviewIsolation` setting,
+`auto` by default, they run as the review user `aio-review`, which can't
+reach the broker socket, the engine token, or the account folders. Such a
+call holds only its own short-lived credential, for the length of the
+call. Fixers and the gate still run as the container user.
+
+On an image without the review launcher, or with the setting `off`, review
+roles run as the container user and can reach every secret the project
+lists. The run's coverage statement then warns that its review roles could
+read the container's credentials. To refuse such runs, set the setting to
+`required`:
+
+```bash
+aio review isolation required
+
+```
+
+For more information, see "Review isolation" in
+[Review pipeline](review-pipeline.md).
 
 ## Connect 1Password
 
