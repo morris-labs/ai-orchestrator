@@ -8,6 +8,25 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Added
 
+- The image has a review user, `aio-review` (uid and gid 64900), for the
+  review isolation work. It has a locked password, the `nologin` shell, no
+  `sudo` rule, and a writable area at `/var/lib/aio-review`. The container
+  user can run one root-owned launcher, `/usr/local/libexec/aio-review-run`,
+  as the review user without a password; no other `sudo` use changes. Until
+  the engine provides the launcher's code, the launcher exits with status
+  69. `scripts/build-image.sh` takes `--review-uid` and `--review-gid` and
+  refuses ids that a host user or group has, that are 0, or that the image
+  user has. The image also installs `/etc/aio-review/gitconfig` for the
+  review user's git commands.
+
+- Reviewers, the sweep, and disprovers read a rule that a finding about a
+  secret or personal data gives its location and the kind of value, and
+  never copies the value. The focused question for a group of only tests
+  names four patterns of a test that passes with the behavior broken: a mock
+  that supplies the result under test, a check of the status code alone, a
+  snapshot updated to match the change, and an assertion or a test that the
+  change removed or skipped.
+
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -43,7 +62,6 @@ section's heading must have the form `## [X.Y.Z]`.
   API, and replies on pull request threads. The Review app's exports apply
   the same guard. Before, a finding about a leaked secret could carry the
   secret into exports and pull request comments.
-
 
 ## [3.19.1] - 2026-12-07
 
