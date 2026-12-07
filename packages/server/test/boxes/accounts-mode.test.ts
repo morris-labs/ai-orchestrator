@@ -368,9 +368,7 @@ describe("engine account folders", () => {
     expect((listed(h, box.container) as Record<string, string>)["codex/other"]).toBe(other);
 
     addAccount(h, "claude/later", store);
-    expect(() =>
-      h.core.projects.useRunAccounts(box.projectId, { claude: "claude/later" }),
-    ).toThrow(
+    expect(() => h.core.projects.useRunAccounts(box.projectId, { claude: "claude/later" })).toThrow(
       `The account claude/later has no mount in ${box.container}, which started before the account was added. Restart the container with "aio project restart ${box.projectId}", then start the run again.`,
     );
   });

@@ -341,9 +341,7 @@ describe("--machine", () => {
     server.on("GET /api/v1/machines", {
       body: { machines: [{ ...MACHINES[0], capabilities: ["runs.accounts.v1"] }] },
     });
-    expect(
-      await cli([...args, "--account", "claude=work", "--account", "codex/personal"]),
-    ).toBe(0);
+    expect(await cli([...args, "--account", "claude=work", "--account", "codex/personal"])).toBe(0);
     expect(server.requests.at(-1)?.body).toMatchObject({
       accounts: { claude: "claude/work", codex: "codex/personal" },
     });

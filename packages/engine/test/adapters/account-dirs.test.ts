@@ -393,9 +393,9 @@ describe("a run's own account", () => {
       kind: "auth",
       message: expect.stringContaining("The account codex/work isn't available in this container"),
     });
-    await expect(codex.review({ ...request(dir), account: "claude/work" })).rejects.toMatchObject(
-      { kind: "auth" },
-    );
+    await expect(codex.review({ ...request(dir), account: "claude/work" })).rejects.toMatchObject({
+      kind: "auth",
+    });
     expect(() => readFileSync(seen, "utf8")).toThrow();
   });
 
