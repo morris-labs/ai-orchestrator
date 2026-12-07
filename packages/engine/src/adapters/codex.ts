@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -34,6 +35,7 @@ import {
   type TokenCounts,
 } from "./types.js";
 import { callTempPrefix } from "../process/temp-parent.js";
+import { readOwnFile } from "../review-run/files.js";
 
 export interface CodexAdapterOptions extends CliAdapterOptions {
   /**
@@ -536,11 +538,57 @@ export function codexRateLimitSamples(
   return samples;
 }
 
+/** Reads a rollout file's text, or returns `null` when it can't or mustn't. */
+export type RolloutReader = (file: string) => string | null;
+
+/** Reads a rollout file the engine's own user wrote. */
+export const plainRolloutReader: RolloutReader = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** The largest rollout file the engine reads from the review user's volume. */
+export const MAX_REVIEW_ROLLOUT_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Reads rollout files that the review user wrote, under the review volume
+ * `root`, as untrusted data: the real path must stay under `root`, the
+ * last component must not be a link, and the file must be a regular file of
+ * at most `maxBytes` that `uid` owns. Any other file reads as `null`. The
+ * review user can plant links in its own folders; these checks keep such a
+ * link from making the engine read one of its own files.
+ */
+export function reviewRolloutReader(
+  root: string,
+  uid: number,
+  maxBytes = MAX_REVIEW_ROLLOUT_BYTES,
+): RolloutReader {
+  return (file) => {
+    try {
+      const realRoot = realpathSync(root);
+      const real = realpathSync(file);
+      if (!real.startsWith(`${realRoot}/`)) return null;
+      return readOwnFile(file, uid, maxBytes).toString("utf8");
+    } catch {
+      return null;
+    }
+  };
+}
+
 /** The most of a rollout file's first line that `sessionMeta()` reads. */
 const SESSION_META_LIMIT = 4 * 1024 * 1024;
 
 /** The `session_meta` payload on a rollout file's first line, or `null`. */
-function sessionMeta(file: string): Record<string, unknown> | null {
+function sessionMeta(file: string, read?: RolloutReader): Record<string, unknown> | null {
+  if (read) {
+    const text = read(file);
+    if (text === null) return null;
+    const end = text.indexOf("\n");
+    return metaOf(end === -1 ? text : text.slice(0, end));
+  }
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -559,15 +607,21 @@ function sessionMeta(file: string): Record<string, unknown> | null {
       size += n;
       if (end !== -1) break;
     }
-    const entry = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-      type?: unknown;
-      payload?: Record<string, unknown>;
-    };
-    return entry.type === "session_meta" && entry.payload ? entry.payload : null;
+    return metaOf(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return null;
   } finally {
     closeSync(fd);
+  }
+}
+
+/** The `session_meta` payload of a rollout's first line, or `null`. */
+function metaOf(line: string): Record<string, unknown> | null {
+  try {
+    const entry = JSON.parse(line) as { type?: unknown; payload?: Record<string, unknown> };
+    return entry.type === "session_meta" && entry.payload ? entry.payload : null;
+  } catch {
+    return null;
   }
 }
 
@@ -591,6 +645,7 @@ export function codexSubagentTokens(
   sessionsDir: string,
   threadId: string,
   sinceMs: number,
+  read?: RolloutReader,
 ): TokenCounts | undefined {
   const candidates: { file: string; parent: string; id: string }[] = [];
   for (const dir of recentDayDirs(sessionsDir)) {
@@ -608,7 +663,7 @@ export function codexSubagentTokens(
       } catch {
         continue;
       }
-      const meta = sessionMeta(file);
+      const meta = sessionMeta(file, read);
       const parent = meta ? subagentParent(meta) : null;
       if (meta && parent && typeof meta.id === "string")
         candidates.push({ file, parent, id: meta.id });
@@ -624,12 +679,8 @@ export function codexSubagentTokens(
       counted.add(c.file);
       threads.add(c.id);
       grew = true;
-      let text: string;
-      try {
-        text = readFileSync(c.file, "utf8");
-      } catch {
-        continue;
-      }
+      const text = (read ?? plainRolloutReader)(c.file);
+      if (text === null) continue;
       const after = codexRolloutTotals(text);
       if (!after) continue;
       const before = codexRolloutTotals(text, sinceMs);

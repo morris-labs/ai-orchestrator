@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_CEILINGS, UsageSampleSchema } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   codexRateLimitSamples,
   codexSubagentTokens,
   findRolloutFile,
+  reviewRolloutReader,
 } from "../../src/adapters/codex.js";
 import { parseStructuredText, VendorFindingsOutputSchema } from "../../src/adapters/output.js";
 import type { CliRequest } from "../../src/adapters/types.js";
@@ -319,6 +320,89 @@ describe("codexSubagentTokens", () => {
       cacheRead: 1300,
     });
     expect(codexSubagentTokens(sessions, "nobody", since)).toBeUndefined();
+  });
+});
+
+describe("reviewRolloutReader", () => {
+  /** A fake review volume with one Codex account's sessions folder. */
+  function reviewVolume() {
+    const root = tempDir("aio-review-rollouts-");
+    const sessions = join(root, "codex", "personal", "sessions");
+    const day = join(sessions, "2026", "12", "07");
+    mkdirSync(day, { recursive: true });
+    return { root, sessions, day };
+  }
+  const uid = process.getuid?.() ?? 0;
+
+  it("reads a rollout the review user owns under the volume", () => {
+    const { root, sessions, day } = reviewVolume();
+    writeFileSync(join(day, "rollout-2026-12-07T10-00-00-t1.jsonl"), '{"ok":1}\n');
+    const read = reviewRolloutReader(root, uid);
+
+    const file = findRolloutFile(sessions, "t1");
+
+    expect(file).not.toBeNull();
+    expect(read(file as string)).toBe('{"ok":1}\n');
+  });
+
+  it("refuses a planted link, even one that points at a readable file", () => {
+    const { root, sessions, day } = reviewVolume();
+    const outside = join(tempDir("aio-engine-secret-"), "engine.token");
+    writeFileSync(outside, "engine-token-value-0000\n");
+    symlinkSync(outside, join(day, "rollout-2026-12-07T10-00-00-t2.jsonl"));
+    const inside = join(day, "target.jsonl");
+    writeFileSync(inside, "{}\n");
+    symlinkSync(inside, join(day, "rollout-2026-12-07T10-00-00-t3.jsonl"));
+    const read = reviewRolloutReader(root, uid);
+
+    expect(read(findRolloutFile(sessions, "t2") as string)).toBeNull();
+    expect(read(findRolloutFile(sessions, "t3") as string)).toBeNull();
+  });
+
+  it("refuses a folder link that leaves the volume", () => {
+    const { root, sessions } = reviewVolume();
+    const elsewhere = tempDir("aio-elsewhere-");
+    writeFileSync(join(elsewhere, "rollout-2026-12-08T10-00-00-t4.jsonl"), "{}\n");
+    symlinkSync(elsewhere, join(sessions, "2026", "12", "08"));
+    const read = reviewRolloutReader(root, uid);
+
+    const file = findRolloutFile(sessions, "t4");
+
+    expect(file).not.toBeNull();
+    expect(read(file as string)).toBeNull();
+  });
+
+  it("refuses a file of another owner and one over the size cap", () => {
+    const { root, day } = reviewVolume();
+    const file = join(day, "rollout-2026-12-07T10-00-00-t5.jsonl");
+    writeFileSync(file, "x".repeat(100));
+
+    expect(reviewRolloutReader(root, uid + 1)(file)).toBeNull();
+    expect(reviewRolloutReader(root, uid, 10)(file)).toBeNull();
+    expect(reviewRolloutReader(root, uid, 100)(file)).toBe("x".repeat(100));
+  });
+
+  it("feeds subagent token counts through the same checks", () => {
+    const { root, sessions, day } = reviewVolume();
+    const meta = JSON.stringify({
+      type: "session_meta",
+      payload: { id: "sub", parent_thread_id: "parent", thread_source: "subagent" },
+    });
+    const count = JSON.stringify({
+      timestamp: "2026-12-07T10:05:00.000Z",
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: { total_token_usage: { input_tokens: 40, cached_input_tokens: 0, output_tokens: 4 } },
+      },
+    });
+    const outside = join(tempDir("aio-elsewhere-"), "planted.jsonl");
+    writeFileSync(outside, `${meta}\n${count}\n`);
+    symlinkSync(outside, join(day, "rollout-2026-12-07T10-00-00-sub.jsonl"));
+    const read = reviewRolloutReader(root, uid);
+
+    expect(codexSubagentTokens(sessions, "parent", 0)).toMatchObject({ input: 40 });
+    expect(codexSubagentTokens(sessions, "parent", 0, read)).toBeUndefined();
   });
 });
 
