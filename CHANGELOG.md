@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.23.2] - 2026-12-07
+
 ### Fixed
 
 - `scripts/set-version.sh` lists every package before it rewrites any, and
