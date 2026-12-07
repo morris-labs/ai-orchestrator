@@ -1,6 +1,7 @@
 // The engine API's `RunManager` over the core's `RunController`s: one
 // controller per run, loaded from its run directory on demand, with the
 // project-wide reads (run list, preview, usage samples) the API needs.
+import { IsolationRefused } from "../adapters/isolation.js";
 import {
   RunIdSchema,
   assertReviewModelAllowed,
@@ -70,6 +71,7 @@ export function toApiError(error: unknown): unknown {
   if (error instanceof RunNotFoundError) {
     return new EngineError("run_not_found", `No run ${error.runId}.`);
   }
+  if (error instanceof IsolationRefused) return new EngineError("invalid_state", error.message);
   return error;
 }
 
@@ -123,6 +125,7 @@ export class EngineRunManager implements RunManager {
       container: deps.container,
       log: deps.log,
       ...(deps.owners ? { owners: deps.owners } : {}),
+      ...(deps.reviewIsolation ? { reviewIsolation: deps.reviewIsolation } : {}),
     };
   }
 

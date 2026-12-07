@@ -180,6 +180,72 @@ describe("RunView", () => {
     ).toBeInTheDocument();
   });
 
+  it("badges the user the run's review roles ran as, and warns for the container user", async () => {
+    const isolated: RunState = {
+      ...lastRun(),
+      isolation: { mode: "required", effective: "review-user", reason: "uid 64900" },
+    };
+    const { unmount } = renderWithStore(<RunView runId={RUN_ID} />, handlers(isolated));
+    const badge = await screen.findByLabelText("Review isolation");
+    expect(badge).toHaveTextContent("Review user (required)");
+    expect(badge).toHaveAttribute("data-isolation", "review-user");
+    unmount();
+
+    const plain: RunState = {
+      ...lastRun(),
+      isolation: {
+        mode: "auto",
+        effective: "container-user",
+        reason: "The image has no review launcher.",
+      },
+    };
+    renderWithStore(<RunView runId={RUN_ID} />, handlers(plain));
+    const warning = await screen.findByLabelText("Review isolation");
+    expect(warning).toHaveTextContent("Container user (auto)");
+    expect(warning).toHaveAttribute("data-isolation", "container-user");
+    expect(warning).toHaveAttribute(
+      "title",
+      "Review roles ran as the container user, which can read the container's credentials: The image has no review launcher.",
+    );
+  });
+
+  it("shows the coverage statement's isolation warning and Claude reroutes", async () => {
+    const run: RunState = { ...lastRun(), status: "finished", stopReason: "clean", decision: null };
+    const coverage = {
+      ...coverageOf(run.id),
+      isolation: {
+        run: {
+          mode: "auto" as const,
+          effective: "container-user" as const,
+          reason: "No launcher.",
+        },
+        reroutes: [{ role: "disprover" as const, from: ["codex"], round: 1 }],
+      },
+    };
+    renderWithStore(<RunView runId={RUN_ID} />, {
+      ...handlers(run),
+      "runs.coverage": () => coverage,
+    });
+    const region = await screen.findByRole("region", { name: "Coverage" });
+    expect(
+      within(region).getByText(
+        "Warning: review roles ran as the container user, which can read the container's credentials (setting auto): No launcher.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText(
+        "- The disprover role moved from codex to Claude in round 1, to run as the review user.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("badges a run from before the setting as the container user", async () => {
+    renderWithStore(<RunView runId={RUN_ID} />, handlers());
+    const badge = await screen.findByLabelText("Review isolation");
+    expect(badge).toHaveTextContent("Container user");
+    expect(badge).toHaveAttribute("data-isolation", "container-user");
+  });
+
   it("leaves the accounts note out for a run on the default accounts", async () => {
     renderWithStore(<RunView runId={RUN_ID} />, handlers());
     await screen.findByText(/depth thorough/);

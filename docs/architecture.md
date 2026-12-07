@@ -435,15 +435,19 @@ which parts are untested on a real macOS or Windows host:
   `DATA_DIR/accounts`, so processes that run as the container user can read
   and change the sign-ins stored in those accounts. The host user's
   personal vendor folders aren't mounted.
-- **The review user.** A call that the engine runs through the review
-  runner runs as `aio-review`, not as the container user. File modes keep
-  that user away from the broker socket, the engine token, the account
-  folders, the tmux and build sockets, and the container user's processes,
-  so repository code that such a call runs can't reach the secrets above.
-  The engine passes the call's own credential on the launcher's standard
-  input only. Processes that run as the container user, which include
-  fixers and the gate, keep the exposure above. See
-  [The review launcher](#the-review-launcher).
+- **The review user.** Under the `reviewIsolation` setting, `auto` by
+  default, a run's review roles and its verify stage's scripts run as
+  `aio-review`, not as the container user. File modes keep that user away
+  from the broker socket, the engine token, the account folders, the tmux
+  and build sockets, and the container user's processes, so repository
+  code that such a call runs can't reach the secrets above. The engine
+  passes the call's own credential on the launcher's standard input only.
+  Processes that run as the container user, which include fixers and the
+  gate, keep the exposure above, and so do review roles on an image
+  without the launcher or with the setting `off`. For the setting, see
+  "Review isolation" in [Review pipeline](review-pipeline.md). For the
+  mechanism, see [The review launcher](#the-review-launcher) and ADR 0010
+  in `docs/adr/`.
 - **Root in the container.** Docker runs without a user namespace, so
   container root is host root on every bind mount: the project root,
   account folders, the transcript store, and every project and global mount. Container root could leave a setuid-root file there, or a
@@ -656,9 +660,20 @@ calls; see
   and build hash. Otherwise the answer says why: `off`, `missing` (an
   image without the launcher), `refused`, or `mismatch`.
 - **Startup.** Next to the cleanup of `engine-children.json`, the engine
-  probes and, when isolation is available, runs `reap`, before any run
-  resumes. Only the engine starts the review user's processes, so none of
-  them can belong to a live call at startup.
+  probes and, when isolation is available, runs `reap` and sweeps the
+  review volume, before any run resumes. Only the engine starts the review
+  user's processes, so none of them can belong to a live call at startup.
+  With the `reviewIsolation` setting `off`, or `AIO_REVIEW_ISOLATION=off`
+  in the engine's environment, the engine does none of the three, so a
+  second engine in the same container, such as a benchmark engine, never
+  kills the first engine's calls. The health route reports the probe as
+  `reviewIsolation`, which `aio doctor` shows.
+- **Runs.** Each run decides at its start, from the setting and the probe,
+  which user its review roles run as, and records it in its `isolation`
+  field (`decideRunIsolation` in `isolation.ts`). Every call of the run
+  carries that user to the adapters, and the verify stage follows it. A
+  call of a review-user run that can't isolate fails instead of running as
+  the container user.
 - **Calls.** `call()` runs
   `sudo -n -u aio-review /usr/local/libexec/aio-review-run call` with a
   fixed command line and an environment of `PATH` and `LANG` only. It
@@ -697,18 +712,18 @@ seconds. Replace `CONTAINER` with the project's container name.
 
 ### Codex as the review user
 
-With its `reviewIsolation` option, the Codex adapter
-(`packages/engine/src/adapters/codex.ts`) runs a review role as the review
-user. The option is off by default; the `reviewIsolation` setting will
-turn it on.
+The Codex adapter (`packages/engine/src/adapters/codex.ts`) runs a review
+role as the review user when the call's run chose the review user. The
+engine gives every adapter its `reviewIsolation` option, and the
+`reviewIsolation` setting decides each run's user.
 
 - **Which calls.** Every role but the fixer, when the call is read-only and
   has no team chat bus (`isolation.ts`). The fixer and write calls write
   the checkout, and the bus refuses connections from another uid, so they
-  run as the engine's user. On an image without the launcher, every call
-  runs as the engine's user. On an image whose launcher refuses or belongs
-  to another engine build, the call fails: a review role never falls back
-  to the engine's user on an image that has the review user.
+  run as the engine's user. A run that chose the container user runs every
+  call as the engine's user. In a run that chose the review user, a review
+  call that can't isolate fails: a review role never falls back to the
+  engine's user on an image that has the review user.
 - **Account.** The call's account id, such as `codex/personal`, names the
   launcher's account, so the call gets that account's own `CODEX_HOME`
   under `/var/lib/aio-review/codex/`. A call without a Codex account is
@@ -739,7 +754,9 @@ turn it on.
   and the file must be a regular file of capped size that the review user
   owns.
 - **Resume.** A session whose rollout only the engine's user holds resumes
-  as the engine's user; any other session resumes as the review user.
+  as the engine's user; any other session resumes as the review user. A
+  session that resumes as the engine's user fails when its scratch folder
+  is on the review volume, which the engine's user can't write.
 
 These need a built image and an installed package to check: whether Codex
 runs with an empty refresh token, whether `codex login status` refreshes a
@@ -749,22 +766,26 @@ during an isolated call.
 
 ### Claude calls as the review user
 
-The Claude adapter, `packages/engine/src/adapters/claude.ts`, takes a
-`reviewIsolation` option, off by default, which the `reviewIsolation`
-setting will turn on. With the option off, every Claude call runs as the
-container user, as before.
+The Claude adapter, `packages/engine/src/adapters/claude.ts`, runs a
+read-only review call as the review user when the call's run chose the
+review user. The engine gives the adapter its `reviewIsolation` option,
+and the `reviewIsolation` setting decides each run's user. In a run that
+chose the container user, every Claude call runs as the container user.
 
-- **Which calls.** With the option on, a read-only call without the team
-  chat bus runs as the review user: reviewers, disprovers, the confirmer,
+- **Which calls.** In a run that chose the review user, a read-only call
+  without the team chat bus runs as the review user: reviewers, disprovers, the confirmer,
   the sweep, clustering, and other read-only review calls. Fixers and other
   write calls, confined calls, and calls with the team chat bus stay as the
   container user. A write call writes the checkout, which the review user
   can't write. A confined call must not read the repository, which the
   review user can read, so it keeps its tool lists. The bus's socket
   refuses the review user.
-- **Availability.** On an image without the launcher, read-only calls run
-  as the container user. On an image whose launcher fails its probe, they
-  fail as `unavailable` and never fall back to the container user.
+- **Availability.** A run chooses the container user only when the
+  setting is `off` or, under `auto`, the image has no launcher. In a run
+  that chose the review user, a read-only call that the launcher can't run
+  fails as `unavailable` and never falls back to the container user. So
+  does a call that would run as the container user while its scratch
+  folder is on the review volume, which only the review user can write.
 - **Arguments.** The call gets the same arguments as before but the tool
   lists: no `--tools`, `--allowedTools`, `--disallowedTools`, or
   `--permission-prompts`, and `--permission-mode bypassPermissions`. The
@@ -803,15 +824,13 @@ container user, as before.
   session resumes as the user it started as, on the account whose folder
   holds it, whatever the request names. After an engine restart, a session
   whose transcript is in the container user's account folder resumes as
-  that user, and any other resumes as the review user when the option is
-  on. The turn's tokens of a review user's session come from the launcher's
+  that user, and any other resumes as the review user in a run that chose
+  the review user. The turn's tokens of a review user's session come from the launcher's
   `session-usage` mode, since its transcripts are mode 0600. Review
   transcripts live on the volume, so the transcript catalog doesn't list
   them.
 
-The review user can't write the run's scratch folders under `.aio/runs`
-yet, so a disprover that writes a script there fails until scratch folders
-move to the volume. These need an installed image to check: that Claude
+These need an installed image to check: that Claude
 Code reads the token from descriptor 3, that the refresh call renews a
 token that expires within the margin, that `bypassPermissions` starts
 without a prompt in a fresh folder, and that `session-usage` reads a real
@@ -819,10 +838,9 @@ transcript.
 
 ### The verify stage as the review user
 
-With the engine's `reviewIsolation` option on and the launcher's probe
-answering, the verify stage runs untrusted code as the review user. The
-`reviewIsolation` setting will turn the option on; without it, the stage
-works as the container user, as before. The code is in
+In a run that chose the review user, the verify stage runs untrusted code
+as the review user. In a run that chose the container user, the stage
+works as the container user. The code is in
 `packages/engine/src/verify/review-user.ts`.
 
 - **Scratch folders.** A disprover's scratch folder is
@@ -864,9 +882,11 @@ works as the container user, as before. The code is in
   change is more than 7 days old. A failed run that you retry after that
   window reruns no script, and its reruns count as not run. Pending,
   running, paused, and waiting runs keep their folders.
-- **Fallback.** On an image without the launcher, the stage works as the
-  container user. When the launcher refuses or belongs to another engine
-  build, the verify stage fails before any script runs.
+- **Fallback.** The stage follows the run's choice. In a run that chose
+  the review user, a launcher that refuses or belongs to another engine
+  build fails the verify stage before any script runs, and a disprover
+  whose scratch folder is on the volume never runs as the container
+  user.
 
 These need a built image to check: `clone` against a repository that the
 container user owns (git's ownership check), setup commands that install

@@ -27,7 +27,12 @@ import {
 import { NULL_FOR_ABSENT, parseStructuredText, toStrictJsonSchema } from "./output.js";
 import { runProcess, type ProcessResult } from "./process.js";
 import { CALL_MARGIN_MS, codexAuthForCall } from "./codex-auth.js";
-import { planIsolation, type IsolationPlan, type ReviewIsolationOptions } from "./isolation.js";
+import {
+  planIsolation,
+  refuseScratchOnVolume,
+  type IsolationPlan,
+  type ReviewIsolationOptions,
+} from "./isolation.js";
 import {
   AdapterError,
   TEAM_TOKEN_ENV,
@@ -63,7 +68,8 @@ export interface CodexAdapterOptions extends CliAdapterOptions {
   /**
    * Runs review roles as the review user through the review launcher (see
    * `isolation.ts`). Absent, every call runs as the engine's user. The
-   * `reviewIsolation` setting will choose this.
+   * engine sets it, and each call's run decides through
+   * `CliRequest.isolation` (the `reviewIsolation` setting).
    */
   reviewIsolation?: CodexIsolationOptions;
 }
@@ -212,8 +218,13 @@ export class CodexAdapter extends CliAdapter {
 
   protected async call<T>(req: CliRequest<T>, ctx: CallContext): Promise<CliResult<T>> {
     let plan = await planIsolation(this.vendor, this.codexOptions.reviewIsolation, req, ctx.role);
-    // A session started as the engine's user resumes as the engine's user.
-    if (plan.isolated && req.sessionId && this.startedPlain(req, plan)) plan = { isolated: false };
+    // A session started as the engine's user resumes as the engine's user,
+    // unless the call's scratch folder is on the review volume, which that
+    // user can't write.
+    if (plan.isolated && req.sessionId && this.startedPlain(req, plan)) {
+      refuseScratchOnVolume(this.vendor, req, ctx.role, plan.paths);
+      plan = { isolated: false };
+    }
     const rollouts: RolloutSource = plan.isolated
       ? {
           sessions: join(vendorDir(plan.paths, "codex", this.isolatedAccount(req)), "sessions"),

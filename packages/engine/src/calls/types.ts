@@ -5,6 +5,7 @@
 import type {
   AgentRole,
   BuildStep,
+  IsolationUser,
   ModelTier,
   RunAccounts,
   Seat,
@@ -311,6 +312,12 @@ export interface AgentCallHost {
    * default account.
    */
   accounts?(): RunAccounts | null | undefined;
+  /**
+   * The user the caller's review roles run as (`RunState.isolation`), which
+   * every call's request carries (`AdapterRequest.isolation`). Absent means
+   * the container user, as for a build's own calls.
+   */
+  isolation?(): IsolationUser;
   /**
    * The read-only call guard: `ignore` lists paths calls may write, and
    * `restore` returns a way to reset a worktree that holds only the

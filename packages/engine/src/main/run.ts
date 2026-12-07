@@ -22,13 +22,14 @@ import { EventHub } from "../events/hub.js";
 import { EngineLeaseBroker } from "../events/leases.js";
 import { boxSessionLive, scanListeners } from "../ports/scan.js";
 import { PortWatcher } from "../ports/watcher.js";
-import type { AdapterSet } from "../core.js";
+import type { AdapterSet, EngineReviewIsolation } from "../core.js";
+import type { ReviewIsolationMode, ReviewLauncherProbe } from "@aio/contracts";
 import { createBuildManager, type BuildManager } from "../build/manager.js";
 import { serveBuildSocket, type BuildSocketServer } from "../build-socket/server.js";
 import { createRunManager } from "../state/manager.js";
 import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
-import { ReviewRunner, setReviewRunner } from "../adapters/review-runner.js";
+import { ReviewRunner, launcherProbe, setReviewRunner } from "../adapters/review-runner.js";
 import { REVIEW_PATHS } from "../review-run/paths.js";
 import { sweepReviewRuns } from "../verify/review-user.js";
 import { setCredentialSource } from "../process/credentials.js";
@@ -37,7 +38,11 @@ import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-pa
 import { reapEngineTempPaths } from "../process/temp-reaper.js";
 import { BrokerClient } from "../secrets/broker-client.js";
 import { moveSecretsOutOfEnviron } from "./environ.js";
-import { policyPathSource, projectSettingsFileIn } from "../policy/setting.js";
+import {
+  policyPathSource,
+  projectSettingsFileIn,
+  reviewIsolationSource,
+} from "../policy/setting.js";
 import { startActiveRunsWriter } from "./active-runs.js";
 import { accountDirsFileIn, readAccountDirs } from "../adapters/account-dirs.js";
 import { accountSkillDirs } from "../build/specialties/index.js";
@@ -54,6 +59,13 @@ import { loadEngineToken } from "./token.js";
 import { readPackageVersion, runningEngineVersion } from "./version.js";
 
 export const LOG_LEVEL_ENV = "AIO_LOG_LEVEL";
+
+/**
+ * Overrides the `reviewIsolation` setting for every run of this engine:
+ * `auto`, `required`, or `off`. With `off`, the engine never probes the
+ * launcher, runs `reap`, or sweeps the review volume.
+ */
+export const REVIEW_ISOLATION_ENV = "AIO_REVIEW_ISOLATION";
 
 export const USAGE = `Usage: aio-engine [--log-level LEVEL]
 
@@ -82,7 +94,62 @@ Environment:
   ${MOCK_VENDORS_ENV}    Vendors whose calls mock scripts answer: 1 for all, or a list
                          such as codex,copilot.
   ${MOCK_SCRIPT_ENV}     With ${MOCK_VENDORS_ENV}: a JSON file of responses per vendor.
+  ${REVIEW_ISOLATION_ENV}  auto, required, or off: overrides the reviewIsolation
+                         setting for every run of this engine. With off, the engine
+                         never probes the review launcher, runs reap, or sweeps the
+                         review volume at startup. Set it on a second engine that runs
+                         beside the live one, such as a benchmark engine.
 `;
+
+/**
+ * The mode `AIO_REVIEW_ISOLATION` names, or `undefined` when it is unset or
+ * empty. Throws for any other value.
+ */
+export function engineIsolationOverride(
+  env: Record<string, string | undefined>,
+): ReviewIsolationMode | undefined {
+  const value = env[REVIEW_ISOLATION_ENV];
+  if (value === undefined || value === "") return undefined;
+  if (value === "auto" || value === "required" || value === "off") return value;
+  throw new Error(`${REVIEW_ISOLATION_ENV} must be auto, required, or off, not "${value}".`);
+}
+
+/**
+ * Review isolation at startup, before any run resumes: probes the launcher,
+ * runs `reap`, and sweeps the review volume's run folders that no run can
+ * use again. `off` does none of them, since `reap` kills every process of
+ * the review user, which another engine in the container might own. Returns
+ * the probe for the health route.
+ */
+export async function startReviewIsolation(opts: {
+  runner: Pick<ReviewRunner, "start">;
+  mode: ReviewIsolationMode;
+  sweep: () => Promise<string[]>;
+  log: Logger;
+}): Promise<ReviewLauncherProbe> {
+  const { log } = opts;
+  if (opts.mode === "off") {
+    log.info("Review isolation is off; the engine skips the launcher probe, reap, and sweep");
+    return {
+      kind: "off",
+      reason:
+        "Review isolation was off when the engine started, so the engine never probed the launcher.",
+    };
+  }
+  const review = await opts.runner.start();
+  if (review.isolation.available) {
+    if (review.reap?.ok === false)
+      log.warn("The review launcher couldn't reap the review user's processes", {
+        reason: review.reap.error,
+      });
+    const swept = await opts.sweep();
+    if (swept.length > 0)
+      log.info("Removed run folders on the review volume", { runs: swept.length });
+  } else if (review.isolation.kind !== "missing") {
+    log.warn("Review calls can't run as the review user", { reason: review.isolation.reason });
+  }
+  return launcherProbe(review.isolation);
+}
 
 export interface CliArgs {
   logLevel: LogLevel | null;
@@ -179,6 +246,14 @@ export interface StartOptions {
    * check. Default: `aio-UID` under the system temporary folder.
    */
   tempParent?: string;
+  /**
+   * Review isolation for review runs: the runner and volume. Without a
+   * `mode`, each run reads the `reviewIsolation` setting from the project
+   * settings file in `configDir`. Absent means no isolation, as in tests.
+   */
+  reviewIsolation?: EngineReviewIsolation;
+  /** The review launcher's answer to the startup probe, which the health route reports. */
+  launcherProbe?: ReviewLauncherProbe;
 }
 
 /** Starts every part of the engine and returns a handle that stops them. */
@@ -218,6 +293,17 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
     options.configDir !== undefined
       ? policyPathSource(projectSettingsFileIn(options.configDir), (message) => log.warn(message))
       : undefined;
+  // The reviewIsolation setting, read as each run starts.
+  const isolationMode =
+    options.reviewIsolation?.mode ??
+    (options.configDir !== undefined
+      ? reviewIsolationSource(projectSettingsFileIn(options.configDir), (message) =>
+          log.warn(message),
+        )
+      : undefined);
+  const reviewIsolation = options.reviewIsolation
+    ? { ...options.reviewIsolation, ...(isolationMode ? { mode: isolationMode } : {}) }
+    : undefined;
   let runs: RunManager;
   // The run manager starts first, and a review run asks the build manager
   // whether the build that started it is live only once it waits.
@@ -237,6 +323,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
           liveBuild: (buildId) => builds?.liveBuild(buildId) ?? false,
           liveBox: (boxId) => boxSessionLive(runner, boxId),
         },
+        ...(reviewIsolation ? { reviewIsolation } : {}),
       }));
   } catch (err) {
     leases.close();
@@ -293,6 +380,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
     builds,
     repos,
     ports,
+    ...(options.launcherProbe ? { reviewIsolation: () => options.launcherProbe } : {}),
   });
   const host = options.host ?? "0.0.0.0";
   try {
@@ -437,29 +525,39 @@ export async function main(
 
   // The same for the review user's processes, which the record above can't
   // reach: they run as another user. Only this engine starts them, so none
-  // can belong to a live call yet.
-  const reviewRunner = new ReviewRunner({ engineVersion: runningEngineVersion() });
-  setReviewRunner(reviewRunner);
-  const review = await reviewRunner.start();
-  if (review.isolation.available) {
-    if (review.reap?.ok === false)
-      log.warn("The review launcher couldn't reap the review user's processes", {
-        reason: review.reap.error,
-      });
-    // Scratch folders and clones of runs that can't use them again, such
-    // as a failed run past its retention window, before any run resumes.
-    const swept = await sweepReviewRuns({
-      runner: reviewRunner,
-      paths: REVIEW_PATHS,
-      projectRoot: checked.env[ENGINE_ENV.projectRoot],
-      onError: (runId, error) =>
-        log.warn("The review launcher couldn't remove a run's folder", { runId, error }),
-    });
-    if (swept.length > 0)
-      log.info("Removed run folders on the review volume", { runs: swept.length });
-  } else if (review.isolation.kind !== "missing") {
-    log.warn("Review calls can't run as the review user", { reason: review.isolation.reason });
+  // can belong to a live call yet. `AIO_REVIEW_ISOLATION=off`, or the
+  // setting off, skips the probe, `reap`, and the volume sweep, so a second
+  // engine beside a live one, as for a benchmark, never kills its calls.
+  // The variable also holds every run of this engine to its mode.
+  let override: ReviewIsolationMode | undefined;
+  try {
+    override = engineIsolationOverride(env);
+  } catch (err) {
+    log.error(`The engine refuses to start: ${(err as Error).message}`);
+    return 2;
   }
+  const configDir = engineConfigDir(env);
+  const startupMode =
+    override ??
+    reviewIsolationSource(projectSettingsFileIn(configDir), (message) => log.warn(message))();
+  const reviewRunner = new ReviewRunner({
+    engineVersion: runningEngineVersion(),
+    ...(override === "off" ? { enabled: false } : {}),
+  });
+  setReviewRunner(reviewRunner);
+  const probe = await startReviewIsolation({
+    runner: reviewRunner,
+    mode: startupMode,
+    sweep: () =>
+      sweepReviewRuns({
+        runner: reviewRunner,
+        paths: REVIEW_PATHS,
+        projectRoot: checked.env[ENGINE_ENV.projectRoot],
+        onError: (runId, error) =>
+          log.warn("The review launcher couldn't remove a run's folder", { runId, error }),
+      }),
+    log,
+  });
 
   // The server sets the broker socket on every container it creates; an
   // engine started by hand without it gives children no brokered credentials.
@@ -476,7 +574,6 @@ export async function main(
   const secrets = broker;
   // Every reader of the server's mount goes through one folder, so a test
   // engine that names its own reads no live account folder.
-  const configDir = engineConfigDir(env);
   accountKeySource.file = join(configDir, ENGINE_ACCOUNT_KEY_FILE);
   let handle: EngineHandle;
   try {
@@ -488,6 +585,14 @@ export async function main(
       adapters,
       buildSocket: env[BUILD_SOCKET_ENV.socket] || BUILD_SOCKET_PATH,
       configDir,
+      // Every review run reads the reviewIsolation setting at its start and
+      // follows it in every adapter and in its verify stage.
+      reviewIsolation: {
+        runner: reviewRunner,
+        paths: REVIEW_PATHS,
+        ...(override ? { mode: () => override } : {}),
+      },
+      launcherProbe: probe,
       ...(secrets ? { secretNames: () => secrets.names() } : {}),
     });
   } catch (err) {

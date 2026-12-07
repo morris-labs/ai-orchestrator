@@ -26,7 +26,11 @@ let runs: ReturnType<typeof fakeRunManager>;
 let builds: ReturnType<typeof fakeBuildManager>;
 let app: FastifyInstance;
 
-async function build(expectedVersion = "1.0.0-dev", engineVersion = "1.0.0-dev") {
+async function build(
+  expectedVersion = "1.0.0-dev",
+  engineVersion = "1.0.0-dev",
+  extra: Partial<Parameters<typeof buildEngineApp>[0]> = {},
+) {
   const hub = newHub();
   runs = fakeRunManager();
   builds = fakeBuildManager();
@@ -64,6 +68,7 @@ async function build(expectedVersion = "1.0.0-dev", engineVersion = "1.0.0-dev")
       }),
     },
     ports: { list: () => [listener] },
+    ...extra,
   });
 }
 
@@ -415,6 +420,19 @@ describe("engine API behavior", () => {
     await build("3.4.3+0123456789ab", "3.4.2+0123456789ab");
     const res = await app.inject({ method: "GET", url: "/api/v1/health" });
     expect(res.json()).toMatchObject({ versionMatches: true, engineVersion: "3.4.2+0123456789ab" });
+  });
+
+  it("reports the review launcher's probe from startup, for aio doctor", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/v1/health" });
+    expect(res.json()).not.toHaveProperty("reviewIsolation");
+    await app.close();
+    await build(undefined, undefined, {
+      reviewIsolation: () => ({ kind: "available", reason: "uid 64900", reviewUid: 64900 }),
+    });
+    const probed = await app.inject({ method: "GET", url: "/api/v1/health" });
+    expect(probed.json()).toMatchObject({
+      reviewIsolation: { kind: "available", reviewUid: 64900 },
+    });
   });
 
   it("refuses a wrong token", async () => {

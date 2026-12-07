@@ -70,6 +70,13 @@ describe("EngineClient", () => {
     expect(() => c.assertVersion()).not.toThrow();
   });
 
+  it("keeps the review launcher's probe that the engine's health reports", async () => {
+    engine.reviewIsolation = { kind: "missing", reason: "No launcher." };
+    const c = build();
+    await c.health();
+    expect(c.info.reviewIsolation).toEqual({ kind: "missing", reason: "No launcher." });
+  });
+
   it("raises engine_mismatch for another version and does not subscribe", async () => {
     engine.version = "3.9.0";
     const c = build();

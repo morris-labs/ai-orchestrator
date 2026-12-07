@@ -113,6 +113,7 @@ import {
 } from "./builds.js";
 import { FindingSchema, IntentAnswerSchema, SeveritySchema, VerdictSchema } from "./findings.js";
 import { CoverageStatementSchema } from "./coverage.js";
+import { ReviewLauncherProbeSchema } from "./review-isolation.js";
 import {
   EnrollmentCodeSchema,
   GuiClientListSchema,
@@ -963,6 +964,8 @@ export const EngineHealthSchema = HealthSchema.extend({
    * starts on a mismatch and reports `false` here.
    */
   versionMatches: z.boolean(),
+  /** The review launcher's answer to the engine's probe at startup. Absent from older engines. */
+  reviewIsolation: ReviewLauncherProbeSchema.optional(),
 });
 
 export const RepoInfoSchema = z.object({

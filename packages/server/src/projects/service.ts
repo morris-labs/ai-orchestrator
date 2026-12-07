@@ -22,6 +22,7 @@ import {
   type ProjectSummary,
   type RunAccounts,
   type HostOs,
+  reviewIsolationMode,
 } from "@aio/contracts";
 import type { z } from "zod";
 import type { EngineEndpoint, Repositories } from "../db/repositories.js";
@@ -226,6 +227,8 @@ export class ProjectService {
     // container follows a new default without a restart, within what it mounts.
     deps.events.on("settings.changed", (payload: { changedKeys?: string[] }) => {
       if (payload.changedKeys?.some((k) => ACCOUNT_DIR_SETTINGS.has(k))) this.syncAccountDirs();
+      // Each run reads the setting at its start, so the next run follows it.
+      if (payload.changedKeys?.includes("reviewIsolation")) this.syncEngineSettings();
       if (payload.changedKeys?.includes("containerResources")) {
         this.applying = this.applying.then(() => this.applyResources());
       }
@@ -362,15 +365,20 @@ export class ProjectService {
 
   /**
    * Writes the project's settings for its engine: the policy path, relative
-   * to the root or, when absolute, as the container sees it. A failed write
-   * leaves the engine on the last file, so it is logged, not thrown.
+   * to the root or, when absolute, as the container sees it, and the
+   * `reviewIsolation` setting in force, named even when it is the default.
+   * A failed write leaves the engine on the last file, so it is logged, not
+   * thrown.
    */
   private writeEngineSettings(project: Project, container = this.containerName(project)): void {
     try {
       const policyPath = path.isAbsolute(project.policyPath)
         ? hostToContainer(project.policyPath, this.hostOs)
         : project.policyPath;
-      writeProjectSettingsFile(this.deps.env, container, { policyPath });
+      writeProjectSettingsFile(this.deps.env, container, {
+        policyPath,
+        reviewIsolation: reviewIsolationMode(this.deps.settings.get()),
+      });
     } catch (err) {
       this.deps.log?.(
         `Couldn't write the project settings for ${container}: ${(err as Error).message}`,
@@ -436,6 +444,7 @@ export class ProjectService {
               version: health.version,
               healthy: health.healthy,
               versionMatches: this.versionMatches(health),
+              ...(health.reviewIsolation ? { reviewIsolation: health.reviewIsolation } : {}),
             }
           : null,
       ...(stale.length > 0 ? { stale } : {}),
@@ -774,6 +783,16 @@ export class ProjectService {
    * home links, so its engine and shells use the current defaults. A failure
    * is logged, not thrown: the settings change itself succeeded.
    */
+  /** Writes every known container's project settings again, after a global setting changed. */
+  private syncEngineSettings(): void {
+    for (const project of this.repos.projects.list()) {
+      const container = this.containerName(project);
+      if (isDirectory(stateDir(this.deps.env, container))) {
+        this.writeEngineSettings(project, container);
+      }
+    }
+  }
+
   syncAccountDirs(): void {
     try {
       for (const { container } of this.repos.engines.list()) {
@@ -911,6 +930,7 @@ export class ProjectService {
               version: health.version,
               healthy: health.healthy,
               versionMatches: this.versionMatches(health),
+              ...(health.reviewIsolation ? { reviewIsolation: health.reviewIsolation } : {}),
             },
     });
   }

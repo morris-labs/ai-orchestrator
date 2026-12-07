@@ -91,6 +91,7 @@ export function toCliRequest(
     ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
     ...(request.sessionFolder !== undefined ? { sessionFolder: request.sessionFolder } : {}),
     ...(request.account !== undefined ? { account: request.account } : {}),
+    ...(request.isolation !== undefined ? { isolation: request.isolation } : {}),
     ...(request.team !== undefined ? { team: request.team } : {}),
     outputSchema: schema.output,
     jsonSchema: schema.json,

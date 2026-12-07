@@ -21,6 +21,7 @@ import { PolicyCommandSchema } from "./policy.js";
 import { ModelTierChoiceSchema, ModelTierSchema, type ModelTier } from "./tiers.js";
 import { YieldRulesSchema } from "./yield.js";
 import { FinderTemplateSchema, type FinderTemplate } from "./review-areas.js";
+import { RunIsolationSchema } from "./review-isolation.js";
 
 export const PipelineSchema = z.enum(["pre-push", "post-push"]);
 export type Pipeline = z.infer<typeof PipelineSchema>;
@@ -301,11 +302,16 @@ export const DerivedFlowSchema = FlowReviewSchema.extend({
 export type DerivedFlow = z.infer<typeof DerivedFlowSchema>;
 
 /** The flows a run derived from shared state, and why it derived none or left some out. */
-export const DerivedFlowsSchema = z.object({
+export interface DerivedFlows {
+  flows: DerivedFlow[];
+  notes: string[];
+}
+// The annotation keeps the inferred type of `serverRoutes`, which holds the
+// run state several times, under the compiler's size limit.
+export const DerivedFlowsSchema: z.ZodType<DerivedFlows, z.ZodTypeDef, unknown> = z.object({
   flows: z.array(DerivedFlowSchema),
   notes: z.array(z.string()),
 });
-export type DerivedFlows = z.infer<typeof DerivedFlowsSchema>;
 
 /**
  * The option a build sets on the review run it starts. The run's calls name
@@ -1057,6 +1063,12 @@ export const RunStateSchema = z.object({
    * Absent when the run didn't derive flows, and on runs from before them.
    */
   derivedFlows: DerivedFlowsSchema.optional(),
+  /**
+   * Whether the run's review roles run as the review user: the
+   * `reviewIsolation` setting at the run's start, and what it gave. Absent
+   * on runs from before the setting, which run as the container user.
+   */
+  isolation: RunIsolationSchema.optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   finishedAt: IsoDateTimeSchema.optional(),

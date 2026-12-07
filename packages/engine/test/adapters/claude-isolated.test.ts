@@ -10,6 +10,7 @@ import { ClaudeAdapter } from "../../src/adapters/claude.js";
 import { ClaudeTokenSource } from "../../src/adapters/claude-token.js";
 import { AdapterError, type CliRequest } from "../../src/adapters/types.js";
 import { setCredentialSource } from "../../src/process/credentials.js";
+import { REVIEW_PATHS } from "../../src/review-run/paths.js";
 import { reviewFixture, type Fixture, type FixtureOptions } from "./review-fixture.js";
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -297,6 +298,47 @@ describe("Which Claude calls run as the review user", () => {
     expect((error as AdapterError).kind).toBe("auth");
     expect(s.runs()).toEqual([]);
     expect(s.f.invocations().map((i) => i.argv[4])).not.toContain("call");
+  });
+
+  it("follows the run's isolation: a container-user run's calls stay the container user", async () => {
+    const s = setup();
+    await s.adapter().review(request(s.f, { isolation: "container-user" }));
+    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.f.invocations()).toEqual([]);
+  });
+
+  it("refuses a review-user run's call rather than fall back when the launcher is missing", async () => {
+    const s = setup();
+    const error = await s
+      .adapter({ reviewRunner: s.f.runner({ launcher: join(s.f.base, "none") }) })
+      .review(request(s.f, { isolation: "review-user" }))
+      .catch((e: unknown) => e);
+    expect((error as AdapterError).kind).toBe("unavailable");
+    expect(s.runs()).toEqual([]);
+  });
+
+  it("refuses to run a call with its scratch folder on the review volume as the container user", async () => {
+    const s = setup();
+    const scratchDir = join(s.f.root, "runs", "R1", "scratch", "F-0001");
+    const error = await s
+      .adapter({ reviewPaths: { ...REVIEW_PATHS, root: s.f.root } })
+      .verify(request(s.f, { isolation: "container-user", scratchDir }))
+      .catch((e: unknown) => e);
+    expect((error as AdapterError).kind).toBe("unavailable");
+    expect((error as AdapterError).message).toContain("review volume");
+    expect(s.runs()).toEqual([]);
+  });
+
+  it("refuses to resume a container user's session with its scratch folder on the review volume", async () => {
+    const s = setup();
+    const adapter = s.adapter({ reviewPaths: { ...REVIEW_PATHS, root: s.f.root } });
+    const first = await adapter.fix(request(s.f, { tools: "write" }));
+    const scratchDir = join(s.f.root, "runs", "R1", "scratch", "F-0001");
+    const error = await adapter
+      .verify(request(s.f, { sessionId: first.sessionId as string, scratchDir }))
+      .catch((e: unknown) => e);
+    expect((error as AdapterError).message).toContain("review volume");
+    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
   });
 
   it("reports a launcher refusal of the call as unavailable", async () => {

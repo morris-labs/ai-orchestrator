@@ -91,6 +91,22 @@ candidates, and what no part of it checked. It qualifies the stop reason, and
 it withholds "clean" from a run whose review was too thin to support it.
 _Avoid_: Clean (on its own), report
 
+**Review user**:
+The second user in a project container, `aio-review`, that a review run's
+reviewers, disprovers, and verify-stage scripts run as, so the code under
+review can't reach the secrets broker, the engine token, or the account
+sign-ins. The container user reaches it only through the review launcher.
+Fixers and the gate still run as the container user.
+_Avoid_: Sandbox user, unprivileged user, review sandbox
+
+**Review isolation**:
+Whether a review run's review roles run as the review user. The
+`reviewIsolation` setting chooses it (`auto`, `required`, or `off`), each
+run records its choice when it starts, and the coverage statement warns
+when review roles ran as the container user. A role that moves to Claude
+to run as the review user is an isolation reroute, not a quota fallback.
+_Avoid_: Sandboxing, isolation mode (for the run's choice)
+
 ## Build pipeline
 
 The build pipeline takes a request from planning to a release-ready pull

@@ -5,6 +5,8 @@ import { readdir } from "node:fs/promises";
 import {
   runDepth,
   yieldRules,
+  type AioEvent,
+  type CoverageReroute,
   type FileGroup,
   type Finding,
   type PolicyFile,
@@ -67,6 +69,24 @@ async function loadCalls(store: RunStore, round: number): Promise<CoverageCall[]
   return calls;
 }
 
+/**
+ * The roles that moved to Claude to run as the review user, from the run's
+ * `role.reassigned` events. A run without the events file has none.
+ */
+async function loadReroutes(store: RunStore): Promise<CoverageReroute[]> {
+  let events: AioEvent[];
+  try {
+    events = await store.loadEvents();
+  } catch {
+    return [];
+  }
+  return events.flatMap((e) =>
+    e.type === "role.reassigned" && e.reason === "isolation"
+      ? [{ role: e.role, from: [...e.from], round: e.effectiveRound }]
+      : [],
+  );
+}
+
 /** The records of a run for `buildCoverageStatement`. */
 export async function loadCoverageRecords(input: {
   store: RunStore;
@@ -109,11 +129,13 @@ export async function loadCoverageRecords(input: {
   const questions =
     runDepth(state.request) === "thorough" && yieldRules(state.request).lowYieldGroups;
   const requirements = await readOptional<RequirementsRecord>(store, REQUIREMENTS_FILE);
+  const reroutes = await loadReroutes(store);
   return {
     state,
     findings: input.findings,
     rounds,
     ...(requirements ? { requirements } : {}),
+    ...(reroutes.length > 0 ? { reroutes } : {}),
     ...(questions ? { questionKinds: (g: FileGroup) => lowYieldKinds(g, input.policy) } : {}),
   };
 }

@@ -1,6 +1,7 @@
 // Builds the engine's Fastify app from the contracts' `engineRoutes` table:
 // HTTP routes with zod validation of params, query, body, and response, the
 // event WebSocket, and the `/proxy/:port/*` pass-through.
+import type { ReviewLauncherProbe } from "@aio/contracts";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import {
@@ -45,6 +46,8 @@ export interface EngineAppOptions extends Omit<HandlerDeps, "health"> {
   startedAt?: number;
   /** Replaces handlers, for tests. */
   handlers?: Partial<EngineHandlers>;
+  /** The review launcher's answer to the engine's probe at startup, for the health route. */
+  reviewIsolation?: () => ReviewLauncherProbe | undefined;
   /**
    * Decides whether a connection's peer may go on to the token check.
    * Default: the `/proc/net/tcp` uid check (see `peer.ts`).
@@ -81,6 +84,7 @@ export async function buildEngineApp(options: EngineAppOptions): Promise<Fastify
         projectRoot: options.projectRoot,
         streamId: options.hub.streamId,
         versionMatches,
+        ...((probe) => (probe ? { reviewIsolation: probe } : {}))(options.reviewIsolation?.()),
       }),
     }),
     ...options.handlers,

@@ -130,6 +130,7 @@ export class EngineClient {
         versionMatches:
           health.versionMatches &&
           engineContentMatches(health.engineVersion, this.options.expectedVersion),
+        ...(health.reviewIsolation ? { reviewIsolation: health.reviewIsolation } : {}),
       });
       return health;
     } catch (err) {

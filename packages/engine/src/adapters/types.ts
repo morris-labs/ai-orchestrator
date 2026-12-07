@@ -2,7 +2,7 @@
 // output schema. The engine core talks to vendors through its own
 // `VendorAdapter` in `src/core.ts`; `bridge.ts` turns a `CliVendorAdapter`
 // into one.
-import type { AgentRole, Effort, UsageSample, Vendor } from "@aio/contracts";
+import type { AgentRole, Effort, IsolationUser, UsageSample, Vendor } from "@aio/contracts";
 import type { z } from "zod";
 import type { AdapterMethod, LimitInfo, TeamAttachment } from "../core.js";
 
@@ -95,6 +95,15 @@ export interface CliRequest<T = unknown> {
   account?: string;
   /** The account folder of this call, which the adapter's `dispatch` sets once. */
   accountFolder?: string | undefined;
+  /**
+   * The user that the call's run runs review roles as (`RunState.isolation`),
+   * which the core sets on every call. `container-user` keeps the call as
+   * the engine's user; `review-user` runs a review role as the review user
+   * and fails rather than fall back. Absent, the adapter decides from its
+   * own option and the launcher's probe. Fixers and write calls stay the
+   * engine's user either way.
+   */
+  isolation?: IsolationUser;
   /**
    * The team chat bus to attach to this call only. Each adapter passes the
    * agent's token without putting it on the command line.

@@ -1161,6 +1161,7 @@ export class AgentCalls {
     const request = {
       ...rest,
       ...(account !== undefined ? { account } : {}),
+      isolation: this.host.isolation?.() ?? ("container-user" as const),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),

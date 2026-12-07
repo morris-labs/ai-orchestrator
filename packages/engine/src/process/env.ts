@@ -22,9 +22,10 @@
 // away from the broker socket, the engine token, the account folders, and
 // the engine's processes. Its environment doesn't come from this file; the
 // launcher builds it from nothing (`src/review-run/environment.ts`). The
-// Claude and Codex adapters route review calls through it when their
-// `reviewIsolation` option is on. Calls that run
-// as the engine's user, such as fixers and the gate, keep the gap. What the engine guarantees for those: its own
+// Claude and Codex adapters route review calls through it when the run's
+// `reviewIsolation` setting gives the review user. Calls that run as the
+// engine's user, such as fixers and the gate, keep the gap. What the engine
+// guarantees for those: its own
 // `/proc/PID/environ` holds no credential (see `src/main/environ.ts`), and
 // no child inherits a credential it doesn't need.
 import type { Vendor } from "@aio/contracts";

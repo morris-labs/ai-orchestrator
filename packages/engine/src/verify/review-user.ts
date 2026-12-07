@@ -324,25 +324,28 @@ function tail(result: CommandResult): string {
  * answers its probe. `null` runs everything as the engine's user: isolation
  * is off, or the image has no launcher. Throws when the image has a
  * launcher that refuses or belongs to another engine build, since untrusted
- * code never falls back to the engine's user on such an image.
+ * code never falls back to the engine's user on such an image. With
+ * `required`, as for a run that chose the review user, it throws whenever
+ * the launcher doesn't answer.
  */
 export async function reviewUserWork(
   options: ReviewIsolationOptions | undefined,
   runId: string,
   git: Git,
+  opts: { required?: boolean } = {},
 ): Promise<ReviewUserWork | null> {
-  if (options === undefined) return null;
-  const runner = options.runner ?? reviewRunner();
+  if (options === undefined && !opts.required) return null;
+  const runner = options?.runner ?? reviewRunner();
   const status = await runner.probe();
   if (!status.available) {
-    if (status.kind === "off" || status.kind === "missing") return null;
+    if (!opts.required && (status.kind === "off" || status.kind === "missing")) return null;
     throw new Error(
       `The verify stage's scripts must run as the review user, and the review launcher can't run them: ${status.reason}`,
     );
   }
   return new ReviewUserWork({
     runner,
-    paths: options.paths ?? REVIEW_PATHS,
+    paths: options?.paths ?? REVIEW_PATHS,
     reviewUid: status.reviewUid,
     runId,
     git,

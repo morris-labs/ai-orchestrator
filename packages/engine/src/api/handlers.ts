@@ -1,5 +1,6 @@
 // One handler per engine HTTP route. The table in `@aio/contracts`
 // decides which handlers must exist; `server.ts` validates inputs and outputs.
+import type { ReviewLauncherProbe } from "@aio/contracts";
 import type { EngineRouteKey, EngineRoutes, Listener } from "@aio/contracts";
 import type { z } from "zod";
 import type { BuildManager } from "../build/manager.js";
@@ -41,6 +42,8 @@ export interface HealthInfo {
   streamId: string;
   /** Whether `engineVersion` equals the version the server expects. */
   versionMatches: boolean;
+  /** The review launcher's answer to the engine's probe at startup. */
+  reviewIsolation?: ReviewLauncherProbe;
 }
 
 export interface HandlerDeps {

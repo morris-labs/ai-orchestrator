@@ -12,6 +12,40 @@ section's heading must have the form `## [X.Y.Z]`.
   `--engine-token-file FILE`, so a benchmark run can target another engine in
   the container, such as a development engine, in place of the box's own.
 
+- The `reviewIsolation` setting decides whether a review run's review
+  roles run as the review user, `aio-review`. `auto`, the default, runs
+  them as the review user when the image has the review launcher, and as
+  the container user, with a warning, on an image without it. `required`
+  refuses to start a run that can't isolate, with the reason and the fix,
+  and `off` never isolates. In `auto` and `required`, a launcher that
+  refuses or belongs to another engine build refuses the run, so a review
+  role never falls back to the container user on an image that has the
+  review user. Each run decides once, at its start, records the choice as
+  its `isolation` field, and keeps it when it resumes; every adapter and
+  the verify stage follow it. A call that would run as the container user
+  while its scratch folder is on the review volume fails instead. For more
+  information, see "Review isolation" in `docs/review-pipeline.md`.
+
+- `aio review isolation [MODE]` shows or changes the setting. `aio review
+  status` shows the user a run's review roles ran as, and `aio doctor`
+  reports the setting and each engine's launcher probe, and fails when the
+  next run would refuse to start.
+
+- The coverage statement has an `isolation` field: the user the run's
+  review roles ran as, a warning when they ran as the container user, and
+  the roles that moved to Claude to run as the review user. The Review app
+  shows them in the coverage panel, and badges each run with its user.
+
+- With the setting `off`, or `AIO_REVIEW_ISOLATION=off` in the engine's
+  environment, the engine skips the launcher probe, `reap`, and the review
+  volume sweep at startup, so a second engine in the same container, such
+  as a benchmark engine, doesn't kill the first engine's review calls. The
+  variable overrides the setting for every run of that engine.
+
+- ADR 0010 records why review roles run as a second user through one
+  `sudo` launcher. `docs/review-isolation-checklist.md` lists the checks
+  to run after an install.
+
 ### Fixed
 
 - Reviewer calls that start at once no longer lose their linked dependencies.

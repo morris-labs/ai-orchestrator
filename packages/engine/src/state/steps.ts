@@ -1197,15 +1197,21 @@ const scriptEnvironments = new WeakMap<RunContext, Promise<ScriptEnvironment>>()
 const reviewUsers = new WeakMap<RunContext, Promise<ReviewUserWork | null>>();
 
 /**
- * The run's work as the review user, or `null` when review isolation is off
- * or the image has no review launcher. Probes the launcher on first use.
- * Rejects when the image has a launcher that can't run the work, so no
- * untrusted code runs as the engine's user on such an image.
+ * The run's work as the review user, or `null` when the run runs its review
+ * roles as the container user (`RunState.isolation`, which the run chose at
+ * its start from the `reviewIsolation` setting). Probes the launcher on
+ * first use. Rejects when a review-user run's launcher can't run the work,
+ * so no untrusted code of such a run runs as the engine's user.
  */
 export function reviewUser(ctx: RunContext): Promise<ReviewUserWork | null> {
   let work = reviewUsers.get(ctx);
   if (!work) {
-    work = reviewUserWork(ctx.deps.reviewIsolation, ctx.state.id, ctx.git);
+    work =
+      ctx.state.isolation?.effective === "review-user"
+        ? reviewUserWork(ctx.deps.reviewIsolation ?? {}, ctx.state.id, ctx.git, {
+            required: true,
+          })
+        : Promise.resolve(null);
     reviewUsers.set(ctx, work);
     const made = work;
     made.catch(() => {

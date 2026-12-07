@@ -1055,6 +1055,24 @@ describe("review", () => {
     expect(JSON.parse(out).coverage.outcome).toBe("clean");
   });
 
+  it("shows the user the run's review roles ran as", async () => {
+    server.on(`GET /api/v1/runs/${RUN}`, {
+      body: {
+        ...runState,
+        isolation: {
+          mode: "auto",
+          effective: "container-user",
+          reason: "The image has no review launcher.",
+        },
+      },
+    });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, { body: { rounds: [] } });
+    expect(await cli(["review", "status", RUN])).toBe(0);
+    expect(out).toMatch(
+      /Review isolation:\s+container user \(auto\): The image has no review launcher\./,
+    );
+  });
+
   it("shows a run without a coverage statement from an older server", async () => {
     server.on(`GET /api/v1/runs/${RUN}`, { body: runState });
     server.on(`GET /api/v1/runs/${RUN}/rounds`, { body: { rounds: [] } });
@@ -1940,6 +1958,21 @@ describe("accounts", () => {
     expect(await cli(["accounts", "mode", "host"])).toBe(2);
   });
 
+  it("shows and changes the reviewIsolation setting", async () => {
+    server.on("GET /api/v1/settings", { body: parseConfig({}) });
+    expect(await cli(["review", "isolation"])).toBe(0);
+    expect(out).toContain("reviewIsolation: auto (default)");
+    server.on("PATCH /api/v1/settings", { body: parseConfig({ reviewIsolation: "required" }) });
+    out = "";
+    expect(await cli(["review", "isolation", "required"])).toBe(0);
+    expect(last()?.body).toEqual({ reviewIsolation: "required" });
+    expect(out).toContain("reviewIsolation: required");
+    server.on("PATCH /api/v1/settings", { body: parseConfig({}) });
+    expect(await cli(["review", "isolation", "auto"])).toBe(0);
+    expect(last()?.body).toEqual({ reviewIsolation: null });
+    expect(await cli(["review", "isolation", "sometimes"])).toBe(2);
+  });
+
   it("shows the container resource settings with their defaults", async () => {
     server.on("GET /api/v1/settings", {
       body: parseConfig({ containerResources: { threads: 16, memoryMiB: 8192 } }),
@@ -2134,6 +2167,70 @@ describe("migrate, setup, doctor", () => {
     });
     expect(await cli(["doctor"])).toBe(1);
     expect(out).toContain("(mismatch)");
+  });
+
+  it("reports the reviewIsolation setting and each engine's launcher probe in doctor", async () => {
+    healthy();
+    server.on("GET /api/v1/settings", { body: parseConfig({}) });
+    const withProbe = (probe: unknown) => ({
+      projects: [
+        {
+          ...projectSummary,
+          container: {
+            ...projectSummary.container,
+            engine: { ...engine, reviewIsolation: probe },
+          },
+        },
+      ],
+    });
+    server.on("GET /api/v1/projects", {
+      body: withProbe({ kind: "available", reason: "ok", reviewUid: 64900 }),
+    });
+    expect(await cli(["doctor"])).toBe(0);
+    expect(out).toMatch(/review isolation\s+ok\s+setting auto/);
+    expect(out).toMatch(
+      new RegExp(
+        `review launcher ${PROJECT_ID}\\s+ok\\s+review roles run as aio-review, uid 64900`,
+      ),
+    );
+
+    // An image without the launcher runs review roles as the container user under auto.
+    server.on("GET /api/v1/projects", {
+      body: withProbe({ kind: "missing", reason: "No launcher." }),
+    });
+    out = "";
+    expect(await cli(["doctor"])).toBe(0);
+    expect(out).toMatch(new RegExp(`review launcher ${PROJECT_ID}\\s+warn\\s+.*container user`));
+
+    // Under required, the same image can't start a run.
+    server.on("GET /api/v1/settings", { body: parseConfig({ reviewIsolation: "required" }) });
+    out = "";
+    expect(await cli(["doctor"])).toBe(1);
+    expect(out).toMatch(new RegExp(`review launcher ${PROJECT_ID}\\s+fail\\s+.*No launcher\\.`));
+
+    // An engine that AIO_REVIEW_ISOLATION=off holds off runs review roles as
+    // the container user whatever the setting says, so its runs start.
+    server.on("GET /api/v1/projects", {
+      body: withProbe({
+        kind: "off",
+        reason:
+          "Review isolation was off when the engine started, so the engine never probed the launcher.",
+      }),
+    });
+    out = "";
+    expect(await cli(["doctor"])).toBe(0);
+    expect(out).toMatch(
+      new RegExp(`review launcher ${PROJECT_ID}\\s+warn\\s+.*container user.*never probed`),
+    );
+
+    // A refusing launcher stops runs under auto too.
+    server.on("GET /api/v1/settings", { body: parseConfig({}) });
+    server.on("GET /api/v1/projects", {
+      body: withProbe({ kind: "refused", reason: "sudo: a password is required" }),
+    });
+    out = "";
+    expect(await cli(["doctor"])).toBe(1);
+    expect(out).toMatch(new RegExp(`review launcher ${PROJECT_ID}\\s+fail\\s+.*password`));
   });
 
   it("fails doctor without a token or with a refused one", async () => {

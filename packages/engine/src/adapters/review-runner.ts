@@ -18,6 +18,7 @@
 // line and the environment of `sudo` are fixed and hold none, and the
 // result's output and errors have every secret value replaced, in case a
 // program or an error message repeats one.
+import type { ReviewLauncherProbe } from "@aio/contracts";
 import { existsSync } from "node:fs";
 import { ulid } from "../build/ids.js";
 import { runningEngineVersion } from "../main/version.js";
@@ -64,7 +65,8 @@ const MIN_SECRET_LENGTH = 8;
 export interface ReviewRunnerOptions {
   /**
    * False turns isolation off: `probe()` reports `off` and runs nothing.
-   * The `reviewIsolation` setting will choose this. Default true.
+   * Tests and hand-started engines use it; the `reviewIsolation` setting
+   * decides per run instead. Default true.
    */
   enabled?: boolean;
   /** The `sudo` program. Default `/usr/bin/sudo`. */
@@ -458,4 +460,15 @@ export function setReviewRunner(runner: ReviewRunner | null): void {
 export function reviewRunner(): ReviewRunner {
   active ??= new ReviewRunner();
   return active;
+}
+
+/** The probe's answer as the engine's health route reports it. */
+export function launcherProbe(status: ReviewIsolationStatus): ReviewLauncherProbe {
+  return status.available
+    ? {
+        kind: "available",
+        reason: `The launcher answered for engine ${status.engine}.`,
+        reviewUid: status.reviewUid,
+      }
+    : { kind: status.kind, reason: status.reason };
 }
