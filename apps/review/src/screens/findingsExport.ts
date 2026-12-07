@@ -21,7 +21,7 @@ import {
   findingVendors,
   FIX_HELD_LABEL,
   NO_FILTER,
-  NOT_VERIFIED_LABEL,
+  unverifiedText,
 } from "./findingsModel.js";
 import { commitUrl } from "./runModel.js";
 
@@ -96,7 +96,7 @@ function verdictText(f: Finding): string {
   return [
     f.verdict,
     evidenceLabel(f),
-    f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : "",
+    unverifiedText(f),
     f.followUpReason ? " (needs follow-up: no vendor would check it)" : "",
     f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : "",
     f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : "",
@@ -442,7 +442,7 @@ export function findingsHtml(e: FindingsExport): string {
     introducedLabel: introducedLabel(f.introduced),
     location: location(f),
     verdictText: verdictText(f),
-    verdictShort: `${f.verdict}${f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}${f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""}`,
+    verdictShort: `${f.verdict}${unverifiedText(f)}${f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""}`,
     vendors: findingVendors(f),
     commitLink: f.fixCommit ? webLink(commitUrl(run.prUrl, f.fixCommit)) : null,
     sourceLink: webLink(f.externalRef?.url),

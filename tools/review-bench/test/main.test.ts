@@ -103,6 +103,94 @@ function sampleCase(): string {
   return dir;
 }
 
+/**
+ * A case whose base isn't an ancestor of its tip: the base is a commit on
+ * another branch after the fork, so the tip lacks the base's change.
+ */
+function forkedCase(): { dir: string; src: string; fork: string } {
+  const src = tempDir("review-bench-src-");
+  const g = (...a: string[]) =>
+    execFileSync("git", ["-c", "user.name=Bench", "-c", "user.email=bench@example.com", ...a], {
+      cwd: src,
+      encoding: "utf8",
+    }).trim();
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(src, "a.txt"), "a\n");
+  g("add", ".");
+  g("commit", "-q", "-m", "fork");
+  const fork = g("rev-parse", "HEAD");
+  writeFileSync(join(src, "base-only.txt"), "only on the base\n");
+  g("add", ".");
+  g("commit", "-q", "-m", "base");
+  const base = g("rev-parse", "HEAD");
+  g("checkout", "-q", "-b", "feature", fork);
+  writeFileSync(join(src, "b.txt"), "b\n");
+  g("add", ".");
+  g("commit", "-q", "-m", "tip");
+  const tip = g("rev-parse", "HEAD");
+  const dir = tempDir("review-bench-case-");
+  writeFileSync(
+    join(dir, "case.json"),
+    JSON.stringify({ id: "forked", title: "Forked", base, tip, bundle: "repo.bundle", key: "k" }),
+  );
+  return { dir, src, fork };
+}
+
+describe("a case base that isn't an ancestor of the tip", () => {
+  it("makes bundle refuse and name the merge base, unless allowed", async () => {
+    const { dir, src, fork } = forkedCase();
+    const refused = io();
+    expect(await main(["bundle", "--case-dir", dir, "--source", src], refused)).toBe(2);
+    expect(refused.err).toMatch(/isn't an ancestor of the tip/);
+    expect(refused.err).toContain(`merge base is ${fork}`);
+    expect(refused.err).toContain("--allow-non-ancestor-base");
+    expect(existsSync(join(dir, "repo.bundle"))).toBe(false);
+
+    const allowed = io();
+    const args = ["bundle", "--case-dir", dir, "--source", src, "--allow-non-ancestor-base"];
+    expect(await main(args, allowed)).toBe(0);
+    expect(allowed.err).toContain(`merge base is ${fork}`);
+    expect(existsSync(join(dir, "repo.bundle"))).toBe(true);
+  });
+
+  it("makes run refuse before it starts the review, unless allowed", async () => {
+    const { dir, src, fork } = forkedCase();
+    makeBundle(dir, src, { allowNonAncestorBase: true });
+    const run = (work: string, ...extra: string[]) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--work-dir",
+      work,
+      "--budget-calls",
+      "30",
+      ...extra,
+    ];
+    const refused = io();
+    expect(await main(run(join(tempDir("review-bench-work-"), "w")), refused)).toBe(2);
+    expect(refused.err).toContain(`merge base is ${fork}`);
+    expect(refused.calls).toEqual([]);
+
+    const allowed = io();
+    const work = join(tempDir("review-bench-work-"), "w");
+    expect(await main(run(work, "--allow-non-ancestor-base"), allowed)).toBe(0);
+    expect(allowed.err).toContain(`merge base is ${fork}`);
+    expect(allowed.calls).toHaveLength(1);
+    expect(allowed.calls[0]).not.toContain("--allow-non-ancestor-base");
+  });
+
+  it("lets a case whose base is an ancestor of its tip through without a warning", async () => {
+    const dir = sampleCase();
+    const box = io();
+    const work = join(tempDir("review-bench-work-"), "w");
+    const args = ["run", "--case-dir", dir, "--project", "p", "--work-dir", work];
+    expect(await main([...args, "--budget-calls", "30"], box)).toBe(0);
+    expect(box.err).toBe("");
+  });
+});
+
 describe("main", () => {
   it("refuses a run without a budget before it checks anything out or calls aio", async () => {
     const dir = sampleCase();

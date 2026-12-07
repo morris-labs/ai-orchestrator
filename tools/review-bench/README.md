@@ -27,7 +27,11 @@ Each case folder holds the following files:
   [Rebuild the bundles](#rebuild-the-bundles).
 
 The base is the last commit before the reviewed code, so the range holds only
-the build's work.
+the build's work. The base must be an ancestor of the tip. Otherwise, the
+range shows changes made only on the base as if the tip reverted them, so
+`bundle` and `run` refuse such a case and name the merge base, which is the
+base to use instead. To go on anyway, give `--allow-non-ancestor-base`; the
+command then prints the same text as a warning.
 
 ## Answer keys
 

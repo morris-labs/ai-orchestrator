@@ -180,8 +180,14 @@ export const CoverageCandidatesSchema = z.object({
   fixed: CountSchema,
   disproved: CountSchema,
   waived: CountSchema,
-  /** Pending below the verification floor: no disprover checked them. */
+  /** Pending below the verification floor: no disprover or triage call checked them. */
   belowFloor: CountSchema,
+  /**
+   * Pending below the verification floor, declined by a P3 triage call: it
+   * read them and gave a basis, but no disprover checked them. Absent from
+   * statements made before the field existed.
+   */
+  triageDeclined: CountSchema.optional(),
   /** Pending for another reason: the run stopped before a disprover checked them. */
   unverified: CountSchema,
   /** Pending with a question about intent for a person. */
@@ -483,7 +489,7 @@ export function coverageLines(s: CoverageStatement): string[] {
       c.clusters > 0
         ? ` in ${count(c.clusters, "cluster")} with ${count(c.clusterMembers, "member")}`
         : ""
-    }; ${c.verified} verified: ${c.confirmed} confirmed, ${c.fixed} fixed, ${c.disproved} disproved, ${c.waived} waived; ${c.belowFloor} below the floor, ${c.unverified} unverified, ${count(c.intentQuestions, "intent question")}, ${count(c.followUps, "follow-up")}.`,
+    }; ${c.verified} verified: ${c.confirmed} confirmed, ${c.fixed} fixed, ${c.disproved} disproved, ${c.waived} waived; ${c.belowFloor} below the floor, ${c.triageDeclined ? `${c.triageDeclined} declined by triage, ` : ""}${c.unverified} unverified, ${count(c.intentQuestions, "intent question")}, ${count(c.followUps, "follow-up")}.`,
   );
   const e = c.evidence;
   const verdicts = e.executed + e.staticScript + e.reading;

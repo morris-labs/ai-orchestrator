@@ -492,8 +492,59 @@ describe("intent in the P3 triage", () => {
         },
       }),
     ]);
-    expect(f).toMatchObject({ verdict: "pending", unverifiedReason: "below_verify_floor" });
+    expect(f).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "triage_declined",
+      triageDecline: { basis: "by_design" },
+    });
     expect(f.intentQuestion).toBeUndefined();
+  });
+
+  it("labels a decline with its basis, apart from findings that nobody read", async () => {
+    const evidence = "src/a.ts:9 clamps the count to 100, so the overflow can't occur.";
+    const { finding: f } = await triageWith(() => [
+      decline({ disproofBasis: "cannot_happen", evidence }),
+    ]);
+    expect(f).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "triage_declined",
+      triageDecline: { basis: "cannot_happen", evidence },
+    });
+    expect(f.history.at(-1)?.evidence).toContain(evidence);
+  });
+
+  it("labels a decline of a real failure that costs too little to fix", async () => {
+    const { finding: f } = await triageWith(() => [
+      decline({
+        disproofBasis: "not_worth_fixing",
+        evidence: "src/a11y.ts:52 adds a second period after a quote; speech reads it the same.",
+      }),
+    ]);
+    expect(f).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "triage_declined",
+      triageDecline: { basis: "not_worth_fixing" },
+    });
+  });
+
+  it("sends a decline whose evidence says the failure can happen to a disprover", async () => {
+    const { finding: f, prompts } = await triageWith((prompt) =>
+      prompt.includes("These P3 findings")
+        ? [
+            decline({
+              disproofBasis: "cannot_happen",
+              evidence:
+                "src/steps.ts:11 maps non-finite input to the first step. Infinity is not a realistic input.",
+            }),
+          ]
+        : [answer("F-0001", {})],
+    );
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Try to disprove");
+    expect(f.verdict).toBe("confirmed");
+    expect(f.triageDecline).toBeUndefined();
+    expect(f.unverifiedReason).toBeUndefined();
+    expect(f.floorBypassReason).toMatch(/evidence says the failure can happen/);
   });
 
   it("keeps a decline that quotes the statement of intent", async () => {

@@ -14,10 +14,16 @@ export interface RunFinding extends MatchableFinding {
   verdict: Verdict;
   round?: number;
   duplicateOf?: string;
+  /** Why a pending finding has no verdict, such as `triage_declined`. */
+  unverifiedReason?: string;
 }
 
-/** What a run did with one key entry. */
-export type EntryStatus = "found" | "raised" | "disproved" | "missed";
+/**
+ * What a run did with one key entry. `triage_declined`: every pending match
+ * was declined by a P3 triage call, so no disprover checked it; it doesn't
+ * count as raised.
+ */
+export type EntryStatus = "found" | "raised" | "triage_declined" | "disproved" | "missed";
 
 export interface EntryScore {
   id: string;
@@ -100,7 +106,11 @@ export function readFindings(runDir: string): RunFinding[] {
 function statusOf(matched: readonly RunFinding[]): EntryStatus {
   if (matched.length === 0) return "missed";
   if (matched.some((f) => f.verdict === "confirmed" || f.verdict === "fixed")) return "found";
-  if (matched.some((f) => f.verdict === "pending" || f.verdict === "waived")) return "raised";
+  const open = matched.filter((f) => f.verdict === "pending" || f.verdict === "waived");
+  if (open.some((f) => f.verdict === "waived" || f.unverifiedReason !== "triage_declined")) {
+    return "raised";
+  }
+  if (open.length > 0) return "triage_declined";
   return "disproved";
 }
 

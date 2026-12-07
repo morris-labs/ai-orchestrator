@@ -274,9 +274,11 @@ export const VerifyOutputSchema = z.object({
   /**
    * With `disproved`: why the finding is wrong. `cannot_happen`: the failure
    * case can't occur. `by_design`: it occurs, and it is the intended
-   * behavior, which needs `designCitation`.
+   * behavior, which needs `designCitation`. `not_worth_fixing`: it occurs,
+   * but costs too little to fix; only a P3 triage call can decline a finding
+   * on that basis, and the engine never takes it as a disprover's disproof.
    */
-  disproofBasis: z.enum(["cannot_happen", "by_design"]).optional(),
+  disproofBasis: z.enum(["cannot_happen", "by_design", "not_worth_fixing"]).optional(),
   /**
    * With a `by_design` disproof: the source of intent that makes the behavior
    * intended. `intent`: the run's statement of intent. `adr`: an

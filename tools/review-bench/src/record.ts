@@ -51,6 +51,11 @@ export interface RecordMetrics {
   disproved: number;
   /** Findings that ask a person about intent. */
   intentQuestions: number;
+  /**
+   * Pending findings that a P3 triage call declined, so no disprover checked
+   * them. Absent from records made before the field existed.
+   */
+  triageDeclined?: number;
   outsideKey: number;
   weightedTokens: number;
   calls: number;
@@ -195,7 +200,10 @@ function modelsOf(runDir: string): BenchRecord["models"] {
 
 function metricsOf(runDir: string, report: ScoreReport): RecordMetrics {
   const findings = readFindings(runDir) as unknown as Array<
-    Pick<Finding, "verdict" | "verification" | "evidenceKind" | "intentQuestion">
+    Pick<
+      Finding,
+      "verdict" | "verification" | "evidenceKind" | "intentQuestion" | "unverifiedReason"
+    >
   >;
   const evidence: RecordMetrics["evidence"] = {};
   for (const f of findings) {
@@ -228,6 +236,9 @@ function metricsOf(runDir: string, report: ScoreReport): RecordMetrics {
     confirmed: findings.filter((f) => f.verdict === "confirmed" || f.verdict === "fixed").length,
     disproved: findings.filter((f) => f.verdict === "disproved").length,
     intentQuestions: findings.filter((f) => f.intentQuestion).length,
+    triageDeclined: findings.filter(
+      (f) => f.verdict === "pending" && f.unverifiedReason === "triage_declined",
+    ).length,
     outsideKey: report.outsideKey.confirmed,
     weightedTokens: Math.round(report.cost.weightedTokens),
     calls: report.cost.calls,

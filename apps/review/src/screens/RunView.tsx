@@ -490,8 +490,9 @@ export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
       <p className="small">
         Candidates: {c.raised} raised, {c.findings} findings after the merge
         {c.clusters > 0 ? ` in ${c.clusters} clusters` : ""}; {c.confirmed + c.fixed} confirmed (
-        {c.fixed} fixed), {c.disproved} disproved, {c.belowFloor} below the floor, {c.unverified}{" "}
-        unverified, {c.intentQuestions} intent questions.
+        {c.fixed} fixed), {c.disproved} disproved, {c.belowFloor} below the floor,{" "}
+        {c.triageDeclined ? `${c.triageDeclined} declined by triage, ` : ""}
+        {c.unverified} unverified, {c.intentQuestions} intent questions.
       </p>
       <EvidenceLine candidates={c} />
       {coverage.skipped.length > 0 ? (

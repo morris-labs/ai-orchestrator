@@ -74,6 +74,7 @@ import {
   type RunStopAfter,
   type SetupCheck,
   type Vendor,
+  triageDeclineText,
 } from "@aio/contracts";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import {
@@ -615,13 +616,15 @@ function findingRows(findings: Finding[]) {
         ? `${f.verdict} (intent question)`
         : f.followUpReason
           ? `${f.verdict} (needs follow-up)`
-          : f.unverifiedReason
-            ? `${f.verdict} (not verified: below floor)`
-            : f.fixHeldReason
-              ? `${f.verdict} (not sent to the fixer: below floor)`
-              : f.floorBypassReason
-                ? `${f.verdict} (triage: sent to the fixer)`
-                : disputedVerdict(f),
+          : f.unverifiedReason === "triage_declined" && f.triageDecline
+            ? `${f.verdict} (${triageDeclineText(f.triageDecline)})`
+            : f.unverifiedReason
+              ? `${f.verdict} (not verified: below floor)`
+              : f.fixHeldReason
+                ? `${f.verdict} (not sent to the fixer: below floor)`
+                : f.floorBypassReason
+                  ? `${f.verdict} (triage: sent to the fixer)`
+                  : disputedVerdict(f),
       ((kind) => (kind ? evidenceKindText(kind) : null))(evidenceKindOf(f)),
       f.round,
       f.file ? (f.lines ? `${f.file}:${f.lines[0]}-${f.lines[1]}` : f.file) : null,

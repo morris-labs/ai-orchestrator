@@ -95,6 +95,39 @@ describe("scoreRun", () => {
     });
   });
 
+  it("marks a key entry that a triage call declined apart from raised ones, and doesn't count it as raised", async () => {
+    const dir = makeRun({
+      findings: [
+        {
+          id: "F-0001",
+          file: "src/scheduling.ts",
+          title: "Ignores the last completion",
+          severity: "P3",
+          verdict: "pending",
+        },
+        {
+          id: "F-0002",
+          file: "src/dates.ts",
+          title: "Time zone accepts offsets",
+          severity: "P3",
+          verdict: "pending",
+        },
+      ],
+      findingFields: {
+        "F-0001": {
+          unverifiedReason: "triage_declined",
+          triageDecline: { basis: "cannot_happen", evidence: "src/scheduling.ts:9 guards it." },
+        },
+        "F-0002": { unverifiedReason: "below_verify_floor" },
+      },
+    });
+    const report = await scoreRun(dir, key);
+    const status = Object.fromEntries(report.entries.map((e) => [e.id, e.status]));
+    expect(status).toEqual({ "K-01": "missed", "K-02": "triage_declined", "K-03": "raised" });
+    expect(report.recall.P3).toEqual({ total: 2, found: 0, raised: 1 });
+    expect(formatReport(report, key)).toMatch(/K-02\s+triage_declined/);
+  });
+
   it("ranks each key bug in the verify batch order and in the final list, through its cluster representative", async () => {
     const dir = makeRun({
       findings: [

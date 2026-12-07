@@ -188,6 +188,34 @@ describe("intent questions and disputed severity in the exports", () => {
   });
 });
 
+describe("triage declines in the exports", () => {
+  it("label a finding a triage call declined with its basis, not as unread", () => {
+    const [first] = demoFindings();
+    const data: FindingsExport = {
+      run,
+      exportedAt: "2026-01-02T03:04:05.000Z",
+      findings: [
+        {
+          finding: {
+            ...first!,
+            severity: "P3",
+            verdict: "pending",
+            verification: null,
+            unverifiedReason: "triage_declined",
+            triageDecline: { basis: "cannot_happen", evidence: "src/a.ts:9 clamps the count." },
+          },
+          diff: null,
+          fixDiff: null,
+        },
+      ],
+    };
+    const md = findingsMarkdown(data);
+    expect(md).toContain("pending (declined by triage: can't happen)");
+    expect(md).not.toContain("below the verification floor");
+    expect(findingsJson(data)).toContain('"triage_declined"');
+  });
+});
+
 describe("the coverage statement in the exports", () => {
   const coverage = {
     ...coverageOf(run.id),

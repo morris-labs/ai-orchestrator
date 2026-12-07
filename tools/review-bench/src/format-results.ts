@@ -94,7 +94,7 @@ export function formatResultsTable(records: readonly BenchRecord[]): string {
   return `${columns(rows).join("\n")}\n`;
 }
 
-const STATUS_ORDER = ["found", "raised", "disproved", "missed"];
+const STATUS_ORDER = ["found", "raised", "triage_declined", "disproved", "missed"];
 
 /** The metrics that `formatComparison` lines up, with how to read each from a record. */
 const METRICS: ReadonlyArray<[string, (r: BenchRecord) => number | null]> = [
