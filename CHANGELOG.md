@@ -6,6 +6,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/set-version.sh` lists every package before it rewrites any, and
+  stops when Node can't read a package. Before, it read the list while it
+  rewrote the root `package.json`, so Node could fail to read a package and
+  the script skipped it without an error. It also checks every version
+  when it finishes.
+
 ## [3.23.1] - 2026-12-07
 
 ### Fixed
