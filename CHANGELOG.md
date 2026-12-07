@@ -6,6 +6,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The image build no longer fails its review user check with "prime can't
+  run /usr/bin/su". The check used `/usr/bin/test`, which in Ubuntu 26.04 is
+  the uutils version that ignores supplementary groups, and the container
+  user reaches the setuid programs only through the `aio-trusted` group. The
+  check now uses the shell's own test, which asks the kernel.
+
 ## [3.25.0] - 2026-12-07
 
 ### Added
