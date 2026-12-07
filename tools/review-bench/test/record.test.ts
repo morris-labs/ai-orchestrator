@@ -80,6 +80,37 @@ describe("promptIdentity", () => {
     expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
   });
 
+  it("gives follow-up prompts their own kinds, apart from the first calls", () => {
+    const script = "Your answer has no script. Write the script now.";
+    const missing = "Your answer left out findings. Answer for each one.";
+    const dir = runWith("/w", {
+      "verify-F-0001": verify("F-0001", "Undo fails"),
+      "verify-F-0002": verify("F-0002", "Export leaks"),
+      "verify-F-0001-script": script,
+      "verify-batch-0a1b2c3d4e5f-missing": missing,
+      "triage-0a1b2c3d4e5f": "Select real findings.",
+      "triage-0a1b2c3d4e5f-missing": missing,
+      "triage-0a1b2c3d4e5f-retry": "Select real findings.",
+    });
+    const kinds = promptIdentity(dir).kinds;
+    expect(kinds.verify?.prompts).toBe(2);
+    expect(kinds["verify script follow-up"]?.prompts).toBe(1);
+    expect(kinds["verify follow-up"]?.prompts).toBe(1);
+    expect(kinds.triage?.prompts).toBe(2);
+    expect(kinds["triage follow-up"]?.prompts).toBe(1);
+  });
+
+  it("marks a kind whose prompts share no line, rather than hashing empty text", () => {
+    const dir = runWith("/w", {
+      "verify-F-0001": "Check the first thing.",
+      "verify-F-0002": "Look at another matter.",
+    });
+    const kind = promptIdentity(dir).kinds.verify;
+    expect(kind?.hash).toBe("no-shared-lines");
+    // The SHA-256 of empty input, which says nothing about the template.
+    expect(kind?.hash).not.toBe("e3b0c44298fc");
+  });
+
   it("has no identity for a run that saved no prompts", () => {
     const dir = makeRun({ findings: [] });
     expect(promptIdentity(dir)).toEqual({ id: null, kinds: {} });
