@@ -16,6 +16,8 @@ import {
   type Severity,
 } from "@aio/contracts";
 import type { FindingsLogEntry } from "../merge/merge.js";
+import { READ_ONLY_TOOLS_RULE } from "./tools.js";
+export { READ_ONLY_TOOLS_RULE } from "./tools.js";
 import {
   CHECKLIST_CONTINUATION,
   CHECKLIST_EFFORT,
@@ -349,7 +351,7 @@ export function scriptCheckoutRule(environment: ScriptEnvironmentPrompt | undefi
  * path held in a variable; the Write tool creates missing folders.
  */
 const WRITE_SCRIPT_RULE =
-  "Create the script file with your file-writing tool, such as Write, which creates any missing folder; never with the shell: a redirect, a heredoc, or `mkdir` is often denied.";
+  "Create the script file with your file-writing tool, such as Write, which creates any missing folder, and change it with your edit tool, such as Edit; never with the shell: a redirect, a heredoc, an inline program, or `mkdir` is often denied.";
 
 /**
  * How a disprover runs its script. Claude Code denies the run form with
@@ -373,6 +375,7 @@ export function runScriptRule(input: {
   const scratch = input.scratchDir.replace(/\/+$/, "");
   const base = input.baseWorktree ? `, or with ${input.baseWorktree} in place of the tip` : "";
   const lines = [
+    READ_ONLY_TOOLS_RULE,
     WRITE_SCRIPT_RULE,
     `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. ${RUN_ALONE_RULE} The script must not write in a checkout; put any temporary file in the scratch directory.`,
     "That form is allowed even after another command is denied. A denied command doesn't stop the script: write it, or return its text in `script.content`, and the engine reruns it. To run Git in another checkout, use `git -C DIR` with that checkout's path, not `cd`.",
@@ -501,7 +504,7 @@ export interface FinderPromptInput {
 export function dependenciesRule(dirs: readonly string[] | undefined): string {
   if (!dirs || dirs.length === 0) return "";
   const names = dirs.map((d) => `\`${d}\``).join(", ");
-  return `The checkout links the project's installed dependencies (${names}). When the change relies on how a library behaves, such as which events it handles or stops, what it renders, or when it replaces an element, read the library's source there instead of assuming.`;
+  return `The checkout links the project's installed dependencies (${names}). When the change relies on how a library behaves, such as which events it handles or stops, what it renders, or when it replaces an element, read the library's source there instead of assuming: use the Read, Grep, and Glob tools with the folder's absolute path in the checkout, not \`ls\`, \`find\`, or \`cd\` in the shell.`;
 }
 
 /**
@@ -685,6 +688,7 @@ export function finderPrompt(input: FinderPromptInput): string {
       : "",
     "",
     "You are read-only: don't edit files, commit, or run commands that change the repository. You can read any file and run read-only commands.",
+    READ_ONLY_TOOLS_RULE,
     dependenciesRule(input.dependencies),
     "",
     flowSection(input, false),
@@ -792,6 +796,7 @@ function terseFinderPrompt(input: FinderPromptInput): string {
     input.range.wholeProject
       ? `Review ${scope} in round ${input.round} of the project at ${input.range.tipSha} in ${input.range.repoPath}. You are read-only. ${WHOLE_PROJECT_REVIEW}`
       : `Review ${scope} in round ${input.round}: ${input.range.baseSha}..${input.range.tipSha} in ${input.range.repoPath}. You are read-only.`,
+    READ_ONLY_TOOLS_RULE,
     input.fixDiffOnly
       ? "The diff holds only what the fixer changed after the last review. Check those changes, not the rest of the branch."
       : "",
@@ -955,6 +960,7 @@ export function sweepPrompt(input: SweepPromptInput): string {
       ? `Each confirmed finding below is a pattern. Search the project at ${input.range.tipSha} in ${input.range.repoPath} for other instances of each pattern: the same mistake in another function, file, or call site.`
       : `Each confirmed finding below is a pattern. Search the whole change from ${input.range.baseSha} to ${input.range.tipSha} in ${input.range.repoPath} for other instances of each pattern: the same mistake in another function, file, or call site.`,
     "You are read-only. Report every other instance you find, with its own location and failure case. Don't report the instances listed here again.",
+    READ_ONLY_TOOLS_RULE,
     terseSeverityGuide(["P1", "P2", "P3"]),
     INTENT_RANK_RULE,
     VALUE_REDACTION_RULE,
@@ -1254,6 +1260,7 @@ export function triageLine(f: Finding): string {
 export function triagePrompt(input: TriagePromptInput): string {
   return join([
     `These P3 findings in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read each one's code before you answer; you are read-only.`,
+    READ_ONLY_TOOLS_RULE,
     `Select only findings that are real and worth fixing given the cost each failure case states. ${TRIAGE_ANSWER_RULE} Selecting none is acceptable.`,
     TERSE_RULE,
     intentSection(input.intent),
@@ -1373,6 +1380,7 @@ export function confirmerPrompt(input: ConfirmerPromptInput): string {
     );
     return join([
       `Another agent fixed these findings in ${input.range.repoPath}. Review the fix diff from ${input.range.baseSha} to ${input.range.tipSha}. You are read-only.`,
+      READ_ONLY_TOOLS_RULE,
       "- `incomplete`: each fix that doesn't remove the failure case.",
       "- `findings`: each regression the fix introduced that the severity table ranks P1 or P2. A verifier checks them.",
       `- ${TERSE_RULE}`,
@@ -1393,6 +1401,7 @@ export function confirmerPrompt(input: ConfirmerPromptInput): string {
     .join("\n");
   return join([
     `Another agent fixed the findings below in ${input.range.repoPath}. Review the fix diff from ${input.range.baseSha} to ${input.range.tipSha}. You are read-only.`,
+    READ_ONLY_TOOLS_RULE,
     "",
     "- List under `incomplete` every finding whose fix doesn't remove the failure case, with the reason.",
     input.standard

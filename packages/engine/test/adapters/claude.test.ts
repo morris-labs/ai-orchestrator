@@ -315,10 +315,13 @@ describe("ClaudeAdapter.buildArgs", () => {
     );
     const allowed = args[args.indexOf("--allowedTools") + 1]?.split(",") ?? [];
     for (const dir of ["/tmp/aio-tip-r1", "/tmp/aio-base-r1"]) {
-      for (const sub of ["diff", "log", "show", "blame", "status", "ls-files"]) {
+      for (const sub of ["diff", "log", "show", "blame", "status", "ls-files", "check-ignore"]) {
         expect(allowed).toContain(`Bash(git -C ${dir} ${sub} *)`);
       }
     }
+    // `git check-ignore` only reads the ignore rules, so a reviewer can ask
+    // whether a build folder is ignored instead of guessing.
+    expect(allowed).toContain("Bash(git check-ignore *)");
     // `grep` can't write or run programs, so a pattern such as `^a$` that
     // Claude Code's own check refuses is allowed. `rg --pre` runs a program.
     expect(allowed).toContain("Bash(grep *)");

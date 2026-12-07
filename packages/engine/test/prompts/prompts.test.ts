@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema, VerifyOutputSchema } from "../../src/core.js";
 import {
   PRECISION_RULES,
+  READ_ONLY_TOOLS_RULE,
   batchDisproverPrompt,
   confirmerPrompt,
   continuationPrompt,
@@ -303,7 +304,9 @@ describe("disprover prompts' reproduction scripts", () => {
         expect(prompt).toMatch(
           /file-writing tool, such as Write, which creates any missing folder/,
         );
-        expect(prompt).toMatch(/never with the shell: a redirect, a heredoc, or `mkdir`/);
+        expect(prompt).toMatch(
+          /never with the shell: a redirect, a heredoc, an inline program, or `mkdir`/,
+        );
         // `; echo $?` after the run form, or `cd` before it, is denied.
         expect(prompt).toMatch(
           /alone, with no `cd` before it and nothing after it, not even `; echo \$\?`/,
@@ -413,6 +416,55 @@ describe("disprover prompts of a whole-project run", () => {
       expect(prompt).not.toMatch(/in untouched code/);
       expect(prompt).toContain("set `presentAtBase` to false");
     }
+  });
+});
+
+describe("the read-only tool rule", () => {
+  const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+  const finder = {
+    range,
+    round: 1,
+    groupId: "G01",
+    files: ["a.py"],
+    hunks: [],
+    diff: "",
+    focusAreas: null,
+    findingsLog: [],
+    policySection: "",
+  };
+
+  it("tells every read-only role to read through its file tools, not compound shell commands", () => {
+    for (const prompt of [
+      finderPrompt(finder),
+      finderPrompt({ ...finder, standard: true }),
+      finderPrompt({ ...finder, finderTemplate: "checklist" }),
+      sweepPrompt({ range, patterns: [finding], diff: "", policySection: "" }),
+      triagePrompt({ range, findings: [finding] }),
+      disproverPrompt({ ...base, finding }),
+      disproverPrompt({ ...base, finding, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [finding] }),
+      confirmerPrompt({ range, findings: [finding], fixDiff: "", policySection: "" }),
+      confirmerPrompt({
+        range,
+        findings: [finding],
+        fixDiff: "",
+        policySection: "",
+        standard: true,
+      }),
+    ]) {
+      expect(prompt).toContain(READ_ONLY_TOOLS_RULE);
+    }
+    expect(READ_ONLY_TOOLS_RULE).toMatch(/Read, Grep, and Glob/);
+    expect(READ_ONLY_TOOLS_RULE).toMatch(/absolute paths/);
+    for (const denied of ["`cd`", "`$(...)`", "`xargs`", "`2>/dev/null`", "`node -e`"]) {
+      expect(READ_ONLY_TOOLS_RULE).toContain(denied);
+    }
+  });
+
+  it("leaves it out of the fixer's prompt, which may write", () => {
+    expect(fixerPrompt({ range, findings: [finding], policySection: "" })).not.toContain(
+      READ_ONLY_TOOLS_RULE,
+    );
   });
 });
 

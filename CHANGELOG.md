@@ -44,6 +44,16 @@ section's heading must have the form `## [X.Y.Z]`.
   failure that costs too little to fix with the `not_worth_fixing` basis
   instead, which a disprover's answer can't use, and the disprover and
   triage prompts say that a rare or harmless failure isn't `cannot_happen`.
+- Reviewers, disprovers, the triage call, the sweep, and the confirmer
+  waste fewer turns on shell commands that the read-only policy denies.
+  Every read-only prompt shares one tool rule: read, search, and list
+  files with the Read, Grep, and Glob tools and absolute paths, and run
+  only read-only Git and the commands the prompt names, one at a time.
+  The rule names the forms the policy denies, such as `cd`, `$(...)`,
+  loops, `xargs`, redirects, `file`, package managers, build tools, and
+  `node -e`. A disprover changes its script with its edit tool, not the
+  shell. A read-only Claude call can also run `git check-ignore`, in its
+  working folder and with `git -C` in each checkout it reads.
 
 - Reviewers, disprovers, the triage call, the sweep, and the confirmer
   waste fewer turns on shell commands that the read-only policy denies.

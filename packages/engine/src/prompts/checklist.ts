@@ -15,6 +15,7 @@ import {
   type ReviewArea,
   type SeverityFieldName,
 } from "@aio/contracts";
+import { READ_ONLY_TOOLS_RULE } from "./tools.js";
 
 /** What each area applies to and what it asks, keyed by area code. */
 export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; asks: string }>> = {
@@ -152,6 +153,7 @@ export const CHECKLIST_SCOPE = [
   "- Don't assign a severity label, suggest fixes, or comment on style.",
   "",
   "Use commands only to read: search, list files, and show history or other versions of a file.",
+  READ_ONLY_TOOLS_RULE,
 ].join("\n");
 
 /** The method of a file group reviewer. */

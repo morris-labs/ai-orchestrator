@@ -66,6 +66,9 @@ export const CLAUDE_READ_ONLY_ALLOWED = [
   "Bash(git blame *)",
   "Bash(git status *)",
   "Bash(git ls-files *)",
+  // `git check-ignore` only reads the ignore rules; it has no option that
+  // writes a file or runs a program.
+  "Bash(git check-ignore *)",
   // Claude Code's own check refuses a pattern that ends with `$`. `grep`
   // has no option that writes a file or runs a program, and Claude Code
   // still refuses substitutions, redirects, and paths outside the folders.
@@ -84,7 +87,15 @@ export const CLAUDE_WRITE_DENIED_FOR_READ_ONLY = [
 ];
 
 /** The read-only Git subcommands a read-only role may run in another checkout with `git -C`. */
-export const CLAUDE_READ_ONLY_GIT = ["diff", "log", "show", "blame", "status", "ls-files"];
+export const CLAUDE_READ_ONLY_GIT = [
+  "diff",
+  "log",
+  "show",
+  "blame",
+  "status",
+  "ls-files",
+  "check-ignore",
+];
 
 /** What a read-only call may read besides its working folder. */
 export interface ClaudeReadOnlyAccess {
@@ -126,6 +137,13 @@ export interface ClaudeReadOnlyAccess {
  * - An allowed run form followed by `; echo $?` is denied, even with a
  *   `Bash(echo $?)` rule, because Claude Code refuses the `$?` expansion.
  *   So no rule allows it; the Bash tool reports the exit status itself.
+ * - Review runs show these forms denied as well: `cd DIR` before a read in
+ *   another checkout, a `$(...)` substitution, a `for` loop, `xargs`, a
+ *   process substitution, a redirect such as `2>/dev/null`, `file`, a
+ *   package manager or build tool, and `node -e`. No rule allows them: each
+ *   can write, run a program, or reach the network, or hides a command
+ *   that could. The shared prompt rule (`READ_ONLY_TOOLS_RULE`) sends such
+ *   reads to the Read, Grep, and Glob tools instead.
  */
 export function claudeReadOnlyPolicy(
   scratchDir?: string,
