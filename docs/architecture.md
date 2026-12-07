@@ -568,8 +568,12 @@ The launcher protects the call as follows:
   with `O_NOFOLLOW` after checking type and owner on the open descriptor,
   and refuses a folder that is a link or that another uid owns.
 
-The image build runs `probe` through the sudo rule as the container user,
-and fails unless it reports the engine it installed. These checks need a
+The image build checks that `/usr/bin/prlimit`, `/usr/bin/setpriv`, and
+`/usr/bin/node` are executable. It runs `probe` through the sudo rule as
+the container user, and fails unless it reports the engine it installed.
+It then runs one `command` call of `/bin/cat` through the launcher, and
+fails unless the input comes back unchanged and the call leaves nothing in
+`/var/lib/aio-review`. These checks need a
 built image and an installed package. Replace `CONTAINER` with the
 project's container name:
 

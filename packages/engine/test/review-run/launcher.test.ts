@@ -661,6 +661,26 @@ describe("clone", () => {
   });
 });
 
+describe("the image build's call check", () => {
+  it("passes the Dockerfile's request through the launcher and leaves nothing behind", async () => {
+    const dockerfile = readFileSync(
+      fileURLToPath(new URL("../../../../image/Dockerfile", import.meta.url)),
+      "utf8",
+    );
+    const m = /printf '%s\\n%s' '(\{"v":1,[^']*\})' 'review-call-ok'/.exec(dockerfile);
+    if (!m) throw new Error("the Dockerfile has no launcher call check");
+    const l = layout();
+    // The image runs it in /var/lib/aio-review; here the volume is a temporary folder.
+    const request = { ...JSON.parse(m[1] as string), cwd: l.root };
+    const r = await run(l, ["call"], `${JSON.stringify(request)}\nreview-call-ok`);
+    expect(r.stderr).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("review-call-ok");
+    expect(readdirSync(join(l.root, "calls"))).toEqual([]);
+    expect(readdirSync(join(l.root, "tmp"))).toEqual([]);
+  });
+});
+
 describe("the production entry point", () => {
   const MAIN = fileURLToPath(new URL("../../dist/review-run-main.js", import.meta.url));
 

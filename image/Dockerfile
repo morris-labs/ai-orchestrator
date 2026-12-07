@@ -264,7 +264,10 @@ RUN [[ "${AIO_REVIEW_UID}" =~ ^[0-9]+$ && "${AIO_REVIEW_GID}" =~ ^[0-9]+$ ]] || 
 # readable by all, whatever modes the tarball carries.
 # The build then runs the review launcher's `probe` as the container user
 # through the review user's sudo rule, which checks the rule, the wrapper,
-# the caller check, and that the launcher reports this engine.
+# the caller check, and that the launcher reports this engine. Then it runs
+# one real call, `/bin/cat` on a short input, which exercises prlimit,
+# setpriv, the request checks, and the input and output relay, and checks
+# that the call leaves nothing in /var/lib/aio-review.
 ARG AIO_ENGINE_VERSION
 COPY dist/ /tmp/aio-dist/
 RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
@@ -317,6 +320,12 @@ RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; bu
     probe="$(runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run probe < /dev/null)" && \
     { [[ "${probe}" == *'"launcher":"aio-review-run"'* && "${probe}" == *"\"engine\":\"${engine_ver}+${engine_hash}\""* ]] || \
       { echo "the review launcher's probe printed: ${probe}" >&2; exit 1; }; } && \
+    call_out="$(printf '%s\n%s' '{"v":1,"callId":"01JF0000000000000000000000","kind":"command","argv":["/bin/cat"],"cwd":"/var/lib/aio-review","timeoutMs":60000}' 'review-call-ok' \
+      | runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run call)" && \
+    { test "${call_out}" = review-call-ok || \
+      { echo "the review launcher's call check printed: ${call_out}" >&2; exit 1; }; } && \
+    { test -z "$(ls -A /var/lib/aio-review/calls /var/lib/aio-review/tmp)" || \
+      { echo "the review launcher's call check left files in /var/lib/aio-review" >&2; exit 1; }; } && \
     rm -rf /tmp/aio-dist
 
 # The keeper scripts the server runs: keeper.sh is the container's PID 1

@@ -59,6 +59,12 @@ fi
 [ "$(readlink -f /usr/bin/sudo)" = /usr/bin/sudo.ws ] || fail "/usr/bin/sudo isn't sudo.ws"
 [ "$(readlink -f /usr/sbin/visudo)" = /usr/sbin/visudo.ws ] || fail "/usr/sbin/visudo isn't visudo.ws"
 
+# The programs the wrapper and the launcher start, at the fixed paths the
+# engine's src/review-run/paths.ts names.
+for program in /usr/bin/prlimit /usr/bin/setpriv /usr/bin/node; do
+  [ -f "$program" ] && [ -x "$program" ] || fail "$program is missing or isn't executable"
+done
+
 # Files and modes.
 check_mode /var/lib/aio-review aio-review:aio-review 755
 check_mode /var/lib/aio-review/home aio-review:aio-review 700

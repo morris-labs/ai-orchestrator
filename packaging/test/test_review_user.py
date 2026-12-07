@@ -29,6 +29,12 @@ VERSIONS = ROOT / "image/versions.env"
 REVIEW = ROOT / "image/review"
 REVIEW_FILES = ("aio-review-run", "check-review-user.sh", "gitconfig", "sudoers")
 LAUNCHER_MAIN = "/usr/local/lib/ai-orchestrator/engine/dist/review-run-main.js"
+# The request the image build sends the launcher; the engine's
+# test/review-run/launcher.test.ts runs the same line from the Dockerfile.
+CALL_CHECK_HEADER = (
+    '{"v":1,"callId":"01JF0000000000000000000000","kind":"command","argv":["/bin/cat"],'
+    '"cwd":"/var/lib/aio-review","timeoutMs":60000}'
+)
 SUDOERS_LINES = [
     "Defaults!/usr/local/libexec/aio-review-run env_reset, !setenv, !use_pty, !log_output, "
     "closefrom=3, umask=0077, umask_override",
@@ -312,6 +318,27 @@ class EngineLauncherTest(unittest.TestCase):
             self.engine_layer.index("rm -rf /tmp/aio-dist"),
         )
 
+    def test_engine_layer_runs_one_real_call_through_the_launcher(self):
+        # A command call exercises prlimit, setpriv, the request checks, and
+        # the stdin and stdout relay, on the image's /var/lib/aio-review.
+        layer = self.engine_layer
+        self.assertIn(
+            "'" + CALL_CHECK_HEADER + "'",
+            layer,
+        )
+        self.assertIn(
+            '| runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run call)',
+            layer,
+        )
+        self.assertIn('test "${call_out}" = review-call-ok', layer)
+        # The call leaves no record or temporary folder in the image.
+        self.assertIn('test -z "$(ls -A /var/lib/aio-review/calls /var/lib/aio-review/tmp)"', layer)
+        order = [
+            layer.index(s)
+            for s in ("aio-review-run probe", "aio-review-run call)", "rm -rf /tmp/aio-dist")
+        ]
+        self.assertEqual(order, sorted(order))
+
 
 class CheckScriptTest(unittest.TestCase):
     def test_checks_what_the_plan_requires(self):
@@ -333,6 +360,11 @@ class CheckScriptTest(unittest.TestCase):
 
     def test_is_executable(self):
         self.assertTrue(os.access(REVIEW / "check-review-user.sh", os.X_OK))
+
+    def test_requires_the_programs_the_launcher_starts(self):
+        text = (REVIEW / "check-review-user.sh").read_text()
+        self.assertIn("for program in /usr/bin/prlimit /usr/bin/setpriv /usr/bin/node; do", text)
+        self.assertIn('[ -f "$program" ] && [ -x "$program" ] || fail', text)
 
 
 if __name__ == "__main__":
