@@ -25,6 +25,7 @@ import {
 import { z } from "zod";
 import type { EnvProfile } from "./process/env.js";
 import type { GitHubClient } from "./postpush/github.js";
+import type { ReviewIsolationOptions } from "./verify/review-user.js";
 
 // ---------------------------------------------------------------------------
 // Processes
@@ -591,6 +592,14 @@ export interface EngineDeps {
   runner: CommandRunner;
   /** Runs the policy's test and lint commands through `sh -c`. Defaults to `runner`. */
   shellRunner?: CommandRunner;
+  /**
+   * Review isolation for the verify stage: disprover scratch folders,
+   * script and prepared checkouts, setup commands, and script reruns move to
+   * the review user (see `verify/review-user.ts`). Absent means off, and the
+   * engine's user does all of it, as before review isolation. The
+   * `reviewIsolation` setting will choose it.
+   */
+  reviewIsolation?: ReviewIsolationOptions;
   /** The `gh` client for `base: pr` and the post-push loop. */
   github?: GitHubClient;
   clock?: Clock;

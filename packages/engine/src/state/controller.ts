@@ -31,6 +31,7 @@ import {
   type PolicyPathSetting,
 } from "../policy/load.js";
 import { Git } from "../range/git.js";
+import { reviewUserWork } from "../verify/review-user.js";
 import { baseWorktreePath, removeBaseWorktree } from "../verify/verify.js";
 import { drivePostPush } from "../postpush/loop.js";
 import { resolveRange } from "../range/resolve.js";
@@ -229,6 +230,12 @@ export class RunController {
     await removeBaseWorktree(git, baseWorktreePath(runId));
     await removeCheckout(git, readOnlyCheckoutPath(runId));
     await removeCheckout(git, scriptCheckoutsDir(runId));
+    // The review user's checkouts too; its scratch folders stay for the
+    // resumed verify stage.
+    if (deps.reviewIsolation && !isTerminal(state.status)) {
+      const work = await reviewUserWork(deps.reviewIsolation, runId, git).catch(() => null);
+      await work?.removeCheckouts();
+    }
     return new RunController(ctx, location);
   }
 
@@ -402,7 +409,10 @@ export class RunController {
       return;
     }
     ctx.stopCalls();
-    await disposeCheckouts(ctx).catch(() => undefined);
+    // A cancelled run ends for good; a failed one can be retried, and a
+    // decision resumes it, so their scratch folders stay.
+    const final = error instanceof RunCancelled || ctx.cancelled;
+    await disposeCheckouts(ctx, { final }).catch(() => undefined);
     if (error instanceof DecisionNeeded) {
       await ctx.settleStatus("waiting_decision", { decision: error.decision });
     } else if (error instanceof RunCancelled || ctx.cancelled) {
@@ -461,7 +471,7 @@ export class RunController {
     this.ctx.requestCancel();
     if (this.active) await this.settled();
     else {
-      await disposeCheckouts(this.ctx).catch(() => undefined);
+      await disposeCheckouts(this.ctx, { final: true }).catch(() => undefined);
       await this.ctx.setStatus("cancelled", { stopReason: "cancelled" });
     }
     return this.state;

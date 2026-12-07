@@ -22,7 +22,7 @@
 // - It never runs git there as itself: a planted `.git/config` could run a
 //   command as the engine's user. Git in a review-user clone runs as the
 //   review user.
-import { lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { LAUNCHER_FAILED, reviewRunner, type ReviewRunner } from "../adapters/review-runner.js";
 import type { CommandOptions, CommandResult, CommandRunner } from "../core.js";
@@ -182,9 +182,14 @@ export class ReviewUserWork implements ScriptWorkspace {
   }
 
   async dependencyDirs(root: string): Promise<string[]> {
-    const result = await this.runCommand([this.paths.programs.git, ...IGNORED_DIRS_ARGS], {
-      cwd: root,
-    });
+    // A clone has no `info/exclude` of its own, where a worktree shares the
+    // repository's, so the listing reads the repository's.
+    const exclude = join(await this.gitDir(), "info", "exclude");
+    const fromRepo = (await isFile(exclude)) ? [`--exclude-from=${exclude}`] : [];
+    const result = await this.runCommand(
+      [this.paths.programs.git, ...IGNORED_DIRS_ARGS, ...fromRepo],
+      { cwd: root },
+    );
     if (result.exitCode !== 0) {
       throw new ScriptEnvironmentError(
         `The review user couldn't list the dependency folders in ${root}: ${tail(result)}`,
@@ -302,6 +307,14 @@ class ReviewUserCheckout implements ScriptCheckout {
     if (!entry) return;
     await entry.ready.catch(() => null);
     await this.work.remove(this.dir);
+  }
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
   }
 }
 
