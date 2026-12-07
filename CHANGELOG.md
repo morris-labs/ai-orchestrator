@@ -137,6 +137,23 @@ section's heading must have the form `## [X.Y.Z]`.
   the same guard. Before, a finding about a leaked secret could carry the
   secret into exports and pull request comments.
 
+- The engine API and the team chat bus refuse a connection, before the
+  token check, when `/proc/net/tcp` or `/proc/net/tcp6` shows that the
+  peer's socket belongs to a uid other than the engine's. The check covers
+  HTTP requests, the event WebSocket, and the dev-server proxy on the API
+  port. A connection from outside the container goes on to the token
+  check. The engine logs each refusal with the peer's uid.
+
+- The build socket folder, `/tmp/aio-build`, must be a real folder that the
+  container user owns, and the engine narrows it to `0700` before it binds
+  the socket. Before, a folder that another user made first kept its owner
+  and mode. The build socket and the secrets broker's socket are born with
+  mode `0600` instead of being narrowed after the bind.
+
+- Before it starts a box's tmux session, `start-session.sh` revokes any tmux
+  `server-access` grant to the review user, and exits with status 5 when
+  the grant stays.
+
 ## [3.19.1] - 2026-12-07
 
 ### Fixed

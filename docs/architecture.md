@@ -470,6 +470,31 @@ which parts are untested on a real macOS or Windows host:
   container user. A container without the volume shows as stale with
   `review isolation off -> on` until it restarts.
 
+  File modes keep the review user away from the container user's sockets,
+  and these checks back them up:
+  - **Engine API and team chat bus.** On each accepted TCP connection, the
+    engine finds the peer's socket in `/proc/net/tcp` and `/proc/net/tcp6`
+    and refuses the connection, before the token check, when that socket
+    belongs to a uid other than the engine's. The check covers HTTP
+    requests, the event WebSocket, and the dev-server proxy, which share the
+    API port. A connection with no matching row comes from outside the
+    container, such as the server through the published port, and goes on
+    to the token check. A connection from a loopback address or one of the
+    container's own addresses with no row, after a second read, is refused.
+    The engine logs each refusal with the peer's uid, never the request.
+    When it can't read either table, it logs once that the check is off.
+  - **Secrets broker.** The broker's folder is `0700` and its Unix socket
+    is born `0600`. The broker has no peer uid check on the socket; on
+    Docker Desktop, its TCP listener checks a token instead.
+  - **Build socket.** Its folder, `/tmp/aio-build`, must be a real folder
+    that the container user owns; the engine narrows it to `0700` and binds
+    the socket with mode `0600`. The engine refuses to open the socket when
+    another user owns the folder or the folder is a link.
+  - **tmux.** The tmux socket folder is `0700`, and tmux refuses a client of
+    another uid unless `server-access` grants it. Before it starts a box's
+    session, `start-session.sh` revokes any grant to `aio-review`, and it
+    exits with status 5 when the grant stays.
+
   The server drops the `MKNOD` and `SETFCAP` capabilities, which `sudo`
   doesn't need, so even root that you start with `sudo` can't leave a device
   node or a binary with file capabilities on a mount. A container that a
