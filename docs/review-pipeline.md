@@ -115,10 +115,14 @@ describes. The default at `thorough` is `checklist`, which beat `current` in
 an A/B run on the benchmark case. The `checklist` template has the following
 parts:
 
-- **A checklist of 11 review areas.** Each area names the kind of code it
+- **A checklist of 12 review areas.** Each area names the kind of code it
   applies to and asks questions that a reviewer answers by tracing the code:
   `contract`, `logic`, `errors`, `state`, `access`, `input`, `exposure`,
-  `resources`, `concurrency`, `build`, and `intent`. A flow reviewer gets the
+  `resources`, `concurrency`, `ui`, `build`, and `intent`. The `ui` area
+  covers interface code: states that must stay visible in every display
+  mode, such as forced colors, key and pointer events that must reach or
+  pass the right handler, and what assistive technology reads on each
+  platform. A flow reviewer gets the
   six cross-file areas: `contract`, `errors`, `state`, `access`,
   `concurrency`, and `intent`, and a method that pairs the operations of
   different features.
@@ -1608,6 +1612,14 @@ checkout gets the project's dependencies in one of the following ways:
   nothing can run the repository's test runner or code that imports its
   packages, and asks for an executed check only where the code runs on the
   runtime alone. The coverage statement's **Not checked** list says so too.
+
+File group and flow reviewers read the dependencies too. When the project
+has no `setup` commands, the engine links the dependency folders installed
+in the checkout under review into the checkout that each reviewer reads,
+before each call, and the finder prompt names them. A reviewer can then
+read a library's source to check how it behaves, such as which key events
+a component of the library stops. A reviewer never waits for the `setup`
+commands.
 
 Before the disprovers start, the engine links the same dependency folders
 into the tip and base checkouts that they read, so a disprover can run its
