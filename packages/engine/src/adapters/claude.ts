@@ -370,8 +370,18 @@ export class ClaudeAdapter extends CliAdapter {
       // or reach the container user's secrets, so the call gets no tool
       // lists. It never gets the team chat bus, whose socket refuses that
       // uid, or any MCP server: with bypassPermissions, an account's
-      // claude.ai connectors would run without a check.
-      args.push("--strict-mcp-config", "--permission-mode", "bypassPermissions");
+      // claude.ai connectors would run without a check. It gets the same
+      // tool set as a read-only call: without `--tools`, Claude Code also
+      // offers web, agent, skill, and edit tools, whose definitions crowd
+      // the context and which a review agent has no use for.
+      const { tools } = claudeReadOnlyPolicy(req.scratchDir);
+      args.push(
+        "--tools",
+        tools.join(","),
+        "--strict-mcp-config",
+        "--permission-mode",
+        "bypassPermissions",
+      );
       return args;
     }
     // The bus comes from the config file only: `--strict-mcp-config` keeps

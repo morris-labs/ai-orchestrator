@@ -471,6 +471,36 @@ describe("ClaudeAdapter.buildArgs", () => {
     );
   });
 
+  it("gives an isolated call the read-only tool set, so it has no web, agent, skill, or edit tools", () => {
+    const plain = adapter.buildArgs(
+      req(z.object({}), { cwd: "/tmp/aio-1000/aio-tip-r1" }),
+      {},
+      {},
+      {
+        isolated: true,
+      },
+    );
+    expect(plain[plain.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash");
+    const scratch = adapter.buildArgs(
+      req(z.object({}), {
+        cwd: "/tmp/aio-1000/aio-tip-r1",
+        scratchDir: "/var/lib/aio-review/runs/R1/scratch/D1",
+      }),
+      {},
+      {},
+      { isolated: true },
+    );
+    expect(scratch[scratch.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash,Write");
+    for (const args of [plain, scratch]) {
+      expect(args).not.toContain("--allowedTools");
+      expect(args.slice(-3)).toEqual([
+        "--strict-mcp-config",
+        "--permission-mode",
+        "bypassPermissions",
+      ]);
+    }
+  });
+
   it("builds the same read-only review for the container user and the review user, but the tool lists", () => {
     const request = req(VendorFindingsOutputSchema, {
       cwd: "/tmp/aio-1000/aio-tip-r1",
@@ -500,6 +530,8 @@ describe("ClaudeAdapter.buildArgs", () => {
       "/tmp/aio-1000/aio-base-r1",
       "--json-schema",
       schema,
+      "--tools",
+      "Read,Grep,Glob,Bash",
       "--strict-mcp-config",
       "--permission-mode",
       "bypassPermissions",
@@ -527,7 +559,7 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(shared[shared.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   });
 
-  it("gives an isolated call no tool lists, even with a scratch folder and shell commands", () => {
+  it("gives an isolated call no permission lists, even with a scratch folder and shell commands", () => {
     const args = adapter.buildArgs(
       req(z.object({}), {
         scratchDir: "/var/lib/aio-review/runs/r1/scratch/F-1",
@@ -538,9 +570,10 @@ describe("ClaudeAdapter.buildArgs", () => {
       {},
       { isolated: true },
     );
-    for (const flag of ["--tools", "--allowedTools", "--disallowedTools", "--permission-prompts"]) {
+    for (const flag of ["--allowedTools", "--disallowedTools", "--permission-prompts"]) {
       expect(args).not.toContain(flag);
     }
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash,Write");
     expect(args.slice(-2)).toEqual(["--permission-mode", "bypassPermissions"]);
   });
 

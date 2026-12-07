@@ -6,6 +6,15 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude calls that run as the review user get the read-only tool set,
+  like other read-only calls: `Read`, `Grep`, `Glob`, and `Bash`, plus `Write` with a scratch
+  folder. Without a `--tools` list, Claude Code also offered them web,
+  agent, skill, and edit tools, whose definitions filled each turn's context.
+  A benchmark run on 3.25.1 had reviewers do about half the reading of the
+  same run as the container user, and find fewer bugs.
+
 ## [3.25.1] - 2026-12-07
 
 ### Fixed

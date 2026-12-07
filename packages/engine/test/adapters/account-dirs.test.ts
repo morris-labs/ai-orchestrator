@@ -142,7 +142,11 @@ describe("account folder for vendor calls", () => {
       accountDirsFileIn(stateDir),
       JSON.stringify({ claude: "/data/accounts/claude/personal" }),
     );
-    const adapters = createEngineAdapters(stateDir, { claude: { command: cli } });
+    // Isolation off: in a box whose image has the review launcher, a
+    // read-only call would otherwise run as the review user, not this CLI.
+    const adapters = createEngineAdapters(stateDir, {
+      claude: { command: cli, reviewIsolation: false },
+    });
     await adapters.claude.review(request(stateDir)).catch(() => 0);
     expect(seenFor(seen, "claude")).toEqual(["/data/accounts/claude/personal"]);
   });
