@@ -42,6 +42,40 @@ function make(
 }
 
 describe("Scheduler", () => {
+  it("checks the ceiling of the account a run names, not the vendor's other accounts", async () => {
+    const t = make();
+    t.sample("codex", { account: "codex/personal", utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    t.sample("codex", { account: "codex/work", utilization: 0.2, resetAt: iso(T0 + 60 * MIN) });
+    // On the defaults, any Codex account over its ceiling holds Codex back.
+    expect(await t.scheduler.decide("e", "p", t.req())).toMatchObject({
+      decision: "granted",
+      redirectedFrom: "codex",
+    });
+    expect(
+      await t.scheduler.decide("e", "p", t.req({ accounts: { codex: "codex/work" } })),
+    ).toMatchObject({ decision: "granted", vendor: "codex", redirectedFrom: null });
+    expect(
+      await t.scheduler.decide(
+        "e",
+        "p",
+        t.req({ role: "fixer", accounts: { codex: "codex/personal" } }),
+      ),
+    ).toMatchObject({ decision: "pause" });
+  });
+
+  it("checks a fallback vendor's ceiling on the run's account of that vendor", async () => {
+    const t = make();
+    t.sample("codex", { utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    t.sample("claude", { account: "claude/personal", utilization: 1, resetAt: iso(T0 + 60 * MIN) });
+    t.sample("claude", { account: "claude/work", utilization: 0.1, resetAt: iso(T0 + 60 * MIN) });
+    const res = await t.scheduler.decide(
+      "e",
+      "p",
+      t.req({ role: "disprover", exclude: ["copilot"], accounts: { claude: "claude/work" } }),
+    );
+    expect(res).toMatchObject({ decision: "granted", vendor: "claude", redirectedFrom: "codex" });
+  });
+
   it("doesn't move a call to a vendor the engine excludes, and pauses for the requested vendor", async () => {
     const t = make();
     t.sample("codex", { utilization: 1, resetAt: iso(T0 + 60 * MIN) });

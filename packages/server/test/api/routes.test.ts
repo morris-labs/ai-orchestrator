@@ -1,6 +1,7 @@
 import path from "node:path";
 import { UpgradeService } from "../../src/setup/upgrade.js";
 import {
+  RUN_ACCOUNTS_CAPABILITY,
   RUN_DERIVED_FLOWS_CAPABILITY,
   RUN_FINDER_TEMPLATE_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
@@ -601,6 +602,70 @@ describe("accounts", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toBe("Convert account links before starting");
+  });
+
+  const startRun = (accounts: object) =>
+    h.server.app.inject({
+      method: "POST",
+      url: `${V1}/runs`,
+      headers: AUTH,
+      payload: { projectId: "example-app-1a2b3c4d", repoPath: "/work/example-app", accounts },
+    });
+
+  /** Marks every account of the fake core as signed in. */
+  async function signInAll(): Promise<void> {
+    for (const v of await h.core.accounts.list()) v.account.signIn = { state: "signed_in" };
+  }
+
+  it("checks a run's own accounts, readies the container, and passes them to the engine", async () => {
+    h.core.settingsValue.accountsMode = "accounts";
+    h.core.settingsValue.accountDefaults = { claude: "claude/work", codex: "codex/personal" };
+    await h.core.accounts.create({ vendor: "codex", name: "work" });
+    await signInAll();
+    const prepared: string[] = [];
+    h.core.accounts.prepare = async ({ vendor, name }) => {
+      prepared.push(`${vendor}/${name ?? "default"}`);
+      return { dir: `/accounts/${vendor}/${name}`, problems: [] };
+    };
+    const res = await startRun({ claude: "claude/work", codex: "codex/work" });
+    expect(res.statusCode).toBe(201);
+    // The run's Codex account, not the default, gets its sign-in copy.
+    expect(prepared).toEqual(["codex/work"]);
+    expect(h.core.calls).toContain("projects.useRunAccounts:claude/work,codex/work");
+    const sent = h.engine.calls.find((c) => c.key === "engine.runs.create");
+    expect((sent?.input.body as { accounts: unknown }).accounts).toEqual({
+      claude: "claude/work",
+      codex: "codex/work",
+    });
+    expect(LINK_CAPABILITIES).toContain(RUN_ACCOUNTS_CAPABILITY);
+  });
+
+  it("refuses a run whose account doesn't exist", async () => {
+    h.core.settingsValue.accountsMode = "accounts";
+    const res = await startRun({ claude: "claude/nobody" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe(
+      'The account claude/nobody doesn\'t exist. List the accounts with "aio accounts list".',
+    );
+    expect(h.engine.calls.some((c) => c.key === "engine.runs.create")).toBe(false);
+  });
+
+  it("refuses a run whose account is signed out, after asking the CLI again", async () => {
+    h.core.settingsValue.accountsMode = "accounts";
+    await h.core.accounts.create({ vendor: "codex", name: "work" });
+    const res = await startRun({ codex: "codex/work" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toBe(
+      'The account codex/work isn\'t signed in. Sign it in with "aio accounts login codex/work", check it with "aio accounts check codex/work", and start the run again.',
+    );
+    expect(h.core.calls).toContain("accounts.check:codex/work");
+    expect(h.engine.calls.some((c) => c.key === "engine.runs.create")).toBe(false);
+  });
+
+  it("refuses a run that names accounts while the host isn't in accounts mode", async () => {
+    const res = await startRun({ claude: "claude/work" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toMatch(/only in accounts mode/);
   });
 
   const call = (method: Case["method"], url: string, body?: object) =>

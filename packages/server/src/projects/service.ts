@@ -20,6 +20,7 @@ import {
   type Platform,
   type Project,
   type ProjectSummary,
+  type RunAccounts,
   type HostOs,
 } from "@aio/contracts";
 import type { z } from "zod";
@@ -668,8 +669,10 @@ export class ProjectService {
   }
 
   /**
-   * The default account folder of each vendor as the container sees it, or
-   * an empty object in `host` mode. A vendor without a default has no entry.
+   * The default account folder of each vendor as the container sees it, and
+   * in `accounts` the folder of every account, for review runs that name
+   * their own. An empty object in `host` mode. A vendor without a default
+   * has no entry.
    */
   accountDirs(): EngineAccountDirs {
     const settings = this.deps.settings.get();
@@ -683,21 +686,36 @@ export class ProjectService {
         this.hostOs,
       );
     }
+    const accounts: Record<string, string> = {};
+    for (const account of this.repos.accounts.list()) {
+      accounts[account.id] = hostToContainer(
+        accountDirFor(this.deps.env, account.vendor, account.name),
+        this.hostOs,
+      );
+    }
+    if (Object.keys(accounts).length > 0) out.accounts = accounts;
     return out;
   }
 
   /**
-   * The account folders one container can use: the current defaults, limited
-   * to what it mounts. A container launched in host mode doesn't mount the
-   * accounts folder, so it stays on its home folders. An account made after
-   * the launch has no `sessions` mount there, so Claude stays on its previous
-   * folder until the container restarts.
+   * The account folders one container can use: the current defaults and
+   * accounts, limited to what it mounts. A container launched in host mode
+   * doesn't mount the accounts folder, so it stays on its home folders. An
+   * account made after the launch has no `sessions` mount there, so Claude
+   * stays on its previous folder until the container restarts, and the
+   * account isn't listed for runs.
    */
   private containerAccountDirs(container: string): EngineAccountDirs {
-    const wanted = this.accountDirs();
+    const all = this.accountDirs();
     const layout = readContainerLayout(this.deps.env, container);
-    if (!layout) return wanted;
+    if (!layout) return all;
     if (!layout.accounts) return {};
+    const { accounts: listed, ...defaults } = all;
+    const mounted = Object.entries(listed ?? {}).filter(
+      ([id, dir]) => !id.startsWith("claude/") || layout.claudeDirs.includes(dir),
+    );
+    const wanted: EngineAccountDirs =
+      mounted.length > 0 ? { ...defaults, accounts: Object.fromEntries(mounted) } : defaults;
     if (wanted.claude === undefined || layout.claudeDirs.includes(wanted.claude)) return wanted;
     this.deps.log?.(
       `${container}: the default Claude account has no mount in this container, so review ` +
@@ -723,6 +741,29 @@ export class ProjectService {
     } catch (err) {
       this.deps.log?.(
         `Couldn't update the account folders for ${container}: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Readies the project container for a review run that names its own
+   * accounts: rewrites its account folders file, so an account added since
+   * the last write is listed, and throws `conflict` for an account the
+   * container can't use, such as a Claude account added after the
+   * container started, which has no `sessions` mount there. The caller
+   * checks that each account exists and is signed in.
+   */
+  useRunAccounts(projectId: string, accounts: RunAccounts): void {
+    const project = this.get(projectId);
+    const container = this.containerName(project);
+    const dirs = this.containerAccountDirs(container);
+    writeAccountDirsFile(this.deps.env, container, dirs);
+    for (const id of Object.values(accounts)) {
+      if (id === undefined || dirs.accounts?.[id] !== undefined) continue;
+      throw new ApiError(
+        "conflict",
+        `The account ${id} has no mount in ${container}, which started before the account was added. Restart the container with "aio project restart ${projectId}", then start the run again.`,
+        { account: id, container },
       );
     }
   }

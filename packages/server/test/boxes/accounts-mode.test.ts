@@ -312,9 +312,68 @@ describe("moving a box between accounts", () => {
 });
 
 describe("engine account folders", () => {
-  function readDirs(h: Harness, container: string): unknown {
-    return JSON.parse(fs.readFileSync(accountDirsFile(h.env, container), "utf8"));
+  function readFile(h: Harness, container: string): Record<string, unknown> {
+    return JSON.parse(fs.readFileSync(accountDirsFile(h.env, container), "utf8")) as Record<
+      string,
+      unknown
+    >;
   }
+
+  /** The default folder of each vendor in the file. */
+  function readDirs(h: Harness, container: string): unknown {
+    const { accounts: _accounts, ...defaults } = readFile(h, container);
+    return defaults;
+  }
+
+  /** The file's list of every account the container can use. */
+  function listed(h: Harness, container: string): unknown {
+    return readFile(h, container).accounts;
+  }
+
+  it("lists every account the container can use, a Claude account only with a mount", async () => {
+    const h = makeHarness({ accounts: false });
+    const store = h.dir(".ai-orchestrator", "transcripts", "claude");
+    const personal = addAccount(h, "claude/personal", store);
+    const work = addAccount(h, "claude/work", store);
+    const codex = addAccount(h, "codex/main");
+    accountsMode(h, { claude: "claude/personal", codex: "codex/main" });
+    const box = await h.core.boxes.create({ targetDir: h.dir("a"), layout: "root" });
+    expect(listed(h, box.container)).toEqual({
+      "claude/personal": personal,
+      "claude/work": work,
+      "codex/main": codex,
+    });
+    // Added after the start: Codex reads the mounted accounts folder, but
+    // a Claude account needs its sessions mount, which only a restart adds.
+    const other = addAccount(h, "codex/other");
+    addAccount(h, "claude/later", store);
+    h.core.projects.syncAccountDirs();
+    expect(listed(h, box.container)).toEqual({
+      "claude/personal": personal,
+      "claude/work": work,
+      "codex/main": codex,
+      "codex/other": other,
+    });
+  });
+
+  it("checks a run's accounts against the container and lists one added since", async () => {
+    const h = makeHarness({ accounts: false });
+    const store = h.dir(".ai-orchestrator", "transcripts", "claude");
+    addAccount(h, "claude/personal", store);
+    addAccount(h, "codex/main", store);
+    accountsMode(h, { claude: "claude/personal", codex: "codex/main" });
+    const box = await h.core.boxes.create({ targetDir: h.dir("a"), layout: "root" });
+    const other = addAccount(h, "codex/other");
+    h.core.projects.useRunAccounts(box.projectId, { codex: "codex/other" });
+    expect((listed(h, box.container) as Record<string, string>)["codex/other"]).toBe(other);
+
+    addAccount(h, "claude/later", store);
+    expect(() =>
+      h.core.projects.useRunAccounts(box.projectId, { claude: "claude/later" }),
+    ).toThrow(
+      `The account claude/later has no mount in ${box.container}, which started before the account was added. Restart the container with "aio project restart ${box.projectId}", then start the run again.`,
+    );
+  });
 
   it("writes each vendor's default folder when the container starts", async () => {
     const h = makeHarness({ accounts: false });
