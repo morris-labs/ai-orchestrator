@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.21.0] - 2026-12-07
+
 ### Added
 
 - A review run can name its own account per vendor, such as a work
