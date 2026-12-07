@@ -106,6 +106,10 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
+- A preflight escalation's summary says that the plan's commands can't
+  run, or failed, before it names them. The Project manager's pointer
+  shortens a summary to 200 characters, so a long command could cut off
+  what went wrong.
 - `scripts/build-image.sh` reads `tar --version` without piping it into
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).

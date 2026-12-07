@@ -49,7 +49,9 @@ describe("the Project manager inbox", () => {
       deliveredAt: null,
       answeredAt: null,
     });
-    expect(item?.pointer).toMatch(/^\[aio-build cart-total I1\] .*can't run\..* Read /);
+    expect(item?.pointer).toMatch(
+      /^\[aio-build cart-total I1\] .*can't run: test command .* Read /,
+    );
     expect(item?.pointer.endsWith(`Read ${file}`)).toBe(true);
     expect(item?.pointer).not.toContain("\n");
     const sent = world.events.ofType("build.inbox");

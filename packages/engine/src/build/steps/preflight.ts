@@ -176,11 +176,14 @@ async function escalateCommands(
   restart = false,
 ): Promise<StepOutcome> {
   const names = failed.map((c) => `${c.kind} command \`${c.command}\``);
+  // The verdict comes before the commands: the inbox shortens a long
+  // summary, and a long command must not cut what went wrong.
+  const commands = failed.length === 1 ? "command" : "commands";
   await ctx.escalate({
     kind: "preflight",
     level: "project_manager",
     taskId: null,
-    summary: `Preflight: ${restart ? "after a container restart, " : ""}the plan's ${names.join(", ")} ${verb}.`,
+    summary: `Preflight: ${restart ? "after a container restart, " : ""}the plan's ${commands} ${verb}: ${names.join(", ")}.`,
     details: [
       ...failed.map((c) =>
         [

@@ -87,6 +87,24 @@ describe("preflight", () => {
       expect(state.tasks[0]).toMatchObject({ status: "pending", attempts: 0 });
     },
   );
+
+  it("says what went wrong before it names a long command, so a shortened pointer keeps it", async () => {
+    const world = await buildWorld();
+    world.script({ claude: [{ match: "Task T1", output: REPORT }] });
+    const plan = cartPlan();
+    const long =
+      `no-such-runner --reporter=spec ${"--include=test/cart.test.mjs ".repeat(8)}`.trim();
+    plan.commands = { ...plan.commands, test: [{ command: long }] };
+
+    await world.start("cart-total", plan);
+    await world.settle("cart-total");
+
+    const [item] = (await world.manager.inbox("cart-total")).items;
+    expect(item?.summary).toMatch(/\.\.\.$/);
+    expect(item?.pointer).toMatch(
+      /^\[aio-build cart-total I1\] .*can't run: test command `no-such-runner/,
+    );
+  });
 });
 
 describe("the setup commands", () => {
