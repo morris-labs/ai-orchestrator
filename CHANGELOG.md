@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-07
+
 ### Added
 
 - The Claude adapter can run read-only review calls as the review user
