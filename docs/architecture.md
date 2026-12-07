@@ -455,6 +455,21 @@ which parts are untested on a real macOS or Windows host:
   is executable only by root and the `aio-trusted` group, which the
   container user belongs to.
 
+  The review user writes only to `/var/lib/aio-review`, a named Docker
+  volume per project container (`aio-review-CONTAINER`), never to a host
+  folder. The volume outlives a container restart and goes when you remove
+  the project. When the image has the review user, the root setup step
+  makes the container's home `0711`, so that user can reach project roots
+  and toolchains, takes the group and other read and write bits off each
+  folder in the home that holds a mount, such as `~/Bin` (`0711`), and makes
+  `~/.ai-orchestrator`, `~/.cache`, `~/.config`, `~/.local`, and `~/.npm`
+  `0700`. These are folders in the container's own layer: the step leaves
+  a link, a mount point, and anything inside a mount as it is, so nothing
+  on the host changes. On an image without the review user, the step
+  changes no mode, and the server logs that review agents run as the
+  container user. A container without the volume shows as stale with
+  `review isolation off -> on` until it restarts.
+
   The server drops the `MKNOD` and `SETFCAP` capabilities, which `sudo`
   doesn't need, so even root that you start with `sudo` can't leave a device
   node or a binary with file capabilities on a mount. A container that a
