@@ -22,7 +22,8 @@
 // - It never runs git there as itself: a planted `.git/config` could run a
 //   command as the engine's user. Git in a review-user clone runs as the
 //   review user.
-import { lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { RUNS_DIR } from "@aio/contracts";
 import { dirname, join, relative, sep } from "node:path";
 import type { ReviewIsolationOptions } from "../adapters/isolation.js";
 import { LAUNCHER_FAILED, reviewRunner, type ReviewRunner } from "../adapters/review-runner.js";
@@ -475,4 +476,83 @@ export async function copyScratchBack(
   };
   await walk(scratch, 0);
   return report;
+}
+
+/** How long a failed run keeps its folder on the review volume for a retry. */
+export const FAILED_RUN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A run folder name on the volume: a run ID, never a hidden or odd name. */
+const RUN_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export interface SweepOptions {
+  runner: ReviewRunner;
+  paths: ReviewPaths;
+  /** The project root, whose `.aio/runs/RUN_ID/state.json` files say each run's status. */
+  projectRoot: string;
+  /** The time to measure ages from, in milliseconds. Default: the clock's. */
+  now?: number;
+  /** How long a failed run keeps its folder. Default: `FAILED_RUN_RETENTION_MS`. */
+  retentionMs?: number;
+  /** Hears each folder the launcher couldn't remove. */
+  onError?: (runId: string, error: string) => void;
+}
+
+/**
+ * Removes the run folders on the review volume that no run can use again,
+ * through the launcher's `cleanup` mode, and returns their run IDs. A run
+ * that finished or was cancelled can't resume, and neither can one without
+ * a record in the project. A failed run can be retried, so its folder stays
+ * until its last change is older than the retention window. A pending,
+ * running, paused, or waiting run keeps its folder. The engine runs this at
+ * startup, before any run resumes. Never rejects.
+ */
+export async function sweepReviewRuns(options: SweepOptions): Promise<string[]> {
+  const now = options.now ?? Date.now();
+  const retention = options.retentionMs ?? FAILED_RUN_RETENTION_MS;
+  const root = runsDir(options.paths);
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const removed: string[] = [];
+  for (const entry of entries) {
+    // A link isn't a run folder; `cleanup` would refuse it anyway.
+    if (!entry.isDirectory() || !RUN_FOLDER.test(entry.name)) continue;
+    const id = entry.name;
+    if (!(await runIsGone(options.projectRoot, id, now, retention))) continue;
+    const result = await options.runner.cleanup(join(root, id));
+    if (result.ok) removed.push(id);
+    else options.onError?.(id, result.error);
+  }
+  return removed;
+}
+
+/** True when run `id` can't use its review volume folder again. */
+async function runIsGone(
+  projectRoot: string,
+  id: string,
+  now: number,
+  retention: number,
+): Promise<boolean> {
+  let state: { status?: unknown; updatedAt?: unknown; finishedAt?: unknown };
+  try {
+    const text = await readFile(join(projectRoot, RUNS_DIR, id, "state.json"), "utf8");
+    state = JSON.parse(text) as typeof state;
+  } catch (error) {
+    // No record: nothing can resume the run. A record that can't be read
+    // or parsed might be mid-write, so the folder stays.
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (state.status === "finished" || state.status === "cancelled") return true;
+  if (state.status !== "failed") return false;
+  const at = Date.parse(
+    typeof state.updatedAt === "string"
+      ? state.updatedAt
+      : typeof state.finishedAt === "string"
+        ? state.finishedAt
+        : "",
+  );
+  return Number.isFinite(at) && now - at > retention;
 }

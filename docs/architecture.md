@@ -858,6 +858,12 @@ works as the container user, as before. The code is in
   folder there; a failed run or one that waits for a decision keeps its
   scratch folders, so a resumed verify stage can rerun their scripts. A
   run that resumes after an engine restart starts by removing its clones.
+  At startup, before any run resumes, the engine removes the volume's run
+  folders that no run can use again: those of finished and cancelled runs,
+  of runs without a record in the project, and of failed runs whose last
+  change is more than 7 days old. A failed run that you retry after that
+  window reruns no script, and its reruns count as not run. Pending,
+  running, paused, and waiting runs keep their folders.
 - **Fallback.** On an image without the launcher, the stage works as the
   container user. When the launcher refuses or belongs to another engine
   build, the verify stage fails before any script runs.
