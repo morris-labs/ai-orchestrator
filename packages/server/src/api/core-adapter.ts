@@ -44,7 +44,12 @@ export function wireHooks(server: ServerCore, services: CoreServices): void {
     engineHealth: (container) => {
       const info = services.engineInfo?.(container) ?? null;
       return info
-        ? { version: info.version, healthy: info.healthy, versionMatches: info.versionMatches }
+        ? {
+            version: info.version,
+            healthy: info.healthy,
+            versionMatches: info.versionMatches,
+            ...(info.reviewIsolation ? { reviewIsolation: info.reviewIsolation } : {}),
+          }
         : { version: null, healthy: false };
     },
   });

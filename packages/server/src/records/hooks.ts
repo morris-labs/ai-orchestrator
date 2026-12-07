@@ -1,7 +1,7 @@
 // What the core asks the server's services for. `createCore()` in
 // `src/core.ts` replaces the defaults with `setHooks()`; the defaults keep the
 // core usable on its own, as in the core tests.
-import type { Listener, ReviewState } from "@aio/contracts";
+import type { Listener, ReviewLauncherProbe, ReviewState } from "@aio/contracts";
 
 export interface EngineHealth {
   /** From the engine's health route; `null` until it answers. */
@@ -13,6 +13,8 @@ export interface EngineHealth {
    * compares `version` with its own expected version.
    */
   versionMatches?: boolean | null;
+  /** The engine's review launcher probe, from its health route. Absent until known. */
+  reviewIsolation?: ReviewLauncherProbe;
 }
 
 /** The TCP broker a container is about to be created with. */

@@ -170,6 +170,10 @@ export class SettingsService {
       if (p.brokerTransport === null || p.brokerTransport === "auto") delete next.brokerTransport;
       else next.brokerTransport = p.brokerTransport;
     }
+    if (p.reviewIsolation !== undefined) {
+      if (p.reviewIsolation === null || p.reviewIsolation === "auto") delete next.reviewIsolation;
+      else next.reviewIsolation = p.reviewIsolation;
+    }
     for (const key of [
       "machineName",
       "linkPort",

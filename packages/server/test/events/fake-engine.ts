@@ -27,6 +27,8 @@ export class FakeEngineServer {
   portCalls = 0;
   /** What the engine itself reports about its version check. */
   versionMatches = true;
+  /** The review launcher's probe that the health route reports, if any. */
+  reviewIsolation: unknown = undefined;
 
   async start(port = 0): Promise<this> {
     this.server = http.createServer((req, res) => {
@@ -42,6 +44,7 @@ export class FakeEngineServer {
             projectRoot: "/work/example-app",
             streamId: this.streamId,
             versionMatches: this.versionMatches,
+            ...(this.reviewIsolation ? { reviewIsolation: this.reviewIsolation } : {}),
           }),
         );
         return;

@@ -225,17 +225,55 @@ describe("ProjectService", () => {
     const r = await h.core.projects.ensureContainer(p.id);
     const read = () =>
       JSON.parse(fs.readFileSync(projectSettingsFile(h.env, r.container), "utf8")) as unknown;
-    expect(read()).toEqual({ policyPath: ".aio/policy.yaml" });
+    expect(read()).toEqual({ policyPath: ".aio/policy.yaml", reviewIsolation: "auto" });
     await h.core.projects.update(p.id, { policyPath: "review/policy.yaml" });
-    expect(read()).toEqual({ policyPath: "review/policy.yaml" });
+    expect(read()).toEqual({ policyPath: "review/policy.yaml", reviewIsolation: "auto" });
     // An absolute host path reaches the engine as the container sees it.
     const custom = path.join(h.dir("policies"), "app.yaml");
     await h.core.projects.update(p.id, { policyPath: custom });
-    expect(read()).toEqual({ policyPath: custom });
+    expect(read()).toEqual({ policyPath: custom, reviewIsolation: "auto" });
     // A container from an older server gets the file when the server reuses it.
     fs.rmSync(projectSettingsFile(h.env, r.container));
     expect((await h.core.projects.ensureContainer(p.id)).created).toBe(false);
-    expect(read()).toEqual({ policyPath: custom });
+    expect(read()).toEqual({ policyPath: custom, reviewIsolation: "auto" });
+  });
+
+  it("gives every engine the reviewIsolation setting at the start and on each change", async () => {
+    const h = makeHarness();
+    h.core.settings.patch({ reviewIsolation: "required" });
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    const r = await h.core.projects.ensureContainer(p.id);
+    const read = () =>
+      (
+        JSON.parse(fs.readFileSync(projectSettingsFile(h.env, r.container), "utf8")) as {
+          reviewIsolation?: string;
+        }
+      ).reviewIsolation;
+    expect(read()).toBe("required");
+    expect(h.core.settings.get().reviewIsolation).toBe("required");
+    h.core.settings.patch({ reviewIsolation: "off" });
+    expect(read()).toBe("off");
+    // `null` goes back to the default, which the engine gets by name.
+    h.core.settings.patch({ reviewIsolation: null });
+    expect(h.core.settings.get().reviewIsolation).toBeUndefined();
+    expect(read()).toBe("auto");
+  });
+
+  it("reports the engine's review launcher probe on the container", async () => {
+    const probe = { kind: "available" as const, reason: "ok", reviewUid: 64900 };
+    const h = makeHarness();
+    h.core.setHooks({
+      engineHealth: () => ({
+        version: "v",
+        healthy: true,
+        versionMatches: true,
+        reviewIsolation: probe,
+      }),
+    });
+    const p = h.core.projects.ensureForRoot(h.dir("app"));
+    await h.core.projects.ensureContainer(p.id);
+    const info = await h.core.projects.containerInfo(p);
+    expect(info.engine?.reviewIsolation).toEqual(probe);
   });
 
   it("runs the root setup step as root, without sudo, and turns sudo off by default", async () => {
