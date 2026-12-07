@@ -6,6 +6,32 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A P3 triage answer must give a verdict for every finding it reads:
+  `confirmed` to select one, and `disproved` with a reason otherwise. When an
+  answer leaves findings out, the engine asks the same session once more for
+  them, then a fresh call with only those still left out, and a notice names
+  any finding that both leave out. Before, a triage call that answered for 6
+  of 22 findings left the other 16 unchecked with no record.
+- A P3 triage call reads at most 8 findings, in calls of even size, instead
+  of every finding that fits the token limit.
+- When a disprover's batch answer has no verdict for a finding, the engine
+  asks the same session once more for the findings it left out, and then
+  checks each one still without a verdict in a call of its own. Before, the
+  finding waited for the next round.
+- The disprover prompt and the script follow-up's prompt tell a disprover to
+  create its script with its file-writing tool, which creates missing
+  folders, and never with a shell redirect, heredoc, or `mkdir`, and to run
+  the script alone in the allowed form, with no `cd` before it and no
+  `; echo $?` after it. Claude Code denies those forms, which cost
+  disprovers denied commands and left one finding unverified.
+- `review-bench` gives script follow-ups, and the triage and batch verify
+  follow-ups, prompt kinds of their own, apart from the first calls. A kind
+  whose prompts share no line has the hash `no-shared-lines` instead of the
+  hash of empty text, so `compare` no longer shows a verify hash of
+  `e3b0c44298fc`.
+
 ## [3.19.0] - 2026-12-06
 
 ### Added
