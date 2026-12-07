@@ -1519,6 +1519,14 @@ A denied command doesn't stop the script: the prompt tells the disprover to
 write the script, or return its text, even when it can't run it, because the
 engine reruns it.
 
+The prompt, and the script follow-up's prompt, also tell the disprover to
+create the script with its file-writing tool, which creates missing folders,
+and to run it alone in the allowed form. Claude Code denies `mkdir`, and a
+redirect or heredoc after `cd` or into a path held in a variable. It also
+denies the run form with `cd` before it or `; echo $?` after it, and no
+allow rule can cover `$?`. The Bash tool reports a nonzero exit status by
+itself.
+
 A Copilot disprover can't write files or run commands in a read-only call,
 so it returns its script's text instead. A setup command that fails before
 the disprovers start leaves their checkouts without dependencies, and the

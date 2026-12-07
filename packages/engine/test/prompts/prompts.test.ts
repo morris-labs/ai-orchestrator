@@ -10,6 +10,7 @@ import {
   finderPrompt,
   fixerPrompt,
   ledgerFollowUpPrompt,
+  scriptFollowUpPrompt,
   sweepPrompt,
   UNTRUSTED_FRAME,
   UNTRUSTED_TEXT_LIMIT,
@@ -284,6 +285,25 @@ describe("disprover prompts' reproduction scripts", () => {
         expect(prompt).toMatch(/allowed even after another command is denied/);
         expect(prompt).toContain("`git -C DIR`");
         expect(prompt).toContain("`script.content`");
+      }
+    }
+  });
+
+  it("tell the disprover to write its script with the file tool and run it alone", () => {
+    for (const baseWorktree of [null, "/base"]) {
+      const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
+      for (const prompt of [
+        disproverPrompt({ ...base, finding }),
+        disproverPrompt({ ...base, finding, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding] }),
+        scriptFollowUpPrompt("/scratch"),
+      ]) {
+        // The shell can't make a folder, and a redirect is often denied.
+        expect(prompt).toMatch(/file-writing tool, such as Write, which creates any missing folder/);
+        expect(prompt).toMatch(/never with the shell: a redirect, a heredoc, or `mkdir`/);
+        // `; echo $?` after the run form, or `cd` before it, is denied.
+        expect(prompt).toMatch(/alone, with no `cd` before it and nothing after it, not even `; echo \$\?`/);
+        expect(prompt).toMatch(/reports the exit status/);
       }
     }
   });
