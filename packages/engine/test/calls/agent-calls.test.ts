@@ -427,3 +427,113 @@ describe("AgentCalls for a caller that isn't a review run", () => {
     expect(codex.calls).toBe(1);
   });
 });
+
+describe("AgentCalls when a vendor can't run a call as the review user", () => {
+  /** An adapter whose every `verify` and `continueReview` call refuses to run outside the review user. */
+  function refusing(vendor: "codex" | "copilot") {
+    const refuse = () => {
+      adapter.calls += 1;
+      return Promise.reject(
+        new AdapterError(vendor, "isolation", `The ${vendor} sign-in expires too soon.`),
+      );
+    };
+    const adapter = { vendor, calls: 0, verify: refuse, continueReview: refuse };
+    return {
+      ...adapter,
+      detectLimit: () => null,
+      get calls() {
+        return adapter.calls;
+      },
+    };
+  }
+  function answeringClaude() {
+    const inner = answering("claude") as unknown as { fix: () => Promise<unknown>; calls: number };
+    return { vendor: "claude", verify: () => inner.fix(), detectLimit: () => null, inner };
+  }
+  const disprover = (repo: string, overrides: Parameters<typeof spec>[1] = {}) =>
+    spec(repo, {
+      role: "disprover",
+      method: "verify",
+      request: { prompt: "Check it.", repoPath: repo, toolPolicy: "read-only" },
+      ...overrides,
+    });
+
+  it("moves the call to Claude and records the move with reason isolation", async () => {
+    const repo = buildSampleRepo();
+    const codex = refusing("codex");
+    const moves: unknown[] = [];
+    const routing = basicRouting({ fallbackOrder: ["codex", "claude"], timeoutMs: 60_000 });
+    const { calls, broker } = makeCaller(
+      { codex, claude: answeringClaude() } as never,
+      undefined,
+      undefined,
+      {
+        routing: {
+          ...routing,
+          // A person assigned the role to Codex: the move must still hold.
+          assigned: (s, vendor) => (s.avoid?.includes("codex") ? vendor : "codex"),
+          moved: (role, from, to, reason, announce) => {
+            moves.push({ role, from, to, reason, announce });
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+
+    const outcome = await calls.call<Answer>(disprover(repo));
+
+    expect(outcome.vendor).toBe("claude");
+    expect(outcome.output).toEqual({ text: "from claude" });
+    expect(codex.calls).toBe(1);
+    expect(moves).toEqual([
+      { role: "disprover", from: "codex", to: "claude", reason: "isolation", announce: true },
+    ]);
+    expect(broker.requests.map((r) => r.vendor)).toEqual(["codex", "claude"]);
+    expect(broker.settled).toHaveLength(2);
+  });
+
+  it("moves a Copilot call the same way", async () => {
+    const repo = buildSampleRepo();
+    const { calls } = makeCaller({
+      copilot: refusing("copilot"),
+      claude: answeringClaude(),
+    } as never);
+
+    const outcome = await calls.call<Answer>(disprover(repo, { vendor: "copilot" }));
+
+    expect(outcome.vendor).toBe("claude");
+  });
+
+  it("fails the call with the reason when Claude can't take it", async () => {
+    const repo = buildSampleRepo();
+    const { calls } = makeCaller({ codex: refusing("codex") } as never, undefined, undefined, {
+      vendors: () => ["codex"],
+    });
+
+    await expect(calls.call<Answer>(disprover(repo))).rejects.toThrow(
+      /can't run as the review user.*sign-in expires too soon/s,
+    );
+  });
+
+  it("fails a continuation instead of moving it: the session belongs to the vendor", async () => {
+    const repo = buildSampleRepo();
+    const claude = answeringClaude();
+    const { calls } = makeCaller({ codex: refusing("codex"), claude } as never);
+
+    await expect(
+      calls.call<Answer>(
+        spec(repo, {
+          role: "reviewer",
+          method: "continueReview",
+          request: {
+            prompt: "More.",
+            repoPath: repo,
+            toolPolicy: "read-only",
+            sessionId: "thread-1",
+          } as never,
+        }),
+      ),
+    ).rejects.toThrow(/sign-in expires too soon/);
+    expect(claude.inner.calls).toBe(0);
+  });
+});

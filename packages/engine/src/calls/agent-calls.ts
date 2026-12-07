@@ -84,6 +84,15 @@ function isMalformedOutput(error: unknown): boolean {
   return (error as { kind?: unknown } | null)?.kind === "output";
 }
 
+/**
+ * The reason of an adapter's refusal to run a call as the review user (an
+ * `AdapterError` of kind `isolation`), or `null` for any other error.
+ */
+function isolationRefusal(error: unknown): string | null {
+  if ((error as { kind?: unknown } | null)?.kind !== "isolation") return null;
+  return (error as Error).message ?? String(error);
+}
+
 /** The usage samples an adapter attached to a failed call. */
 function usageOfError(error: unknown): UsageSample[] {
   const usage = (error as { usage?: unknown } | null)?.usage;
@@ -713,6 +722,10 @@ export class AgentCalls {
     }
 
     let vendor = spec.vendor;
+    // The spec that routing sees: a vendor that refused the call because it
+    // couldn't run it as the review user joins `avoid`, so neither a
+    // person's assignment nor a server redirect sends the call back to it.
+    let route: AgentCallSpec = spec;
     let failures = 0;
     let malformed = false;
     // The limit an earlier call under this key stopped at, such as before an
@@ -722,7 +735,7 @@ export class AgentCalls {
     for (;;) {
       await this.callCheckpoint(spec);
       await host.admit?.(spec);
-      vendor = await this.routeAroundLimits(spec, vendor);
+      vendor = await this.routeAroundLimits(route, vendor);
       if (!this.allowed(vendor)) {
         const only = (host.vendors?.() ?? []).join(", ");
         throw new AgentFailed(
@@ -736,8 +749,8 @@ export class AgentCalls {
         vendor,
         spec.role,
         spec.estimateTokens,
-        spec.avoid,
-        (v) => this.assigned(spec, v),
+        route.avoid,
+        (v) => this.assigned(route, v),
         spec,
       );
       vendor = lease.vendor;
@@ -885,6 +898,12 @@ export class AgentCalls {
             elapsedMs,
           });
           if (outcome === "cancelled") throw new RunCancelled();
+          const refusal = isolationRefusal(error);
+          if (refusal !== null) {
+            route = { ...route, avoid: [...(route.avoid ?? []), vendor] };
+            vendor = await this.isolationFallback(route, vendor, refusal);
+            continue;
+          }
           log?.warn("An agent call failed", {
             runId: host.id,
             agentId,
@@ -991,6 +1010,46 @@ export class AgentCalls {
         }
       }
     }
+  }
+
+  /**
+   * The vendor a call moves to when `from` couldn't run it as the review
+   * user: Claude, which runs every review role isolated. Records the move.
+   * Throws `AgentFailed` for a continuation, whose session belongs to
+   * `from`, and when Claude can't take the call.
+   */
+  private async isolationFallback(
+    route: AgentCallSpec,
+    from: Vendor,
+    reason: string,
+  ): Promise<Vendor> {
+    const role = route.role;
+    const to: Vendor = "claude";
+    const lead = `The ${role} call on ${from} can't run as the review user`;
+    if (route.method === "continueReview") {
+      throw new AgentFailed(
+        role,
+        from,
+        `${lead}, and a continuation can't move to another vendor: ${reason}`,
+      );
+    }
+    if (
+      from === to ||
+      !this.usable(to) ||
+      route.avoid?.includes(to) ||
+      !this.host.routing.canTake(to, role)
+    ) {
+      throw new AgentFailed(role, from, `${lead}, and Claude can't take it: ${reason}`);
+    }
+    this.deps.log?.warn("Moved a call to Claude: its vendor can't run it as the review user", {
+      runId: this.host.id,
+      key: route.key,
+      role,
+      from,
+      reason,
+    });
+    await this.host.routing.moved(role, from, to, "isolation", true);
+    return to;
   }
 
   /** The limit the last earlier call under `key` stopped at, or `null` when none did. */

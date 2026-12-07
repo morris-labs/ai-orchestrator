@@ -8,13 +8,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ReviewRunner, secretValues } from "../../src/adapters/review-runner.js";
 import { tempDir } from "../tmp.js";
-
-/**
- * `RLIMIT_NPROC` counts every process of the real uid, and these tests run
- * the launcher as the test user, so a program that forks needs the most the
- * launcher allows.
- */
-const NPROC = 8192;
+// The launcher runs as the test's user here, whose task count the process
+// cap would see, so these tests run it with a pass-through `prlimit` (see
+// `test/review-run/nproc.ts`).
+import { passThroughPrlimit } from "../review-run/nproc.js";
 
 const FAKE_SUDO = fileURLToPath(new URL("../review-run/fake-sudo.mjs", import.meta.url));
 
@@ -82,7 +79,7 @@ function fixture(opts: FixtureOptions = {}): Fixture {
           claude: fakeCli,
           codex: fakeCli,
           git: "/usr/bin/git",
-          prlimit: "/usr/bin/prlimit",
+          prlimit: passThroughPrlimit(base),
           setpriv: "/usr/bin/setpriv",
         },
       },
@@ -182,7 +179,6 @@ describe("ReviewRunner.call", () => {
       argv: [join(f.base, "fake-cli"), "cat"],
       cwd: f.cwd,
       input: big,
-      nproc: NPROC,
       timeoutMs: 20_000,
     });
     expect(result.stderr).toBe("");
@@ -218,7 +214,6 @@ describe("ReviewRunner.call", () => {
       argv: ["token"],
       cwd: f.cwd,
       secrets: { oauthToken: "tok-0123456789" },
-      nproc: NPROC,
       timeoutMs: 20_000,
     });
     expect(result.stdout.trim()).toBe("14");
@@ -284,7 +279,6 @@ describe("ReviewRunner.call stops", () => {
       kind: "command",
       argv: [join(f.base, "fake-cli"), "slow"],
       cwd: f.cwd,
-      nproc: NPROC,
       timeoutMs: 20_000,
       killGraceMs: 5000,
       signal: controller.signal,
@@ -308,7 +302,6 @@ describe("ReviewRunner.call stops", () => {
       kind: "command",
       argv: [join(f.base, "fake-cli"), "stubborn"],
       cwd: f.cwd,
-      nproc: NPROC,
       timeoutMs: 20_000,
       killGraceMs: 300,
       signal: controller.signal,
@@ -332,7 +325,6 @@ describe("ReviewRunner.call stops", () => {
       kind: "command",
       argv: [join(f.base, "fake-cli"), "stubborn"],
       cwd: f.cwd,
-      nproc: NPROC,
       timeoutMs: 1500,
       killGraceMs: 300,
       onLine: (l) => lines.push(l),
@@ -406,7 +398,6 @@ describe("secret hygiene", () => {
       argv: ["token"],
       cwd: f.cwd,
       secrets: { oauthToken: SECRET },
-      nproc: NPROC,
       timeoutMs: 20_000,
     });
     const calls = f.invocations();

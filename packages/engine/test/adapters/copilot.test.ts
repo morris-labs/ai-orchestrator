@@ -11,6 +11,7 @@ import {
   parseCopilotText,
 } from "../../src/adapters/copilot.js";
 import { parseStructuredText, VendorFindingsOutputSchema } from "../../src/adapters/output.js";
+import type { ReviewRunner } from "../../src/adapters/review-runner.js";
 import type { AdapterError, CliRequest } from "../../src/adapters/types.js";
 import { fixture, fixturePath } from "./helpers.js";
 import { tempDir } from "../tmp.js";
@@ -444,5 +445,54 @@ describe("CopilotAdapter with a confined call", () => {
     expect(() =>
       adapter.buildArgs({ ...base, tools: "confined" }, "/tmp/x/prompt.md", "sid"),
     ).toThrow(/can't confine/);
+  });
+});
+
+describe("CopilotAdapter with review isolation", () => {
+  /** A runner whose probe gives `status`; Copilot never runs a call through it. */
+  const runner = (status: Awaited<ReturnType<ReviewRunner["probe"]>>) =>
+    ({ probe: () => Promise.resolve(status) }) as unknown as ReviewRunner;
+  const available = runner({ available: true, engine: "9.9.9+test", reviewUid: 64900 });
+  const request = { ...base, cwd: tempDir("copilot-isolated-"), timeoutMs: 10_000 };
+
+  it("refuses a review role with an isolation error, which moves it to Claude", async () => {
+    const adapter = new CopilotAdapter({
+      command: "aio-no-such-copilot",
+      reviewIsolation: { runner: available },
+    });
+
+    const error = (await adapter.verify(request).catch((e: unknown) => e)) as AdapterError;
+
+    expect(error.kind).toBe("isolation");
+    expect(error.message).toMatch(/Copilot can't run as the review user/);
+  });
+
+  it("runs the fixer as the engine's user", async () => {
+    const adapter = new CopilotAdapter({
+      command: "aio-no-such-copilot",
+      reviewIsolation: { runner: available },
+    });
+
+    const error = (await adapter
+      .fix({ ...request, tools: "write" })
+      .catch((e: unknown) => e)) as AdapterError;
+
+    // The CLI isn't installed: the call got as far as starting it.
+    expect(error.kind).toBe("unavailable");
+    expect(error.message).toMatch(/could not start/);
+  });
+
+  it("runs a review role as the engine's user on an image without the launcher", async () => {
+    const adapter = new CopilotAdapter({
+      command: "aio-no-such-copilot",
+      reviewIsolation: {
+        runner: runner({ available: false, kind: "missing", reason: "not installed" }),
+      },
+    });
+
+    const error = (await adapter.verify(request).catch((e: unknown) => e)) as AdapterError;
+
+    expect(error.kind).toBe("unavailable");
+    expect(error.message).toMatch(/could not start/);
   });
 });
