@@ -6,6 +6,14 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.23.1] - 2026-12-07
+
+### Fixed
+
+- The `aio` CLI package carries the release version. In 3.23.0, the
+  version step skipped `packages/cli/package.json`, so the CLI kept
+  3.22.1.
+
 ## [3.23.0] - 2026-12-07
 
 ### Added
