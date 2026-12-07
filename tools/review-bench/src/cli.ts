@@ -98,7 +98,8 @@ export const USAGE = `Usage:
       [--stop-after find|verify] [--intent-file FILE] [--finder-template current|checklist]
       [--work-dir DIR] [--aio PATH] [--dry-run] [-- AIO_REVIEW_START_OPTIONS...]
   review-bench run ... --engine
-      [-- --depth D --tier T --verify-floor S --vendor V --finder-template F]
+      [-- --depth D --tier T --verify-floor S --vendor V --finder-template F
+          --thorough-shape lean|full]
       Inside a box: starts the run on the box's engine, without aio or the server.
 
 Cases: t4-pipeline, t4-baseline. A run refuses to start without a budget.

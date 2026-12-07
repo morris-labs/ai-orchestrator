@@ -89,6 +89,7 @@ const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
   "--verify-floor": "verifyFloor",
   "--vendor": "singleVendor",
   "--finder-template": "finderTemplate",
+  "--thorough-shape": "thoroughShape",
 };
 
 /** The repeatable `aio review start` option that names a run's account of one vendor. */
@@ -111,7 +112,8 @@ export interface EngineStartOptions extends StartOptions {
  * without the server: the same bounds as `planStart` (read-only, one round,
  * the case's exact range, and the budget), the run ID, and the statement of
  * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`,
- * `--vendor`, `--finder-template`, `--requirements-inventory`, and the
+ * `--vendor`, `--finder-template`, `--thorough-shape`,
+ * `--requirements-inventory`, and the
  * repeatable `--account VENDOR=NAME`. Throws
  * when the budget names no limit or `extra` holds another option. The engine
  * checks the rest of the request.

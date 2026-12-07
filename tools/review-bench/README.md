@@ -312,9 +312,11 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
 ```
 
 With `--engine`, the options after `--` take only `--depth`, `--tier`,
-`--verify-floor`, `--vendor`, `--finder-template`,
+`--verify-floor`, `--vendor`, `--finder-template`, `--thorough-shape`,
 `--requirements-inventory`, which takes no value, and `--account VENDOR=NAME`,
-once for each vendor. The `--vendor` option gives every role to one vendor, as
+once for each vendor. `--thorough-shape lean` or `--thorough-shape full`
+picks the shape of a `--depth thorough` run, so you can compare the lean
+shape's 1,500-line groups with the full shape's 400-line groups on one case. The `--vendor` option gives every role to one vendor, as
 `aio review start --vendor` does. An `--account` run on the box's engine skips
 the server's checks, so the engine fails the run's first call on an account
 that the container's `account-dirs.json` file doesn't list, or that isn't
