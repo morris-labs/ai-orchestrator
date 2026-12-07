@@ -113,12 +113,15 @@ keeper script, the container's first process, starts it.
   also executes itself again without its credentials in the environment and
   keeps them in memory, so its own `/proc/PID/environ` holds none.
 - `account-dirs.json` names each vendor's default account folder as the
-  container sees it. It lives in a server-owned folder outside the state
+  container sees it, and in `accounts` the folder of every account the
+  container can use, which a review run that names its own account takes
+  its folder from. It lives in a server-owned folder outside the state
   directory, which the container mounts read-only at `/run/aio-config`, so
   code in the container can't redirect a vendor CLI by rewriting the file. The
   server writes it before the container starts, and rewrites it when the
-  account defaults or the accounts mode change and each time it ensures a
-  running container. The engine reads it for every vendor call and sets
+  account defaults or the accounts mode change, each time it ensures a
+  running container, and before a run that names its own accounts starts.
+  The engine reads it for every vendor call and sets
   `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `COPILOT_HOME` from it. A vendor
   without a valid entry uses only its container home folder, and the
   engine logs a warning when the file is missing or an entry isn't valid.

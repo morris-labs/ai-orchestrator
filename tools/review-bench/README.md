@@ -286,8 +286,9 @@ The following options are useful:
   "Finder templates" in `docs/review-pipeline.md`. You can also pass it after
   `--`.
 - Options after `--` go to `aio review start` unchanged, such as `--depth`,
-  `--tier`, `--verify-floor`, `--no-derive-flows`, and
-  `--requirements-inventory`.
+  `--tier`, `--verify-floor`, `--no-derive-flows`,
+  `--requirements-inventory`, and `--account VENDOR=NAME`, which runs a
+  vendor's calls on that account instead of its default.
 
 If the runner can't start `aio`, it says so and exits with status 2. Give the
 path of the command with `--aio PATH`.
@@ -311,10 +312,14 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
 ```
 
 With `--engine`, the options after `--` take only `--depth`, `--tier`,
-`--verify-floor`, `--vendor`, `--finder-template`, and
-`--requirements-inventory`, which takes no value. The `--vendor` option gives
-every role to one vendor, as `aio review start --vendor` does. With `--dry-run`, the runner
-prints the request body without a checkout or a run.
+`--verify-floor`, `--vendor`, `--finder-template`,
+`--requirements-inventory`, which takes no value, and `--account VENDOR=NAME`,
+once for each vendor. The `--vendor` option gives every role to one vendor, as
+`aio review start --vendor` does. An `--account` run on the box's engine skips
+the server's checks, so the engine fails the run's first call on an account
+that the container's `account-dirs.json` file doesn't list, or that isn't
+signed in. Result records note the accounts a run asked for. With
+`--dry-run`, the runner prints the request body without a checkout or a run.
 
 When the run finishes, score it:
 

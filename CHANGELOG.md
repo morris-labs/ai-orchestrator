@@ -6,6 +6,37 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A review run can name its own account per vendor, such as a work
+  account, instead of each vendor's default. `aio review start` takes
+  `--account VENDOR=NAME` (or `VENDOR/NAME`), once for each vendor, and the
+  Review app's launcher has an account picker for each vendor with the
+  default selected. The run request's `accounts` field holds the choice,
+  and the run view and the coverage statement name it. Every call of the
+  run on that vendor uses the account, follow-ups, fallbacks, and resumes
+  included. Before the run starts, the server checks that the host uses
+  account folders and that each account exists and is signed in, asking
+  the CLI again for an account recorded as signed out, and refuses a
+  Claude account that the project container has no mount for, with the
+  restart command. The server lists the `runs.accounts.v1` capability, and
+  the CLI and the app refuse a chosen account for a server that doesn't.
+- `review-bench run --engine` takes `--account VENDOR=NAME` after `--`,
+  and result records note the accounts a run asked for.
+
+### Changed
+
+- Each container's `account-dirs.json` file lists the folder of every
+  account the container can use, beside each vendor's default. The engine
+  takes a named account's folder only from this list and fails a call
+  whose account isn't in it instead of falling back to the default.
+- Claude usage samples from an account folder carry the account id, such
+  as `claude/work`, instead of the signed-in email, so a run on another
+  account no longer counts against the default account.
+- The usage scheduler checks a lease against the ceiling of the run's
+  account of each vendor; another account of the vendor over its ceiling
+  no longer holds the run back.
+
 ## [3.20.0] - 2026-12-07
 
 ### Added

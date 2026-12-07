@@ -532,6 +532,54 @@ from the next call that starts a session, within what the container mounts.
 Host vendor folders aren't mounted. For more information, see
 [Accounts](accounts.md).
 
+### Choose a run's accounts
+
+To run a review under an account other than a vendor's default, such as a
+work account, name the account when the run starts. Pass `--account
+VENDOR=NAME` to `aio review start`, once for each vendor you choose:
+
+```bash
+aio review start --box BOX_ID --account claude=work --account codex=work
+
+```
+
+Replace the following:
+
+- `BOX_ID`: the box whose branch the run reviews.
+
+`VENDOR/NAME`, such as `claude/work`, works too. In the Review app, choose
+an account in the **Accounts** section of the launcher; each vendor's
+default account is selected, and a vendor you leave on its default keeps
+following the default as before.
+
+Every call of the run on that vendor uses the account: reviewers,
+continuations, disprovers, the confirmer, the fixer, the sweep, and calls
+that a usage limit moves from another vendor. A resumed run keeps its
+accounts, and a continued session stays in the account folder that holds
+it. Usage samples carry the account's id, such as `claude/work`, and the
+server checks each lease against that account's ceiling, not the ceilings
+of the vendor's other accounts. The run view and the coverage statement
+name the accounts a run asked for.
+
+Before the run starts, the server checks each account it names:
+
+- The host must use account folders (`aio accounts mode accounts`).
+- The account must exist. `aio accounts list` lists them.
+- The account must be signed in. For an account recorded as signed out,
+  the server asks the vendor's CLI again first. To sign one in, run the
+  command that `aio accounts login VENDOR/NAME` prints, then
+  `aio accounts check VENDOR/NAME`.
+- A Claude account needs a `sessions` mount in the project container, which
+  a container gets only for the accounts that exist when it starts. For an
+  account added later, restart the container with
+  `aio project restart PROJECT_ID` when no box is running.
+
+The engine takes a named account's folder only from the server's list in
+`account-dirs.json`, never from the request, and fails a call whose account
+isn't listed instead of falling back to the default. The option needs a
+server that lists the `runs.accounts.v1` capability; `aio review start`
+refuses `--account` for an older one.
+
 ## Usage ceilings
 
 Usage belongs to an account, not a container, so the server keeps one
