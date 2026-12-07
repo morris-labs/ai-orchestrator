@@ -817,6 +817,56 @@ token that expires within the margin, that `bypassPermissions` starts
 without a prompt in a fresh folder, and that `session-usage` reads a real
 transcript.
 
+### The verify stage as the review user
+
+With the engine's `reviewIsolation` option on and the launcher's probe
+answering, the verify stage runs untrusted code as the review user. The
+`reviewIsolation` setting will turn the option on; without it, the stage
+works as the container user, as before. The code is in
+`packages/engine/src/verify/review-user.ts`.
+
+- **Scratch folders.** A disprover's scratch folder is
+  `/var/lib/aio-review/runs/RUN_ID/scratch/NAME`, where `NAME` is the
+  finding's ID or `batch-KEY` for a batch. A `command` call of
+  `/bin/mkdir` makes it, and the disprover prompt, the follow-up prompt,
+  and the allowed script commands name that path.
+- **Script and prepared checkouts.** The launcher's `clone` mode makes them
+  under `/var/lib/aio-review/runs/RUN_ID/checkouts/NAME` from the
+  repository's common Git folder, and `cleanup` removes them. A clone that
+  fails is an environment failure, so the script's rerun counts as not run.
+  The read-only checkouts that reviewers and disprovers read, `aio-tip-*`
+  and `aio-base-*`, stay the container user's.
+- **Setup commands and scripts.** The policy's `setup` commands run through
+  `/bin/sh -c`, and reproduction scripts run directly, as `command` calls
+  in the clone, with an `RLIMIT_NPROC` of 4096. The review user lists and
+  links the dependency folders in its clones; the listing reads the
+  repository's `info/exclude` file, which a clone lacks. A test command
+  that a disprover runs runs in the disprover's own call.
+- **Copies into the run record.** After a finding's scripts run, the engine
+  copies its scratch folder into `.aio/runs/RUN_ID/scratch/NAME`. It reads
+  only regular files that the review user owns, opens each with
+  `O_NOFOLLOW` after checking that its real path stays in the scratch
+  folder, and writes the copies mode `0644`. It leaves out links, FIFOs,
+  and files past the limits (1 MiB a file, 200 files, 8 MiB in all), and
+  logs what it left out.
+- **Rules.** The engine never writes into a review-user folder: a script
+  text that the disprover returned is written by a `command` call. It never
+  runs Git there as itself, since a planted `.git/config` file could run a
+  command as the container user.
+- **Cleanup.** When a run stops, the engine removes its clones on the
+  volume. When the run finishes or is cancelled, it removes the run's whole
+  folder there; a failed run or one that waits for a decision keeps its
+  scratch folders, so a resumed verify stage can rerun their scripts. A
+  run that resumes after an engine restart starts by removing its clones.
+- **Fallback.** On an image without the launcher, the stage works as the
+  container user. When the launcher refuses or belongs to another engine
+  build, the verify stage fails before any script runs.
+
+These need a built image to check: `clone` against a repository that the
+container user owns (git's ownership check), setup commands that install
+packages with the review user's empty caches, and the copy into the run
+record from a volume that the container user can read but not write.
+
 ## Repository layout
 
 The repository is a pnpm workspace:

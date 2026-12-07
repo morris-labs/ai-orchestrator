@@ -11,7 +11,8 @@
 //   groups.json           the file groups of the latest round
 //   rounds.json           RoundSummary for each finished round
 //   rounds/<n>/<stage>.json   one file per stage output in round n
-//   scratch/<finding id>/     disprover reproduction scripts
+//   scratch/<finding id>/     disprover reproduction scripts, or with review
+//                             isolation, copies of the review user's scratch folder
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
