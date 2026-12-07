@@ -403,6 +403,15 @@ class WorkflowTest(unittest.TestCase):
 
 class ImageTest(unittest.TestCase):
 
+    def test_review_call_leftover_check_can_pass(self):
+        # `ls -A` on two folders prints a header for each, so its output is
+        # never empty and the build's leftover check always failed.
+        text = DOCKERFILE.read_text()
+        self.assertNotRegex(text, r"ls -A /var/lib/aio-review/calls /var/lib/aio-review/tmp")
+        self.assertIn(
+            "find /var/lib/aio-review/calls /var/lib/aio-review/tmp -mindepth 1 -print -quit", text
+        )
+
     def test_review_check_tests_access_with_the_kernel(self):
         # The uutils test in Ubuntu 26.04 ignores supplementary groups, so a
         # permission test run as another user must use the shell's builtin,

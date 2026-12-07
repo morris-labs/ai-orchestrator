@@ -13,6 +13,10 @@ section's heading must have the form `## [X.Y.Z]`.
   the uutils version that ignores supplementary groups, and the container
   user reaches the setuid programs only through the `aio-trusted` group. The
   check now uses the shell's own test, which asks the kernel.
+- The image build no longer fails with "the review launcher's call check
+  left files in /var/lib/aio-review" when the folders are empty. The check
+  read `ls -A` on two folders, which prints a header for each. It now uses
+  `find`, and on a real failure it lists the files left behind.
 
 ## [3.25.0] - 2026-12-07
 
