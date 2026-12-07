@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The Claude adapter can run read-only review calls as the review user
+  through the review runner. The `reviewIsolation` adapter option turns it
+  on and is off by default, so nothing changes until the
+  `reviewIsolation` setting arrives. Such a call gets
+  `--permission-mode bypassPermissions` and no tool lists, since the
+  review user's uid replaces them, and no MCP server, under a process cap
+  of 4096 tasks for the review uid. Fixers, confined calls, and calls with
+  the team chat bus stay as the container user. The engine reads the
+  account's access token, refreshes the account first when the token
+  would expire during the call, and hands only the access token to the
+  launcher; a `claude setup-token` token per account from the broker,
+  `CLAUDE_CODE_OAUTH_TOKEN_NAME`, is the fallback. A call whose folder
+  isn't an account's fails instead of guessing the account, and an image
+  whose launcher fails refuses the call instead of running it as the
+  container user. A session resumes as the user and on the account it
+  started with, and a resumed review user's session counts its tokens
+  through the launcher's `session-usage` mode. For details, see "Claude
+  calls as the review user" in `docs/architecture.md`.
+
+### Fixed
+
+- The account id that an adapter gives a launcher for a resumed session
+  is the account whose folder holds the session, not the account the
+  request names.
+
 ## [3.23.2] - 2026-12-07
 
 ### Fixed

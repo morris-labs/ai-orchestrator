@@ -1,7 +1,14 @@
 // The Claude adapter: `claude -p` with `--output-format stream-json`. Flags
 // and output shapes follow the Claude Code headless documentation, checked
 // against Claude Code 2.1.310.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageSample, UsageWindow } from "@aio/contracts";
@@ -16,9 +23,12 @@ import {
   type CliAdapterOptions,
 } from "./base.js";
 import { parseStructured, parseStructuredText } from "./output.js";
+import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
+import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
 import { credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
-import { runProcess } from "./process.js";
+import { isAllowedEnvName, type CallSecrets } from "../review-run/request.js";
+import { runProcess, type ProcessResult } from "./process.js";
 import {
   AdapterError,
   teamToolNames,
@@ -222,7 +232,42 @@ export interface ClaudeAdapterOptions extends CliAdapterOptions {
    * `--no-session-persistence`, so a test leaves no transcript behind.
    */
   persistSessions?: boolean;
+  /**
+   * Run read-only calls without the team chat bus as the review user,
+   * through the review runner, when the image has it. Off by default; the
+   * `reviewIsolation` setting will turn it on. Calls stay as the container
+   * user when the image has no review launcher, and fail when it has one
+   * that doesn't work. A resumed session keeps the user it started as.
+   */
+  reviewIsolation?: boolean;
+  /** The review runner. Default: the engine's, from `reviewRunner()`. */
+  reviewRunner?: ReviewRunner;
+  /** Where calls as the review user get their access token. Default: a source of its own. */
+  tokenSource?: ClaudeTokenSource;
 }
+
+/**
+ * The `settings.json` that the launcher writes in the review user's folder
+ * of each account. Claude Code 2.1.316 asks to accept the bypass
+ * permissions mode once per folder unless this setting is on.
+ */
+export const CLAUDE_REVIEW_SETTINGS = { skipDangerousModePermissionPrompt: true };
+
+/**
+ * The `RLIMIT_NPROC` of a Claude call as the review user. The kernel counts
+ * every task, threads included, of the review uid across the host, so the
+ * cap must hold every concurrent review call of every project container,
+ * not one call. One `claude -p` call runs about 35 threads (an interactive
+ * Claude Code 2.1 process shows 34), plus its tool processes: shells, git,
+ * and ripgrep, which starts a thread per CPU. That is 60 to 100 tasks at
+ * its peak on a 20-CPU host, so 4096 fits about 40 concurrent calls and
+ * still stops a fork bomb well short of the host's limit. The launcher's
+ * default of 512 would fit about five.
+ */
+export const CLAUDE_REVIEW_NPROC = 4096;
+
+/** How a call runs: as the container user, or as the review user on one account. */
+type CallUser = { isolated: false } | { isolated: true; account: string };
 
 /** What the adapter learned from one stream. */
 export interface ClaudeStreamSummary {
@@ -255,10 +300,18 @@ export class ClaudeAdapter extends CliAdapter {
   private readonly claudeOptions: ClaudeAdapterOptions;
   /** The running total of each session this adapter called, by session ID. */
   private readonly sessionTotals = new Map<string, Required<TokenCounts>>();
+  /** Whether each session this adapter saw runs as the review user, by session ID. */
+  private readonly sessionUsers = new Map<string, boolean>();
+  private readonly tokens: ClaudeTokenSource;
 
   constructor(options: ClaudeAdapterOptions = {}) {
     super(options);
     this.claudeOptions = options;
+    this.tokens = options.tokenSource ?? new ClaudeTokenSource();
+  }
+
+  private runner(): ReviewRunner {
+    return this.claudeOptions.reviewRunner ?? engineReviewRunner();
   }
 
   /**
@@ -289,6 +342,7 @@ export class ClaudeAdapter extends CliAdapter {
     req: CliRequest<unknown>,
     credentials: Record<string, string> = {},
     files: ClaudeCallFiles = {},
+    mode: { isolated?: boolean } = {},
   ): string[] {
     const args = ["-p", "--output-format", "stream-json", "--verbose"];
     const bare =
@@ -305,6 +359,15 @@ export class ClaudeAdapter extends CliAdapter {
     // A confined call reads nothing outside its working folder.
     if (req.tools !== "confined") for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
     args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
+    if (mode.isolated) {
+      // The review user's uid is the boundary: it can't write the checkout
+      // or reach the container user's secrets, so the call gets no tool
+      // lists. It never gets the team chat bus, whose socket refuses that
+      // uid, or any MCP server: with bypassPermissions, an account's
+      // claude.ai connectors would run without a check.
+      args.push("--strict-mcp-config", "--permission-mode", "bypassPermissions");
+      return args;
+    }
     // The bus comes from the config file only: `--strict-mcp-config` keeps
     // out every other MCP server, and the token stays off the command line.
     const team =
@@ -359,37 +422,50 @@ export class ClaudeAdapter extends CliAdapter {
   protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
     // A resumed session's `modelUsage` covers the whole session, so the
     // adapter needs the total from before this call to record the turn alone.
-    const before = req.sessionId ? this.totalBefore(req.sessionId, req) : undefined;
+    const user = await this.userFor(req);
+    const before = req.sessionId ? await this.totalBefore(req.sessionId, req, user) : undefined;
     const parser = new ClaudeStreamParser(this.accountFor(req), this.ceiling);
     const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
-    // The bus's config holds the agent's token, so it goes in a file only
-    // this user can read, removed when the call ends.
-    const dir = req.team ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
-    let result;
-    try {
-      const files: ClaudeCallFiles = {};
-      if (dir && req.team) {
-        files.mcpConfig = join(dir, "mcp.json");
-        writeFileSync(files.mcpConfig, JSON.stringify(claudeMcpConfig(req.team)), { mode: 0o600 });
+    const onLine = (line: string) => {
+      for (const sample of parser.push(line)) req.onUsage?.(sample);
+    };
+    let result: ProcessResult;
+    let launcherError: string | null = null;
+    if (user.isolated) {
+      const isolated = await this.runIsolated(req, credentials, user.account, onLine);
+      result = isolated;
+      launcherError = isolated.launcherError;
+    } else {
+      // The bus's config holds the agent's token, so it goes in a file only
+      // this user can read, removed when the call ends.
+      const dir = req.team ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
+      try {
+        const files: ClaudeCallFiles = {};
+        if (dir && req.team) {
+          files.mcpConfig = join(dir, "mcp.json");
+          writeFileSync(files.mcpConfig, JSON.stringify(claudeMcpConfig(req.team)), {
+            mode: 0o600,
+          });
+        }
+        result = await runProcess({
+          command: this.command,
+          args: this.buildArgs(req, credentials, files),
+          credentials,
+          cwd: req.cwd,
+          input: req.prompt,
+          env: this.envFor(req),
+          envProfile: `vendor:${this.vendor}`,
+          timeoutMs: req.timeoutMs,
+          signal: req.signal,
+          onLine,
+        });
+      } finally {
+        if (dir) rmSync(dir, { recursive: true, force: true });
       }
-      result = await runProcess({
-        command: this.command,
-        args: this.buildArgs(req, credentials, files),
-        credentials,
-        cwd: req.cwd,
-        input: req.prompt,
-        env: this.envFor(req),
-        envProfile: `vendor:${this.vendor}`,
-        timeoutMs: req.timeoutMs,
-        signal: req.signal,
-        onLine: (line) => {
-          for (const sample of parser.push(line)) req.onUsage?.(sample);
-        },
-      });
-    } finally {
-      if (dir) rmSync(dir, { recursive: true, force: true });
     }
     const summary = parser.summary();
+    const session = summary.sessionId ?? req.sessionId;
+    if (session) this.noteSessionUser(session, user.isolated);
     // A failed call spent tokens too, so the error carries what it spent.
     const spent = (error: unknown): unknown => {
       if (error instanceof AdapterError)
@@ -398,6 +474,16 @@ export class ClaudeAdapter extends CliAdapter {
     };
     const failure = this.processFailure(result, req);
     if (failure) throw spent(failure);
+    if (launcherError !== null) {
+      throw spent(
+        new AdapterError(
+          "claude",
+          "unavailable",
+          `The review launcher didn't run the Claude call: ${launcherError}`,
+          { exitCode: result.exitCode, raw: result.stdout },
+        ),
+      );
+    }
     let out: CliResult<T>;
     try {
       out = this.interpret(
@@ -445,11 +531,140 @@ export class ClaudeAdapter extends CliAdapter {
    * this adapter last saw, or, after an engine restart, the total of the
    * session's transcript in the call's config folder.
    */
-  private totalBefore(id: string, req: CliRequest<unknown>): Required<TokenCounts> | undefined {
+  private async totalBefore(
+    id: string,
+    req: CliRequest<unknown>,
+    user: CallUser,
+  ): Promise<Required<TokenCounts> | undefined> {
     const known = this.sessionTotals.get(id);
     if (known) return known;
-    const projects = join(this.configDir(req) ?? join(homedir(), ".claude"), "projects");
-    return claudeTranscriptTotals(sessionTranscriptFiles(projects, id));
+    if (user.isolated) {
+      // The review user's transcripts are mode 0600: only the launcher reads them.
+      const usage = await this.runner().sessionUsage(user.account, id);
+      return usage.ok ? claudeUsageTotals(usage.lines) : undefined;
+    }
+    return claudeTranscriptTotals(sessionTranscriptFiles(this.projectsDir(req), id));
+  }
+
+  /** The `projects` folder of the container user's Claude folder for a call. */
+  private projectsDir(req: CliRequest<unknown>): string {
+    return join(this.configDir(req) ?? join(homedir(), ".claude"), "projects");
+  }
+
+  /** Records which user session `id` runs as, so a resume keeps it. */
+  private noteSessionUser(id: string, isolated: boolean): void {
+    this.sessionUsers.delete(id);
+    this.sessionUsers.set(id, isolated);
+    if (this.sessionUsers.size > MAX_SESSION_TOTALS) {
+      const oldest = this.sessionUsers.keys().next().value;
+      if (oldest !== undefined) this.sessionUsers.delete(oldest);
+    }
+  }
+
+  /**
+   * Which user runs a call. A resumed session keeps the user it started
+   * as. Otherwise, with `reviewIsolation` on, a read-only call without the
+   * team chat bus runs as the review user when the launcher works, as the
+   * container user on an image without the launcher, and not at all when
+   * the image has a launcher that fails: review calls must not fall back
+   * to the container user there. After an engine restart, a session whose
+   * transcript is in the container user's account folder started as that
+   * user. Fixers, confined calls, and calls with the bus always run as the
+   * container user: they write folders the review user can't write, must
+   * not read folders that the review user can read, or talk to a socket
+   * that refuses the review user.
+   */
+  private async userFor(req: CliRequest<unknown>): Promise<CallUser> {
+    const id = req.sessionId;
+    const pinned = id !== undefined ? this.sessionUsers.get(id) : undefined;
+    if (pinned === false) return { isolated: false };
+    if (pinned === undefined) {
+      const eligible = req.tools === "read-only" && req.team === undefined;
+      if (!this.claudeOptions.reviewIsolation || !eligible) return { isolated: false };
+    }
+    const status = await this.runner().probe();
+    if (!status.available) {
+      if (pinned === undefined && (status.kind === "off" || status.kind === "missing")) {
+        return { isolated: false };
+      }
+      throw new AdapterError(
+        "claude",
+        "unavailable",
+        pinned
+          ? `Session ${String(id)} runs as the review user, which can't run calls now: ${status.reason}`
+          : `Review calls on this image run as the review user, which can't run calls now: ${status.reason}`,
+      );
+    }
+    if (pinned === undefined && id !== undefined) {
+      if (sessionTranscriptFiles(this.projectsDir(req), id).length > 0) return { isolated: false };
+    }
+    const account = this.accountIdFor(req);
+    if (account === undefined || !account.startsWith("claude/")) {
+      throw new AdapterError(
+        "claude",
+        "auth",
+        "A Claude call as the review user needs an account, but this call's folder isn't an account's. Switch to account folders with \"aio accounts mode accounts\", or turn review isolation off.",
+      );
+    }
+    return { isolated: true, account: account.slice("claude/".length) };
+  }
+
+  /**
+   * Runs one call as the review user through the review runner. The
+   * credential is a broker API key when there is one, else the account's
+   * access token (see `claude-token.ts`); it travels only in the
+   * launcher's request.
+   */
+  private async runIsolated(
+    req: CliRequest<unknown>,
+    credentials: Record<string, string>,
+    account: string,
+    onLine: (line: string) => void,
+  ) {
+    const env = childEnv(`vendor:${this.vendor}`, { ...credentials, ...this.envFor(req) });
+    const apiKey = env.ANTHROPIC_API_KEY;
+    let secrets: CallSecrets;
+    if (apiKey) {
+      secrets = { apiKey };
+    } else {
+      const dir = req.accountFolder;
+      if (dir === undefined) {
+        throw new AdapterError(
+          "claude",
+          "auth",
+          `The Claude account claude/${account} has no folder in this container.`,
+        );
+      }
+      const setupToken = credentials[setupTokenName(account)];
+      secrets = {
+        oauthToken: await this.tokens.accessToken({
+          dir,
+          account,
+          callMs: req.timeoutMs,
+          ...(setupToken ? { setupToken } : {}),
+        }),
+      };
+    }
+    // The launcher refuses a request with a variable outside its allowlist,
+    // so only those go.
+    const allowed: Record<string, string> = {};
+    for (const [name, value] of Object.entries(env)) {
+      if (value !== undefined && isAllowedEnvName(name, "claude")) allowed[name] = value;
+    }
+    return this.runner().call({
+      kind: "claude",
+      argv: this.buildArgs(req, credentials, {}, { isolated: true }),
+      cwd: realPath(req.cwd),
+      account,
+      env: allowed,
+      secrets,
+      vendorFiles: { "settings.json": `${JSON.stringify(CLAUDE_REVIEW_SETTINGS, null, 2)}\n` },
+      input: req.prompt,
+      nproc: CLAUDE_REVIEW_NPROC,
+      timeoutMs: req.timeoutMs,
+      ...(req.signal ? { signal: req.signal } : {}),
+      onLine,
+    });
   }
 
   /** Builds the result or the error from a finished stream. Exposed for fixture tests. */
@@ -820,27 +1035,45 @@ export function sessionTranscriptFiles(projects: string, id: string): string[] {
 export function claudeTranscriptTotals(
   files: readonly string[],
 ): Required<TokenCounts> | undefined {
-  const responses = new Map<string, Required<TokenCounts>>();
+  const lines: string[] = [];
   for (const file of files) {
-    let text: string;
     try {
-      text = readFileSync(file, "utf8");
+      lines.push(...readFileSync(file, "utf8").split("\n"));
     } catch {
       continue;
     }
-    for (const line of text.split("\n")) {
-      if (!line.includes('"usage"')) continue;
-      let entry: Record<string, unknown>;
-      try {
-        entry = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      const message = entry.message as Record<string, unknown> | undefined;
-      if (entry.type === "assistant" && message) noteResponse(responses, message);
+  }
+  return claudeUsageTotals(lines);
+}
+
+/**
+ * The tokens that transcript `lines` record, each model response counted
+ * once by its message ID, or `undefined` when they record none. Takes the
+ * lines of transcript files or the launcher's `session-usage` lines.
+ */
+export function claudeUsageTotals(lines: Iterable<string>): Required<TokenCounts> | undefined {
+  const responses = new Map<string, Required<TokenCounts>>();
+  for (const line of lines) {
+    if (!line.includes('"usage"')) continue;
+    let entry: Record<string, unknown>;
+    try {
+      entry = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
     }
+    const message = entry.message as Record<string, unknown> | undefined;
+    if (entry.type === "assistant" && message) noteResponse(responses, message);
   }
   return responses.size === 0 ? undefined : sumCounts(responses.values());
+}
+
+/** `path` with every link resolved, or `path` itself when it can't be resolved. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /**

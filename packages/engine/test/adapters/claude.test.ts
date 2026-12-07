@@ -471,6 +471,91 @@ describe("ClaudeAdapter.buildArgs", () => {
     );
   });
 
+  it("builds the same read-only review for the container user and the review user, but the tool lists", () => {
+    const request = req(VendorFindingsOutputSchema, {
+      cwd: "/tmp/aio-1000/aio-tip-r1",
+      addDirs: ["/tmp/aio-1000/aio-base-r1"],
+      model: "opus",
+      effort: "high",
+      maxTurns: 40,
+      sessionId: "S-1",
+    });
+    const schema = JSON.stringify(
+      JSON.parse(adapter.buildArgs(request).find((a) => a.startsWith("{")) ?? "{}"),
+    );
+    expect(adapter.buildArgs(request, {}, {}, { isolated: true })).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      "opus",
+      "--effort",
+      "high",
+      "--max-turns",
+      "40",
+      "--resume",
+      "S-1",
+      "--add-dir",
+      "/tmp/aio-1000/aio-base-r1",
+      "--json-schema",
+      schema,
+      "--strict-mcp-config",
+      "--permission-mode",
+      "bypassPermissions",
+    ]);
+    const shared = adapter.buildArgs(request);
+    expect(shared.slice(0, shared.indexOf("--tools"))).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      "opus",
+      "--effort",
+      "high",
+      "--max-turns",
+      "40",
+      "--resume",
+      "S-1",
+      "--add-dir",
+      "/tmp/aio-1000/aio-base-r1",
+      "--json-schema",
+      schema,
+      "--strict-mcp-config",
+    ]);
+    expect(shared[shared.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  });
+
+  it("gives an isolated call no tool lists, even with a scratch folder and shell commands", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), {
+        scratchDir: "/var/lib/aio-review/runs/r1/scratch/F-1",
+        shellCommands: ["node /var/lib/aio-review/runs/r1/scratch/F-1/*"],
+        readDirs: ["/opt/deps"],
+      }),
+      {},
+      {},
+      { isolated: true },
+    );
+    for (const flag of ["--tools", "--allowedTools", "--disallowedTools", "--permission-prompts"]) {
+      expect(args).not.toContain(flag);
+    }
+    expect(args.slice(-2)).toEqual(["--permission-mode", "bypassPermissions"]);
+  });
+
+  it("adds --bare to an isolated call that carries an API key", () => {
+    const brokered = new ClaudeAdapter({ account: "user@example.com" });
+    const args = brokered.buildArgs(
+      req(z.object({})),
+      { ANTHROPIC_API_KEY: "SYNTHETIC_key" },
+      {},
+      { isolated: true },
+    );
+    expect(args).toContain("--bare");
+    expect(args.join(" ")).not.toContain("SYNTHETIC_key");
+  });
+
   it("turns session persistence off only when asked", () => {
     expect(adapter.buildArgs(req(z.object({})))).not.toContain("--no-session-persistence");
     expect(new ClaudeAdapter({ persistSessions: false }).buildArgs(req(z.object({})))).toContain(
