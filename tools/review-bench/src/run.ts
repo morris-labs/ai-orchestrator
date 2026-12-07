@@ -1,5 +1,10 @@
 // Plans a bounded benchmark review run of one case through `aio review start`.
-import type { FinderTemplate, RunBudget, RunStopAfter } from "@aio/contracts";
+import {
+  runAccountsFromFlags,
+  type FinderTemplate,
+  type RunBudget,
+  type RunStopAfter,
+} from "@aio/contracts";
 import { TIP_BRANCH, type CaseDef } from "./bundle.js";
 
 export interface StartOptions {
@@ -86,6 +91,9 @@ const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
   "--finder-template": "finderTemplate",
 };
 
+/** The repeatable `aio review start` option that names a run's account of one vendor. */
+const ACCOUNT_OPTION = "--account";
+
 /** The `aio review start` flags with no value that an engine start takes, and the request field each turns on. */
 const ENGINE_FLAGS: Readonly<Record<string, string>> = {
   "--requirements-inventory": "requirementsInventory",
@@ -103,7 +111,8 @@ export interface EngineStartOptions extends StartOptions {
  * without the server: the same bounds as `planStart` (read-only, one round,
  * the case's exact range, and the budget), the run ID, and the statement of
  * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`,
- * `--vendor`, `--finder-template`, and `--requirements-inventory`. Throws
+ * `--vendor`, `--finder-template`, `--requirements-inventory`, and the
+ * repeatable `--account VENDOR=NAME`. Throws
  * when the budget names no limit or `extra` holds another option. The engine
  * checks the rest of the request.
  */
@@ -111,6 +120,7 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
   planStart({ ...o, extra: [] });
   const options: Record<string, string> = {};
   const flags: Record<string, true> = {};
+  const accountValues: string[] = [];
   const extra = [...(o.extra ?? [])];
   while (extra.length > 0) {
     const arg = extra.shift() as string;
@@ -124,9 +134,9 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
       flags[on] = true;
       continue;
     }
-    const field = ENGINE_OPTIONS[flag];
+    const field = flag === ACCOUNT_OPTION ? ACCOUNT_OPTION : ENGINE_OPTIONS[flag];
     if (!field) {
-      const known = [...Object.keys(ENGINE_OPTIONS), ...Object.keys(ENGINE_FLAGS)];
+      const known = [...Object.keys(ENGINE_OPTIONS), ...Object.keys(ENGINE_FLAGS), ACCOUNT_OPTION];
       throw new Error(
         `With --engine, the extra options take only ${known.join(", ")}; ${flag} isn't one.`,
       );
@@ -135,8 +145,11 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     if (value === undefined || value === "" || value.startsWith("--")) {
       throw new Error(`${flag} needs a value.`);
     }
-    options[field] = value;
+    if (field === ACCOUNT_OPTION) accountValues.push(value);
+    else options[field] = value;
   }
+  // Checked as `aio review start --account` checks it: one account per vendor.
+  const accounts = runAccountsFromFlags(accountValues);
   const b = o.budget;
   const vendor = options.singleVendor;
   return {
@@ -158,6 +171,7 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     ...(o.finderTemplate ? { finderTemplate: o.finderTemplate } : {}),
     ...options,
     ...flags,
+    ...(accounts ? { accounts } : {}),
     // One vendor takes every role, as `aio review start --vendor` sends it.
     ...(vendor
       ? {
