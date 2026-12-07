@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.25.0] - 2026-12-07
+
 ### Added
 
 - `review-bench run --engine` takes `--engine-url URL` and
