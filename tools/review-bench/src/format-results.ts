@@ -21,7 +21,8 @@ function columns(rows: readonly (readonly string[])[]): string[] {
 export function settingsText(s: RecordSettings): string {
   if (s.depth === null) return "unknown";
   const depth = s.thoroughShape ? `${s.depth}-${s.thoroughShape}` : s.depth;
-  return [depth, s.finderTemplate, s.profile, s.modelTier, s.verifyFloor, s.vendor]
+  const inventory = s.requirementsInventory ? "inventory" : null;
+  return [depth, s.finderTemplate, inventory, s.profile, s.modelTier, s.verifyFloor, s.vendor]
     .filter((v): v is string => v !== null)
     .join(" ");
 }

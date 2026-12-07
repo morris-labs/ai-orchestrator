@@ -86,6 +86,11 @@ const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
   "--finder-template": "finderTemplate",
 };
 
+/** The `aio review start` flags with no value that an engine start takes, and the request field each turns on. */
+const ENGINE_FLAGS: Readonly<Record<string, string>> = {
+  "--requirements-inventory": "requirementsInventory",
+};
+
 export interface EngineStartOptions extends StartOptions {
   /** The run's ID, a ULID that the caller mints. */
   runId: string;
@@ -98,12 +103,14 @@ export interface EngineStartOptions extends StartOptions {
  * without the server: the same bounds as `planStart` (read-only, one round,
  * the case's exact range, and the budget), the run ID, and the statement of
  * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`,
- * `--vendor`, and `--finder-template`. Throws when the budget names no limit or `extra` holds another
- * option. The engine checks the rest of the request.
+ * `--vendor`, `--finder-template`, and `--requirements-inventory`. Throws
+ * when the budget names no limit or `extra` holds another option. The engine
+ * checks the rest of the request.
  */
 export function planEngineStart(o: EngineStartOptions): Record<string, unknown> {
   planStart({ ...o, extra: [] });
   const options: Record<string, string> = {};
+  const flags: Record<string, true> = {};
   const extra = [...(o.extra ?? [])];
   while (extra.length > 0) {
     const arg = extra.shift() as string;
@@ -112,10 +119,16 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     if (RESERVED.includes(flag)) {
       throw new Error(`The runner sets ${flag} itself; leave it out of the extra options.`);
     }
+    const on = ENGINE_FLAGS[flag];
+    if (on && eq < 0) {
+      flags[on] = true;
+      continue;
+    }
     const field = ENGINE_OPTIONS[flag];
     if (!field) {
+      const known = [...Object.keys(ENGINE_OPTIONS), ...Object.keys(ENGINE_FLAGS)];
       throw new Error(
-        `With --engine, the extra options take only ${Object.keys(ENGINE_OPTIONS).join(", ")}; ${flag} isn't one.`,
+        `With --engine, the extra options take only ${known.join(", ")}; ${flag} isn't one.`,
       );
     }
     const value = eq < 0 ? extra.shift() : arg.slice(eq + 1);
@@ -144,6 +157,7 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     ...(o.intentText !== undefined ? { intent: { source: "owner", text: o.intentText } } : {}),
     ...(o.finderTemplate ? { finderTemplate: o.finderTemplate } : {}),
     ...options,
+    ...flags,
     // One vendor takes every role, as `aio review start --vendor` sends it.
     ...(vendor
       ? {

@@ -10,6 +10,7 @@ import {
   type PolicyFile,
   type RunState,
 } from "@aio/contracts";
+import { REQUIREMENTS_FILE, type RequirementsRecord } from "../prompts/requirements.js";
 import type { RunStore } from "../run/store.js";
 import type { EngineState } from "../run/engine-state.js";
 import { lowYieldKinds } from "../state/yield.js";
@@ -107,10 +108,12 @@ export async function loadCoverageRecords(input: {
   // reviewers answered focused questions; the yield rule and the policy do.
   const questions =
     runDepth(state.request) === "thorough" && yieldRules(state.request).lowYieldGroups;
+  const requirements = await readOptional<RequirementsRecord>(store, REQUIREMENTS_FILE);
   return {
     state,
     findings: input.findings,
     rounds,
+    ...(requirements ? { requirements } : {}),
     ...(questions ? { questionKinds: (g: FileGroup) => lowYieldKinds(g, input.policy) } : {}),
   };
 }

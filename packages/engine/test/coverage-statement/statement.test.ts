@@ -582,3 +582,35 @@ describe("the review areas under the checklist template", () => {
     expect(buildCoverageStatement(records()).settings.finderTemplate).toBe("current");
   });
 });
+
+describe("the requirements inventory in the coverage statement", () => {
+  it("counts the requirements that reviewers got and those dropped", () => {
+    const s = buildCoverageStatement(
+      records({
+        requirements: {
+          requirements: [
+            {
+              id: "R-01",
+              text: "A PIN has 4 to 8 digits.",
+              quote: "4 to 8 digit PIN",
+              actor: "member",
+              paths: [],
+              inferred: false,
+            },
+          ],
+          dropped: [{ id: "R-02", reason: "The quote isn't in the statement of intent." }],
+          conflicts: [],
+        },
+      }),
+    );
+    expect(s.settings.requirements).toEqual({ listed: 1, dropped: 1 });
+  });
+
+  it("leaves the count out for a run that took no inventory, or whose call failed", () => {
+    expect(buildCoverageStatement(records()).settings.requirements).toBeUndefined();
+    const failed = buildCoverageStatement(
+      records({ requirements: { requirements: [], dropped: [], conflicts: [], failed: "x" } }),
+    );
+    expect(failed.settings.requirements).toBeUndefined();
+  });
+});

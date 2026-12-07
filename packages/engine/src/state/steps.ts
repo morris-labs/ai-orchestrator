@@ -13,6 +13,7 @@ import {
   runDepth,
   isLeanThorough,
   finderTemplate,
+  takesRequirementsInventory,
   taskLabel,
   waitsForPerson,
   yieldRules,
@@ -56,6 +57,17 @@ import { enclosingSymbol, fingerprint } from "../merge/fingerprint.js";
 import { findingsLog, mergeCandidates, type Candidate, type MergeResult } from "../merge/merge.js";
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
 import { checklistAreas } from "../prompts/checklist.js";
+import {
+  REQUIREMENTS_FILE,
+  REQUIREMENTS_OUTPUT_JSON_SCHEMA,
+  RequirementsOutputSchema,
+  checkRequirements,
+  requirementsFor,
+  requirementsInventoryPrompt,
+  type Requirement,
+  type RequirementsOutput,
+  type RequirementsRecord,
+} from "../prompts/requirements.js";
 import { checklistReviewSchema } from "../prompts/schema.js";
 import { ReviewOutputSchema } from "../core.js";
 import {
@@ -586,10 +598,98 @@ function dedupeKey(f: VendorFinding): string {
 }
 
 /** Runs one reviewer: the review, ledger follow-ups, and continuations until dry. */
+/**
+ * The requirements inventory (`RunRequest.requirementsInventory`): one call,
+ * before the first find stage, that lists the requirements of the run's
+ * statement of intent from the statement and the changed files alone. The
+ * engine drops a requirement whose quote isn't in the statement and saves
+ * the rest in the `requirements.json` file, which later stages and a resumed
+ * run read. A run without the option, or without a statement of intent,
+ * makes no call. A failed call adds a notice, and the run goes on without
+ * requirements.
+ */
+export async function inventoryRequirements(
+  ctx: RunContext,
+  groups: readonly FileGroup[],
+): Promise<void> {
+  if (!takesRequirementsInventory(ctx.state.request)) return;
+  if (await ctx.store.readJson<RequirementsRecord>(REQUIREMENTS_FILE)) return;
+  const intent = ctx.state.request.intent;
+  const statement = intent?.text?.trim();
+  if (!intent || !statement) {
+    await addNotice(
+      ctx,
+      "The run asked for a requirements inventory but has no statement of intent, so it took none.",
+    );
+    return;
+  }
+  const files = [...new Set(groups.flatMap((g) => g.files))];
+  const prompt = requirementsInventoryPrompt({ intent, files });
+  let record: RequirementsRecord;
+  try {
+    const out = await ctx.callAgent<RequirementsOutput>({
+      key: "requirements",
+      role: "sweeper",
+      vendor: chooseSweeper(ctx.state.roles.reviewer),
+      method: "cluster",
+      request: {
+        prompt,
+        repoPath: ctx.state.request.repoPath,
+        toolPolicy: "read-only",
+        output: { schema: RequirementsOutputSchema, json: REQUIREMENTS_OUTPUT_JSON_SCHEMA },
+      },
+      groupId: null,
+      estimateTokens: estimateTokens(prompt) + 2000,
+      allowFallback: true,
+      ...(ctx.state.request.modelTier
+        ? {
+            tier: {
+              tier: "medium" as const,
+              reason: "The requirements inventory",
+              fixed: true,
+            },
+          }
+        : {}),
+    });
+    record = checkRequirements(out.output, statement);
+  } catch (error) {
+    if (
+      !(error instanceof AgentFailed) &&
+      !(error instanceof RoleDenied) &&
+      !(error instanceof SafetyRefused)
+    ) {
+      throw error;
+    }
+    const reason = (error as Error).message.slice(0, 500);
+    record = { requirements: [], dropped: [], conflicts: [], failed: reason };
+    await addNotice(
+      ctx,
+      "The requirements inventory call failed, so reviewers got no requirements list.",
+    );
+  }
+  await ctx.store.writeJson(REQUIREMENTS_FILE, record);
+  await ctx.handoff(
+    { stage: "find", role: "sweeper" },
+    { stage: "find", role: "reviewer" },
+    "requirements",
+    record.requirements.length,
+    REQUIREMENTS_FILE,
+  );
+}
+
+/** The requirements that the inventory kept, or none when the run took no inventory. */
+async function savedRequirements(ctx: RunContext): Promise<Requirement[]> {
+  if (!takesRequirementsInventory(ctx.state.request)) return [];
+  const saved = await ctx.store.readJson<RequirementsRecord>(REQUIREMENTS_FILE);
+  return saved?.requirements ?? [];
+}
+
 async function runReviewTask(
   ctx: RunContext,
   task: ReviewTask,
   groups: readonly FileGroup[],
+  requirements: readonly Requirement[] = [],
+  broad = false,
 ): Promise<ReviewTaskResult> {
   const group = task.groupId ? groups.find((g) => g.id === task.groupId) : undefined;
   // A flow reviewer reviews the changed lines of its flow's files, and its
@@ -634,6 +734,10 @@ async function runReviewTask(
     intent: ctx.state.request.intent,
     ...(question ? { question } : {}),
     ...(checklist ? { template: "checklist" as const } : {}),
+    requirements: requirementsFor(requirements, {
+      files,
+      broad: broad || flow !== undefined || task.groupId === null,
+    }),
   };
   let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
@@ -834,10 +938,14 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
     }),
     "find",
   );
+  // A requirement with no path goes to the flow reviewers, or to every
+  // reviewer when the round has none.
+  const requirements = await savedRequirements(ctx);
+  const noFlows = !tasks.some((t) => t.flow !== undefined);
   const results = await runPerVendor(
     tasks,
     ctx.state.request.concurrency ?? FIND_CONCURRENCY_PER_VENDOR,
-    (t) => runReviewTask(ctx, t, groups),
+    (t) => runReviewTask(ctx, t, groups, requirements, noFlows),
   );
   const output: FindOutput = { round: ctx.round, tasks: results };
   await ctx.store.writeJson(file, output);

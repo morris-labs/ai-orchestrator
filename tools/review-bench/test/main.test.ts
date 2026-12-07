@@ -216,6 +216,38 @@ describe("main", () => {
     });
   });
 
+  describe("the requirements inventory", () => {
+    const base = (dir: string) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--budget-tokens",
+      "1000",
+      "--dry-run",
+    ];
+
+    it("goes to aio review start after --", async () => {
+      const box = io();
+      expect(await main([...base(sampleCase()), "--", "--requirements-inventory"], box)).toBe(0);
+      expect(box.out).toContain("--requirements-inventory");
+    });
+
+    it("goes into the engine's run request after --, as a flag with no value", async () => {
+      const box = io();
+      const args = [...base(sampleCase()), "--engine", "--", "--requirements-inventory"];
+      expect(await main([...args, "--depth", "standard"], box)).toBe(0);
+      expect(JSON.parse(box.out)).toMatchObject({
+        requirementsInventory: true,
+        depth: "standard",
+      });
+      const none = io();
+      expect(await main([...base(sampleCase()), "--engine"], none)).toBe(0);
+      expect(JSON.parse(none.out)).not.toHaveProperty("requirementsInventory");
+    });
+  });
+
   it("scores a run folder against a case's key, as text or JSON", async () => {
     const dir = sampleCase();
     const run = makeRun({ findings: [{ id: "F-0001", file: "b.txt", title: "A bug" }] });

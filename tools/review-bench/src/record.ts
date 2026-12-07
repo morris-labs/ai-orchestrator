@@ -12,6 +12,8 @@ export interface RecordSettings {
   /** `lean` or `full` for a thorough run, `null` at the standard depth. */
   thoroughShape: string | null;
   finderTemplate: string | null;
+  /** Whether the run took the requirements inventory. Absent from records made before the option. */
+  requirementsInventory?: boolean | null;
   /** The single vendor, the one vendor that every role uses, or `mixed`. */
   vendor: string | null;
   profile: string | null;
@@ -121,6 +123,7 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
       depth: null,
       thoroughShape: null,
       finderTemplate: null,
+      requirementsInventory: null,
       vendor: null,
       profile: null,
       modelTier: null,
@@ -145,6 +148,8 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
     thoroughShape: shape,
     // A run without a finder template predates it and used the current one.
     finderTemplate: str(request.finderTemplate) ?? "current",
+    // The inventory is off unless the request turned it on.
+    requirementsInventory: request.requirementsInventory === true,
     vendor: vendorOf(request),
     profile: str(request.profile),
     modelTier: str(request.modelTier),
