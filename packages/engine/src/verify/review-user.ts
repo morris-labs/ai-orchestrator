@@ -52,12 +52,18 @@ const COMMAND_NPROC = 4096;
 /** Writes standard input to a new script file `$1`, never over anything at that name. */
 const WRITE_SCRIPT = 'set -C; mkdir -p -- "$(dirname -- "$1")" && cat > "$1" && chmod 700 -- "$1"';
 
-/** Links `$2/REL` at `$1/REL` for each further argument, unless something is there. */
-const LINK_DIRS = `dir=$1; root=$2; shift 2
+/**
+ * Links `$2/REL` at `$1/REL` for each further argument, unless something is
+ * there. Exported for tests.
+ */
+export const LINK_DIRS = `dir=$1; root=$2; shift 2
 for rel do
   t="$dir/$rel"
   if [ -e "$t" ] || [ -L "$t" ]; then continue; fi
-  mkdir -p -- "$(dirname -- "$t")" && ln -s -- "$root/$rel" "$t" || exit 1
+  mkdir -p -- "$(dirname -- "$t")" || exit 1
+  # Another call can make the same link between the check above and this
+  # one. -n keeps ln from following that link and linking inside its target.
+  ln -sn -- "$root/$rel" "$t" || [ "$(readlink -- "$t")" = "$root/$rel" ] || exit 1
 done`;
 
 export interface ReviewUserWorkOptions {
