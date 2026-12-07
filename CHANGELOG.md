@@ -6,6 +6,12 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `review-bench run --engine` takes `--engine-url URL` and
+  `--engine-token-file FILE`, so a benchmark run can target another engine in
+  the container, such as a development engine, in place of the box's own.
+
 ## [3.24.0] - 2026-12-07
 
 ### Added

@@ -644,6 +644,105 @@ describe("main", () => {
       expect(existsSync(work)).toBe(false);
     });
 
+    describe("--engine-url and --engine-token-file", () => {
+      function args(dir: string, work: string, ...extra: string[]): string[] {
+        return [
+          "run",
+          "--case-dir",
+          dir,
+          "--project",
+          "p",
+          "--work-dir",
+          work,
+          "--budget-calls",
+          "3",
+          ...extra,
+        ];
+      }
+
+      it("start the run on another engine, outside a box", async () => {
+        const dir = sampleCase();
+        const work = join(tempDir("review-bench-work-"), "w");
+        const tokenFile = join(tempDir("review-bench-token-"), "dev.token");
+        writeFileSync(tokenFile, "SYNTHETIC_DEV_TOKEN\n");
+        const box = io({});
+        const code = await main(
+          args(
+            dir,
+            work,
+            "--engine",
+            "--engine-url",
+            "http://127.0.0.1:20777/",
+            "--engine-token-file",
+            tokenFile,
+          ),
+          box,
+        );
+        expect(box.err).toBe("");
+        expect(code).toBe(0);
+        expect(box.posts).toHaveLength(1);
+        const post = box.posts[0] as Posted;
+        expect(post.url).toBe("http://127.0.0.1:20777/api/v1/runs");
+        expect(post.headers.authorization).toBe("Bearer SYNTHETIC_DEV_TOKEN");
+        expect(box.out).toContain("http://127.0.0.1:20777");
+      });
+
+      it("take precedence over the box's engine, one at a time", async () => {
+        const dir = sampleCase();
+        const tokenFile = join(tempDir("review-bench-token-"), "dev.token");
+        writeFileSync(tokenFile, "SYNTHETIC_DEV_TOKEN\n");
+        const byUrl = io(engineEnv());
+        expect(
+          await main(
+            args(
+              dir,
+              join(tempDir("review-bench-work-"), "w"),
+              "--engine",
+              "--engine-url",
+              "http://127.0.0.1:20777",
+            ),
+            byUrl,
+          ),
+        ).toBe(0);
+        expect(byUrl.posts[0]?.url).toBe("http://127.0.0.1:20777/api/v1/runs");
+        expect(byUrl.posts[0]?.headers.authorization).toBe("Bearer SYNTHETIC_TOKEN");
+        const byToken = io(engineEnv());
+        expect(
+          await main(
+            args(
+              dir,
+              join(tempDir("review-bench-work-"), "w"),
+              "--engine",
+              "--engine-token-file",
+              tokenFile,
+            ),
+            byToken,
+          ),
+        ).toBe(0);
+        expect(byToken.posts[0]?.url).toBe("http://127.0.0.1:20599/api/v1/runs");
+        expect(byToken.posts[0]?.headers.authorization).toBe("Bearer SYNTHETIC_DEV_TOKEN");
+      });
+
+      it("refuse to work without --engine, and refuse a URL that isn't http", async () => {
+        const dir = sampleCase();
+        const work = join(tempDir("review-bench-work-"), "w");
+        const noEngine = io(engineEnv());
+        expect(
+          await main(args(dir, work, "--engine-url", "http://127.0.0.1:20777"), noEngine),
+        ).toBe(2);
+        expect(noEngine.err).toMatch(/--engine-url.*--engine/);
+        const badUrl = io(engineEnv());
+        expect(
+          await main(args(dir, work, "--engine", "--engine-url", "ftp://example.com"), badUrl),
+        ).toBe(2);
+        expect(badUrl.err).toMatch(/--engine-url/);
+        expect(noEngine.calls).toEqual([]);
+        expect(noEngine.posts).toEqual([]);
+        expect(badUrl.posts).toEqual([]);
+        expect(existsSync(work)).toBe(false);
+      });
+    });
+
     it("reports the engine's refusal", async () => {
       const dir = sampleCase();
       const work = join(tempDir("review-bench-work-"), "w");
