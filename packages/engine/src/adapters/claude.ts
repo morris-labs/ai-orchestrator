@@ -253,6 +253,19 @@ export interface ClaudeAdapterOptions extends CliAdapterOptions {
  */
 export const CLAUDE_REVIEW_SETTINGS = { skipDangerousModePermissionPrompt: true };
 
+/**
+ * The `RLIMIT_NPROC` of a Claude call as the review user. The kernel counts
+ * every task, threads included, of the review uid across the host, so the
+ * cap must hold every concurrent review call of every project container,
+ * not one call. One `claude -p` call runs about 35 threads (an interactive
+ * Claude Code 2.1 process shows 34), plus its tool processes: shells, git,
+ * and ripgrep, which starts a thread per CPU. That is 60 to 100 tasks at
+ * its peak on a 20-CPU host, so 4096 fits about 40 concurrent calls and
+ * still stops a fork bomb well short of the host's limit. The launcher's
+ * default of 512 would fit about five.
+ */
+export const CLAUDE_REVIEW_NPROC = 4096;
+
 /** How a call runs: as the container user, or as the review user on one account. */
 type CallUser = { isolated: false } | { isolated: true; account: string };
 
@@ -647,6 +660,7 @@ export class ClaudeAdapter extends CliAdapter {
       secrets,
       vendorFiles: { "settings.json": `${JSON.stringify(CLAUDE_REVIEW_SETTINGS, null, 2)}\n` },
       input: req.prompt,
+      nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
       ...(req.signal ? { signal: req.signal } : {}),
       onLine,

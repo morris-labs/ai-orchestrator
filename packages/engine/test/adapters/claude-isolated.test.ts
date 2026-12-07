@@ -179,6 +179,12 @@ describe("Claude calls as the review user", () => {
     expect(s.f.invocations().map((i) => i.argv[4])).toEqual(["probe", "call"]);
   });
 
+  it("gives the call a process cap that several concurrent Claude calls fit under", async () => {
+    const s = setup();
+    await s.adapter().review(request(s.f));
+    expect(s.f.limits()).toEqual([["--nproc=4096:4096", "--core=0:0"]]);
+  });
+
   it("labels usage with the account id and reports the container user's account folder", async () => {
     const s = setup();
     const samples: Array<{ account: string }> = [];

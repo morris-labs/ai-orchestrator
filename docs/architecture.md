@@ -771,7 +771,13 @@ container user, as before.
   review user's uid replaces the lists: it can't write the checkout or
   reach the container user's secrets. `--strict-mcp-config` with no
   `--mcp-config` keeps out every MCP server, so no claude.ai connector of
-  the account runs without a check. The launcher writes a
+  the account runs without a check.
+- **Process cap.** The call's `RLIMIT_NPROC` is 4096, not the launcher's
+  default of 512. The kernel counts every task of the review uid, threads
+  included, across the host, so the cap covers every concurrent review
+  call of every project container. One Claude call runs about 35 threads
+  plus its tool processes, 60 to 100 tasks at its peak, so 4096 fits about
+  40 concurrent calls. The launcher writes a
   `settings.json` file in the review user's folder of the account that
   turns on `skipDangerousModePermissionPrompt`.
 - **Account.** The call runs on the account whose folder the adapter chose,

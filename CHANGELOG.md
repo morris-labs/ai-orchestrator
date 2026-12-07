@@ -6,26 +6,6 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
-## [3.23.2] - 2026-12-07
-
-### Fixed
-
-- `scripts/set-version.sh` lists every package before it rewrites any, and
-  stops when Node can't read a package. Before, it read the list while it
-  rewrote the root `package.json`, so Node could fail to read a package and
-  the script skipped it without an error. It also checks every version
-  when it finishes.
-
-## [3.23.1] - 2026-12-07
-
-### Fixed
-
-- The `aio` CLI package carries the release version. In 3.23.0, the
-  version step skipped `packages/cli/package.json`, so the CLI kept
-  3.22.1.
-
-## [3.23.0] - 2026-12-07
-
 ### Added
 
 - The Claude adapter can run read-only review calls as the review user
@@ -52,6 +32,16 @@ section's heading must have the form `## [X.Y.Z]`.
 - The account id that an adapter gives a launcher for a resumed session
   is the account whose folder holds the session, not the account the
   request names.
+
+## [3.23.2] - 2026-12-07
+
+### Fixed
+
+- `scripts/set-version.sh` lists every package before it rewrites any, and
+  stops when Node can't read a package. Before, it read the list while it
+  rewrote the root `package.json`, so Node could fail to read a package and
+  the script skipped it without an error. It also checks every version
+  when it finishes.
 
 ## [3.23.1] - 2026-12-07
 
