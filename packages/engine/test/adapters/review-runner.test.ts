@@ -466,3 +466,45 @@ describe("secret hygiene", () => {
     expect(values.sort()).toEqual([SECRET, `${SECRET}-refresh`].sort());
   });
 });
+
+describe("ReviewRunner.sessionUsage", () => {
+  it("returns the usage lines of a Claude session the review user keeps", async () => {
+    const f = fixture();
+    const folder = join(f.root, "claude", "personal", "projects", "-work");
+    mkdirSync(folder, { recursive: true });
+    const assistant = JSON.stringify({
+      type: "assistant",
+      message: {
+        id: "m1",
+        model: "claude-opus-5-5",
+        content: [{ type: "text", text: "private text" }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      },
+    });
+    writeFileSync(
+      join(folder, "S-1.jsonl"),
+      `${JSON.stringify({ type: "user", message: { content: "prompt" } })}\n${assistant}\n`,
+    );
+    const usage = await f.runner().sessionUsage("personal", "S-1");
+    expect(usage.ok).toBe(true);
+    if (!usage.ok) return;
+    expect(usage.lines).toHaveLength(1);
+    expect(usage.lines[0]).not.toContain("private text");
+    expect(JSON.parse(usage.lines[0] as string)).toMatchObject({
+      type: "assistant",
+      message: { id: "m1", usage: { input_tokens: 10, output_tokens: 5 } },
+    });
+    expect(f.invocations()[0]?.argv.slice(4)).toEqual([
+      "session-usage",
+      "claude",
+      "personal",
+      "S-1",
+    ]);
+  });
+
+  it("reports the launcher's refusal", async () => {
+    const f = fixture();
+    const usage = await f.runner().sessionUsage("../other", "S-1");
+    expect(usage).toMatchObject({ ok: false, error: expect.stringContaining("session-usage") });
+  });
+});

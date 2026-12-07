@@ -256,6 +256,24 @@ export class ReviewRunner {
     return this.runMode(["cleanup", path]);
   }
 
+  /**
+   * The usage lines of Claude session `sessionId` in the review user's
+   * folder of account `account` (a name, such as `personal`): one JSON line
+   * per response with its message ID, model, and token counts, which
+   * `claudeTranscriptTotals` reads. The transcripts are mode 0600, so only
+   * the launcher can read them. Never rejects.
+   */
+  async sessionUsage(
+    account: string,
+    sessionId: string,
+  ): Promise<{ ok: true; lines: string[] } | { ok: false; error: string }> {
+    const mode = ["session-usage", "claude", account, sessionId];
+    const result = await this.runRaw(mode);
+    const error = modeFailure("session-usage", result);
+    if (error !== null) return { ok: false, error };
+    return { ok: true, lines: result.stdout.split("\n").filter((l) => l.trim() !== "") };
+  }
+
   private argv(...mode: string[]): string[] {
     return ["-n", "-u", this.user, this.launcher, ...mode];
   }
