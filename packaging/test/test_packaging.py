@@ -724,6 +724,15 @@ class VersionTest(unittest.TestCase):
             self.assertIn('"version": "0.9.0"', (tmp / "tools/sample-repo/package.json").read_text())
             self.assertIn("AIO_ENGINE_VERSION=1.1.0-rc.1", (tmp / "image/versions.env").read_text())
 
+            # A package that Node can't read stops the script instead of being
+            # skipped, and nothing is rewritten.
+            (tmp / "packages/broken").mkdir(parents=True)
+            (tmp / "packages/broken/package.json").write_text('{\n  "name": "@aio/broken",\n')
+            broken = subprocess.run([script, "1.2.0"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(broken.returncode, 0)
+            self.assertIn("packages/broken/package.json", broken.stderr)
+            self.assertIn('"version": "1.1.0-rc.1"', (tmp / "packages/server/package.json").read_text())
+
 
 class DocsTest(unittest.TestCase):
     def test_changelog_has_the_release_section(self):

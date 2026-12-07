@@ -39,21 +39,40 @@ manifests() {
   printf '%s\n' "$ROOT/package.json"
   for f in "$ROOT"/packages/*/package.json "$ROOT"/apps/*/package.json "$ROOT"/tools/*/package.json; do
     [[ -f "$f" ]] || continue
-    node -e 'process.exit(require(process.argv[1]).name?.startsWith("@aio/") ? 0 : 1)' "$f" &&
-      printf '%s\n' "$f"
+    # Exit status 3 means "not a workspace package"; anything else but 0 is
+    # a failure to read the file, which must stop the script rather than
+    # skip the package.
+    local status=0
+    node -e 'process.exit(require(process.argv[1]).name?.startsWith("@aio/") ? 0 : 3)' "$f" || status=$?
+    case "$status" in
+      0) printf '%s\n' "$f" ;;
+      3) ;;
+      *) die "can't read ${f#"$ROOT"/}" ;;
+    esac
   done
+}
+
+# Lists every manifest before any file changes. Reading them while the loop
+# below rewrites the root package.json once made Node fail to read a package
+# and the script skip it.
+list_manifests() {
+  local out
+  out="$(manifests)" || exit 1
+  mapfile -t MANIFESTS <<<"$out"
+  ((${#MANIFESTS[@]} > 1)) || die "found no workspace packages"
 }
 
 if [[ "$1" == "--check" ]]; then
   expected="$(version_of "$VERSIONS" AIO_ENGINE_VERSION)"
   bad=0
-  while IFS= read -r f; do
+  list_manifests
+  for f in "${MANIFESTS[@]}"; do
     v="$(node -p 'require(process.argv[1]).version' "$f")"
     if [[ "$v" != "$expected" ]]; then
       printf 'version mismatch: %s has %s, image/versions.env has %s\n' "${f#"$ROOT"/}" "$v" "$expected" >&2
       bad=1
     fi
-  done < <(manifests)
+  done
   ((bad == 0)) || die "versions disagree; run scripts/set-version.sh VERSION"
   log "Every package and image/versions.env are at $expected"
   exit 0
@@ -63,7 +82,8 @@ VERSION="$1"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
   die "not a semantic version: $VERSION (expected X.Y.Z or X.Y.Z-PRERELEASE)"
 
-while IFS= read -r f; do
+list_manifests
+for f in "${MANIFESTS[@]}"; do
   # Rewrites only the top-level "version" line, so the rest of the file
   # keeps its formatting.
   # shellcheck disable=SC2016 # JavaScript, not shell
@@ -76,8 +96,9 @@ while IFS= read -r f; do
     fs.writeFileSync(file, text.replace(re, `$1${version}$2`));
   ' "$f" "$VERSION"
   log "${f#"$ROOT"/}: $VERSION"
-done < <(manifests)
+done
 
 grep -q '^AIO_ENGINE_VERSION=' "$VERSIONS" || die "$VERSIONS has no AIO_ENGINE_VERSION line"
 sed -i "s|^AIO_ENGINE_VERSION=.*|AIO_ENGINE_VERSION=$VERSION|" "$VERSIONS"
 log "image/versions.env: $VERSION"
+"$0" --check
