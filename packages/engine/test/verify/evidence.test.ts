@@ -10,6 +10,7 @@ import { ExecaRunner } from "../../src/range/exec.js";
 import { ScriptEnvironmentError } from "../../src/verify/environment.js";
 import {
   checkDesignCitation,
+  claimsByDesign,
   decideVerdict,
   rerunOutcome,
   verifyFinding,
@@ -167,6 +168,35 @@ describe("a disproof that calls the behavior intended", () => {
       evidence: "The handler at src/a.ts:20 rejects an empty list with 400 before it reads it.",
     });
     expect(decideVerdict(mechanism, null, null).verdict).toBe("disproved");
+  });
+
+  const uncited = (evidence: string) =>
+    claimsByDesign({ verdict: "disproved", evidence, disproofBasis: undefined });
+
+  it.each([
+    "signin.ts:91-98 locks on the 5th wrong PIN and returns wrong_pin. auth.test.ts:134-140 asserts 401. Tested, deliberate behavior.",
+    "The 401 on the fifth attempt is deliberate behavior.",
+    "This is a deliberate decision: the lockout starts on the next attempt.",
+    "The behavior is intended.",
+    "The behavior is expected: the lockout shows on the sixth attempt.",
+    "Expected behavior; nothing to fix.",
+    "Working as designed.",
+    "The handler works as intended.",
+    "It returns 401 on purpose.",
+    "Tested and asserted behavior: auth.test.ts:134 checks the 401.",
+    "The test asserts this behavior at auth.test.ts:134.",
+  ])("reads an uncited ruling that the behavior is intended: %s", (evidence) => {
+    expect(uncited(evidence)).toBe(true);
+  });
+
+  it.each([
+    "The handler at src/a.ts:20 rejects an empty list with 400 before it reads it.",
+    "Cannot happen: the caller validates the id at src/a.ts:12 first.",
+    "The input is expected to be a list, and src/a.ts:12 checks it before the loop.",
+    "Can't happen: tests/a.test.ts:12 runs the path and gets 400, and src/a.ts:9 guards it.",
+    "The lock is taken deliberately early at src/a.ts:40, so the race can't occur.",
+  ])("leaves a disproof that the failure can't happen alone: %s", (evidence) => {
+    expect(uncited(evidence)).toBe(false);
   });
 });
 

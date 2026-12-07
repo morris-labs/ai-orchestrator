@@ -303,10 +303,14 @@ async function exists(path: string): Promise<boolean> {
 
 /**
  * Words with which a disprover rules the behavior intended rather than
- * impossible. Read only when the answer gives no `disproofBasis`.
+ * impossible: it calls the behavior deliberate, intended, expected, or
+ * designed, or says tests assert it. Read only when the answer gives no
+ * `disproofBasis`. Each phrase names the behavior or the design, so a
+ * disproof that only says the failure can't happen, or that the code
+ * deliberately does something, doesn't match.
  */
 const BY_DESIGN =
-  /\b(?:by design|as designed|(?:is|are|was|looks|seems) (?:intended|intentional|deliberate)|intended (?:behaviou?r|design)|intentional(?:ly)? (?:behaviou?r|design|choice)|working as intended|deliberate (?:design|choice)|documented (?:behaviou?r|contract)|specified behaviou?r|as (?:specified|documented))\b/i;
+  /\b(?:by design|as designed|on purpose|(?:is|are|was|looks|seems) (?:intended|intentional|deliberate)|works? as intended|working as intended|(?:intended|deliberate|expected|tested|asserted|specified|documented) behaviou?r|behaviou?r (?:is|was) (?:expected|by design)|intended design|intentional(?:ly)? (?:behaviou?r|design|choice)|deliberate (?:design|choice|decision)|documented contract|tested,? (?:and )?(?:deliberate|intended|intentional|expected)|tests? asserts? (?:this|that|the) behaviou?r|as (?:specified|documented))\b/i;
 
 /** True when a disproof rules the behavior intended, by its basis or its words. */
 export function claimsByDesign(

@@ -70,6 +70,33 @@ section's heading must have the form `## [X.Y.Z]`.
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).
 
+- A P3 triage call gets the run's statement of intent, fenced as untrusted
+  data when it comes from a pull request, and the disprover's intent rules:
+  tests and comments in the change never show intent, a conflict with a
+  higher source is an intent question, and a decline that rules the
+  behavior intended needs a citation. The engine checks triage answers as
+  it checks a disprover's: an `intent_question` waits for a person, and a
+  decline that rules the behavior intended without a citation that the
+  engine finds in the statement of intent, an ADR, or code at the base
+  becomes an intent question instead of a decline. Before, a triage call
+  declined a finding that departed from the statement of intent because
+  the change's own test asserted the behavior.
+- A disproof or triage decline without `disproofBasis` counts as ruling the
+  behavior intended when its evidence calls the behavior deliberate,
+  intended, expected, designed, done on purpose, or tested and asserted,
+  such as "Tested, deliberate behavior". Such a decline needs a checked
+  citation like any other. Before, the engine read only a few phrases, so
+  such evidence passed as an ordinary disproof. A disproof that says only
+  that the failure can't happen is unaffected.
+
+- A disproof or triage decline without `disproofBasis` counts as ruling the
+  behavior intended when its evidence calls the behavior deliberate,
+  intended, expected, designed, done on purpose, or tested and asserted,
+  such as "Tested, deliberate behavior". Such a decline needs a checked
+  citation like any other. Before, the engine read only a few phrases, so
+  such evidence passed as an ordinary disproof. A disproof that says only
+  that the failure can't happen is unaffected.
+
 ### Security
 
 - The engine redacts each credential with a recognizable form, such as a

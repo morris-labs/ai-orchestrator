@@ -110,7 +110,9 @@ import {
 } from "../verify/cluster.js";
 import {
   FALLBACK_ORDER,
+  checkDesignCitation,
   chooseDisprover,
+  claimsByDesign,
   decideVerdict,
   judgeAnswer,
   verifyFinding,
@@ -2488,7 +2490,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     : {};
   /** A triage call for `findings` under `key`, moved on a safety refusal. */
   const ask = (key: string, findings: readonly Finding[]) => {
-    const prompt = triagePrompt({ range, findings });
+    const prompt = triagePrompt({ range, findings, intent: ctx.state.request.intent });
     return callWithRefusalFallback<VerifyBatchOutput>(
       ctx,
       {
@@ -2516,32 +2518,91 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     );
   };
   const answered = new Set<string>();
+  const reviewRange = await ctx.ensureReviewRange();
+  const base = reviewRange.branchPointCheckout;
   /**
-   * Applies an answer's selections; returns the findings it has no entry
-   * for. A finding the answer covers as a member of another entry, selected
-   * or declined, is answered by that member entry.
+   * The decision a decline or an intent question gets under the disprover's
+   * rules: a disproof that rules the behavior intended needs a citation the
+   * engine finds in its source, or it becomes an intent question. The base
+   * checkout is made only for a citation that names code at the base or an ADR.
+   */
+  const judgeDecline = async (output: VerifyOutput) => {
+    let design: { problem: string | null } | undefined;
+    if (claimsByDesign(output)) {
+      const needsBase =
+        output.designCitation !== undefined && output.designCitation.source !== "intent";
+      const baseDir =
+        needsBase && base ? await ctx.verificationCheckout.ensure(base).catch(() => null) : null;
+      design = {
+        problem: await checkDesignCitation(output, {
+          intent: ctx.state.request.intent,
+          tipDir: repoPath,
+          baseDir,
+        }),
+      };
+    }
+    return decideVerdict(output, null, null, [], base === null, design ? { design } : {});
+  };
+  /**
+   * Applies an answer's selections and intent questions; returns the
+   * findings it has no entry for. A finding the answer covers as a member
+   * of another entry, selected, declined, or asked about, is answered by
+   * that member entry. A decline that a disprover's answer couldn't make,
+   * such as one that rules the behavior intended without a checked citation,
+   * waits for a person as an intent question, as it would after a disprover.
    */
   const apply = async (
     out: AgentOutcome<VerifyBatchOutput>,
     findings: readonly Finding[],
   ): Promise<Finding[]> => {
-    const memberEntry = (id: string) =>
-      out.output.verdicts
-        .flatMap((v) => (v.id === id ? [] : (v.members ?? [])))
-        .find((m) => m.id === id && (m.verdict === "confirmed" || m.verdict === "disproved"));
+    const actor = {
+      kind: "agent" as const,
+      vendor: out.vendor,
+      model: out.model,
+      role: "disprover",
+    };
+    const memberOf = (id: string) => {
+      for (const v of out.output.verdicts) {
+        if (v.id === id) continue;
+        const entry = (v.members ?? []).find(
+          (m) =>
+            m.id === id &&
+            (m.verdict === "confirmed" ||
+              m.verdict === "disproved" ||
+              m.verdict === "intent_question"),
+        );
+        if (entry) return { entry, representative: v };
+      }
+      return undefined;
+    };
     for (const finding of findings) {
-      const answer =
-        out.output.verdicts.find((v) => v.id === finding.id) ?? memberEntry(finding.id);
+      const own = out.output.verdicts.find((v) => v.id === finding.id);
+      const member = own ? undefined : memberOf(finding.id);
+      const answer = own ?? member?.entry;
       if (!answer) continue;
       answered.add(finding.id);
-      if (answer.verdict !== "confirmed" || answer.evidence.trim() === "") continue;
-      finding.floorBypassReason = TRIAGE_REASON;
+      if (answer.verdict === "confirmed") {
+        if (answer.evidence.trim() === "") continue;
+        finding.floorBypassReason = TRIAGE_REASON;
+        await ctx.setVerdict(finding, "confirmed", actor, answer.evidence, {
+          verification: "code-reading",
+          introduced: finding.introduced,
+        });
+        continue;
+      }
+      const decision = own
+        ? await judgeDecline(own)
+        : member
+          ? memberEntryDecision(member.entry, member.representative, [], base === null)
+          : null;
+      if (decision?.verdict !== "intent_question") continue;
+      const question = decision.question ?? "";
       await ctx.setVerdict(
         finding,
-        "confirmed",
-        { kind: "agent", vendor: out.vendor, model: out.model, role: "disprover" },
-        answer.evidence,
-        { verification: "code-reading", introduced: finding.introduced },
+        "pending",
+        actor,
+        [`Intent question: ${question}`, decision.evidence].join("\n").trim(),
+        { intentQuestion: question },
       );
     }
     return findings.filter((f) => !answered.has(f.id));

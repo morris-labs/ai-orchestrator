@@ -1205,7 +1205,12 @@ function terseScriptSteps(input: {
 export interface TriagePromptInput {
   range: RangeInfo;
   findings: readonly Finding[];
+  /** What the change is meant to do (`RunRequest.intent`). */
+  intent?: RunIntent | undefined;
 }
+
+/** The intent rules a triage call follows, the same as a disprover's. */
+const TRIAGE_INTENT_RULES = [INTENT_RANK_RULE, INTENT_QUESTION_RULE, BY_DESIGN_RULE];
 
 /** One finding's line in a triage prompt. Its length decides when a triage call splits. */
 export function triageLine(f: Finding): string {
@@ -1218,6 +1223,8 @@ export function triagePrompt(input: TriagePromptInput): string {
     `These P3 findings in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read each one's code before you answer; you are read-only.`,
     `Select only findings that are real and worth fixing given the cost each failure case states. ${TRIAGE_ANSWER_RULE} Selecting none is acceptable.`,
     TERSE_RULE,
+    intentSection(input.intent),
+    section("Intent rules", TRIAGE_INTENT_RULES.map((r) => `- ${r}`).join("\n")),
     section("Findings", input.findings.map(triageLine).join("\n")),
     terseJsonInstruction(TERSE_VERIFY_BATCH_SCHEMA),
   ]);
@@ -1225,7 +1232,7 @@ export function triagePrompt(input: TriagePromptInput): string {
 
 /** What a triage answer holds for each finding, so a finding left out is an incomplete answer. */
 const TRIAGE_ANSWER_RULE =
-  "Return a `verdicts` entry for every finding: `verdict` `confirmed` for one you select and `disproved` for the rest, each with `verification` `code-reading`, `presentAtBase` false, `script` null, and the evidence you read: why it is real, or why it isn't real or worth fixing.";
+  "Return a `verdicts` entry for every finding: `verdict` `confirmed` for one you select, `intent_question` where the intent rules call for it, and `disproved` for the rest, each with `verification` `code-reading`, `presentAtBase` false, `script` null, and the evidence you read: why it is real, or why it isn't real or worth fixing.";
 
 /**
  * The one follow-up, in the same session, for the findings that a batch
