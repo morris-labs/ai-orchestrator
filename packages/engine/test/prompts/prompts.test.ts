@@ -299,10 +299,14 @@ describe("disprover prompts' reproduction scripts", () => {
         scriptFollowUpPrompt("/scratch"),
       ]) {
         // The shell can't make a folder, and a redirect is often denied.
-        expect(prompt).toMatch(/file-writing tool, such as Write, which creates any missing folder/);
+        expect(prompt).toMatch(
+          /file-writing tool, such as Write, which creates any missing folder/,
+        );
         expect(prompt).toMatch(/never with the shell: a redirect, a heredoc, or `mkdir`/);
         // `; echo $?` after the run form, or `cd` before it, is denied.
-        expect(prompt).toMatch(/alone, with no `cd` before it and nothing after it, not even `; echo \$\?`/);
+        expect(prompt).toMatch(
+          /alone, with no `cd` before it and nothing after it, not even `; echo \$\?`/,
+        );
         expect(prompt).toMatch(/reports the exit status/);
       }
     }

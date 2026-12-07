@@ -991,7 +991,9 @@ describe("P3 triage", () => {
           },
         }),
         codex: adapter("codex", {}),
-        claude: adapter("claude", { verifyBatch: () => ({ verdicts: [pick("F-0001"), pick("F-0002", "disproved")] }) }),
+        claude: adapter("claude", {
+          verifyBatch: () => ({ verdicts: [pick("F-0001"), pick("F-0002", "disproved")] }),
+        }),
       },
       p3s,
     );

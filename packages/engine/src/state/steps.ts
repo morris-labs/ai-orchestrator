@@ -2067,7 +2067,10 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       if (findings.length === 1) return { results: [await flag(first, error)], retryAlone: [] };
       return { results: [], retryAlone: findings };
     }
-    type Answer = { out: AgentOutcome<VerifyBatchOutput>; verdict: VerifyBatchOutput["verdicts"][number] };
+    type Answer = {
+      out: AgentOutcome<VerifyBatchOutput>;
+      verdict: VerifyBatchOutput["verdicts"][number];
+    };
     const answers = new Map<string, Answer>();
     /** Keeps the first answer for each finding; returns the findings still without one. */
     const take = (from: AgentOutcome<VerifyBatchOutput>): Finding[] => {
