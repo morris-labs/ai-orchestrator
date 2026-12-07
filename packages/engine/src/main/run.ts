@@ -130,7 +130,11 @@ export async function startReviewIsolation(opts: {
   const { log } = opts;
   if (opts.mode === "off") {
     log.info("Review isolation is off; the engine skips the launcher probe, reap, and sweep");
-    return { kind: "off", reason: "The reviewIsolation setting is off for this engine." };
+    return {
+      kind: "off",
+      reason:
+        "Review isolation was off when the engine started, so the engine never probed the launcher.",
+    };
   }
   const review = await opts.runner.start();
   if (review.isolation.available) {

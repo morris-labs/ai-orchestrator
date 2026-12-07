@@ -684,8 +684,11 @@ export function launcherCheck(
       detail: `Review roles run as the container user (setting off). Probe: ${probe.reason}`,
     };
   }
-  const absent = probe.kind === "missing" || probe.kind === "off";
-  if (mode === "auto" && absent) {
+  // An engine that AIO_REVIEW_ISOLATION=off holds off follows that, not the setting.
+  if (probe.kind === "off") {
+    return { status: "warn", detail: `Review roles run as the container user: ${probe.reason}` };
+  }
+  if (mode === "auto" && probe.kind === "missing") {
     return { status: "warn", detail: `Review roles run as the container user: ${probe.reason}` };
   }
   return { status: "fail", detail: `Review runs refuse to start: ${probe.reason}` };

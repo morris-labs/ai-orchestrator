@@ -2189,7 +2189,9 @@ describe("migrate, setup, doctor", () => {
     expect(await cli(["doctor"])).toBe(0);
     expect(out).toMatch(/review isolation\s+ok\s+setting auto/);
     expect(out).toMatch(
-      new RegExp(`review launcher ${PROJECT_ID}\\s+ok\\s+review roles run as aio-review, uid 64900`),
+      new RegExp(
+        `review launcher ${PROJECT_ID}\\s+ok\\s+review roles run as aio-review, uid 64900`,
+      ),
     );
 
     // An image without the launcher runs review roles as the container user under auto.
@@ -2205,6 +2207,21 @@ describe("migrate, setup, doctor", () => {
     out = "";
     expect(await cli(["doctor"])).toBe(1);
     expect(out).toMatch(new RegExp(`review launcher ${PROJECT_ID}\\s+fail\\s+.*No launcher\\.`));
+
+    // An engine that AIO_REVIEW_ISOLATION=off holds off runs review roles as
+    // the container user whatever the setting says, so its runs start.
+    server.on("GET /api/v1/projects", {
+      body: withProbe({
+        kind: "off",
+        reason:
+          "Review isolation was off when the engine started, so the engine never probed the launcher.",
+      }),
+    });
+    out = "";
+    expect(await cli(["doctor"])).toBe(0);
+    expect(out).toMatch(
+      new RegExp(`review launcher ${PROJECT_ID}\\s+warn\\s+.*container user.*never probed`),
+    );
 
     // A refusing launcher stops runs under auto too.
     server.on("GET /api/v1/settings", { body: parseConfig({}) });
