@@ -15,16 +15,19 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { UsageSample, UsageWindow } from "@aio/contracts";
+import { ACCOUNT_DIR_ENV, type UsageSample, type UsageWindow } from "@aio/contracts";
 import {
   CliAdapter,
+  VENDOR_ENV,
   limitFromError,
   epochToIso,
   type CallContext,
   type CliAdapterOptions,
 } from "./base.js";
 import { NULL_FOR_ABSENT, parseStructuredText, toStrictJsonSchema } from "./output.js";
-import { runProcess } from "./process.js";
+import { runProcess, type ProcessResult } from "./process.js";
+import { CALL_MARGIN_MS, codexAuthForCall } from "./codex-auth.js";
+import { planIsolation, type IsolationPlan, type ReviewIsolationOptions } from "./isolation.js";
 import {
   AdapterError,
   TEAM_TOKEN_ENV,
@@ -35,7 +38,10 @@ import {
   type TokenCounts,
 } from "./types.js";
 import { callTempPrefix } from "../process/temp-parent.js";
+import { ulid } from "../build/ids.js";
 import { readOwnFile } from "../review-run/files.js";
+import { callFilesDir, vendorDir } from "../review-run/paths.js";
+import { isAllowedEnvName } from "../review-run/request.js";
 
 export interface CodexAdapterOptions extends CliAdapterOptions {
   /**
@@ -54,6 +60,42 @@ export interface CodexAdapterOptions extends CliAdapterOptions {
    * environment), or `~/.codex`.
    */
   codexHome?: string;
+  /**
+   * Runs review roles as the review user through the review launcher (see
+   * `isolation.ts`). Absent, every call runs as the engine's user. The
+   * `reviewIsolation` setting will choose this.
+   */
+  reviewIsolation?: CodexIsolationOptions;
+}
+
+export interface CodexIsolationOptions extends ReviewIsolationOptions {
+  /**
+   * Refreshes an account's main sign-in in `folder` as the engine's user.
+   * Default: `codex login status` with `CODEX_HOME` set to the folder.
+   */
+  refreshAuth?: (folder: string) => Promise<void>;
+  /** The `RLIMIT_NPROC` of an isolated call. Default: the launcher's. */
+  nproc?: number;
+}
+
+/**
+ * The `config.toml` of the review user's `CODEX_HOME`: no MCP servers, no
+ * `notify` hooks, and no profiles from the account. The engine passes the
+ * model settings of each call on the command line. Under the uid boundary
+ * the container is the sandbox, as for the engine's user, since Codex's own
+ * sandbox can't start in it, and `codex exec` never waits for an approval.
+ * The sign-in is the launcher's `auth.json`, never a keyring.
+ */
+export const ISOLATED_CODEX_CONFIG = `# Written by the AI Orchestrator engine for each review call. Changes are lost.
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+cli_auth_credentials_store = "file"
+`;
+
+/** Where a call's rollout files are and how to read them. */
+interface RolloutSource {
+  sessions: string;
+  read: RolloutReader;
 }
 
 /**
@@ -116,8 +158,11 @@ export class CodexAdapter extends CliAdapter {
     return this.codexOptions.sandbox !== "codex";
   }
 
-  /** The arguments for one call; the prompt goes on stdin through the `-` positional. */
-  buildArgs(req: CliRequest<unknown>, schemaFile: string): string[] {
+  /**
+   * The arguments for one call; the prompt goes on stdin through the `-`
+   * positional. An isolated call always has the container as its sandbox.
+   */
+  buildArgs(req: CliRequest<unknown>, schemaFile: string, isolated = false): string[] {
     // Codex's sandboxes limit writes, never reads.
     if (req.tools === "confined") {
       throw new AdapterError(this.vendor, "unavailable", unconfinedMessage(this.vendor));
@@ -128,12 +173,13 @@ export class CodexAdapter extends CliAdapter {
     // the only writable root; the temporary directories are excluded so the
     // base checkout stays read-only too.
     const scratch = req.tools === "read-only" && req.scratchDir !== undefined;
+    const container = isolated || this.containerSandbox;
     // `--sandbox` isn't a global flag, so it goes before `resume`.
-    if (this.containerSandbox) args.push("--sandbox", "danger-full-access");
+    if (container) args.push("--sandbox", "danger-full-access");
     else args.push("--sandbox", req.tools === "write" || scratch ? "workspace-write" : "read-only");
     if (req.sessionId) args.push("resume", req.sessionId);
     args.push("--json", "--skip-git-repo-check", "--output-schema", schemaFile);
-    if (scratch && !this.containerSandbox) {
+    if (scratch && !container) {
       args.push(
         "-c",
         "sandbox_workspace_write.exclude_slash_tmp=true",
@@ -164,26 +210,106 @@ export class CodexAdapter extends CliAdapter {
     return args;
   }
 
-  protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
+  protected async call<T>(req: CliRequest<T>, ctx: CallContext): Promise<CliResult<T>> {
+    let plan = await planIsolation(this.vendor, this.codexOptions.reviewIsolation, req, ctx.role);
+    // A session started as the engine's user resumes as the engine's user.
+    if (plan.isolated && req.sessionId && this.startedPlain(req, plan)) plan = { isolated: false };
+    const rollouts: RolloutSource = plan.isolated
+      ? {
+          sessions: join(vendorDir(plan.paths, "codex", this.isolatedAccount(req)), "sessions"),
+          read: reviewRolloutReader(plan.paths.root, plan.reviewUid),
+        }
+      : { sessions: join(this.homeFor(req), "sessions"), read: plainRolloutReader };
+    const strict = JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req)));
+    // A resumed call's `turn.completed` reports the whole thread's total, so
+    // the parser needs the total from before this call to isolate the turn.
+    const beforeRollout = req.sessionId ? readRolloutIn(rollouts, req.sessionId) : null;
+    const before = beforeRollout ? codexRolloutTotals(beforeRollout) : undefined;
+    const parser = new CodexStreamParser(before);
+    // The prompt's own schema can say to leave a field out, which the
+    // strict schema forbids; a model caught between the two has written
+    // whitespace until its output limit.
+    const asked = strict.includes(NULL_FOR_ABSENT)
+      ? `${req.prompt}\n\n${STRICT_ANSWER_NOTE}`
+      : req.prompt;
+    const prompt = req.systemPrompt ? `${req.systemPrompt}\n\n${asked}` : asked;
+    const startedMs = Date.now();
+    const onLine = (line: string) => parser.push(line);
+    const result = plan.isolated
+      ? await this.runIsolated(req, plan, strict, prompt, onLine)
+      : await this.runPlain(req, strict, prompt, onLine);
+    const summary = parser.summary();
+    const sessionId = summary.threadId ?? req.sessionId ?? null;
+    // Read before any failure check: a failed or limited call's reading is
+    // the freshest usage there is, and the only way to learn a limit reset.
+    const rollout = sessionId ? readRolloutIn(rollouts, sessionId) : null;
+    const usage = rollout ? codexRateLimitSamples(rollout, this.accountFor(req), this.ceiling) : [];
+    for (const sample of usage) req.onUsage?.(sample);
+    // The thread's own counts leave out the subagents it spawned.
+    const subagents = sessionId
+      ? codexSubagentTokens(rollouts.sessions, sessionId, startedMs, rollouts.read)
+      : undefined;
+    const withSubagents = (tokens: TokenCounts | undefined): TokenCounts | undefined =>
+      subagents ? (tokens ? addTokenCounts(tokens, subagents) : subagents) : tokens;
+    // A failed or stopped call spent tokens too, so its error carries what
+    // the rollout says it spent.
+    const spent = (error: unknown): unknown => {
+      if (error instanceof AdapterError)
+        error.tokens = withSubagents(failedCallTokens(rollout, before, summary.tokens));
+      return error;
+    };
+    const failure = this.processFailure(result, req);
+    if (failure) throw spent(failure);
+
+    // `turn.failed` and top-level `error` events are fatal; item-level errors aren't collected.
+    if (result.exitCode !== 0 || summary.errors.length > 0 || summary.lastMessage === null) {
+      throw spent(
+        this.exitFailure(
+          result,
+          sessionId,
+          summary.errors.join("\n") || "Codex returned no agent message.",
+        ),
+      );
+    }
+
+    let output: T;
+    try {
+      output = parseStructuredText(
+        "codex",
+        req.outputSchema,
+        summary.lastMessage ?? "",
+        result.stdout,
+        sessionId,
+      );
+    } catch (error) {
+      throw spent(error);
+    }
+    const actual = rollout ? codexRolloutModel(rollout) : null;
+    return {
+      output,
+      sessionId,
+      model: actual ?? req.model ?? null,
+      usage,
+      tokens: withSubagents(summary.tokens) ?? summary.tokens,
+      toolErrors: summary.toolErrors,
+      premiumRequests: 0,
+      raw: result.stdout,
+      durationMs: result.durationMs,
+    };
+  }
+
+  /** Runs the CLI as the engine's user, with the schema in a temporary folder of its own. */
+  private async runPlain(
+    req: CliRequest<unknown>,
+    strict: string,
+    prompt: string,
+    onLine: (line: string) => void,
+  ): Promise<ProcessResult> {
     const dir = mkdtempSync(callTempPrefix("codex"));
     try {
       const schemaFile = join(dir, "schema.json");
-      const strict = JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req)));
       writeFileSync(schemaFile, strict);
-      // A resumed call's `turn.completed` reports the whole thread's total, so
-      // the parser needs the total from before this call to isolate the turn.
-      const beforeRollout = req.sessionId ? this.readRollout(req.sessionId, req) : null;
-      const before = beforeRollout ? codexRolloutTotals(beforeRollout) : undefined;
-      const parser = new CodexStreamParser(before);
-      // The prompt's own schema can say to leave a field out, which the
-      // strict schema forbids; a model caught between the two has written
-      // whitespace until its output limit.
-      const asked = strict.includes(NULL_FOR_ABSENT)
-        ? `${req.prompt}\n\n${STRICT_ANSWER_NOTE}`
-        : req.prompt;
-      const prompt = req.systemPrompt ? `${req.systemPrompt}\n\n${asked}` : asked;
-      const startedMs = Date.now();
-      const result = await runProcess({
+      return await runProcess({
         command: this.command,
         args: this.buildArgs(req, schemaFile),
         cwd: this.workingDir(req),
@@ -194,70 +320,126 @@ export class CodexAdapter extends CliAdapter {
         envProfile: `vendor:${this.vendor}`,
         timeoutMs: req.timeoutMs,
         signal: req.signal,
-        onLine: (line) => parser.push(line),
+        onLine,
       });
-      const summary = parser.summary();
-      const sessionId = summary.threadId ?? req.sessionId ?? null;
-      // Read before any failure check: a failed or limited call's reading is
-      // the freshest usage there is, and the only way to learn a limit reset.
-      const rollout = sessionId ? this.readRollout(sessionId, req) : null;
-      const usage = rollout
-        ? codexRateLimitSamples(rollout, this.accountFor(req), this.ceiling)
-        : [];
-      for (const sample of usage) req.onUsage?.(sample);
-      // The thread's own counts leave out the subagents it spawned.
-      const subagents = sessionId
-        ? codexSubagentTokens(join(this.homeFor(req), "sessions"), sessionId, startedMs)
-        : undefined;
-      const withSubagents = (tokens: TokenCounts | undefined): TokenCounts | undefined =>
-        subagents ? (tokens ? addTokenCounts(tokens, subagents) : subagents) : tokens;
-      // A failed or stopped call spent tokens too, so its error carries what
-      // the rollout says it spent.
-      const spent = (error: unknown): unknown => {
-        if (error instanceof AdapterError)
-          error.tokens = withSubagents(failedCallTokens(rollout, before, summary.tokens));
-        return error;
-      };
-      const failure = this.processFailure(result, req);
-      if (failure) throw spent(failure);
-
-      // `turn.failed` and top-level `error` events are fatal; item-level errors aren't collected.
-      if (result.exitCode !== 0 || summary.errors.length > 0 || summary.lastMessage === null) {
-        throw spent(
-          this.exitFailure(
-            result,
-            sessionId,
-            summary.errors.join("\n") || "Codex returned no agent message.",
-          ),
-        );
-      }
-
-      let output: T;
-      try {
-        output = parseStructuredText(
-          "codex",
-          req.outputSchema,
-          summary.lastMessage ?? "",
-          result.stdout,
-          sessionId,
-        );
-      } catch (error) {
-        throw spent(error);
-      }
-      const actual = rollout ? codexRolloutModel(rollout) : null;
-      return {
-        output,
-        sessionId,
-        model: actual ?? req.model ?? null,
-        usage,
-        tokens: withSubagents(summary.tokens) ?? summary.tokens,
-        toolErrors: summary.toolErrors,
-        premiumRequests: 0,
-        raw: result.stdout,
-        durationMs: result.durationMs,
-      };
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * The account folder name of an isolated call, from its account id.
+   * Throws an `unavailable` error for a call without a Codex account: the
+   * launcher keeps one `CODEX_HOME` per account, and a call must never run
+   * on another account's.
+   */
+  private isolatedAccount(req: CliRequest<unknown>): string {
+    const id = this.accountIdFor(req);
+    if (id === undefined || !id.startsWith("codex/") || req.accountFolder === undefined) {
+      throw new AdapterError(
+        this.vendor,
+        "unavailable",
+        "A Codex call that runs as the review user needs a Codex account, and this call runs on a folder that isn't one. Add a Codex account with the aio accounts command, or choose one for the run.",
+      );
+    }
+    return id.slice("codex/".length);
+  }
+
+  /** True when the engine's user, not the review user, holds the rollout of `req.sessionId`. */
+  private startedPlain(
+    req: CliRequest<unknown>,
+    plan: Extract<IsolationPlan, { isolated: true }>,
+  ): boolean {
+    const id = req.sessionId as string;
+    const review = join(vendorDir(plan.paths, "codex", this.isolatedAccount(req)), "sessions");
+    return (
+      findRolloutFile(join(this.homeFor(req), "sessions"), id) !== null &&
+      findRolloutFile(review, id) === null
+    );
+  }
+
+  /**
+   * Runs the CLI as the review user. The launcher writes the schema into
+   * the call's own folder, `config.toml` and the sign-in copy (without its
+   * refresh token) into the account's `CODEX_HOME` on the review volume.
+   * Throws an `isolation` error, which moves the call to Claude, when the
+   * sign-in can't last the call.
+   */
+  private async runIsolated(
+    req: CliRequest<unknown>,
+    plan: Extract<IsolationPlan, { isolated: true }>,
+    strict: string,
+    prompt: string,
+    onLine: (line: string) => void,
+  ): Promise<ProcessResult> {
+    const account = this.isolatedAccount(req);
+    const options = this.codexOptions.reviewIsolation ?? {};
+    const signIn = await codexAuthForCall({
+      folder: req.accountFolder as string,
+      mustLastMs: req.timeoutMs + CALL_MARGIN_MS,
+      refresh: options.refreshAuth ?? ((folder) => this.refreshSignIn(folder)),
+    });
+    if (!signIn.ok) throw new AdapterError(this.vendor, "isolation", signIn.reason);
+    const callId = ulid();
+    const schemaFile = join(callFilesDir(plan.paths, callId), "schema.json");
+    const result = await plan.runner.call({
+      kind: "codex",
+      callId,
+      argv: this.buildArgs(req, schemaFile, true),
+      cwd: this.workingDir(req),
+      account,
+      env: this.isolatedEnv(),
+      secrets: { codexAuth: signIn.auth },
+      files: { "schema.json": strict },
+      vendorFiles: { "config.toml": ISOLATED_CODEX_CONFIG },
+      input: prompt,
+      timeoutMs: req.timeoutMs,
+      ...(req.signal ? { signal: req.signal } : {}),
+      ...(options.nproc !== undefined ? { nproc: options.nproc } : {}),
+      onLine,
+    });
+    if (result.launcherError !== null) {
+      throw new AdapterError(
+        this.vendor,
+        "unavailable",
+        `The review launcher couldn't run the Codex call as the review user: ${result.launcherError}`,
+        { raw: result.stdout },
+      );
+    }
+    return result;
+  }
+
+  /**
+   * The variables an isolated call gets: the engine's vendor defaults and
+   * this adapter's own, limited to the launcher's allowlist. The launcher
+   * sets `CODEX_HOME` itself.
+   */
+  private isolatedEnv(): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries({ ...VENDOR_ENV, ...this.options.env })) {
+      if (value !== undefined && isAllowedEnvName(name, "codex")) env[name] = value;
+    }
+    return env;
+  }
+
+  /**
+   * Asks the Codex CLI, as the engine's user, to load the sign-in in
+   * `folder`, which refreshes a token near expiry if the CLI does that
+   * without a model call. Whether `codex login status` refreshes is checked
+   * only on an installed image; when it doesn't, the call moves to Claude
+   * once the token can't last it.
+   */
+  private async refreshSignIn(folder: string): Promise<void> {
+    const result = await runProcess({
+      command: this.command,
+      args: ["login", "status"],
+      cwd: folder,
+      env: { [ACCOUNT_DIR_ENV.codex]: folder },
+      envProfile: `vendor:${this.vendor}`,
+      timeoutMs: 60_000,
+    });
+    if (result.spawnError || result.timedOut || result.exitCode !== 0) {
+      throw new Error(`codex login status failed with exit code ${String(result.exitCode)}.`);
     }
   }
 
@@ -536,6 +718,12 @@ export function codexRateLimitSamples(
     });
   }
   return samples;
+}
+
+/** The rollout of thread `threadId` in `source`, or `null` when there is none to read. */
+function readRolloutIn(source: RolloutSource, threadId: string): string | null {
+  const file = findRolloutFile(source.sessions, threadId);
+  return file === null ? null : source.read(file);
 }
 
 /** Reads a rollout file's text, or returns `null` when it can't or mustn't. */
