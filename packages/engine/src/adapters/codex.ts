@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageSample, UsageWindow } from "@aio/contracts";
 import {
@@ -33,6 +33,7 @@ import {
   type CliLimitInfo,
   type TokenCounts,
 } from "./types.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 export interface CodexAdapterOptions extends CliAdapterOptions {
   /**
@@ -161,7 +162,7 @@ export class CodexAdapter extends CliAdapter {
   }
 
   protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
-    const dir = mkdtempSync(join(tmpdir(), "aio-codex-"));
+    const dir = mkdtempSync(join(engineTempDir(), "aio-codex-"));
     try {
       const schemaFile = join(dir, "schema.json");
       const strict = JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req)));

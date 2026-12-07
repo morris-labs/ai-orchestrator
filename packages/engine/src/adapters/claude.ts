@@ -2,7 +2,7 @@
 // and output shapes follow the Claude Code headless documentation, checked
 // against Claude Code 2.1.310.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageSample, UsageWindow } from "@aio/contracts";
 import {
@@ -28,6 +28,7 @@ import {
   type TeamAttachment,
   type TokenCounts,
 } from "./types.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 /**
  * The `--mcp-config` content that attaches the team chat bus: one HTTP
@@ -334,7 +335,7 @@ export class ClaudeAdapter extends CliAdapter {
     const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
     // The bus's config holds the agent's token, so it goes in a file only
     // this user can read, removed when the call ends.
-    const dir = req.team ? mkdtempSync(join(tmpdir(), "aio-claude-mcp-")) : null;
+    const dir = req.team ? mkdtempSync(join(engineTempDir(), "aio-claude-mcp-")) : null;
     let result;
     try {
       const files: ClaudeCallFiles = {};

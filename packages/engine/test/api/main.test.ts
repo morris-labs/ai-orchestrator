@@ -1,6 +1,6 @@
 // The entry point's pieces: arguments, environment, adapter selection, the
 // active-runs file, and a full start and stop.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import {
@@ -255,6 +255,55 @@ describe("startEngine", () => {
     }
     expect(readFileSync(path.join(dir, "active-runs"), "utf8")).toBe("0\n");
     expect(runs.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("startEngine with a bad temporary folder", () => {
+  const env = () =>
+    ({
+      AIO_ENGINE_TOKEN: TOKEN,
+      AIO_ENGINE_PORT: 0,
+      AIO_PROJECT_ROOT: dir,
+      AIO_CONTAINER: CONTAINER,
+      AIO_ENGINE_VERSION: readPackageVersion(),
+    }) as unknown as EngineEnv;
+
+  it("refuses to start when a link was planted at the folder's name", async () => {
+    const target = path.join(dir, "elsewhere");
+    mkdirSync(target);
+    const tempParent = path.join(dir, "aio-1000");
+    symlinkSync(target, tempParent);
+    const runs = fakeRunManager();
+    await expect(
+      startEngine({
+        env: env(),
+        token: TOKEN,
+        log: silentLogger,
+        stateDir: dir,
+        host: "127.0.0.1",
+        runs,
+        tempParent,
+        runner: { run: async () => ({ code: 1, stdout: "", stderr: "" }) },
+      }),
+    ).rejects.toThrow(/symbolic link/);
+    expect(existsSync(path.join(dir, "active-runs"))).toBe(false);
+  });
+
+  it("refuses to start when a file sits at the folder's name", async () => {
+    const tempParent = path.join(dir, "aio-1000");
+    writeFileSync(tempParent, "");
+    await expect(
+      startEngine({
+        env: env(),
+        token: TOKEN,
+        log: silentLogger,
+        stateDir: dir,
+        host: "127.0.0.1",
+        runs: fakeRunManager(),
+        tempParent,
+        runner: { run: async () => ({ code: 1, stdout: "", stderr: "" }) },
+      }),
+    ).rejects.toThrow(/isn't a folder/);
   });
 });
 

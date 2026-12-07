@@ -2,7 +2,6 @@
 // tries to disprove each finding, with a reproduction script where it can,
 // and the engine checks whether the flaw exists at the pinned base.
 import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   isBehaviorImpact,
@@ -27,6 +26,7 @@ import {
 } from "../prompts/templates.js";
 import type { Git } from "../range/git.js";
 import { ScriptEnvironmentError } from "./environment.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 /** The order the engine tries vendors in when it needs another one for a role. */
 export const FALLBACK_ORDER: readonly Vendor[] = ["codex", "copilot", "claude"];
@@ -55,7 +55,7 @@ export function chooseDisprover(
 
 /** Where a run's base checkout lives: a temporary directory named after the run. */
 export function baseWorktreePath(runId: string): string {
-  return join(tmpdir(), `aio-base-${runId}`);
+  return join(engineTempDir(), `aio-base-${runId}`);
 }
 
 /**
@@ -82,7 +82,7 @@ export class BaseWorktree {
   constructor(
     private readonly git: Git,
     private readonly baseSha: string,
-    private readonly dir: string = join(tmpdir(), `aio-base-${process.pid}-${Date.now()}`),
+    private readonly dir: string = join(engineTempDir(), `aio-base-${process.pid}-${Date.now()}`),
   ) {}
 
   /** Creates the checkout on first use and returns its path. */

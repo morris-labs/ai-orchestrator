@@ -1,13 +1,13 @@
 // Engine-owned checkouts. Read-only agent calls and reproduction scripts run
-// in detached worktrees that the engine creates in the temporary directory,
-// never in the checkout under review: a person, the box's own session, or
+// in detached worktrees that the engine creates in its own temporary folder
+// (see `process/temp-parent.ts`), never in the checkout under review: a person, the box's own session, or
 // another run edits that one, and the engine can't tell their changes from
 // an agent's. Everything inside an engine checkout is the engine's, so
 // restoring one after a read-only call changed it can't lose anyone's work.
 import { mkdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Git } from "../range/git.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 /** What an engine checkout holds. */
 export interface CheckoutState {
@@ -23,12 +23,12 @@ export interface CheckoutState {
 
 /** The read-only checkout of a run: a temporary directory named after the run. */
 export function readOnlyCheckoutPath(runId: string): string {
-  return join(tmpdir(), `aio-tip-${runId}`);
+  return join(engineTempDir(), `aio-tip-${runId}`);
 }
 
 /** The directory that holds a run's reproduction-script checkouts. */
 export function scriptCheckoutsDir(runId: string): string {
-  return join(tmpdir(), `aio-scripts-${runId}`);
+  return join(engineTempDir(), `aio-scripts-${runId}`);
 }
 
 /**

@@ -6,6 +6,19 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The engine makes every temporary path in a folder of its own, `aio-UID`
+  under the system temporary folder (`/tmp/aio-1000` in a project
+  container), instead of in the shared temporary folder. This covers
+  read-only, base, and script checkouts, index snapshots, call patches,
+  fresh clones, brief test folders, and the per-call folders of the vendor
+  adapters. At startup the engine creates the folder with mode `0755`, or
+  checks that the existing one is a real folder that it owns and that
+  other users can't write, and refuses to start otherwise. Another user in
+  the container can no longer plant a link or a folder at a name the
+  engine is about to use. This prepares review isolation.
+
 ## [3.19.1] - 2026-12-07
 
 ### Fixed
