@@ -28,7 +28,7 @@ import {
   type TeamAttachment,
   type TokenCounts,
 } from "./types.js";
-import { engineTempDir } from "../process/temp-parent.js";
+import { callTempPrefix } from "../process/temp-parent.js";
 
 /**
  * The `--mcp-config` content that attaches the team chat bus: one HTTP
@@ -335,7 +335,7 @@ export class ClaudeAdapter extends CliAdapter {
     const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
     // The bus's config holds the agent's token, so it goes in a file only
     // this user can read, removed when the call ends.
-    const dir = req.team ? mkdtempSync(join(engineTempDir(), "aio-claude-mcp-")) : null;
+    const dir = req.team ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
     let result;
     try {
       const files: ClaudeCallFiles = {};

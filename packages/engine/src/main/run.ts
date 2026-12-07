@@ -31,6 +31,7 @@ import { ChildRegistry, setChildRegistry } from "../process/children.js";
 import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
 import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-parent.js";
+import { reapEngineTempPaths } from "../process/temp-reaper.js";
 import { BrokerClient } from "../secrets/broker-client.js";
 import { moveSecretsOutOfEnviron } from "./environ.js";
 import { policyPathSource, projectSettingsFileIn } from "../policy/setting.js";
@@ -182,10 +183,16 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
   const { env, log } = options;
   // Before anything makes a temporary path: a link or a folder another user
   // planted at this name would steer every checkout the engine makes.
-  ensureEngineTempParent(options.tempParent ?? engineTempParentPath());
+  const tempParent = ensureEngineTempParent(options.tempParent ?? engineTempParentPath());
   const runner = options.runner ?? execRunner;
   const container = env[ENGINE_ENV.container];
   const projectRoot = env[ENGINE_ENV.projectRoot];
+  // Before the run manager loads a run: what an engine that crashed or
+  // stopped mid-call left is stale, and no run of this engine is live yet.
+  const reaped = reapEngineTempPaths({ parent: tempParent, projectRoot });
+  if (reaped.length > 0) {
+    log.info("Removed stale temporary paths", { parent: tempParent, count: reaped.length });
+  }
   const port = env[ENGINE_ENV.port];
   const engineVersion = runningEngineVersion();
   const expectedVersion = env[ENGINE_ENV.engineVersion];

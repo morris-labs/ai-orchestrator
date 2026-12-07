@@ -1,9 +1,9 @@
 // Builds a small run folder in a temporary directory, shaped like the
 // engine's: findings.json, rounds/N/*.json, rounds/N/calls/*.json, and
 // events.jsonl.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./tmp.js";
 import type { BenchRecord } from "../src/index.js";
 
 export interface FixtureFinding {
@@ -54,7 +54,7 @@ export interface FixtureRun {
 }
 
 export function makeRun(run: FixtureRun): string {
-  const dir = mkdtempSync(join(tmpdir(), "review-bench-"));
+  const dir = tempDir("review-bench-");
   const findings = run.findings.map((f) => ({
     id: f.id,
     severity: f.severity ?? "P3",

@@ -33,7 +33,7 @@ import {
   type CliLimitInfo,
   type TokenCounts,
 } from "./types.js";
-import { engineTempDir } from "../process/temp-parent.js";
+import { callTempPrefix } from "../process/temp-parent.js";
 
 export interface CodexAdapterOptions extends CliAdapterOptions {
   /**
@@ -162,7 +162,7 @@ export class CodexAdapter extends CliAdapter {
   }
 
   protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
-    const dir = mkdtempSync(join(engineTempDir(), "aio-codex-"));
+    const dir = mkdtempSync(callTempPrefix("codex"));
     try {
       const schemaFile = join(dir, "schema.json");
       const strict = JSON.stringify(toStrictJsonSchema(this.jsonSchemaFor(req)));

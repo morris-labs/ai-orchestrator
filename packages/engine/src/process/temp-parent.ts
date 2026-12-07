@@ -11,6 +11,7 @@
 // other users can't write, and refuses to start otherwise.
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The mode of the parent folder: others can traverse it and read checkouts. */
@@ -82,4 +83,34 @@ export function engineTempDir(): string {
     checkedDefault = path;
   }
   return path;
+}
+
+/**
+ * The path prefix of a temporary folder or file that one call uses:
+ * `aio-KIND-PID-` in the engine's folder. The process id lets the startup
+ * reaper (`temp-reaper.ts`) remove what a process that exited mid-call left.
+ * Add a `KIND` to the reaper's list before you use it.
+ */
+export function callTempPrefix(kind: string, parent: string = engineTempDir()): string {
+  return join(parent, `aio-${kind}-${process.pid}-`);
+}
+
+/**
+ * Creates a call's temporary folder with `callTempPrefix(kind)` and fills it
+ * with `fill`. Removes the folder and rethrows when `fill` throws, so a
+ * failed fill leaves nothing behind. The caller removes the folder it gets.
+ */
+export async function makeCallTempDir(
+  kind: string,
+  fill: (dir: string) => Promise<void>,
+  parent?: string,
+): Promise<string> {
+  const dir = await realpath(await mkdtemp(callTempPrefix(kind, parent)));
+  try {
+    await fill(dir);
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  return dir;
 }

@@ -45,7 +45,7 @@
 // ready digest read, and the build moves on to its review. The release ready
 // step runs the suite again on the final branch (see `briefTestsGate()`).
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { BuildPlan, BuildStep, Escalation, EscalationResolve } from "@aio/contracts";
 import { RunCancelled } from "../../calls/index.js";
@@ -61,7 +61,7 @@ import { stepGrants } from "../step-files.js";
 import { inTestEnvironment, requireTests } from "../test-command.js";
 import { TEST_ENGINEER } from "./tests-first.js";
 import type { StepCapabilities, StepOutcome } from "./types.js";
-import { engineTempDir } from "../../process/temp-parent.js";
+import { makeCallTempDir } from "../../process/temp-parent.js";
 
 /** The confined seat that writes the suite from the brief. */
 export const BRIEF_TESTER = "brief-tester";
@@ -565,12 +565,12 @@ function buildRun(test: BriefTest, result: GateCommandResult): BriefTestRun {
 
 /** A checkout of `commit` in a new temporary folder, for the red check. */
 async function checkout(ctx: BuildContext, commit: string): Promise<string> {
-  const dir = await mkdtemp(join(engineTempDir(), "aio-brief-base-"));
   const git = (args: string[], cwd: string) =>
     ctx.services.runner.run("git", args, { cwd, timeoutMs: 5 * 60_000 });
-  const clone = await git(["clone", "--quiet", "--no-hardlinks", ctx.worktree.path, dir], dir);
-  if (clone.exitCode === 0) await git(["checkout", "--quiet", "--detach", commit], dir);
-  return dir;
+  return makeCallTempDir("brief-base", async (dir) => {
+    const clone = await git(["clone", "--quiet", "--no-hardlinks", ctx.worktree.path, dir], dir);
+    if (clone.exitCode === 0) await git(["checkout", "--quiet", "--detach", commit], dir);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -781,12 +781,12 @@ async function checkAuthorRound(ctx: BuildContext, output: Record<string, unknow
  * the app.
  */
 async function authorFolder(ctx: BuildContext): Promise<string> {
-  const folder = await realpath(await mkdtemp(join(engineTempDir(), "aio-brief-tests-")));
   const authored = ctx.store.path(BRIEF_TEST_FILES.authored);
   const source = (await listFiles(authored)).length > 0 ? authored : suiteDir(ctx);
-  await mirror(source, folder);
-  await ctx.store.writeText(join(folder, BRIEF_NAME), briefText(ctx.plan));
-  return folder;
+  return makeCallTempDir("brief-tests", async (folder) => {
+    await mirror(source, folder);
+    await ctx.store.writeText(join(folder, BRIEF_NAME), briefText(ctx.plan));
+  });
 }
 
 /** Runs author round `n`, or returns it when it already finished. */

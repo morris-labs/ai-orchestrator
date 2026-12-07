@@ -1,13 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -16,6 +7,7 @@ import {
   loadTokenHistory,
   saveTokenSample,
 } from "../../src/run/token-history.js";
+import { tempDir } from "../tmp.js";
 
 function writeRun(
   root: string,
@@ -63,7 +55,7 @@ function writeRun(
 
 describe("loadTokenHistory", () => {
   it("adds up finished runs by stage, and skips other runs", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");
     writeRun(root, "01B", "cancelled");
     const samples = await loadTokenHistory(root);
@@ -100,7 +92,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("marks a sample lean only for a thorough run saved at version 10 or later without the full shape", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished", { stateVersion: 10, request: { depth: "thorough" } });
     writeRun(root, "01B", "finished", { request: { depth: "thorough" } });
     writeRun(root, "01C", "finished", {
@@ -118,7 +110,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("stores each finished run's sample and reads it back", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");
     writeRun(root, "01B", "cancelled");
     const file = (id: string) => join(root, ".aio", "runs", id, "token-sample.json");
@@ -134,7 +126,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("measures again a stored sample saved before the verification split existed (F-0059)", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");
     const file = join(root, ".aio", "runs", "01A", "token-sample.json");
     const [first] = await loadTokenHistory(root);
@@ -149,7 +141,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("measures again a stored sample whose windows came from older logic (F-0122)", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");
     const file = join(root, ".aio", "runs", "01A", "token-sample.json");
     const [first] = await loadTokenHistory(root);
@@ -160,7 +152,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("measures a sample it can't store only once (F-0123)", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");
     const dir = join(root, ".aio", "runs", "01A");
     const [first] = await loadTokenHistory(root);
@@ -178,7 +170,7 @@ describe("loadTokenHistory", () => {
   });
 
   it("returns nothing for a project with no runs", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     await expect(loadTokenHistory(root)).resolves.toEqual([]);
   });
 });
@@ -186,7 +178,7 @@ describe("loadTokenHistory", () => {
 describe("usage windows", () => {
   const defaultKeyFile = accountKeySource.file;
   beforeEach(() => {
-    const keyDir = mkdtempSync(join(tmpdir(), "aio-account-key-"));
+    const keyDir = tempDir("aio-account-key-");
     accountKeySource.file = join(keyDir, "account-key");
     writeFileSync(accountKeySource.file, `${"ab".repeat(32)}\n`);
   });
@@ -195,7 +187,7 @@ describe("usage windows", () => {
   });
 
   it("records tokens by kind and the window share per weighted token, skipping a reset", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     const dir = join(root, ".aio", "runs", "01C");
     writeRun(root, "01C", "finished");
     const calls = join(dir, "rounds", "1", "calls");
@@ -277,7 +269,7 @@ describe("usage windows", () => {
   });
 
   it("leaves out a window when a call has no breakdown", async () => {
-    const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+    const root = tempDir("aio-token-history-");
     const dir = join(root, ".aio", "runs", "01D");
     writeRun(root, "01D", "finished");
     const tokens = { in: 10_000, out: 20, fresh: 1_000, cacheWrite: 0, cacheRead: 9_000 };
@@ -342,7 +334,7 @@ describe("usage windows", () => {
     });
 
     async function windowOf(id: string, events: object[]) {
-      const root = mkdtempSync(join(tmpdir(), "aio-token-history-"));
+      const root = tempDir("aio-token-history-");
       const dir = join(root, ".aio", "runs", id);
       writeRun(root, id, "finished");
       writeFileSync(

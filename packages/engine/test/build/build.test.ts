@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CART_DONE, CART_WRONG, PROJECT_ID, REPORT, buildWorld, cartPlan } from "./harness.js";
+import { tempDir } from "../tmp.js";
 
 describe("a one-task build", () => {
   it("reaches the review step with the Developer's commit on the build branch", async () => {
@@ -279,8 +280,9 @@ describe("build requests", () => {
 describe("an engine restart", () => {
   it("continues the build from its last finished step without repeating the agent call", async () => {
     const world = await buildWorld();
-    const hold = join(world.root, "..", `hold-${Date.now()}`);
-    const started = join(world.root, "..", `gate-started-${Date.now()}`);
+    const signals = tempDir("aio-gate-");
+    const hold = join(signals, "hold");
+    const started = join(signals, "gate-started");
     writeFileSync(hold, "");
     world.script({
       claude: [{ match: "Task T1", output: REPORT, writeFiles: { "src/cart.mjs": CART_DONE } }],

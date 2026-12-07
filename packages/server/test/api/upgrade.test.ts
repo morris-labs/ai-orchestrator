@@ -7,6 +7,7 @@ import path from "node:path";
 import type Docker from "dockerode";
 import { createApiServer } from "../../src/api/server.js";
 import { AUTH, createHarness } from "./harness.js";
+import { tempDir } from "../tmp.js";
 
 describe("upgrade through the server core API with MemoryDocker", () => {
   it("persists open boxes across coordinator restart, recreates busy and idle containers, and resumes conversations", async () => {
@@ -444,11 +445,10 @@ describe("upgrade recovery records", () => {
 
 describe("upgrade image build log", () => {
   it("saves the build output and names its last line and the log in the error", async () => {
-    const { mkdtempSync, readFileSync, statSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
+    const { readFileSync, statSync } = await import("node:fs");
     const { imageBuildFailureMessage, saveImageBuildLog } =
       await import("../../src/setup/upgrade.js");
-    const file = path.join(mkdtempSync(path.join(tmpdir(), "aio-upgrade-")), "logs", "build.log");
+    const file = path.join(tempDir("aio-upgrade-"), "logs", "build.log");
     const output = "#19 DONE 40.1s\nError response from daemon: No such image: sha256:abc\n\n";
     expect(saveImageBuildLog(file, output)).toBe(true);
     expect(readFileSync(file, "utf8")).toBe(output);

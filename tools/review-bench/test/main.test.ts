@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./tmp.js";
 import { describe, expect, it } from "vitest";
 import {
   main,
@@ -16,7 +16,7 @@ import { makeRun, sampleRecord } from "./fixture.js";
 
 /** A results file in a new temporary folder, so that no test writes the real one. */
 function resultsFile(): string {
-  return join(mkdtempSync(join(tmpdir(), "review-bench-results-")), "results.jsonl");
+  return join(tempDir("review-bench-results-"), "results.jsonl");
 }
 
 interface Posted {
@@ -55,7 +55,7 @@ function io(env: Record<string, string> = {}): Io & {
 }
 
 function sampleCase(): string {
-  const src = mkdtempSync(join(tmpdir(), "review-bench-src-"));
+  const src = tempDir("review-bench-src-");
   const g = (...a: string[]) =>
     execFileSync("git", ["-c", "user.name=Bench", "-c", "user.email=bench@example.com", ...a], {
       cwd: src,
@@ -70,7 +70,7 @@ function sampleCase(): string {
   g("add", ".");
   g("commit", "-q", "-m", "tip");
   const tip = g("rev-parse", "HEAD");
-  const dir = mkdtempSync(join(tmpdir(), "review-bench-case-"));
+  const dir = tempDir("review-bench-case-");
   writeFileSync(
     join(dir, "case.json"),
     JSON.stringify({
@@ -106,7 +106,7 @@ function sampleCase(): string {
 describe("main", () => {
   it("refuses a run without a budget before it checks anything out or calls aio", async () => {
     const dir = sampleCase();
-    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+    const work = join(tempDir("review-bench-work-"), "w");
     const box = io();
     const code = await main(["run", "--case-dir", dir, "--project", "p", "--work-dir", work], box);
     expect(code).toBe(2);
@@ -117,7 +117,7 @@ describe("main", () => {
 
   it("checks the case out and starts aio review with the budget", async () => {
     const dir = sampleCase();
-    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+    const work = join(tempDir("review-bench-work-"), "w");
     const box = io();
     const code = await main(
       [
@@ -150,7 +150,7 @@ describe("main", () => {
 
   it("prints the aio command without running it on a dry run", async () => {
     const dir = sampleCase();
-    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+    const work = join(tempDir("review-bench-work-"), "w");
     const box = io();
     const code = await main(
       [
@@ -354,7 +354,7 @@ describe("main", () => {
 
   it("says why when the aio command can't start", async () => {
     const dir = sampleCase();
-    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+    const work = join(tempDir("review-bench-work-"), "w");
     const box = io();
     box.exec = () => processIo.exec(join(work, "no-such-aio"), ["review"]);
     const code = await main(
@@ -368,14 +368,14 @@ describe("main", () => {
 
   describe("--engine", () => {
     function engineEnv() {
-      const tokenFile = join(mkdtempSync(join(tmpdir(), "review-bench-token-")), "engine.token");
+      const tokenFile = join(tempDir("review-bench-token-"), "engine.token");
       writeFileSync(tokenFile, "SYNTHETIC_TOKEN\n");
       return { AIO_ENGINE_PORT: "20599", AIO_ENGINE_TOKEN_FILE: tokenFile };
     }
 
     it("starts the run on the box's engine with the same bounds and a run ID it mints", async () => {
       const dir = sampleCase();
-      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const work = join(tempDir("review-bench-work-"), "w");
       const intent = join(work, "..", "brief.md");
       writeFileSync(intent, "Chores rotate between members.\n");
       const box = io(engineEnv());
@@ -434,7 +434,7 @@ describe("main", () => {
 
     it("refuses without a budget, and refuses options that would lift the bounds", async () => {
       const dir = sampleCase();
-      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const work = join(tempDir("review-bench-work-"), "w");
       const none = io(engineEnv());
       expect(
         await main(
@@ -472,7 +472,7 @@ describe("main", () => {
 
     it("says what is missing outside a box", async () => {
       const dir = sampleCase();
-      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const work = join(tempDir("review-bench-work-"), "w");
       const box = io({});
       const code = await main(
         [
@@ -496,7 +496,7 @@ describe("main", () => {
 
     it("reports the engine's refusal", async () => {
       const dir = sampleCase();
-      const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "w");
+      const work = join(tempDir("review-bench-work-"), "w");
       const box = io(engineEnv());
       box.postJson = () => Promise.resolve({ status: 400, text: '{"error":"bad base"}' });
       const code = await main(

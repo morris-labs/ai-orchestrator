@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./tmp.js";
 import { describe, expect, it } from "vitest";
 import { makeBundle, prepareCheckout } from "../src/index.js";
 
@@ -13,7 +13,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 /** A source repository with a base commit, a tip commit, and a later commit. */
 function sourceRepo(): { dir: string; base: string; tip: string } {
-  const dir = mkdtempSync(join(tmpdir(), "review-bench-src-"));
+  const dir = tempDir("review-bench-src-");
   git(dir, "init", "-q", "-b", "main");
   writeFileSync(join(dir, "README.md"), "base\n");
   git(dir, "add", ".");
@@ -30,7 +30,7 @@ function sourceRepo(): { dir: string; base: string; tip: string } {
 }
 
 function caseDir(base: string, tip: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "review-bench-case-"));
+  const dir = tempDir("review-bench-case-");
   writeFileSync(
     join(dir, "case.json"),
     JSON.stringify({
@@ -54,7 +54,7 @@ describe("case bundles", () => {
     makeBundle(dir, src.dir);
     expect(git(src.dir, "show-ref")).toBe(refsBefore);
 
-    const work = join(mkdtempSync(join(tmpdir(), "review-bench-work-")), "checkout");
+    const work = join(tempDir("review-bench-work-"), "checkout");
     prepareCheckout(dir, work);
     expect(git(work, "rev-parse", "bench-base")).toBe(src.base);
     expect(git(work, "rev-parse", "HEAD")).toBe(src.tip);
@@ -70,7 +70,7 @@ describe("case bundles", () => {
     const src = sourceRepo();
     const dir = caseDir(src.base, src.tip);
     makeBundle(dir, src.dir);
-    const work = mkdtempSync(join(tmpdir(), "review-bench-work-"));
+    const work = tempDir("review-bench-work-");
     mkdirSync(join(work, "x"));
     expect(() => prepareCheckout(dir, work)).toThrow(/isn't empty/);
   });

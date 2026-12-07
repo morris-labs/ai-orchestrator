@@ -33,7 +33,7 @@ import { silentLogger } from "../../src/main/logger.js";
 import { TeamBus } from "../../src/team/index.js";
 import { createRunManager, type EngineRunManager } from "../../src/state/manager.js";
 import { MOCK_BIN } from "../adapters/helpers.js";
-import { tempDir } from "../tmp.js";
+import { closeBeforeRemoval, tempDir } from "../tmp.js";
 
 /** One scripted answer of a mock CLI; see `tools/mock-clis/README.md`. */
 export interface MockResponse {
@@ -298,6 +298,13 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
     return { events, broker, manager, runs };
   };
   let current = await make();
+  // A build that the test leaves running keeps writing to its directory, so
+  // the world stops before the directories go.
+  closeBeforeRemoval(async () => {
+    await current.manager.close().catch(() => undefined);
+    await current.runs.close().catch(() => undefined);
+    await team.close().catch(() => undefined);
+  });
   const dir = (slug: string) => join(root, BUILDS_DIR, slug);
   const world: BuildWorld = {
     root,
