@@ -786,11 +786,14 @@ chose the container user, every Claude call runs as the container user.
   fails as `unavailable` and never falls back to the container user. So
   does a call that would run as the container user while its scratch
   folder is on the review volume, which only the review user can write.
-- **Arguments.** The call gets the same arguments as before but the tool
-  lists: no `--tools`, `--allowedTools`, `--disallowedTools`, or
+- **Arguments.** The call gets the same arguments as before but the
+  permission lists: no `--allowedTools`, `--disallowedTools`, or
   `--permission-prompts`, and `--permission-mode bypassPermissions`. The
   review user's uid replaces the lists: it can't write the checkout or
-  reach the container user's secrets. `--strict-mcp-config` with no
+  reach the container user's secrets. It keeps the read-only tool set,
+  `--tools Read,Grep,Glob,Bash`, plus `Write` with a scratch folder:
+  without it, Claude Code also offers web, agent, skill, and edit tools,
+  whose definitions crowd every turn's context. `--strict-mcp-config` with no
   `--mcp-config` keeps out every MCP server, so no claude.ai connector of
   the account runs without a check.
 - **Process cap.** The call's `RLIMIT_NPROC` is 4096, not the launcher's

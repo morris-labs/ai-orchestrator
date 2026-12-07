@@ -173,7 +173,7 @@ describe("Claude calls as the review user", () => {
     expect(run?.config).toBe(join(s.f.root, "claude", "personal"));
     expect(run?.cwd).toBe(s.f.cwd);
     expect(flag(run?.args ?? [], "--permission-mode")).toBe("bypassPermissions");
-    expect(run?.args).not.toContain("--tools");
+    expect(flag(run?.args ?? [], "--tools")).toBe("Read,Grep,Glob,Bash");
     expect(run?.args).not.toContain("--allowedTools");
     expect(run?.args).toContain("--strict-mcp-config");
     expect(run?.args).not.toContain("--mcp-config");
