@@ -173,6 +173,23 @@ describe("coverageLines", () => {
     ]);
   });
 
+  it("names the requirements inventory when the run took one", () => {
+    const inventory = CoverageStatementSchema.parse({
+      ...statement,
+      settings: { ...statement.settings, requirements: { listed: 5, dropped: 1 } },
+    });
+    expect(coverageLines(inventory).find((l) => l.startsWith("Settings:"))).toContain(
+      ", requirements inventory: 5 requirements, 1 dropped because its quote isn't in the statement of intent.",
+    );
+    const clean = CoverageStatementSchema.parse({
+      ...statement,
+      settings: { ...statement.settings, requirements: { listed: 1, dropped: 0 } },
+    });
+    expect(coverageLines(clean).find((l) => l.startsWith("Settings:"))).toContain(
+      ", requirements inventory: 1 requirement.",
+    );
+  });
+
   it("names the shape of a thorough run", () => {
     const lean = CoverageStatementSchema.parse({
       ...statement,

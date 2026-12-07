@@ -4,6 +4,7 @@ import {
   RUN_DERIVED_FLOWS_CAPABILITY,
   RUN_FINDER_TEMPLATE_CAPABILITY,
   RUN_FLOW_REVIEWS_CAPABILITY,
+  RUN_REQUIREMENTS_INVENTORY_CAPABILITY,
   RunIdSchema,
   projectContainerName,
   serverRoutes,
@@ -800,6 +801,25 @@ describe("review routes", () => {
     expect(LINK_CAPABILITIES).toContain(RUN_FLOW_REVIEWS_CAPABILITY);
     expect(LINK_CAPABILITIES).toContain(RUN_DERIVED_FLOWS_CAPABILITY);
     expect(LINK_CAPABILITIES).toContain(RUN_FINDER_TEMPLATE_CAPABILITY);
+  });
+
+  it("passes a stand-alone request's requirements inventory option to the engine", async () => {
+    const res = await h.server.app.inject({
+      method: "POST",
+      url: `${V1}/runs`,
+      headers: AUTH,
+      payload: {
+        projectId: "example-app-1a2b3c4d",
+        repoPath: "/work/example-app",
+        requirementsInventory: true,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const sent = h.engine.calls.find((c) => c.key === "engine.runs.create");
+    expect((sent?.input.body as { requirementsInventory: unknown }).requirementsInventory).toBe(
+      true,
+    );
+    expect(LINK_CAPABILITIES).toContain(RUN_REQUIREMENTS_INVENTORY_CAPABILITY);
   });
 
   it("passes other projects' token samples into a preview", async () => {

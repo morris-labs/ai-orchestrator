@@ -22,6 +22,7 @@ import {
   buildRoundSummary,
   computeGroups,
   deriveRunFlows,
+  inventoryRequirements,
   confirmedThisRound,
   disposeBaseWorktree,
   disposeCheckouts,
@@ -415,6 +416,7 @@ export async function drivePrePush(ctx: RunContext): Promise<void> {
           await finish(ctx, "clean");
           return;
         }
+        if (ctx.round === 1) await inventoryRequirements(ctx, groups);
         await runFind(ctx, groups);
         await ctx.setStage("merge");
         break;

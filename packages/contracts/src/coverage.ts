@@ -222,6 +222,12 @@ export const CoverageStatementSchema = z.object({
     yieldRulesOff: z.array(z.string()),
     /** The reviewers' finder template. Absent in statements from engines that predate it. */
     finderTemplate: FinderTemplateSchema.optional(),
+    /**
+     * The requirements inventory, when the run took one: the requirements
+     * that reviewers got, and those dropped because the quote isn't in the
+     * statement of intent.
+     */
+    requirements: z.object({ listed: CountSchema, dropped: CountSchema }).optional(),
     roles: z.array(CoverageRoleSchema),
   }),
   intent: z.object({ supplied: z.boolean(), source: RunIntentSourceSchema.nullable() }),
@@ -374,6 +380,15 @@ export function coverageLines(s: CoverageStatement): string[] {
         : "no statement of intent",
       ...(set.yieldRulesOff.length > 0 ? [`yield rules off: ${set.yieldRulesOff.join(", ")}`] : []),
       ...(set.finderTemplate === "checklist" ? ["checklist finder template"] : []),
+      ...(set.requirements
+        ? [
+            `requirements inventory: ${count(set.requirements.listed, "requirement")}${
+              set.requirements.dropped > 0
+                ? `, ${set.requirements.dropped} dropped because ${set.requirements.dropped === 1 ? "its quote isn't" : "their quotes aren't"} in the statement of intent`
+                : ""
+            }`,
+          ]
+        : []),
     ].join(", ")}.`,
   );
   if (set.roles.length > 0) {

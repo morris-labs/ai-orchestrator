@@ -460,6 +460,20 @@ export function runIntentFromFlags(flags: {
  */
 export const RUN_INTENT_CAPABILITY = "runs.intent.v1";
 
+/**
+ * The link capability of a server that forwards a run request's
+ * `requirementsInventory`. An older server drops the field, and the run
+ * takes no inventory, so a client sends it only to a server that lists this.
+ */
+export const RUN_REQUIREMENTS_INVENTORY_CAPABILITY = "runs.requirements-inventory.v1";
+
+/** True when a run takes the requirements inventory (`requirementsInventory`). Off by default. */
+export function takesRequirementsInventory(request: {
+  requirementsInventory?: boolean | undefined;
+}): boolean {
+  return request.requirementsInventory === true;
+}
+
 /** A run request with every default resolved, as `RunState.request` stores it. */
 export const ResolvedRunRequestSchema = z.object({
   projectId: z.string().min(1),
@@ -589,6 +603,13 @@ export const ResolvedRunRequestSchema = z.object({
    * predate the option (state version 9).
    */
   finderTemplate: FinderTemplateSchema.optional(),
+  /**
+   * True when the run lists the requirements of its statement of intent in
+   * one call before the find stage and gives each reviewer the requirements
+   * that its files implement. Absent means off. A run without a statement of
+   * intent takes no inventory.
+   */
+  requirementsInventory: z.boolean().optional(),
   /**
    * Set only on a run that a build starts inside the engine. Absent on a
    * stand-alone run; the server's `runs.create` drops it.

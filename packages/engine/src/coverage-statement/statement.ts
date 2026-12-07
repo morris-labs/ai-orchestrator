@@ -25,6 +25,7 @@ import {
   type StopReason,
 } from "@aio/contracts";
 import { holdsCode } from "../ledger/ledger.js";
+import type { RequirementsRecord } from "../prompts/requirements.js";
 import { matchesAny, matchesGlob } from "../policy/glob.js";
 import type { FindOutput } from "../state/steps.js";
 import { WHOLE_PROJECT_EXCLUDES } from "@aio/contracts";
@@ -96,6 +97,8 @@ export interface CoverageRecords {
    * means none did.
    */
   questionKinds?: ((group: FileGroup) => readonly string[] | null) | undefined;
+  /** The `requirements.json` file, when the run took the requirements inventory. */
+  requirements?: RequirementsRecord | undefined;
 }
 
 const CLEAN_STOPS: readonly StopReason[] = [
@@ -741,6 +744,14 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
       rounds: state.round,
       yieldRulesOff: YIELD_RULE_NAMES.filter((name) => !rules[name]),
       finderTemplate: finderTemplate(state.request),
+      ...(records.requirements && records.requirements.failed === undefined
+        ? {
+            requirements: {
+              listed: records.requirements.requirements.length,
+              dropped: records.requirements.dropped.length,
+            },
+          }
+        : {}),
       roles: rolesOf(records),
     },
     intent: {

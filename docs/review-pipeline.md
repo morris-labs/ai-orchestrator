@@ -1462,6 +1462,65 @@ The options need a server that lists the `runs.intent.v1` capability,
 because an older server drops the field. `aio review start` refuses them for
 such a server.
 
+### Requirements inventory
+
+A reviewer sees the whole statement of intent, but a requirement that falls
+between file groups can go unchecked: no reviewer owns it. The requirements
+inventory names each requirement to the reviewer whose files implement it.
+The inventory is off by default until a benchmark measures it.
+
+When a run turns it on and has a statement of intent, the engine makes one
+call at the start of the first find stage, at the medium tier in a run with
+a model tier. The call reads the statement and the list of changed files, and
+no code. It returns numbered requirements, each with the following fields:
+
+- `id`: `R-01` and up.
+- `text`: the requirement in one sentence, with its exact values, limits,
+  and listed cases.
+- `quote`: the words of the statement that it comes from.
+- `actor`: who observes the behavior.
+- `paths`: the changed files or folders that most likely implement it, or
+  an empty list.
+- `inferred`: true when the statement implies it without saying it.
+
+The call also lists `conflicts`: statements that can't both hold. The engine
+drops a requirement whose quote isn't in the statement, with case and
+spacing ignored, and saves the result in the `requirements.json` file of the
+run folder, with the dropped IDs and the conflicts. A resumed run reads the
+file and makes no second call. The call's prompt and record are in the
+`rounds/1/calls/requirements.*` files.
+
+Each reviewer's prompt gets a **Requirements** section after the intent with
+the requirements whose `paths` hold one of its files. A requirement with no
+path goes to every flow reviewer, or to every reviewer when the round has no
+flow reviewer. A reviewer with no requirement gets no section. Under the
+`checklist` template, the section is in the part of the prompt that changes
+for each call, so the static part stays the same. When the statement comes
+from a pull request, the section fences the requirements as untrusted data.
+
+The coverage statement's settings line counts the requirements and the
+dropped ones. A run with the option and no statement of intent makes no call
+and adds a notice. When the call fails, the run goes on without requirements
+and adds a notice.
+
+To turn on the inventory, pass `--requirements-inventory` to
+`aio review start` with a statement of intent:
+
+```bash
+aio review start --box BOX_ID --intent-file BRIEF_FILE --requirements-inventory
+
+```
+
+Replace the following:
+
+- `BOX_ID`: the ID of the box whose branch the run reviews
+- `BRIEF_FILE`: the path of the file that holds the brief
+
+In a run request, set the `requirementsInventory` field to `true`. The
+option needs a server that lists the `runs.requirements-inventory.v1`
+capability, because an older server drops the field. `aio review start`
+refuses the option for such a server.
+
 ## Executed verification
 
 A disprover's verdict rests on one of three kinds of evidence, which the

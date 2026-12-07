@@ -27,6 +27,22 @@ section's heading must have the form `## [X.Y.Z]`.
   snapshot updated to match the change, and an assertion or a test that the
   change removed or skipped.
 
+- A run option, `requirementsInventory`, adds one call at the start of the
+  first find stage that lists the requirements of the run's statement of
+  intent, each with its exact values, the words it comes from, and the
+  changed paths that most likely implement it. The engine drops a
+  requirement whose quote isn't in the statement, saves the rest in the run
+  folder's `requirements.json` file, and gives each reviewer a
+  **Requirements** section with the requirements of its files. The
+  coverage statement counts them. The option is off by default until a
+  benchmark measures it. `aio review start` takes
+  `--requirements-inventory`, which needs a server that lists the
+  `runs.requirements-inventory.v1` capability.
+
+- `review-bench run --engine` takes `--requirements-inventory` after `--`,
+  the result records note whether a run took the inventory, and the
+  inventory call's prompt has a kind of its own, `requirements`.
+
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -39,6 +55,7 @@ section's heading must have the form `## [X.Y.Z]`.
   other users can't write, and refuses to start otherwise. Another user in
   the container can no longer plant a link or a folder at a name the
   engine is about to use. This prepares review isolation.
+
 - The image pins `sudo` to `sudo.ws`. Every setuid program that any user
   could run, such as `su`, `sudo.ws`, `passwd`, `mount`, and `umount`, is
   `root:aio-trusted` with mode `4750`, and the container user joins the

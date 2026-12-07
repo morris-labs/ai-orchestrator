@@ -23,6 +23,7 @@ import {
   RUN_FLOW_REVIEWS_CAPABILITY,
   RUN_INTENT_CAPABILITY,
   RUN_FINDER_TEMPLATE_CAPABILITY,
+  RUN_REQUIREMENTS_INVENTORY_CAPABILITY,
   FinderTemplateSchema,
   type FinderTemplate,
   runIntentFromFlags,
@@ -1536,6 +1537,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
         "Give file group and flow reviewers this prompt: current, which reports only P1 and P2 findings at the standard depth, or checklist, which asks the questions of a checklist of review areas, reports every flaw with a failure case, and lists the areas examined in each hunk. Default: current with --depth standard, and checklist with --depth thorough.",
       ).choices(FinderTemplateSchema.options),
     )
+    .option(
+      "--requirements-inventory",
+      "Before the find stage, list the requirements of the statement of intent in one call, and give each reviewer the requirements that its files implement. Needs a statement of intent. Default: off.",
+    )
     .option("--round-cap <n>", "Stop after this many rounds.", positiveInt)
     .option(
       "--continuation-cap <n>",
@@ -1645,6 +1650,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       const template = o.finderTemplate as FinderTemplate | undefined;
       const checklist = template === "checklist";
       if (checklist) needs.push(["--finder-template", RUN_FINDER_TEMPLATE_CAPABILITY]);
+      const inventory = o.requirementsInventory === true;
+      if (inventory) {
+        needs.push(["--requirements-inventory", RUN_REQUIREMENTS_INVENTORY_CAPABILITY]);
+      }
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
         // A machine that isn't online might list no capabilities only because
@@ -1698,6 +1707,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(o.deriveFlows !== undefined ? { deriveFlows: o.deriveFlows as boolean } : {}),
           ...(yieldRules ? { yieldRules } : {}),
           ...(template ? { finderTemplate: template } : {}),
+          ...(inventory ? { requirementsInventory: true } : {}),
         },
       });
       print(run, () => `Started run ${run.id}.\n`);

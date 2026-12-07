@@ -314,6 +314,24 @@ describe("--machine", () => {
     });
   });
 
+  it("sends the requirements inventory option to a server that forwards it, and refuses an older one", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--requirements-inventory"])).toBe(2);
+    expect(err).toContain("too old to set --requirements-inventory");
+    expect(calls()).toEqual([]);
+    server.on("GET /api/v1/machines", {
+      body: {
+        machines: [{ ...MACHINES[0], capabilities: ["runs.requirements-inventory.v1"] }],
+      },
+    });
+    expect(await cli([...args, "--requirements-inventory"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ requirementsInventory: true });
+    // Off is the default, so the request leaves the field out.
+    expect(await cli(args)).toBe(0);
+    expect(server.requests.at(-1)?.body).not.toHaveProperty("requirementsInventory");
+  });
+
   it("refuses two intent sources, an empty file, and a server too old for intent", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
