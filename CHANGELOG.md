@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.22.0] - 2026-12-07
+
 ### Added
 
 - The engine has a review runner that runs a call as the review user
