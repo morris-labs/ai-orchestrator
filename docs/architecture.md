@@ -453,7 +453,8 @@ which parts are untested on a real macOS or Windows host:
   user holds nothing the container user lacks, has no `sudo` rule, a locked
   password, and no login shell, and can't run any setuid program: each one
   is executable only by root and the `aio-trusted` group, which the
-  container user belongs to.
+  container user belongs to. For what the launcher does, see
+  [The review launcher](#the-review-launcher).
 
   The review user writes only to `/var/lib/aio-review`, a named Docker
   volume per project container (`aio-review-CONTAINER`), never to a host
@@ -504,6 +505,124 @@ which parts are untested on a real macOS or Windows host:
   both change which host user owns the files a box writes, so check
   ownership on the mounts before you switch. Don't run host binaries from a
   mounted directory that a box can write.
+
+### The review launcher
+
+The engine runs review work as the review user through one command:
+
+```bash
+sudo -n -u aio-review /usr/local/libexec/aio-review-run MODE [ARGUMENT...]
+
+```
+
+The wrapper runs `packages/engine/src/review-run-main.ts` from the
+root-owned engine package under `setpriv --pdeathsig TERM`. The engine
+doesn't start it yet; the engine runner step of the review isolation work
+wires it in. The modes:
+
+| Mode | Does |
+| :--- | :--- |
+| `probe` | Prints one JSON line: the launcher, the engine identity, the review uid, the caller's uid, and the modes. |
+| `call` | Reads one JSON request line on standard input, then relays the rest of standard input to the program. Runs `/usr/bin/claude`, `/usr/bin/codex`, or a command, and relays its standard output and standard error unchanged. |
+| `kill CALL_ID` | Sends `SIGKILL` to the process group recorded in `/var/lib/aio-review/calls/CALL_ID.pgid`. |
+| `reap` | Kills every process of the review user but itself, then clears call records, temporary folders, and Codex sign-in copies. |
+| `cleanup PATH` | Removes a path under `/var/lib/aio-review/runs`. |
+| `session-usage claude ACCOUNT_NAME SESSION_ID` | Prints the message ID, model, and token counts of each response in a Claude session's transcripts, which are mode 0600. |
+| `clone SRC_GIT_DIR COMMIT HEAD DEST` | Makes a `git clone --shared` checkout of `COMMIT` at `/var/lib/aio-review/runs/RUN_ID/checkouts/NAME`, with `HEAD` as its head. |
+
+A launcher failure, including a refused caller, argument, or request,
+exits 125 with one line on standard error that starts with
+`aio-review-run: `. Otherwise `call` and `clone` exit with the program's
+code, or 128 plus the number of the signal that ended it, and the other
+modes exit 0.
+
+The launcher protects the call as follows:
+
+- It runs only as `aio-review`, for a `SUDO_USER` in `aio-trusted` whose
+  uid is `SUDO_UID`, with a parent whose real uid is that uid and whose
+  effective uid is root. The review user can start no setuid program, so
+  it can't run the launcher with forged `SUDO_*` variables.
+- Its paths are fixed in the code. No argument, variable, or request field
+  chooses the volume, the vendor program, or the git configuration.
+- A request has one strict shape: a ULID call ID, an absolute working
+  folder in normal form that is reached without links, a `claude/NAME` or
+  `codex/NAME` account that matches the call's kind, plain file names, and
+  variables from an allowlist: `PYTHONDONTWRITEBYTECODE`, `LANG`, `LC_ALL`,
+  `TZ`, `NO_COLOR`, `CI`, and the call's own vendor settings that don't
+  look like a credential. Unknown fields are refused.
+- It builds the environment from nothing: the review user's `HOME`, a fixed
+  `PATH`, a `TMPDIR` for the call, `GIT_CONFIG_GLOBAL=/etc/aio-review/gitconfig`,
+  and `CLAUDE_CONFIG_DIR` or `CODEX_HOME` on the volume.
+- It sets `umask` 022, starts the program in a new session, and starts it
+  under `prlimit` with the request's `RLIMIT_NPROC` and `RLIMIT_CORE=0`, and
+  under `setpriv --pdeathsig KILL`. It relays `SIGTERM`, `SIGINT`, and
+  `SIGHUP` to the group, sends `SIGKILL` after a 5-second grace period or
+  past the time limit, and kills what is left of the group when the program
+  exits.
+- A Claude access token travels on a pipe at descriptor 3, with
+  `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3`, never in an environment or a
+  file. A Codex sign-in copy gets an empty `refresh_token`, mode 0600, and
+  is deleted when the last call of that account ends.
+- It writes files with `O_CREAT|O_EXCL|O_NOFOLLOW` and an exact mode,
+  replaces configuration files by rename, reads records and transcripts
+  with `O_NOFOLLOW` after checking type and owner on the open descriptor,
+  and refuses a folder that is a link or that another uid owns.
+
+The image build runs `probe` through the sudo rule as the container user,
+and fails unless it reports the engine it installed. These checks need a
+built image and an installed package. Replace `CONTAINER` with the
+project's container name:
+
+1. The probe answers, and sudo allows nothing else without a password:
+
+   ```bash
+   docker exec CONTAINER sudo -n -u aio-review /usr/local/libexec/aio-review-run probe
+   docker exec CONTAINER sudo -n -u aio-review /bin/true ; echo "exit $?"
+   docker exec CONTAINER sudo -n -u root /bin/true ; echo "exit $?"
+   docker exec -u aio-review CONTAINER sudo -n true ; echo "exit $?"
+
+   ```
+
+   Expect a JSON line, then three failures.
+
+1. The review user can't run the launcher's code without sudo:
+
+   ```bash
+   docker exec -u aio-review -e SUDO_UID=1000 -e SUDO_USER=CONTAINER_USER CONTAINER /usr/bin/node /usr/local/lib/ai-orchestrator/engine/dist/review-run-main.js probe ; echo "exit $?"
+
+   ```
+
+   Replace `CONTAINER_USER` with the container user's name. Expect exit 125
+   and a message about the launcher's parent.
+
+1. `kill` stops a call, and `reap` stops what is left:
+
+   ```bash
+   docker exec CONTAINER sh -c 'echo "{\"v\":1,\"callId\":\"01JF0000000000000000000000\",\"kind\":\"command\",\"argv\":[\"sleep\",\"300\"],\"cwd\":\"/var/lib/aio-review\"}" | sudo -n -u aio-review /usr/local/libexec/aio-review-run call ; echo "exit $?"' &
+   sleep 2
+   docker exec CONTAINER sudo -n -u aio-review /usr/local/libexec/aio-review-run kill 01JF0000000000000000000000
+   wait
+   docker exec CONTAINER sudo -n -u aio-review /usr/local/libexec/aio-review-run reap
+   docker exec CONTAINER ps -u aio-review ; echo "exit $?"
+
+   ```
+
+   Expect `exit 137` from the call, and no processes from `ps` (exit 1).
+
+1. `clone` passes git's ownership check for a local clone of a repository
+   that the container user owns:
+
+   ```bash
+   docker exec CONTAINER sh -c 'cd "$AIO_PROJECT_ROOT" && c=$(git rev-parse HEAD) && sudo -n -u aio-review /usr/local/libexec/aio-review-run clone "$PWD/.git" "$c" "$c" /var/lib/aio-review/runs/check/checkouts/one && echo cloned'
+   docker exec CONTAINER sudo -n -u aio-review /usr/local/libexec/aio-review-run cleanup /var/lib/aio-review/runs/check
+
+   ```
+
+   Expect `cloned`.
+
+The Claude token handoff, the Codex sign-in copy, and `session-usage` need
+real vendor calls, which the adapter steps of the review isolation work
+check after install.
 
 ## Repository layout
 
