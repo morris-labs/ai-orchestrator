@@ -97,6 +97,11 @@ describe("a file group reviewer's dependencies", () => {
       expect(request.readDirs).toEqual([join(repo, "node_modules")]);
     }
     expect(requests[0]?.prompt).toMatch(/installed dependencies \(`node_modules`\)/);
+    // The read-only policy denies `cd` and `find` pipelines, so the prompt
+    // sends library reads to the file tools, as its shared tool rule does.
+    expect(requests[0]?.prompt).toMatch(
+      /read the library's source there[^\n]*Read, Grep, and Glob tools/,
+    );
   });
 
   it("are left out, with no promise in the prompt, when the checkout under review has none", async () => {
