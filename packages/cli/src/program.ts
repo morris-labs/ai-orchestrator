@@ -36,6 +36,10 @@ import {
   coverageLines,
   rankFindings,
   stopReasonText,
+  reviewIsolationMode,
+  runIsolationText,
+  type ReviewIsolationMode,
+  type ReviewLauncherProbe,
   RUN_SINGLE_VENDOR_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
@@ -558,6 +562,10 @@ function runDetail(r: RunState): string {
     ["Round", r.round],
     ["Profile", r.profile],
     ["Single vendor", r.request.singleVendor],
+    [
+      "Review isolation",
+      `${runIsolationText(r.isolation)}${r.isolation ? `: ${r.isolation.reason}` : ""}`,
+    ],
     ["Project", r.projectId],
     ["Box", r.boxId],
     ["Repository", r.request.repoPath],
@@ -648,6 +656,39 @@ function coverageText(coverage: CoverageStatement): string {
   return `Coverage:\n${coverageLines(coverage)
     .map((l) => `  ${l}`)
     .join("\n")}\n`;
+}
+
+/**
+ * What `aio doctor` says about one engine's review launcher under the
+ * `reviewIsolation` setting: whether the next run starts, and as whom.
+ */
+export function launcherCheck(
+  mode: ReviewIsolationMode,
+  probe: ReviewLauncherProbe | undefined,
+): { status: "ok" | "warn" | "fail"; detail: string } {
+  if (probe === undefined) {
+    return { status: "warn", detail: "The engine predates the launcher probe; rebuild the image." };
+  }
+  if (probe.kind === "available") {
+    const uid = probe.reviewUid !== undefined ? `, uid ${probe.reviewUid}` : "";
+    return mode === "off"
+      ? {
+          status: "warn",
+          detail: `The launcher works${uid}, but the setting is off: review roles run as the container user.`,
+        }
+      : { status: "ok", detail: `review roles run as aio-review${uid}.` };
+  }
+  if (mode === "off") {
+    return {
+      status: "warn",
+      detail: `Review roles run as the container user (setting off). Probe: ${probe.reason}`,
+    };
+  }
+  const absent = probe.kind === "missing" || probe.kind === "off";
+  if (mode === "auto" && absent) {
+    return { status: "warn", detail: `Review roles run as the container user: ${probe.reason}` };
+  }
+  return { status: "fail", detail: `Review runs refuse to start: ${probe.reason}` };
 }
 
 function checkRows(checks: SetupCheck[]) {
@@ -1733,6 +1774,31 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       print(run, () => `Started run ${run.id}.\n`);
     },
   );
+
+  review
+    .command("isolation")
+    .description(
+      "Show or change the reviewIsolation setting: auto runs review roles as the review user where the image has it, required refuses runs that can't, and off never does. Each run reads it at its start.",
+    )
+    .argument("[mode]", "auto, required, or off.")
+    .action(async (mode: string | undefined) => {
+      if (mode !== undefined && !["auto", "required", "off"].includes(mode)) {
+        throw new UsageError("Use auto, required, or off.");
+      }
+      const c = client();
+      const settings =
+        mode === undefined
+          ? await c.call("settings.get")
+          : await c.call("settings.patch", {
+              body: { reviewIsolation: mode === "auto" ? null : (mode as ReviewIsolationMode) },
+            });
+      const current = reviewIsolationMode(settings);
+      print(
+        { reviewIsolation: current },
+        () =>
+          `reviewIsolation: ${current}${settings.reviewIsolation === undefined ? " (default)" : ""}\n`,
+      );
+    });
 
   review
     .command("status")
@@ -2821,6 +2887,18 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
                 ? `engine ${image.engineVersion ?? "unknown"}, server expects ${image.expectedEngineVersion}`
                 : `${image.name} doesn't exist`,
             );
+            // An older server has no such setting; the engines' probes still show.
+            const mode = await c.call("settings.get").then(
+              (s) => reviewIsolationMode(s),
+              () => null,
+            );
+            add(
+              "review isolation",
+              mode === null ? "warn" : "ok",
+              mode === null
+                ? "Couldn't read the reviewIsolation setting."
+                : `setting ${mode}; change it with "aio review isolation auto|required|off".`,
+            );
             const projects = await c.call("projects.list");
             for (const p of projects.projects) {
               const engine = p.container?.engine;
@@ -2833,6 +2911,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
                   engine.version ?? "unknown"
                 }${engine.versionMatches === false ? " (mismatch)" : ""}`,
               );
+              if (mode !== null && engine.healthy) {
+                const check = launcherCheck(mode, engine.reviewIsolation);
+                add(`review launcher ${p.project.id}`, check.status, check.detail);
+              }
             }
           } catch (e) {
             add(
