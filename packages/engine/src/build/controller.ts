@@ -628,16 +628,18 @@ export class BuildController {
   /**
    * Stops the drive for an engine shutdown and leaves the build's files as
    * they are, so the next engine continues it. Waits up to `waitMs` for the
-   * drive to stop.
+   * drive and a closing record under way to stop: stopping the drive ends
+   * the Scribe's call, so the engine writes its own record, and nothing
+   * writes the build's files after the engine stops.
    */
   async stopForShutdown(waitMs: number): Promise<void> {
     this.stopping = true;
     this.ctx.stopDrive();
-    const driver = this.driver;
-    if (!driver) return;
+    const work = [this.driver, this.closing].filter((p): p is Promise<void> => p !== null);
+    if (work.length === 0) return;
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      driver,
+      Promise.all(work),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, waitMs);
       }),

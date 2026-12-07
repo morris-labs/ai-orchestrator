@@ -389,6 +389,22 @@ describe("cancel, resume, and delete", () => {
     expect(record).toMatch(/The Scribe couldn't write/);
   });
 
+  it("finishes the closing record before the engine stops, so nothing writes the build afterwards", async () => {
+    const world = await buildWorld();
+    world.script({ claude: [SLOW_DEVELOPER], codex: [{ ...CLOSING, delayMs: 20_000 }] });
+    await startIn(world, "cart-total", "box-a");
+    await agentStarted(world);
+    await world.manager.cancel("cart-total");
+
+    const began = Date.now();
+    await world.manager.close();
+    // Stopping ends the Scribe's call at once, not after its 20-second turn.
+    expect(Date.now() - began).toBeLessThan(10_000);
+    const state = JSON.parse(world.file("cart-total", "state.json")) as BuildState;
+    expect(state.closingRecord).toBe(BUILD_CLOSING_RECORD);
+    expect(world.file("cart-total", BUILD_CLOSING_RECORD)).toMatch(/The Scribe couldn't write/);
+  });
+
   it("resumes a cancelled build on request", async () => {
     const world = await buildWorld();
     world.script({ claude: [SLOW_DEVELOPER], codex: [CLOSING] });
