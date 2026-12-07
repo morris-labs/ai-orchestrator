@@ -12,6 +12,16 @@ section's heading must have the form `## [X.Y.Z]`.
   `--engine-token-file FILE`, so a benchmark run can target another engine in
   the container, such as a development engine, in place of the box's own.
 
+### Fixed
+
+- Reviewer calls that start at once no longer lose their linked dependencies.
+  Each call linked `node_modules` into the shared read-only checkout, and a
+  call that lost the race to make the link failed with `EEXIST`, so it ran
+  without the dependency folders or the right to read them. The review
+  user's link script accepts a link that another call made the same way,
+  and no longer follows such a link to make a stray link inside the reviewed
+  checkout's dependency folder.
+
 ## [3.24.0] - 2026-12-07
 
 ### Added

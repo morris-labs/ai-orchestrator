@@ -1,11 +1,18 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ExecaRunner, ShellRunner } from "../../src/range/exec.js";
 import { Git } from "../../src/range/git.js";
 import { ScriptEnvironment, ScriptEnvironmentError } from "../../src/verify/environment.js";
-import { ReviewUserWork } from "../../src/verify/review-user.js";
+import { LINK_DIRS, ReviewUserWork } from "../../src/verify/review-user.js";
 import { tempDir } from "../tmp.js";
 import { reviewUserFixture, type ReviewUserFixture } from "./review-user-fixture.js";
 
@@ -123,6 +130,37 @@ describe.each<Mode>(["engine", "review user"])("ScriptEnvironment as the %s", (m
     expect([...(await env.linkInto(read, "tip", { commit, head: commit }))].sort()).toEqual(
       [...targets].sort(),
     );
+    await env.dispose();
+  });
+
+  it("links one checkout for calls that start at once, as parallel reviewers do", async () => {
+    const { dir, commit } = repo();
+    const env = environment(dir);
+    const read = join(tempDir("aio-env-race-"), "tip");
+    g(dir, "worktree", "add", "-q", "--detach", read, commit);
+    const state = { commit, head: commit };
+    const all = await Promise.all(
+      Array.from({ length: 8 }, () => env.linkInto(read, "tip", state)),
+    );
+    for (const targets of all) {
+      expect([...targets].sort()).toEqual(
+        [join(dir, "node_modules"), join(dir, "packages", "app", "node_modules")].sort(),
+      );
+    }
+    expect(node(read, "console.log(require('./main.js'))")).toBe("41");
+    await env.dispose();
+  });
+
+  it("refuses a link that another call left pointing somewhere else", async () => {
+    const { dir, commit } = repo();
+    const env = environment(dir);
+    const read = join(tempDir("aio-env-other-"), "tip");
+    g(dir, "worktree", "add", "-q", "--detach", read, commit);
+    const elsewhere = tempDir("aio-env-elsewhere-");
+    symlinkSync(elsewhere, join(read, "node_modules"), "dir");
+    // An existing entry that isn't this link stays as it is, as before.
+    await expect(env.linkInto(read, "tip", { commit, head: commit })).resolves.toBeDefined();
+    expect(readlinkSync(join(read, "node_modules"))).toBe(elsewhere);
     await env.dispose();
   });
 
@@ -246,5 +284,44 @@ describe("ScriptEnvironment as the review user, on the review volume", () => {
     expect(error).toBeInstanceOf(ScriptEnvironmentError);
     expect((error as Error).message).toMatch(/couldn't make the tip checkout for the setup/);
     await env.dispose();
+  });
+});
+
+describe("the review user's link script", () => {
+  it("lets parallel runs of the review user's link script share one link", async () => {
+    const root = tempDir("aio-env-link-root-");
+    mkdirSync(join(root, "node_modules"));
+    mkdirSync(join(root, "packages", "app", "node_modules"), { recursive: true });
+    const elsewhere = tempDir("aio-env-link-elsewhere-");
+    for (let round = 0; round < 5; round++) {
+      const dir = tempDir("aio-env-link-dir-");
+      const dirs = ["node_modules", "packages/app/node_modules"];
+      const codes = await Promise.all(
+        Array.from(
+          { length: 8 },
+          () =>
+            new Promise<number | null>((done) => {
+              execFile("/bin/sh", ["-c", LINK_DIRS, "sh", dir, root, ...dirs], (error) =>
+                done(error ? ((error as { code?: number }).code ?? 1) : 0),
+              );
+            }),
+        ),
+      );
+      expect(codes).toEqual(Array(8).fill(0));
+      expect(readlinkSync(join(dir, "node_modules"))).toBe(join(root, "node_modules"));
+      // A link to another folder at the name is still an error, and nothing
+      // is linked inside that folder.
+      const other = tempDir("aio-env-link-other-");
+      symlinkSync(elsewhere, join(other, "node_modules"), "dir");
+      const script = LINK_DIRS.replace('if [ -e "$t" ] || [ -L "$t" ]; then continue; fi', ":");
+      await expect(
+        new Promise((done, fail) =>
+          execFile("/bin/sh", ["-c", script, "sh", other, root, "node_modules"], (error) =>
+            error ? fail(error) : done(null),
+          ),
+        ),
+      ).rejects.toBeDefined();
+      expect(existsSync(join(elsewhere, "node_modules"))).toBe(false);
+    }
   });
 });

@@ -19,7 +19,7 @@
 // and setup commands run as the engine's user. With review isolation on,
 // `ReviewUserWork` (`review-user.ts`) makes them review-user clones and runs
 // setup commands as the review user.
-import { lstat, mkdir, symlink } from "node:fs/promises";
+import { lstat, mkdir, readlink, symlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { PolicyCommand } from "@aio/contracts";
 import type { CommandRunner } from "../core.js";
@@ -263,6 +263,15 @@ async function linkDirs(deps: Prepared, dir: string): Promise<void> {
       // Nothing there yet.
     }
     await mkdir(dirname(target), { recursive: true });
-    await symlink(join(deps.root, rel), target, "dir");
+    const source = join(deps.root, rel);
+    try {
+      await symlink(source, target, "dir");
+    } catch (error) {
+      // Parallel reviewer calls link one checkout at once: between the check
+      // above and this link, another call can make the same link. Anything
+      // else at the name stays an error.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((await readlink(target).catch(() => null)) !== source) throw error;
+    }
   }
 }
