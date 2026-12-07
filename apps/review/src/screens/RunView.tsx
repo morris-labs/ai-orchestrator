@@ -2,6 +2,7 @@
 // profile switch, controls, the decision panel, round summaries, the run's
 // live agents, and cost per round.
 import {
+  coverageIsolationLines,
   runDepth,
   stopReasonText,
   type CoverageReviewerKind,
@@ -27,7 +28,7 @@ import {
   useNow,
 } from "@aio/ui/dashboard";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ErrorBanner, RunStatusBadge, shortId } from "../components/common.js";
+import { ErrorBanner, IsolationBadge, RunStatusBadge, shortId } from "../components/common.js";
 import { ProfileSelect, RoleTable } from "../components/roles.js";
 import { draftFromRoles, sameVendors, type RoleDraft } from "../components/rolesModel.js";
 import { EventBuffer } from "../state/eventBuffer.js";
@@ -422,6 +423,8 @@ function EvidenceLine({ candidates: c }: { candidates: CoverageStatement["candid
 
 export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
   const c = coverage.candidates;
+  // Which user the review roles ran as, with a warning for the container user.
+  const isolation = coverageIsolationLines(coverage);
   return (
     <section className="card" aria-label="Coverage">
       <h3>Coverage: {OUTCOME_LABELS[coverage.outcome]}</h3>
@@ -504,6 +507,16 @@ export function CoveragePanel({ coverage }: { coverage: CoverageStatement }) {
             ))}
           </ul>
         </>
+      ) : null}
+      {isolation.length > 0 ? (
+        <div
+          className={`banner ${isolation[0]?.startsWith("Warning:") ? "banner-warning" : ""} small`}
+          aria-label="Review isolation coverage"
+        >
+          {isolation.map((line, i) => (
+            <p key={i}>{line}</p>
+          ))}
+        </div>
       ) : null}
       <h4>Not checked</h4>
       <ul className="small">
@@ -790,7 +803,7 @@ export function RunView({ runId }: { runId: string }) {
         <div>
           <h2>
             Run <span className="mono">{shortId(run.id)}</span>{" "}
-            <RunStatusBadge status={run.status} />
+            <RunStatusBadge status={run.status} /> <IsolationBadge isolation={run.isolation} />
           </h2>
           <p className="muted small">
             {run.request.pipeline} · {run.request.repoPath} ·{" "}

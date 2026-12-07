@@ -1,7 +1,7 @@
 // Small shared pieces for the screens. At merge these can move to the shared
 // components in `packages/ui`.
 import type { ReactNode } from "react";
-import type { RunStatus } from "@aio/contracts";
+import type { RunIsolation, RunStatus } from "@aio/contracts";
 
 export function ErrorBanner({ error }: { error: unknown }) {
   if (!error) return null;
@@ -46,6 +46,32 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
   return (
     <span className={`ab-status ab-tone-${s.tone}`} data-status={status}>
       {s.icon} {s.label}
+    </span>
+  );
+}
+
+/**
+ * The user the run's review roles ran as: the review user, or the container
+ * user with a warning. A run from before the `reviewIsolation` setting ran
+ * as the container user.
+ */
+export function IsolationBadge({ isolation }: { isolation: RunIsolation | undefined }) {
+  const reviewUser = isolation?.effective === "review-user";
+  const label = `${reviewUser ? "Review user" : "Container user"}${isolation ? ` (${isolation.mode})` : ""}`;
+  const title = reviewUser
+    ? `Review roles ran as the review user, aio-review: ${isolation?.reason ?? ""}`
+    : `Review roles ran as the container user, which can read the container's credentials: ${
+        isolation?.reason ?? "the run predates the reviewIsolation setting."
+      }`;
+  return (
+    <span
+      className={`ab-status ab-tone-${reviewUser ? "good" : "warning"}`}
+      aria-label="Review isolation"
+      data-isolation={reviewUser ? "review-user" : "container-user"}
+      title={title}
+    >
+      {reviewUser ? "" : "! "}
+      {label}
     </span>
   );
 }
