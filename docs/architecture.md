@@ -646,7 +646,9 @@ check after install.
 `ReviewRunner` in `packages/engine/src/adapters/review-runner.ts` is the
 engine's side of the launcher. The Codex adapter routes review roles
 through it when its `reviewIsolation` option is set; for details, see
-"Codex as the review user".
+"Codex as the review user". The Claude adapter does the same for read-only
+calls; see
+[Claude calls as the review user](#claude-calls-as-the-review-user).
 
 - **Availability.** `probe()` runs the launcher's `probe` once and caches
   the answer. Isolation is available only when the launcher is installed,
@@ -683,6 +685,8 @@ through it when its `reviewIsolation` option is set; for details, see
 - **Cleanup.** `cleanup(PATH)` removes a run folder under
   `/var/lib/aio-review/runs` through the launcher; the engine never
   deletes the review user's files itself.
+- **Session usage.** `sessionUsage(ACCOUNT_NAME, SESSION_ID)` runs the
+  launcher's `session-usage` mode and returns its lines.
 
 These need a built image and an installed package to check: the sudo rule
 with a real `sudo`, the signal relay from `sudo` to the launcher, the
@@ -742,6 +746,70 @@ runs with an empty refresh token, whether `codex login status` refreshes a
 token near expiry without a model call, that the real Codex CLI accepts the
 generated `config.toml`, and that the main `auth.json` doesn't change
 during an isolated call.
+
+### Claude calls as the review user
+
+The Claude adapter, `packages/engine/src/adapters/claude.ts`, takes a
+`reviewIsolation` option, off by default, which the `reviewIsolation`
+setting will turn on. With the option off, every Claude call runs as the
+container user, as before.
+
+- **Which calls.** With the option on, a read-only call without the team
+  chat bus runs as the review user: reviewers, disprovers, the confirmer,
+  the sweep, clustering, and other read-only review calls. Fixers and other
+  write calls, confined calls, and calls with the team chat bus stay as the
+  container user. A write call writes the checkout, which the review user
+  can't write. A confined call must not read the repository, which the
+  review user can read, so it keeps its tool lists. The bus's socket
+  refuses the review user.
+- **Availability.** On an image without the launcher, read-only calls run
+  as the container user. On an image whose launcher fails its probe, they
+  fail as `unavailable` and never fall back to the container user.
+- **Arguments.** The call gets the same arguments as before but the tool
+  lists: no `--tools`, `--allowedTools`, `--disallowedTools`, or
+  `--permission-prompts`, and `--permission-mode bypassPermissions`. The
+  review user's uid replaces the lists: it can't write the checkout or
+  reach the container user's secrets. `--strict-mcp-config` with no
+  `--mcp-config` keeps out every MCP server, so no claude.ai connector of
+  the account runs without a check. The launcher writes a
+  `settings.json` file in the review user's folder of the account that
+  turns on `skipDangerousModePermissionPrompt`.
+- **Account.** The call runs on the account whose folder the adapter chose,
+  as `claude/ACCOUNT_NAME`, with
+  `CLAUDE_CONFIG_DIR=/var/lib/aio-review/claude/ACCOUNT_NAME`. A call whose
+  folder isn't an account's, such as the CLI's home folder, fails as `auth`
+  instead of guessing an account. Usage samples carry the account id, and
+  the result's `accountFolder` is the container user's account folder, so
+  a resume finds the same account.
+- **Credential.** With `ANTHROPIC_API_KEY` from the broker, the call gets
+  the key and `--bare`. Otherwise the engine reads `accessToken` and
+  `expiresAt` from the account's `.credentials.json`. When the token
+  expires within the call's time limit plus 10 minutes, the engine first
+  refreshes the account as the container user, one refresh per account at
+  a time and at most one every 5 minutes, with a one-turn `claude -p` call
+  on `haiku`. If the token still doesn't last, the call takes the
+  account's `claude setup-token` token from the broker
+  (`CLAUDE_CODE_OAUTH_TOKEN_NAME`), else a token that is still valid for a
+  minute, else it fails as `auth`. The token reaches the CLI on descriptor
+  3 only. The refresh token stays in the account folder, and no token
+  appears on a command line, in an environment, in a log, or in an error.
+- **Resume.** The adapter records which user each session runs as. A
+  session resumes as the user it started as, on the account whose folder
+  holds it, whatever the request names. After an engine restart, a session
+  whose transcript is in the container user's account folder resumes as
+  that user, and any other resumes as the review user when the option is
+  on. The turn's tokens of a review user's session come from the launcher's
+  `session-usage` mode, since its transcripts are mode 0600. Review
+  transcripts live on the volume, so the transcript catalog doesn't list
+  them.
+
+The review user can't write the run's scratch folders under `.aio/runs`
+yet, so a disprover that writes a script there fails until scratch folders
+move to the volume. These need an installed image to check: that Claude
+Code reads the token from descriptor 3, that the refresh call renews a
+token that expires within the margin, that `bypassPermissions` starts
+without a prompt in a fresh folder, and that `session-usage` reads a real
+transcript.
 
 ## Repository layout
 

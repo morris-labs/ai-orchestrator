@@ -298,6 +298,19 @@ When the broker can't answer, the engine logs a warning and starts the
 program without the values. A vendor CLI signed in with its own account
 keeps working; one that needs a key reports a sign-in error.
 
+A Claude call that runs as the review user never gets the account's
+sign-in file. When the broker serves `ANTHROPIC_API_KEY`, the call gets
+the key. Otherwise the engine reads the account's access token itself,
+refreshes the account first when the token would expire during the call,
+and passes only the access token. The refresh token never leaves the
+account folder. As a fallback, for example when a refresh fails, you can
+list a long-lived token from `claude setup-token` for each account as
+`CLAUDE_CODE_OAUTH_TOKEN_NAME`, where `NAME` is the account name in
+capitals with each character other than a letter or a digit as `_`, such
+as `CLAUDE_CODE_OAUTH_TOKEN_PERSONAL` for `claude/personal`. The review
+user holds that token for the length of each call. See
+[Claude calls as the review user](architecture.md#claude-calls-as-the-review-user).
+
 ### What the broker doesn't protect
 
 Every process in a project container runs as the same user. Any process
