@@ -4,7 +4,6 @@
 // sample fixtures.
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CliAdapter,
@@ -26,6 +25,7 @@ import {
   type CliLimitInfo,
   type TokenCounts,
 } from "./types.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 /**
  * Shell commands a read-only Copilot role may run. `git diff`, `log`, and
@@ -158,7 +158,7 @@ export class CopilotAdapter extends CliAdapter {
     const prompt = this.buildPrompt(req);
     const sessionId = req.sessionId ?? randomUUID();
     // `mkdtempSync` makes the directory 0700.
-    const dir = mkdtempSync(join(tmpdir(), "aio-copilot-"));
+    const dir = mkdtempSync(join(engineTempDir(), "aio-copilot-"));
     const promptFile = join(dir, "prompt.md");
     try {
       writeFileSync(promptFile, prompt, { mode: 0o600 });

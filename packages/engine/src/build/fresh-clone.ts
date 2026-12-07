@@ -29,7 +29,6 @@
 // the part, so a restarted engine doesn't run it again.
 import { connect } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
@@ -48,6 +47,7 @@ import { escalationForCallError } from "./escalations.js";
 import type { RoleTask } from "./roles/index.js";
 import { stepGrants } from "./step-files.js";
 import { inTestEnvironment } from "./test-command.js";
+import { engineTempDir } from "../process/temp-parent.js";
 
 /** The fresh-clone check's files, relative to the build directory. */
 export const FRESH_CLONE_FILES = {
@@ -361,7 +361,7 @@ async function runProof(
  */
 export async function checkFreshClone(options: FreshCloneOptions): Promise<FreshCloneRecord> {
   const { commands, shell, signal } = options;
-  const holder = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "aio-fresh-clone-"));
+  const holder = await mkdtemp(join(options.tmpRoot ?? engineTempDir(), "aio-fresh-clone-"));
   const dir = join(holder, "repo");
   const steps: FreshCloneStep[] = [];
   const notes: string[] = [];

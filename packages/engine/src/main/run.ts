@@ -30,6 +30,7 @@ import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
 import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
+import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-parent.js";
 import { BrokerClient } from "../secrets/broker-client.js";
 import { moveSecretsOutOfEnviron } from "./environ.js";
 import { policyPathSource, projectSettingsFileIn } from "../policy/setting.js";
@@ -168,11 +169,20 @@ export interface StartOptions {
    * for builds. Default: the build manager's own default, the server's mount.
    */
   configDir?: string;
+  /**
+   * The parent folder of the engine's temporary paths. The engine creates or
+   * checks it before anything else, and refuses to start when it fails a
+   * check. Default: `aio-UID` under the system temporary folder.
+   */
+  tempParent?: string;
 }
 
 /** Starts every part of the engine and returns a handle that stops them. */
 export async function startEngine(options: StartOptions): Promise<EngineHandle> {
   const { env, log } = options;
+  // Before anything makes a temporary path: a link or a folder another user
+  // planted at this name would steer every checkout the engine makes.
+  ensureEngineTempParent(options.tempParent ?? engineTempParentPath());
   const runner = options.runner ?? execRunner;
   const container = env[ENGINE_ENV.container];
   const projectRoot = env[ENGINE_ENV.projectRoot];
