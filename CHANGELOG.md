@@ -20,11 +20,13 @@ section's heading must have the form `## [X.Y.Z]`.
   refuses ids that a host user or group has, that are 0, or that the image
   user has. The image also installs `/etc/aio-review/gitconfig` for the
   review user's git commands.
+
 - Each project container mounts a named Docker volume,
   `aio-review-CONTAINER`, at `/var/lib/aio-review`, so the review user's
   files never land in a host folder. The volume outlives container
   restarts, and removing the project removes it. A container started
   before this change shows as stale with `review isolation off -> on`.
+
 - On an image with the review user, the root setup step makes the
   container's home `0711` (was `0750`), takes the group and other read and
   write bits off each folder in the home that holds a mount, such as
@@ -59,6 +61,27 @@ section's heading must have the form `## [X.Y.Z]`.
 - `review-bench run --engine` takes `--requirements-inventory` after `--`,
   the result records note whether a run took the inventory, and the
   inventory call's prompt has a kind of its own, `requirements`.
+
+- The engine provides the review launcher's code,
+  `dist/review-run-main.js`, so `/usr/local/libexec/aio-review-run` no
+  longer exits with status 69. Its modes are `probe`, `call`,
+  `kill CALL_ID`, `reap`, `cleanup PATH`,
+  `session-usage claude ACCOUNT_NAME SESSION_ID`, and
+  `clone SRC_GIT_DIR COMMIT HEAD DEST`. It runs only as `aio-review` with
+  `sudo` as its parent, for a member of `aio-trusted`; takes its paths from
+  the code, not from the caller; checks each request against a strict
+  schema and a variable allowlist; builds the call's environment from
+  nothing; and starts the program in its own process group under
+  `RLIMIT_NPROC`, `RLIMIT_CORE=0`, `umask` 022, and a parent-death signal.
+  A Claude access token reaches the program only on descriptor 3, and a
+  Codex sign-in copy has no refresh token. The image build fails when
+  `/usr/bin/prlimit`, `/usr/bin/setpriv`, or `/usr/bin/node` is missing or
+  not executable. It runs `probe` through the sudo rule and fails unless it
+  reports the installed engine, then runs one real `command` call through
+  the launcher and fails unless the call relays its input and output and
+  leaves nothing behind.
+  The engine doesn't use the launcher yet. For details, see "The review
+  launcher" in `docs/architecture.md`.
 
 ### Changed
 
@@ -111,6 +134,7 @@ section's heading must have the form `## [X.Y.Z]`.
   becomes an intent question instead of a decline. Before, a triage call
   declined a finding that departed from the statement of intent because
   the change's own test asserted the behavior.
+
 - A disproof or triage decline without `disproofBasis` counts as ruling the
   behavior intended when its evidence calls the behavior deliberate,
   intended, expected, designed, done on purpose, or tested and asserted,

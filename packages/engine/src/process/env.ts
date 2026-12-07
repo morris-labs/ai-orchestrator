@@ -42,6 +42,11 @@ const ENGINE_PREFIX = /^AIO_/;
 const SECRET_NAME =
   /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|AUTH|COOKIE|SESSION_?KEY)(_|$)/i;
 
+/** True when `name` looks like a secret: a token, key, password, or the like. */
+export function looksSecretName(name: string): boolean {
+  return SECRET_NAME.test(name);
+}
+
 /** Credentials the GitHub tools need. */
 const GITHUB_CREDENTIALS = [
   /^GH_TOKEN$/,
