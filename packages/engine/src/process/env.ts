@@ -5,9 +5,9 @@
 // server started with secrets in it, is filtered by the same profile.
 //
 // A profile controls only what a child inherits through its environment. It
-// isn't isolation. Every process in the container runs as the same user, so
-// repository code that the `untrusted` profile starts (a test command, a
-// reproduction script) can still, among others:
+// isn't isolation. A child that these profiles start runs as the engine's
+// own user, so repository code that the `untrusted` profile starts (a test
+// command, a reproduction script) can still, among others:
 //
 // - Ask the secrets broker's socket for any secret the project lists.
 // - Read `/proc/PID/environ` of a vendor CLI or a `git` process, which hold
@@ -16,10 +16,16 @@
 //   the vendors' sign-in files under the home directory.
 //
 // With the engine token, such code can call the engine API, which can push.
-// Only a separate user or a separate container would keep secrets from
-// repository code; the engine has neither. What the engine does guarantee:
-// its own `/proc/PID/environ` holds no credential (see
-// `src/main/environ.ts`), and no child inherits a credential it doesn't need.
+//
+// A call through the review runner (`src/adapters/review-runner.ts`) closes
+// that gap: it runs as the review user, `aio-review`, which file modes keep
+// away from the broker socket, the engine token, the account folders, and
+// the engine's processes. Its environment doesn't come from this file; the
+// launcher builds it from nothing (`src/review-run/environment.ts`). The
+// vendor adapters don't route review calls through it yet. Calls that run
+// as the engine's user, such as fixers and the gate, keep the gap. What the engine guarantees for those: its own
+// `/proc/PID/environ` holds no credential (see `src/main/environ.ts`), and
+// no child inherits a credential it doesn't need.
 import type { Vendor } from "@aio/contracts";
 
 /**

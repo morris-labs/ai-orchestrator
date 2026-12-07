@@ -424,16 +424,26 @@ which parts are untested on a real macOS or Windows host:
   A container created before loopback became the default shows its TCP maps
   as stale until it restarts.
 - **Secrets.** Secret values aren't in the container's configuration or
-  environment, so `docker inspect` shows only their names. Any process in
-  the container can still ask the broker socket for any secret the project
-  lists, without a prompt, and every request is logged with names only.
-  The socket's directory is mounted read-only, and the container user can't
-  become root, so a process in the container can't remove or replace the
-  socket or the `aio-secret` command. See [Secrets](secrets.md).
+  environment, so `docker inspect` shows only their names. Any process that
+  runs as the container user can still ask the broker socket for any secret
+  the project lists, without a prompt, and every request is logged with
+  names only. The socket's directory is mounted read-only, and the
+  container user can't become root, so a process in the container can't
+  remove or replace the socket or the `aio-secret` command. See
+  [Secrets](secrets.md).
 - **Vendor sign-ins.** Containers mount account folders under
-  `DATA_DIR/accounts`, so processes in a project container can read and
-  change the sign-ins stored in those accounts. The host user's personal
-  vendor folders aren't mounted.
+  `DATA_DIR/accounts`, so processes that run as the container user can read
+  and change the sign-ins stored in those accounts. The host user's
+  personal vendor folders aren't mounted.
+- **The review user.** A call that the engine runs through the review
+  runner runs as `aio-review`, not as the container user. File modes keep
+  that user away from the broker socket, the engine token, the account
+  folders, the tmux and build sockets, and the container user's processes,
+  so repository code that such a call runs can't reach the secrets above.
+  The engine passes the call's own credential on the launcher's standard
+  input only. Processes that run as the container user, which include
+  fixers and the gate, keep the exposure above. See
+  [The review launcher](#the-review-launcher).
 - **Root in the container.** Docker runs without a user namespace, so
   container root is host root on every bind mount: the project root,
   account folders, the transcript store, and every project and global mount. Container root could leave a setuid-root file there, or a
@@ -520,13 +530,13 @@ sudo -n -u aio-review /usr/local/libexec/aio-review-run MODE [ARGUMENT...]
 
 The wrapper runs `packages/engine/src/review-run-main.ts` from the
 root-owned engine package under `setpriv --pdeathsig TERM`. The engine
-doesn't start it yet; the engine runner step of the review isolation work
-wires it in. The modes:
+starts it through the review runner, `packages/engine/src/adapters/review-runner.ts`
+(see [The engine's review runner](#the-engines-review-runner)). The modes:
 
 | Mode | Does |
 | :--- | :--- |
 | `probe` | Prints one JSON line: the launcher, the engine identity, the review uid, the caller's uid, and the modes. |
-| `call` | Reads one JSON request line on standard input, then relays the rest of standard input to the program. Runs `/usr/bin/claude`, `/usr/bin/codex`, or a command, and relays its standard output and standard error unchanged. |
+| `call` | Reads one JSON request line on standard input, then relays the rest of standard input to the program. Runs `/usr/bin/claude`, `/usr/bin/codex`, or a command on pipes of its own, and copies its standard output and standard error unchanged. |
 | `kill CALL_ID` | Sends `SIGKILL` to the process group recorded in `/var/lib/aio-review/calls/CALL_ID.pgid`. |
 | `reap` | Kills every process of the review user but itself, then clears call records, temporary folders, and Codex sign-in copies. |
 | `cleanup PATH` | Removes a path under `/var/lib/aio-review/runs`. |
@@ -630,6 +640,55 @@ project's container name:
 The Claude token handoff, the Codex sign-in copy, and `session-usage` need
 real vendor calls, which the adapter steps of the review isolation work
 check after install.
+
+### The engine's review runner
+
+`ReviewRunner` in `packages/engine/src/adapters/review-runner.ts` is the
+engine's side of the launcher. The Claude and Codex adapters don't route
+review calls through it yet.
+
+- **Availability.** `probe()` runs the launcher's `probe` once and caches
+  the answer. Isolation is available only when the launcher is installed,
+  sudo allows it, and the probe reports this engine's identity, version
+  and build hash. Otherwise the answer says why: `off`, `missing` (an
+  image without the launcher), `refused`, or `mismatch`.
+- **Startup.** Next to the cleanup of `engine-children.json`, the engine
+  probes and, when isolation is available, runs `reap`, before any run
+  resumes. Only the engine starts the review user's processes, so none of
+  them can belong to a live call at startup.
+- **Calls.** `call()` runs
+  `sudo -n -u aio-review /usr/local/libexec/aio-review-run call` with a
+  fixed command line and an environment of `PATH` and `LANG` only. It
+  writes the JSON request line, then the program's input, and streams the
+  output through the same supervision as other children: line callbacks,
+  the time limit, cancel, and the record of child process groups. The
+  launcher's own time limit is the engine's plus one minute, so the
+  engine's fires first.
+- **Exit codes.** A result's `launcherError` is set when the launcher
+  exits 125 with an `aio-review-run: ` line, or when `sudo` exits 1 with
+  only `sudo: ` lines. Any other exit code, 125 included, is the
+  program's.
+- **Stops.** The engine can signal `sudo`, whose real uid is its own, but
+  not the review user's processes. Cancel and the time limit send
+  `SIGTERM` to `sudo`, which relays it to the launcher and the program's
+  group. One grace period later, the engine runs `kill CALL_ID`, waits up
+  to one more grace period for `sudo` to exit, and then kills `sudo`; the
+  launcher's parent-death signal stops it with its program.
+- **Secrets.** A call's credential travels only in the request line on
+  the launcher's standard input, never on a command line, in an
+  environment, or in a file the engine writes. The result's output,
+  streamed lines, standard error, and `launcherError` have every secret
+  value replaced with `[redacted]`.
+- **Cleanup.** `cleanup(PATH)` removes a run folder under
+  `/var/lib/aio-review/runs` through the launcher; the engine never
+  deletes the review user's files itself.
+
+These need a built image and an installed package to check: the sudo rule
+with a real `sudo`, the signal relay from `sudo` to the launcher, the
+parent-death signal when `sudo` dies, and `reap` at engine startup. After
+an install, start a review, cancel it during a call, and check that
+`docker exec CONTAINER ps -u aio-review` lists no processes within 10
+seconds. Replace `CONTAINER` with the project's container name.
 
 ## Repository layout
 

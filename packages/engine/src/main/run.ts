@@ -28,6 +28,7 @@ import { serveBuildSocket, type BuildSocketServer } from "../build-socket/server
 import { createRunManager } from "../state/manager.js";
 import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
+import { ReviewRunner, setReviewRunner } from "../adapters/review-runner.js";
 import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
 import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-parent.js";
@@ -431,6 +432,21 @@ export async function main(
   if (reaped > 0)
     log.warn("Stopped process groups that an earlier engine left running", { reaped });
   setChildRegistry(children);
+
+  // The same for the review user's processes, which the record above can't
+  // reach: they run as another user. Only this engine starts them, so none
+  // can belong to a live call yet.
+  const reviewRunner = new ReviewRunner({ engineVersion: runningEngineVersion() });
+  setReviewRunner(reviewRunner);
+  const review = await reviewRunner.start();
+  if (review.isolation.available) {
+    if (review.reap?.ok === false)
+      log.warn("The review launcher couldn't reap the review user's processes", {
+        reason: review.reap.error,
+      });
+  } else if (review.isolation.kind !== "missing") {
+    log.warn("Review calls can't run as the review user", { reason: review.isolation.reason });
+  }
 
   // The server sets the broker socket on every container it creates; an
   // engine started by hand without it gives children no brokered credentials.
