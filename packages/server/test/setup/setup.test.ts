@@ -273,6 +273,7 @@ describe("SetupService image builds and fixes", () => {
     const root = join(home, "share");
     const img = join(root, "image");
     await mkdir(join(img, "keeper"), { recursive: true });
+    await mkdir(join(img, "review"), { recursive: true });
     await mkdir(join(img, "dist"), { recursive: true });
     await mkdir(join(root, "scripts", "lib"), { recursive: true });
     await copyFile(
@@ -289,6 +290,9 @@ describe("SetupService image builds and fixes", () => {
     await writeFile(join(img, "Dockerfile"), "FROM ubuntu\n");
     await writeFile(join(img, "keeper", "keeper.sh"), "");
     await writeFile(join(img, "keeper", "start-session.sh"), "");
+    for (const name of ["aio-review-run", "check-review-user.sh", "gitconfig", "sudoers"]) {
+      await writeFile(join(img, "review", name), "");
+    }
     const engine = /^AIO_ENGINE_VERSION=(.+)$/m.exec(versions)?.[1];
     await writeFile(join(img, "dist", `aio-engine-${engine}.tgz`), "");
 

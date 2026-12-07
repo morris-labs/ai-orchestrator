@@ -1,0 +1,25 @@
+#!/bin/sh
+# The review launcher, installed as /usr/local/libexec/aio-review-run
+# (root:root 0755). The engine runs it as the review user through the one
+# passwordless rule in /etc/sudoers.d/aio-review:
+#
+#   sudo -n -u aio-review /usr/local/libexec/aio-review-run MODE [ARGUMENT...]
+#
+# It runs the engine's review launcher on the system Node.js 22. setpriv
+# sends it SIGTERM when its parent, sudo, dies, so a killed engine leaves no
+# review process behind. The engine package is root-owned, so neither user
+# can change the code this runs.
+#
+# An engine without the launcher's code makes it exit 69 (EX_UNAVAILABLE).
+# The engine's `probe` then fails, and the engine treats review isolation
+# as unavailable.
+set -eu
+
+main=/usr/local/lib/ai-orchestrator/engine/dist/review-run-main.js
+
+if [ ! -f "$main" ]; then
+  echo "aio-review-run: this engine has no review launcher ($main)." >&2
+  exit 69
+fi
+
+exec /usr/bin/setpriv --pdeathsig TERM -- /usr/bin/node "$main" "$@"

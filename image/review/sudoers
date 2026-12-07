@@ -1,0 +1,19 @@
+# The review user's sudo rule, installed as /etc/sudoers.d/aio-review
+# (root:root 0440). The image build replaces @USER_NAME@ with the container
+# user and checks the result with `visudo -cf`.
+#
+# The container user can run one root-owned program, the review launcher,
+# as aio-review, without a password. The rule names no other target user
+# and no other program, so `sudo -u root` and every other command still
+# need the password rule in /etc/sudoers.d/aio, which the server's root
+# setup step writes only when a sudo password is set. sudoers uses the last
+# rule that matches, and this file sorts after `aio`, so the passwordless
+# rule wins for the launcher alone.
+#
+# env_reset without setenv: the caller can't pass variables; the launcher
+# reads its request on standard input. !use_pty keeps standard output a
+# pipe, so the stream and signal relay work. closefrom=3 passes no extra
+# descriptors.
+Defaults!/usr/local/libexec/aio-review-run env_reset, !setenv, !use_pty, !log_output, closefrom=3, umask=0077, umask_override
+Defaults:aio-review !mail_no_user, !mail_badpass
+@USER_NAME@ ALL=(aio-review:aio-review) NOPASSWD: /usr/local/libexec/aio-review-run

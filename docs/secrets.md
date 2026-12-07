@@ -383,8 +383,10 @@ an account folder. For details, see "Container boundaries" in
 [Architecture](architecture.md#container-boundaries).
 
 By default, `sudo` is off in every container: the container has no `sudo`
-rule for the user, and the user's password is locked. There is no
-passwordless fallback.
+rule that lets the user become root, and the user's password is locked.
+There is no passwordless fallback. The one passwordless rule in the image
+lets the user run the review launcher as the review user `aio-review`,
+never as root.
 
 To allow `sudo` with a password that you keep in 1Password, follow these
 steps:

@@ -1,0 +1,12 @@
+# Git settings for the review user, installed as /etc/aio-review/gitconfig
+# (root:root 0644). The review launcher points GIT_CONFIG_GLOBAL here.
+#
+# The review user reads checkouts that the container user owns, which git
+# refuses without safe.directory. It never runs a repository's hooks, and it
+# can clone a local repository for script reruns.
+[safe]
+	directory = *
+[core]
+	hooksPath = /dev/null
+[protocol "file"]
+	allow = always

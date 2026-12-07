@@ -1,7 +1,11 @@
-# The build context is image/. Only the Dockerfile, the keeper scripts, and
-# the packed engine tarballs belong in it.
+# The build context is image/. Only the Dockerfile, the keeper scripts, the
+# review user's files, and the packed engine tarballs belong in it.
 *
 !Dockerfile
 !keeper/keeper.sh
 !keeper/start-session.sh
+!review/aio-review-run
+!review/check-review-user.sh
+!review/gitconfig
+!review/sudoers
 !dist/*.tgz
