@@ -6,6 +6,36 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `review-bench run --engine` takes `--thorough-shape lean` or
+  `--thorough-shape full` after `--`, so one case can compare the lean
+  shape's 1,500-line groups with the full shape's 400-line groups.
+
+### Fixed
+
+- A read-only or confined Claude call, such as a reviewer, a disprover, a
+  sweep, or a triage call, gets no MCP server of its account. Claude Code
+  loaded the account's plugin and claude.ai connector servers, whose tool
+  definitions made up about 55,000 of the 66,000 tokens of context in each
+  turn, and a disprover tried a mail connector's tool. The call passes
+  `--strict-mcp-config`, as a call on the team chat bus already did.
+
+- File group and flow reviewers can read the project's installed
+  dependencies. The engine linked them only for disprovers, so a reviewer
+  couldn't check how a library that the change relies on behaves, such as
+  which key events a component of the library stops. When the project has
+  no `setup` commands, the find stage links the dependency folders of the
+  checkout under review into the checkout that each reviewer reads, before
+  each call, lets the call read them, and names them in the finder prompt.
+
+- The `checklist` finder template has a `ui` area for interface code. The
+  11 areas asked nothing about it, so a reviewer of new form components
+  examined them under `logic` and `intent` only. The area asks whether each
+  state stays visible in every display mode, such as forced colors, whether
+  key and pointer events reach or pass the right handler, and what
+  assistive technology reads on each platform.
+
 ## [3.22.0] - 2026-12-07
 
 ### Added

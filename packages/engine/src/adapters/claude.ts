@@ -293,6 +293,12 @@ export class ClaudeAdapter extends CliAdapter {
       req.team && files.mcpConfig && req.tools !== "confined" ? teamToolNames(req.team) : [];
     if (team.length > 0)
       args.push("--mcp-config", files.mcpConfig as string, "--strict-mcp-config");
+    // A read-only or confined call never gets the account's own MCP servers,
+    // such as plugin and claude.ai connectors: dontAsk denies their tools,
+    // but their definitions still fill most of each turn's context, and a
+    // reviewer or disprover tries them. Checked against Claude Code 2.1.337.
+    else if (req.tools === "read-only" || req.tools === "confined")
+      args.push("--strict-mcp-config");
     if (req.tools === "confined") {
       // No team chat either: a message could carry what the folder hides.
       const policy = claudeConfinedPolicy(req.cwd, req.hiddenDirs);

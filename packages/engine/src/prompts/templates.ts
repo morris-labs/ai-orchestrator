@@ -474,6 +474,18 @@ export interface FinderPromptInput {
    * inventory. Absent or empty leaves the section out.
    */
   requirements?: readonly Pick<Requirement, "id" | "text" | "inferred">[];
+  /**
+   * The installed dependency folders linked into the checkout, relative to
+   * it, such as `node_modules`. Absent or empty when it has none.
+   */
+  dependencies?: readonly string[];
+}
+
+/** The line that tells a reviewer it can read the libraries the change uses, or "". */
+export function dependenciesRule(dirs: readonly string[] | undefined): string {
+  if (!dirs || dirs.length === 0) return "";
+  const names = dirs.map((d) => `\`${d}\``).join(", ");
+  return `The checkout links the project's installed dependencies (${names}). When the change relies on how a library behaves, such as which events it handles or stops, what it renders, or when it replaces an element, read the library's source there instead of assuming.`;
 }
 
 /**
@@ -657,6 +669,7 @@ export function finderPrompt(input: FinderPromptInput): string {
       : "",
     "",
     "You are read-only: don't edit files, commit, or run commands that change the repository. You can read any file and run read-only commands.",
+    dependenciesRule(input.dependencies),
     "",
     flowSection(input, false),
     intentSection(input.intent),
@@ -732,7 +745,10 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
         input.fixDiffOnly
           ? "The diff holds only what the fixer changed after the last review. Check those changes, not the rest of the branch."
           : "",
-      ].join("\n"),
+        dependenciesRule(input.dependencies),
+      ]
+        .filter((line) => line !== "")
+        .join("\n"),
     ),
     input.flow
       ? section(
@@ -763,6 +779,7 @@ function terseFinderPrompt(input: FinderPromptInput): string {
     input.fixDiffOnly
       ? "The diff holds only what the fixer changed after the last review. Check those changes, not the rest of the branch."
       : "",
+    dependenciesRule(input.dependencies),
     flowSection(input, true),
     intentSection(input.intent),
     requirementsSection(input),

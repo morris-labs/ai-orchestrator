@@ -54,7 +54,7 @@ describe("the checklist file group reviewer", () => {
     );
   });
 
-  it("asks the questions of all 11 areas", () => {
+  it("asks the questions of all 12 areas", () => {
     for (const area of [
       "contract",
       "logic",
@@ -65,12 +65,22 @@ describe("the checklist file group reviewer", () => {
       "exposure",
       "resources",
       "concurrency",
+      "ui",
       "build",
       "intent",
     ]) {
       expect(prompt).toContain(`- \`${area}\` (`);
     }
     expect(prompt).toContain("Does every way in pass the");
+  });
+
+  it("asks about display modes, key events, and assistive technology in interface code", () => {
+    const ui = prompt.split("\n").find((line) => line.startsWith("- `ui` ("));
+    expect(ui).toBeDefined();
+    expect(ui).toMatch(/forced colors/);
+    expect(ui).toMatch(/key/);
+    expect(ui).toMatch(/assistive technology/);
+    expect(ui).toMatch(/every platform/);
   });
 
   it("has no severity cutoff and no severity table", () => {
@@ -99,7 +109,7 @@ describe("the checklist file group reviewer", () => {
     );
     const schema = schemaOf(prompt);
     expect(schema.properties.ledger.items.required).toContain("areas");
-    expect(schema.properties.ledger.items.properties.areas.items.enum).toHaveLength(11);
+    expect(schema.properties.ledger.items.properties.areas.items.enum).toHaveLength(12);
     expect(schema.properties.findings.items.properties.category.description).toBe(
       "The checklist area code.",
     );
@@ -157,7 +167,7 @@ describe("the checklist flow reviewer", () => {
     for (const area of ["contract", "errors", "state", "access", "concurrency", "intent"]) {
       expect(prompt).toContain(`- \`${area}\` (`);
     }
-    for (const area of ["logic", "input", "exposure", "resources", "build"]) {
+    for (const area of ["logic", "input", "exposure", "resources", "ui", "build"]) {
       expect(prompt).not.toContain(`- \`${area}\` (`);
     }
     expect(schemaOf(prompt).properties.ledger.items.properties.areas.items.enum).toHaveLength(6);

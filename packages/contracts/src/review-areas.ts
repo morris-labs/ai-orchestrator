@@ -38,6 +38,7 @@ export const REVIEW_AREAS = [
   "exposure",
   "resources",
   "concurrency",
+  "ui",
   "build",
   "intent",
 ] as const;
@@ -45,7 +46,7 @@ export const ReviewAreaSchema = z.enum(REVIEW_AREAS);
 export type ReviewArea = z.infer<typeof ReviewAreaSchema>;
 
 /**
- * The areas a flow reviewer gets. The other five are properties of one file,
+ * The areas a flow reviewer gets. The other six are properties of one file,
  * which the file group reviewers own.
  */
 export const FLOW_REVIEW_AREAS: readonly ReviewArea[] = [

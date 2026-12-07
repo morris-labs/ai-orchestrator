@@ -60,6 +60,11 @@ export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; 
     appliesTo: "state that two requests, tasks, tabs, or processes can touch",
     asks: "What happens when two of them interleave between a check and the write that relies on it, or between a read and the write-back? Is a repeated or doubled request safe? Does the code assume an order of asynchronous events that nothing enforces?",
   },
+  ui: {
+    appliesTo:
+      "interface code: components, styles, layout, focus, keyboard and pointer handlers, and what assistive technology reads",
+    asks: "Does each state that a person must tell apart, such as selected, checked, focused, disabled, invalid, or done, stay visible in every display mode the product supports, forced colors and high contrast, dark mode, zoom, and small screens included, and not only through a background fill or a fixed color? Does each key and pointer event reach the handler that the intent and the control's pattern expect, and does the component, or the library it builds on, stop or pass on the event that a parent such as a form needs? Does each control give assistive technology the right name, role, state, and value, and act the same way on every platform the code targets?",
+  },
   build: {
     appliesTo: "manifests, lockfiles, scripts, CI, container files, migrations, config",
     asks: "By reading only: does each documented or scripted command name files, scripts, and tools that exist on a clean checkout, in an order that works? Is each dependency declared, pinned, and from the expected source? Is each setting read under the name that sets it, with a safe default?",

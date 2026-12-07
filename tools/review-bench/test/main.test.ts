@@ -216,6 +216,30 @@ describe("main", () => {
     });
   });
 
+  describe("the thorough shape", () => {
+    const base = (dir: string) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--budget-tokens",
+      "1000",
+      "--dry-run",
+      "--engine",
+    ];
+
+    it("goes into the engine's run request after --, so a run can compare lean and full", async () => {
+      const full = io();
+      const args = [...base(sampleCase()), "--", "--depth", "thorough", "--thorough-shape", "full"];
+      expect(await main(args, full)).toBe(0);
+      expect(JSON.parse(full.out)).toMatchObject({ depth: "thorough", thoroughShape: "full" });
+      const none = io();
+      expect(await main(base(sampleCase()), none)).toBe(0);
+      expect(JSON.parse(none.out)).not.toHaveProperty("thoroughShape");
+    });
+  });
+
   describe("the requirements inventory", () => {
     const base = (dir: string) => [
       "run",

@@ -60,7 +60,7 @@ describe("the finder template", () => {
 });
 
 describe("the review areas", () => {
-  it("are the 11 checklist areas, and flow reviewers get six of them", () => {
+  it("are the 12 checklist areas, and flow reviewers get six of them", () => {
     expect(REVIEW_AREAS).toEqual([
       "contract",
       "logic",
@@ -71,6 +71,7 @@ describe("the review areas", () => {
       "exposure",
       "resources",
       "concurrency",
+      "ui",
       "build",
       "intent",
     ]);
