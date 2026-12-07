@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.25.2] - 2026-12-07
+
 ### Fixed
 
 - Claude calls that run as the review user get the read-only tool set,
