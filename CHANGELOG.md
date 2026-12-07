@@ -23,8 +23,30 @@ section's heading must have the form `## [X.Y.Z]`.
   Claude account that the project container has no mount for, with the
   restart command. The server lists the `runs.accounts.v1` capability, and
   the CLI and the app refuse a chosen account for a server that doesn't.
+
 - `review-bench run --engine` takes `--account VENDOR=NAME` after `--`,
   and result records note the accounts a run asked for.
+
+- The engine provides the review launcher's code,
+  `dist/review-run-main.js`, so `/usr/local/libexec/aio-review-run` no
+  longer exits with status 69. Its modes are `probe`, `call`,
+  `kill CALL_ID`, `reap`, `cleanup PATH`,
+  `session-usage claude ACCOUNT_NAME SESSION_ID`, and
+  `clone SRC_GIT_DIR COMMIT HEAD DEST`. It runs only as `aio-review` with
+  `sudo` as its parent, for a member of `aio-trusted`; takes its paths from
+  the code, not from the caller; checks each request against a strict
+  schema and a variable allowlist; builds the call's environment from
+  nothing; and starts the program in its own process group under
+  `RLIMIT_NPROC`, `RLIMIT_CORE=0`, `umask` 022, and a parent-death signal.
+  A Claude access token reaches the program only on descriptor 3, and a
+  Codex sign-in copy has no refresh token. The image build fails when
+  `/usr/bin/prlimit`, `/usr/bin/setpriv`, or `/usr/bin/node` is missing or
+  not executable. It runs `probe` through the sudo rule and fails unless it
+  reports the installed engine, then runs one real `command` call through
+  the launcher and fails unless the call relays its input and output and
+  leaves nothing behind.
+  The engine doesn't use the launcher yet. For details, see "The review
+  launcher" in `docs/architecture.md`.
 
 ### Changed
 
@@ -32,12 +54,56 @@ section's heading must have the form `## [X.Y.Z]`.
   account the container can use, beside each vendor's default. The engine
   takes a named account's folder only from this list and fails a call
   whose account isn't in it instead of falling back to the default.
+
 - Claude usage samples from an account folder carry the account id, such
   as `claude/work`, instead of the signed-in email, so a run on another
   account no longer counts against the default account.
+
 - The usage scheduler checks a lease against the ceiling of the run's
   account of each vendor; another account of the vendor over its ceiling
   no longer holds the run back.
+
+### Fixed
+
+- A preflight escalation's summary says that the plan's commands can't
+  run, or failed, before it names them. The Project manager's pointer
+  shortens a summary to 200 characters, so a long command could cut off
+  what went wrong.
+
+- The engine no longer leaves temporary paths behind after a crash or a
+  shutdown mid-call. At startup, before it loads a run, it removes from its
+  temporary folder the run checkouts whose repository no longer has them,
+  the checkouts of the project's finished, failed, and cancelled runs, and
+  the per-call folders and files of a process that has exited. Per-call
+  names carry the process id for this, such as `aio-codex-PID-XXXXXX`. A
+  run that can go on keeps its checkouts, and an entry from before this
+  release whose process the name doesn't give stays.
+
+- The engine removes the brief test folder and the red check's base clone
+  when filling them fails, instead of leaving them in its temporary folder.
+
+- When the engine stops, it waits for the closing record of a build that
+  was just cancelled. Before, the record could still be under way, and
+  written after the engine stopped or not at all.
+
+### Security
+
+- The engine API and the team chat bus refuse a connection, before the
+  token check, when `/proc/net/tcp` or `/proc/net/tcp6` shows that the
+  peer's socket belongs to a uid other than the engine's. The check covers
+  HTTP requests, the event WebSocket, and the dev-server proxy on the API
+  port. A connection from outside the container goes on to the token
+  check. The engine logs each refusal with the peer's uid.
+
+- The build socket folder, `/tmp/aio-build`, must be a real folder that the
+  container user owns, and the engine narrows it to `0700` before it binds
+  the socket. Before, a folder that another user made first kept its owner
+  and mode. The build socket and the secrets broker's socket are born with
+  mode `0600` instead of being narrowed after the bind.
+
+- Before it starts a box's tmux session, `start-session.sh` revokes any tmux
+  `server-access` grant to the review user, and exits with status 5 when
+  the grant stays.
 
 ## [3.20.0] - 2026-12-07
 
@@ -53,13 +119,11 @@ section's heading must have the form `## [X.Y.Z]`.
   refuses ids that a host user or group has, that are 0, or that the image
   user has. The image also installs `/etc/aio-review/gitconfig` for the
   review user's git commands.
-
 - Each project container mounts a named Docker volume,
   `aio-review-CONTAINER`, at `/var/lib/aio-review`, so the review user's
   files never land in a host folder. The volume outlives container
   restarts, and removing the project removes it. A container started
   before this change shows as stale with `review isolation off -> on`.
-
 - On an image with the review user, the root setup step makes the
   container's home `0711` (was `0750`), takes the group and other read and
   write bits off each folder in the home that holds a mount, such as
@@ -95,27 +159,6 @@ section's heading must have the form `## [X.Y.Z]`.
   the result records note whether a run took the inventory, and the
   inventory call's prompt has a kind of its own, `requirements`.
 
-- The engine provides the review launcher's code,
-  `dist/review-run-main.js`, so `/usr/local/libexec/aio-review-run` no
-  longer exits with status 69. Its modes are `probe`, `call`,
-  `kill CALL_ID`, `reap`, `cleanup PATH`,
-  `session-usage claude ACCOUNT_NAME SESSION_ID`, and
-  `clone SRC_GIT_DIR COMMIT HEAD DEST`. It runs only as `aio-review` with
-  `sudo` as its parent, for a member of `aio-trusted`; takes its paths from
-  the code, not from the caller; checks each request against a strict
-  schema and a variable allowlist; builds the call's environment from
-  nothing; and starts the program in its own process group under
-  `RLIMIT_NPROC`, `RLIMIT_CORE=0`, `umask` 022, and a parent-death signal.
-  A Claude access token reaches the program only on descriptor 3, and a
-  Codex sign-in copy has no refresh token. The image build fails when
-  `/usr/bin/prlimit`, `/usr/bin/setpriv`, or `/usr/bin/node` is missing or
-  not executable. It runs `probe` through the sudo rule and fails unless it
-  reports the installed engine, then runs one real `command` call through
-  the launcher and fails unless the call relays its input and output and
-  leaves nothing behind.
-  The engine doesn't use the launcher yet. For details, see "The review
-  launcher" in `docs/architecture.md`.
-
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -139,26 +182,9 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
-- A preflight escalation's summary says that the plan's commands can't
-  run, or failed, before it names them. The Project manager's pointer
-  shortens a summary to 200 characters, so a long command could cut off
-  what went wrong.
 - `scripts/build-image.sh` reads `tar --version` without piping it into
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).
-- The engine no longer leaves temporary paths behind after a crash or a
-  shutdown mid-call. At startup, before it loads a run, it removes from its
-  temporary folder the run checkouts whose repository no longer has them,
-  the checkouts of the project's finished, failed, and cancelled runs, and
-  the per-call folders and files of a process that has exited. Per-call
-  names carry the process id for this, such as `aio-codex-PID-XXXXXX`. A
-  run that can go on keeps its checkouts, and an entry from before this
-  release whose process the name doesn't give stays.
-- The engine removes the brief test folder and the red check's base clone
-  when filling them fails, instead of leaving them in its temporary folder.
-- When the engine stops, it waits for the closing record of a build that
-  was just cancelled. Before, the record could still be under way, and
-  written after the engine stopped or not at all.
 
 - A P3 triage call gets the run's statement of intent, fenced as untrusted
   data when it comes from a pull request, and the disprover's intent rules:
@@ -171,15 +197,6 @@ section's heading must have the form `## [X.Y.Z]`.
   becomes an intent question instead of a decline. Before, a triage call
   declined a finding that departed from the statement of intent because
   the change's own test asserted the behavior.
-
-- A disproof or triage decline without `disproofBasis` counts as ruling the
-  behavior intended when its evidence calls the behavior deliberate,
-  intended, expected, designed, done on purpose, or tested and asserted,
-  such as "Tested, deliberate behavior". Such a decline needs a checked
-  citation like any other. Before, the engine read only a few phrases, so
-  such evidence passed as an ordinary disproof. A disproof that says only
-  that the failure can't happen is unaffected.
-
 - A disproof or triage decline without `disproofBasis` counts as ruling the
   behavior intended when its evidence calls the behavior deliberate,
   intended, expected, designed, done on purpose, or tested and asserted,
@@ -197,23 +214,6 @@ section's heading must have the form `## [X.Y.Z]`.
   API, and replies on pull request threads. The Review app's exports apply
   the same guard. Before, a finding about a leaked secret could carry the
   secret into exports and pull request comments.
-
-- The engine API and the team chat bus refuse a connection, before the
-  token check, when `/proc/net/tcp` or `/proc/net/tcp6` shows that the
-  peer's socket belongs to a uid other than the engine's. The check covers
-  HTTP requests, the event WebSocket, and the dev-server proxy on the API
-  port. A connection from outside the container goes on to the token
-  check. The engine logs each refusal with the peer's uid.
-
-- The build socket folder, `/tmp/aio-build`, must be a real folder that the
-  container user owns, and the engine narrows it to `0700` before it binds
-  the socket. Before, a folder that another user made first kept its owner
-  and mode. The build socket and the secrets broker's socket are born with
-  mode `0600` instead of being narrowed after the bind.
-
-- Before it starts a box's tmux session, `start-session.sh` revokes any tmux
-  `server-access` grant to the review user, and exits with status 5 when
-  the grant stays.
 
 ## [3.19.1] - 2026-12-07
 
