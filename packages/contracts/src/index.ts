@@ -37,3 +37,4 @@ export * from "./usage-watch.js";
 export * from "./container-resources.js";
 export * from "./pm-inbox.js";
 export * from "./pm-usage.js";
+export * from "./redact.js";

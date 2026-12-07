@@ -1225,7 +1225,10 @@ rule is on unless the run turns it off:
   tier; a `lean` run gives it the same tier as every other reviewer:
   - Tests: does each test check what it claims, and what product behavior
     does it leave unchecked? A weak test is a `test_gap`, and a product bug
-    that it hides is a `product_bug` of its own.
+    that it hides is a `product_bug` of its own. The question names four
+    patterns to look for: a mock that supplies the result under test, a
+    check of the status code alone, a snapshot updated to match the change,
+    and an assertion or a test that the change removed or skipped.
   - Config and docs: is anything wrong that breaks building, running, or
     using the product?
 
@@ -1802,6 +1805,32 @@ hostile input only, then by the number of independent reports, then by ID. A
 cluster shows as one item under its representative, with its members named
 after it. The Markdown export leads with the top 10 items that a disprover
 didn't disprove and no person waived.
+
+### Credentials in findings
+
+A finding about a leaked key, token, or password, or about personal data,
+must not copy the value into the run's records. Two guards keep it out:
+
+- **A prompt rule.** Reviewers, the sweep, and disprovers read the
+  following rule: "When a finding concerns a secret or personal data, give
+  its location and what kind of value it is. Never copy the value into a
+  finding."
+- **A code-side guard.** The engine replaces each credential that has a
+  recognizable form with a marker that names its kind, such as
+  `[redacted GitHub token]`, wherever a finding leaves the engine: the
+  `findings.json` file, the `finding.changed` events, the findings that the
+  engine API returns, and its replies on pull request threads. The Review
+  app's JSON, Markdown, and HTML exports apply the same guard, so a run saved
+  before the guard exports without the value too. The guard recognizes
+  GitHub, AWS, Slack, Stripe, and Google keys, `sk-` API keys, JSON web
+  tokens, private key blocks, the password in a URL, and a quoted value of
+  8 or more characters assigned to a name such as `password`, `secret`,
+  `token`, or `api_key`.
+
+The guard can't recognize personal data, so the prompt rule is the only
+guard for it. The guard also doesn't change the call records and the saved
+prompts in the run's `rounds/N/calls/` folder, which hold each call's
+answer as the model gave it and stay in the run folder.
 
 ## Decisions
 

@@ -219,6 +219,14 @@ export const STANDARD_REPORT_RULES = [
 export const TERSE_RULE =
   "Write every field for another agent: claims and facts only. No preamble, no restating code or this prompt.";
 
+/**
+ * Keeps a secret or personal data out of findings, which reach the run
+ * folder, the exports, and pull request comments. Every role that writes a
+ * finding or its evidence gets it.
+ */
+export const VALUE_REDACTION_RULE =
+  "When a finding concerns a secret or personal data, give its location and what kind of value it is. Never copy the value into a finding.";
+
 /** The most evidence characters a fixer reads per finding at the `standard` depth. */
 const TERSE_FIXER_EVIDENCE = 400;
 
@@ -463,7 +471,7 @@ export interface FinderPromptInput {
 
 /** The focused question for each kind of low-yield file. */
 export const YIELD_QUESTIONS: Readonly<Record<YieldKind, string>> = {
-  test: "Tests: does each test actually check what its name and comments claim, and what product behavior does it leave unchecked? Report a test that would pass with the claimed behavior broken, or a claimed behavior with no check, as a `test_gap`. When a test hides a product bug, report the bug as its own `product_bug` at its place in the product code.",
+  test: "Tests: does each test actually check what its name and comments claim, and what product behavior does it leave unchecked? Report a test that would pass with the claimed behavior broken, or a claimed behavior with no check, as a `test_gap`. When a test hides a product bug, report the bug as its own `product_bug` at its place in the product code. Look for a mock that supplies the result under test, a check of the status code alone, a snapshot updated to match the change, and an assertion or a test that the change removed or skipped.",
   config:
     "Config: is anything wrong that breaks building, testing, running, or deploying the product, such as a command that fails, a setting the tools ignore, a step that never runs, or a file the build needs but leaves out?",
   doc: "Docs: is anything wrong that breaks building, running, or using the product, such as a command, option, path, or behavior that the code doesn't have?",
@@ -475,6 +483,7 @@ function focusedReportRules(kinds: readonly YieldKind[]): string[] {
     "This group holds only tests, config, or docs, so the review asks one focused question for each kind of file in place of the full brief:",
     ...kinds.map((k) => `- ${YIELD_QUESTIONS[k]}`),
     "Report only what answers these questions. Style, naming, and preference aren't findings.",
+    VALUE_REDACTION_RULE,
     "A separate verifier checks each finding, so report an issue that answers a question even when you aren't certain.",
     "Keep reading until you have examined every hunk below.",
   ];
@@ -608,7 +617,7 @@ export function finderPrompt(input: FinderPromptInput): string {
           "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
           introducedRule(input.range),
         ];
-  report.push(INTENT_RANK_RULE, FINDER_INTENT_RULE);
+  report.push(INTENT_RANK_RULE, FINDER_INTENT_RULE, VALUE_REDACTION_RULE);
   return join([
     input.range.wholeProject
       ? `You are a code reviewer in round ${input.round} of an automated review. Review ${scope} of the project at ${input.range.tipSha} in the repository at ${input.range.repoPath}.`
@@ -674,6 +683,7 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
       "Report",
       [
         ...CHECKLIST_REPORT_RULES,
+        VALUE_REDACTION_RULE,
         introducedRule(input.range),
         INTENT_RANK_RULE,
         FINDER_INTENT_RULE,
@@ -731,6 +741,7 @@ function terseFinderPrompt(input: FinderPromptInput): string {
         terseSeverityGuide(),
         INTENT_RANK_RULE,
         FINDER_INTENT_RULE,
+        VALUE_REDACTION_RULE,
         TERSE_RULE,
       ].join("\n"),
     ),
@@ -880,6 +891,7 @@ export function sweepPrompt(input: SweepPromptInput): string {
     "You are read-only. Report every other instance you find, with its own location and failure case. Don't report the instances listed here again.",
     terseSeverityGuide(["P1", "P2", "P3"]),
     INTENT_RANK_RULE,
+    VALUE_REDACTION_RULE,
     "",
     input.standard ? TERSE_RULE : "",
     intentSection(input.intent),
@@ -1008,7 +1020,10 @@ export function disproverPrompt(input: DisproverPromptInput): string {
     intentSection(input.intent),
     relatedSection(input.related),
     membersSection(new Map([[f.id, input.members ?? []]])),
-    section("Rules", [...PRECISION_RULES, INTENT_RANK_RULE].map((r) => `- ${r}`).join("\n")),
+    section(
+      "Rules",
+      [...PRECISION_RULES, INTENT_RANK_RULE, VALUE_REDACTION_RULE].map((r) => `- ${r}`).join("\n"),
+    ),
     section("Severity", SEVERITY_GUIDE.join("\n")),
     section(
       "How to verify",
@@ -1098,7 +1113,13 @@ function terseRules(baseWorktree: string | null): string[] {
     baseWorktree === null
       ? TERSE_PRECISION_RULES.filter((r) => !r.includes("presentAtBase"))
       : TERSE_PRECISION_RULES;
-  return [...rules, INTENT_RANK_RULE, terseSeverityGuide(["P1", "P2", "P3"]), TERSE_RULE];
+  return [
+    ...rules,
+    INTENT_RANK_RULE,
+    VALUE_REDACTION_RULE,
+    terseSeverityGuide(["P1", "P2", "P3"]),
+    TERSE_RULE,
+  ];
 }
 
 /** Where a compact disprover prompt's agent works, and what a script must do. */

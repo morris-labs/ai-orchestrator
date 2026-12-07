@@ -19,6 +19,7 @@ import {
   VENDOR_ROLES,
   markTask,
   planTasks,
+  redactSecrets,
   skipQueued,
   taskLabel,
   type RunTaskState,
@@ -382,12 +383,15 @@ export class RunContext {
     return done;
   }
 
-  /** Writes state.json, engine.json, and findings.json. */
+  /**
+   * Writes state.json, engine.json, and findings.json. A credential that a
+   * finding quotes is redacted in the file, which the exports read.
+   */
   persist(): Promise<void> {
     this.state.updatedAt = this.nowIso();
     const state = structuredClone(this.state);
     const eng = structuredClone(this.eng);
-    const findings = structuredClone(this.findings);
+    const findings = redactSecrets(structuredClone(this.findings));
     return this.enqueue(async () => {
       await this.store.saveState(state);
       await this.store.saveEngineState(eng);
@@ -395,9 +399,17 @@ export class RunContext {
     });
   }
 
-  /** Sends an event, then appends it to `events.jsonl`. The event goes out even when the write fails. */
+  /**
+   * Sends an event, then appends it to `events.jsonl`. The event goes out even
+   * when the write fails. A finding in the event has its credentials redacted,
+   * as in findings.json.
+   */
   async emit(draft: EventDraft): Promise<void> {
-    const event = this.deps.events.emit(draft);
+    const event = this.deps.events.emit(
+      draft.type === "finding.changed"
+        ? { ...draft, finding: redactSecrets(draft.finding) }
+        : draft,
+    );
     await this.enqueue(() => this.store.appendEvent(event));
   }
 

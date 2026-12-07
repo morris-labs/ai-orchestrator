@@ -4,6 +4,7 @@
 import {
   EngineRunCreateSchema,
   RUNS_DIR,
+  redactSecrets,
   type CoverageStatement,
   type DecisionAnswer,
   type EngineRunCreate,
@@ -249,8 +250,9 @@ export class RunController {
     return structuredClone(this.ctx.state);
   }
 
+  /** The run's findings, with any credential that one quotes redacted, as in findings.json. */
   get findings(): Finding[] {
-    return structuredClone(this.ctx.findings);
+    return redactSecrets(structuredClone(this.ctx.findings));
   }
 
   reviewRange() {

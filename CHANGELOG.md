@@ -19,6 +19,14 @@ section's heading must have the form `## [X.Y.Z]`.
   user has. The image also installs `/etc/aio-review/gitconfig` for the
   review user's git commands.
 
+- Reviewers, the sweep, and disprovers read a rule that a finding about a
+  secret or personal data gives its location and the kind of value, and
+  never copies the value. The focused question for a group of only tests
+  names four patterns of a test that passes with the behavior broken: a mock
+  that supplies the result under test, a check of the status code alone, a
+  snapshot updated to match the change, and an assertion or a test that the
+  change removed or skipped.
+
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -44,6 +52,16 @@ section's heading must have the form `## [X.Y.Z]`.
 - `scripts/build-image.sh` reads `tar --version` without piping it into
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).
+
+### Security
+
+- The engine redacts each credential with a recognizable form, such as a
+  GitHub token, an AWS key, a private key block, or a quoted value assigned
+  to a `password` or `token` name, from a finding's text before the finding
+  reaches the `findings.json` file, the `finding.changed` events, the engine
+  API, and replies on pull request threads. The Review app's exports apply
+  the same guard. Before, a finding about a leaked secret could carry the
+  secret into exports and pull request comments.
 
 ## [3.19.1] - 2026-12-07
 

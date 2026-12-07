@@ -1361,3 +1361,52 @@ describe("isNonCodeFailure wording", () => {
     expect(isNonCodeFailure("You have exceeded your monthly quota")).toBe(true);
   });
 });
+
+describe("replies on pull request threads", () => {
+  it("redact a credential that the disprover's evidence quotes", async () => {
+    // A synthetic token, built at run time so that no secret scanner flags it.
+    const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
+    const repo = buildSampleRepo();
+    const origin = join(dirname(repo), "origin.git");
+    const gh = new FakeGitHub(origin);
+    const scenario = new Scenario();
+    const fp = scenario.bugs.find((b) => b.id === "FP1")!;
+    gh.threads = [
+      {
+        id: "T2",
+        isResolved: false,
+        path: "shop/pricing.py",
+        line: 11,
+        startLine: null,
+        comments: [{ id: "c2", author: "Copilot", body: fp.title, url: null }],
+      },
+    ];
+    const d = deps(scenario, gh);
+    for (const adapter of Object.values(d.adapters)) {
+      if (!adapter) continue;
+      const verify = adapter.verify.bind(adapter);
+      adapter.verify = async (request) => {
+        const answer = await verify(request);
+        const evidence = `${answer.output.evidence} The config holds ${token}.`;
+        return { ...answer, output: { ...answer.output, evidence } };
+      };
+    }
+    const run = await RunController.create(
+      {
+        runId: nextRunId(),
+        projectId: "sample",
+        repoPath: repo,
+        depth: "thorough",
+        pipeline: "post-push",
+      },
+      { projectRoot: repo },
+      d,
+    );
+    await run.start();
+    await run.settled();
+    const reply = gh.replies.find((r) => r.thread === "T2")?.body ?? "";
+    expect(reply).toMatch(/doesn't reproduce/);
+    expect(reply).toContain("[redacted GitHub token]");
+    expect(reply).not.toContain(token);
+  });
+});

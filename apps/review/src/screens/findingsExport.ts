@@ -7,6 +7,7 @@ import {
   evidenceKindText,
   introducedLabel,
   rankFindings,
+  redactSecrets,
   severityDispute,
   type CoverageStatement,
   type Finding,
@@ -507,11 +508,15 @@ ${causesHtml}
 `;
 }
 
-/** Builds the export in one format. */
+/**
+ * Builds the export in one format. A credential that a finding quotes is
+ * redacted, also in a run that a server from before the engine's guard saved.
+ */
 export function renderExport(format: ExportFormat, e: FindingsExport): string {
+  const safe = redactSecrets(e);
   return format === "json"
-    ? findingsJson(e)
+    ? findingsJson(safe)
     : format === "markdown"
-      ? findingsMarkdown(e)
-      : findingsHtml(e);
+      ? findingsMarkdown(safe)
+      : findingsHtml(safe);
 }
