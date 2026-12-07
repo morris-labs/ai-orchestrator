@@ -4,6 +4,7 @@ import {
   findingsHtml,
   findingsJson,
   findingsMarkdown,
+  renderExport,
   type FindingsExport,
 } from "../src/screens/findingsExport.js";
 import { coverageOf, demoFindings, lastRun } from "./helpers/data.js";
@@ -229,5 +230,26 @@ describe("the coverage statement in the exports", () => {
     expect(top).toContain(`1. ${a!.id} [${a!.severity}]`);
     expect(top).toContain(`(also ${b!.id})`);
     expect(top).not.toMatch(new RegExp(`^\\d+\\. ${b!.id} `, "m"));
+  });
+});
+
+describe("credentials in the exports", () => {
+  it("are redacted in every format, also for a run saved before the engine redacted them", () => {
+    // A synthetic token, built at run time so that no secret scanner flags it.
+    const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
+    const base = sample();
+    const [first, ...rest] = base.findings;
+    const e: FindingsExport = {
+      ...base,
+      findings: [
+        { ...first!, finding: { ...first!.finding, evidence: `The log prints ${token}.` } },
+        ...rest,
+      ],
+    };
+    for (const format of ["json", "markdown", "html"] as const) {
+      const text = renderExport(format, e);
+      expect(text).not.toContain(token);
+      expect(text).toContain("[redacted GitHub token]");
+    }
   });
 });

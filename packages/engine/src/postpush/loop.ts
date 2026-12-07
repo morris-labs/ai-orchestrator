@@ -8,6 +8,7 @@ import {
   READ_ONLY_POST_PUSH_MESSAGE,
   isReadOnlyPostPush,
   postPushRoundCap,
+  redactSecretText,
   wantsCopilotReview,
   type Finding,
   type Severity,
@@ -611,7 +612,8 @@ async function answerThreads(ctx: RunContext, kind: "disproved" | "fixed"): Prom
         kind === "disproved"
           ? `Verified by an independent agent, which found this doesn't reproduce:\n\n${(last?.evidence ?? f.evidence).slice(0, 3000)}`
           : `Fixed in ${f.fixCommit ?? ctx.eng.pushedHead ?? "the latest push"}.`;
-      await gh.replyToThread(repo, thread, body);
+      // A credential that the evidence quotes stays out of the comment.
+      await gh.replyToThread(repo, thread, redactSecretText(body));
       ctx.eng.answeredThreads = [...ctx.eng.answeredThreads, thread];
       await ctx.persist();
     }

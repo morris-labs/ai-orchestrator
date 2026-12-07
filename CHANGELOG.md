@@ -8,17 +8,6 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Added
 
-- The image has a review user, `aio-review` (uid and gid 64900), for the
-  review isolation work. It has a locked password, the `nologin` shell, no
-  `sudo` rule, and a writable area at `/var/lib/aio-review`. The container
-  user can run one root-owned launcher, `/usr/local/libexec/aio-review-run`,
-  as the review user without a password; no other `sudo` use changes. Until
-  the engine provides the launcher's code, the launcher exits with status
-  69. `scripts/build-image.sh` takes `--review-uid` and `--review-gid` and
-  refuses ids that a host user or group has, that are 0, or that the image
-  user has. The image also installs `/etc/aio-review/gitconfig` for the
-  review user's git commands.
-
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -44,6 +33,17 @@ section's heading must have the form `## [X.Y.Z]`.
 - `scripts/build-image.sh` reads `tar --version` without piping it into
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).
+
+### Security
+
+- The engine redacts each credential with a recognizable form, such as a
+  GitHub token, an AWS key, a private key block, or a quoted value assigned
+  to a `password` or `token` name, from a finding's text before the finding
+  reaches the `findings.json` file, the `finding.changed` events, the engine
+  API, and replies on pull request threads. The Review app's exports apply
+  the same guard. Before, a finding about a leaked secret could carry the
+  secret into exports and pull request comments.
+
 
 ## [3.19.1] - 2026-12-07
 
