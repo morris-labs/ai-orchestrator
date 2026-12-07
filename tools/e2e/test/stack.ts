@@ -4,7 +4,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { projectContainerName } from "@aio/contracts";
@@ -18,7 +17,9 @@ import {
   projectIdForRoot,
   requireBuilt,
   startProcess,
+  tempBase,
   waitFor,
+  waitForOutput,
   type Proc,
 } from "./harness.js";
 
@@ -85,7 +86,7 @@ function subscriptions(proc: Proc): number {
 
 export async function startStack(options: StackOptions): Promise<Stack> {
   requireBuilt();
-  const dir = mkdtempSync(path.join(os.tmpdir(), "aio-e2e-"));
+  const dir = mkdtempSync(path.join(tempBase(), "aio-e2e-"));
   const repo = execFileSync(SAMPLE_BUILD, [path.join(dir, "sample")], { encoding: "utf8" }).trim();
   options.prepareRepo?.(repo);
   const projectId = projectIdForRoot(repo);
@@ -127,9 +128,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   });
   const launchEngine = async () => {
     const proc = startProcess(ENGINE_MAIN, engineEnv);
-    await waitFor("the engine to listen", () =>
-      proc.output().includes("The engine is listening") ? true : undefined,
-    );
+    await waitForOutput(proc, "the engine to listen", "The engine is listening");
     return proc;
   };
   let engine = await launchEngine();
@@ -143,9 +142,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
     }),
   );
   const serverUrl = `https://127.0.0.1:${serverPort}`;
-  await waitFor("the server to listen", () =>
-    server.output().includes("listening on") ? true : undefined,
-  );
+  await waitForOutput(server, "the server to listen", "listening on");
   const serverToken = readFileSync(
     path.join(home, ".ai-orchestrator", "server.token"),
     "utf8",
