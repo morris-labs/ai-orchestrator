@@ -70,6 +70,7 @@ import {
   finderPrompt,
   fixerPrompt,
   ledgerFollowUpPrompt,
+  missingVerdictsPrompt,
   disproverShellCommands,
   type ScriptEnvironmentPrompt,
   sweepPrompt,
@@ -82,7 +83,7 @@ import {
   planVerifyBatches,
   relatedFindings,
   rootCauseDuplicates,
-  splitByTokens,
+  planTriageBatches,
   type VerifyBatch,
 } from "../verify/batch.js";
 import {
@@ -2239,7 +2240,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   const fresh = unasked.filter((f) => !planned.has(f.id));
   if (fresh.length > 0) {
     plan.batches.push(
-      ...splitByTokens(fresh, (f) => estimateTokens(triageLine(f))).map((part) =>
+      ...planTriageBatches(fresh, (f) => estimateTokens(triageLine(f))).map((part) =>
         part.map((f) => f.id),
       ),
     );
@@ -2247,24 +2248,104 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   }
   const repoPath = await readOnlyRepo(ctx);
   const open = new Set(unasked.map((f) => f.id));
+  const range = await ctx.range(repoPath);
+  const tier = ctx.state.request.modelTier
+    ? { tier: { tier: "medium" as const, reason: "A P3 triage call", fixed: true } }
+    : {};
+  /** A triage call for `findings` under `key`, moved on a safety refusal. */
+  const ask = (key: string, findings: readonly Finding[]) => {
+    const prompt = triagePrompt({ range, findings });
+    return callWithRefusalFallback<VerifyBatchOutput>(
+      ctx,
+      {
+        key,
+        role: "disprover",
+        vendor: chooseDisprover(null, ctx.state.roles, {
+          crossVendor: true,
+          available: ctx.availableVendors,
+          profile: ctx.state.profile,
+        }),
+        method: "verifyBatch",
+        request: {
+          prompt,
+          repoPath,
+          toolPolicy: "read-only",
+          timeoutMs: ctx.timeouts.disprover,
+          effort: "medium",
+        },
+        groupId: null,
+        estimateTokens: estimateTokens(prompt) + 6000,
+        allowFallback: true,
+        ...tier,
+      },
+      "the P3 triage",
+    );
+  };
+  const answered = new Set<string>();
+  /** Applies an answer's selections; returns the findings it has no entry for. */
+  const apply = async (
+    out: AgentOutcome<VerifyBatchOutput>,
+    findings: readonly Finding[],
+  ): Promise<Finding[]> => {
+    for (const finding of findings) {
+      const answer = out.output.verdicts.find((v) => v.id === finding.id);
+      if (!answer) continue;
+      answered.add(finding.id);
+      if (answer.verdict !== "confirmed" || answer.evidence.trim() === "") continue;
+      finding.floorBypassReason = TRIAGE_REASON;
+      await ctx.setVerdict(
+        finding,
+        "confirmed",
+        { kind: "agent", vendor: out.vendor, model: out.model, role: "disprover" },
+        answer.evidence,
+        { verification: "code-reading", introduced: finding.introduced },
+      );
+    }
+    return findings.filter((f) => !answered.has(f.id));
+  };
+  /** Logs a triage call that failed, and rethrows any other error. */
+  const failed = (error: unknown): void => {
+    if (
+      !(error instanceof AgentFailed) &&
+      !(error instanceof SafetyRefused) &&
+      !(error instanceof RefusalFallbackFailed) &&
+      !(error instanceof RoleDenied)
+    ) {
+      throw error;
+    }
+    ctx.deps.log?.warn("A P3 triage call failed; its findings stay labeled", {
+      runId: ctx.state.id,
+      error: (error as Error).message.slice(0, 500),
+    });
+  };
+  const leftOut: Finding[] = [];
   for (const ids of plan.batches) {
     const findings = ids.flatMap((id) => {
       const f = ctx.findingById(id);
       return f && open.has(id) ? [f] : [];
     });
     if (findings.length === 0) continue;
-    const prompt = triagePrompt({ range: await ctx.range(repoPath), findings });
+    const key = `triage-${batchKey(ids)}`;
+    let out: AgentOutcome<VerifyBatchOutput>;
     try {
-      const out = await callWithRefusalFallback<VerifyBatchOutput>(
-        ctx,
-        {
-          key: `triage-${batchKey(ids)}`,
+      out = await ask(key, findings);
+    } catch (error) {
+      failed(error);
+      continue;
+    }
+    let missing = await apply(out, findings);
+    // An answer that leaves findings out is asked once more in its session,
+    // which has read their code, and then once in a fresh call of its own.
+    if (missing.length > 0 && out.sessionId) {
+      const prompt = missingVerdictsPrompt(
+        missing.map((f) => f.id),
+        "triage",
+      );
+      try {
+        const next = await ctx.callAgent<VerifyBatchOutput>({
+          key: `${key}-missing`,
           role: "disprover",
-          vendor: chooseDisprover(null, ctx.state.roles, {
-            crossVendor: true,
-            available: ctx.availableVendors,
-            profile: ctx.state.profile,
-          }),
+          vendor: out.vendor,
           method: "verifyBatch",
           request: {
             prompt,
@@ -2272,41 +2353,28 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
             toolPolicy: "read-only",
             timeoutMs: ctx.timeouts.disprover,
             effort: "medium",
+            sessionId: out.sessionId,
+            ...(out.accountFolder !== undefined ? { sessionFolder: out.accountFolder } : {}),
           },
           groupId: null,
-          estimateTokens: estimateTokens(prompt) + 6000,
-          allowFallback: true,
-          ...(ctx.state.request.modelTier
-            ? { tier: { tier: "medium" as const, reason: "A P3 triage call", fixed: true } }
-            : {}),
-        },
-        "the P3 triage",
-      );
-      for (const finding of findings) {
-        const answer = out.output.verdicts.find((v) => v.id === finding.id);
-        if (answer?.verdict !== "confirmed" || answer.evidence.trim() === "") continue;
-        finding.floorBypassReason = TRIAGE_REASON;
-        await ctx.setVerdict(
-          finding,
-          "confirmed",
-          { kind: "agent", vendor: out.vendor, model: out.model, role: "disprover" },
-          answer.evidence,
-          { verification: "code-reading", introduced: finding.introduced },
-        );
+          estimateTokens: estimateTokens(prompt) + 4000,
+          allowFallback: false,
+          pinVendor: true,
+          ...tier,
+        });
+        missing = await apply(next, missing);
+      } catch (error) {
+        failed(error);
       }
-    } catch (error) {
-      if (
-        !(error instanceof AgentFailed) &&
-        !(error instanceof RefusalFallbackFailed) &&
-        !(error instanceof RoleDenied)
-      ) {
-        throw error;
-      }
-      ctx.deps.log?.warn("A P3 triage call failed; its findings stay labeled", {
-        runId: ctx.state.id,
-        error: (error as Error).message.slice(0, 500),
-      });
     }
+    if (missing.length > 0) {
+      try {
+        missing = await apply(await ask(`${key}-retry`, missing), missing);
+      } catch (error) {
+        failed(error);
+      }
+    }
+    leftOut.push(...missing);
   }
   ctx.eng.triaged = [...ctx.eng.triaged, ...unasked.map((f) => f.id)];
   await followTriage(ctx);
@@ -2319,6 +2387,17 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     ctx,
     `A triage call read ${ids.length} P3 ${ids.length === 1 ? "finding" : "findings"} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}.`,
   );
+  if (leftOut.length > 0) {
+    const named = leftOut.map((f) => f.id).join(", ");
+    ctx.deps.log?.warn("Triage answers left out findings; they stay labeled", {
+      runId: ctx.state.id,
+      findingIds: named,
+    });
+    await addNotice(
+      ctx,
+      `The triage answers left out ${leftOut.length === 1 ? "1 finding" : `${leftOut.length} findings`} even after a follow-up in the same session and a fresh call: ${named}. ${leftOut.length === 1 ? "It stays" : "They stay"} pending and labeled, unchecked.`,
+    );
+  }
   return selected;
 }
 

@@ -15,7 +15,9 @@ import type { EngineDeps, VendorAdapter } from "../../src/core.js";
 import { parsePolicyExtras } from "../../src/policy/load.js";
 import {
   HIGH_EFFORT_BATCH_SIZE,
+  TRIAGE_BATCH_LIMIT,
   batchEffort,
+  planTriageBatches,
   planVerifyBatches,
   rootCauseDuplicates,
   splitByTokens,
@@ -867,7 +869,7 @@ describe("P3 triage", () => {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
             seen.push(request.model);
-            return { verdicts: [pick("F-0002"), pick("F-9999")] };
+            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002"), pick("F-9999")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -902,7 +904,7 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: () => {
             calls += 1;
-            return { verdicts: [pick("F-0001")] };
+            return { verdicts: [pick("F-0001"), pick("F-0002", "disproved")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -952,7 +954,7 @@ describe("P3 triage", () => {
           },
         }),
         codex: adapter("codex", {}),
-        claude: adapter("claude", { verifyBatch: () => ({ verdicts: [pick("F-0001")] }) }),
+        claude: adapter("claude", { verifyBatch: () => ({ verdicts: [pick("F-0001"), pick("F-0002", "disproved")] }) }),
       },
       p3s,
     );
@@ -984,7 +986,7 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
-            return { verdicts: [pick("F-0002")] };
+            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -1062,6 +1064,58 @@ describe("P3 triage", () => {
     expect(state.error).toBeUndefined();
     expect(fixed).toHaveLength(1);
     expect(state.notices?.join(" ")).toContain("sent 1 to the fixer");
+  });
+
+  it("asks again for findings an answer left out, in the session and then afresh, and records the rest", async () => {
+    const calls: Array<{ prompt: string; sessionId?: string }> = [];
+    const answers = [
+      { verdicts: [pick("F-0001")] },
+      { verdicts: [pick("F-0002", "disproved")] },
+      { verdicts: [] },
+    ];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: (request) => {
+            const { prompt, sessionId } = request as { prompt: string; sessionId?: string };
+            calls.push({ prompt, ...(sessionId ? { sessionId } : {}) });
+            return answers[calls.length - 1] ?? { verdicts: [] };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (runId) => [1, 2, 3].map((n) => finding(n, runId, { severity: "P3", title: `Claim ${n}` })),
+    );
+    ctx.state.roles.disprover = "copilot";
+    await syncFloorLabels(ctx);
+    expect(await triageBelowFloor(ctx)).toBe(1);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.prompt).toMatch(/a `verdicts` entry for every finding/);
+    // The follow-up resumes the session and names only the missing findings.
+    expect(calls[1]?.sessionId).toBe("session");
+    expect(calls[1]?.prompt).toContain("F-0002, F-0003");
+    expect(calls[1]?.prompt).not.toContain("F-0001");
+    // The fresh call reads only the finding still missing.
+    expect(calls[2]?.sessionId).toBeUndefined();
+    expect(calls[2]?.prompt).toContain("F-0003");
+    expect(calls[2]?.prompt).not.toMatch(/F-0001|F-0002/);
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["confirmed", "pending", "pending"]);
+    const notices = ctx.state.notices?.join(" ") ?? "";
+    expect(notices).toContain(
+      "The triage answers left out 1 finding even after a follow-up in the same session and a fresh call: F-0003.",
+    );
+    expect(notices).not.toMatch(/left out.*F-0002/);
+  });
+
+  it("caps a triage batch at TRIAGE_BATCH_LIMIT findings, in parts of even size", () => {
+    expect(TRIAGE_BATCH_LIMIT).toBe(8);
+    const ids = Array.from({ length: 22 }, (_, i) => i);
+    const parts = planTriageBatches(ids, () => 10);
+    expect(parts.map((p) => p.length)).toEqual([8, 7, 7]);
+    expect(parts.flat()).toEqual(ids);
+    expect(planTriageBatches([1, 2, 3], () => 10)).toEqual([[1, 2, 3]]);
+    // The token limit still splits first.
+    expect(planTriageBatches([1, 2, 3], () => 600, 1100)).toEqual([[1], [2], [3]]);
   });
 
   it("splits only by token size", () => {

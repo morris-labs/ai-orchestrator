@@ -244,6 +244,14 @@ describe("verification in a lean thorough run", () => {
           output: {
             verdicts: [
               {
+                id: "F-0001",
+                verdict: "disproved",
+                verification: "code-reading",
+                evidence: "The input never reaches this path.",
+                presentAtBase: false,
+                script: null,
+              },
+              {
                 id: "F-0002",
                 verdict: "confirmed",
                 verification: "code-reading",
