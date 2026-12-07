@@ -13,6 +13,7 @@ import {
   YIELD_RULE_NAMES,
   type CoverageCandidates,
   type CoverageFlow,
+  type CoverageReroute,
   type CoverageReviewerKind,
   type CoverageRole,
   type CoverageRound,
@@ -101,6 +102,11 @@ export interface CoverageRecords {
   questionKinds?: ((group: FileGroup) => readonly string[] | null) | undefined;
   /** The `requirements.json` file, when the run took the requirements inventory. */
   requirements?: RequirementsRecord | undefined;
+  /**
+   * The roles that moved to Claude because their vendor can't run as the
+   * review user, from the run's `role.reassigned` events, in order.
+   */
+  reroutes?: CoverageReroute[] | undefined;
 }
 
 const CLEAN_STOPS: readonly StopReason[] = [
@@ -783,5 +789,9 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
     candidates,
     cleanWithheld: withheld,
     notChecked: notCheckedOf(state, first, excluded.length, candidates, records.rounds),
+    isolation: {
+      ...(state.isolation ? { run: state.isolation } : {}),
+      ...(records.reroutes?.length ? { reroutes: records.reroutes } : {}),
+    },
   };
 }

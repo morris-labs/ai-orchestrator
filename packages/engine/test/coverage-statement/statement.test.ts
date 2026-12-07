@@ -656,3 +656,42 @@ describe("the requirements inventory in the coverage statement", () => {
     expect(failed.settings.requirements).toBeUndefined();
   });
 });
+
+describe("review isolation in the coverage statement", () => {
+  it("states the run's isolation and the roles that moved to Claude to run as the review user", () => {
+    const s = buildCoverageStatement(
+      records({
+        state: runState({
+          isolation: { mode: "required", effective: "review-user", reason: "uid 64900" },
+        }),
+        reroutes: [{ role: "disprover", from: ["codex"], round: 1 }],
+      }),
+    );
+    expect(CoverageStatementSchema.parse(s)).toEqual(s);
+    expect(s.isolation).toEqual({
+      run: { mode: "required", effective: "review-user", reason: "uid 64900" },
+      reroutes: [{ role: "disprover", from: ["codex"], round: 1 }],
+    });
+    expect(coverageLines(s)).toContain(
+      "- The disprover role moved from codex to Claude in round 1, to run as the review user.",
+    );
+  });
+
+  it("warns when review roles ran as the container user, also for a run from before the setting", () => {
+    const s = buildCoverageStatement(
+      records({
+        state: runState({
+          isolation: {
+            mode: "auto",
+            effective: "container-user",
+            reason: "The image has no review launcher.",
+          },
+        }),
+      }),
+    );
+    expect(coverageLines(s).filter((l) => l.startsWith("Warning:"))).toEqual([
+      "Warning: review roles ran as the container user, which can read the container's credentials (setting auto): The image has no review launcher.",
+    ]);
+    expect(buildCoverageStatement(records()).isolation).toEqual({});
+  });
+});

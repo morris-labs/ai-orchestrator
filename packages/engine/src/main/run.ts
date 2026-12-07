@@ -22,13 +22,14 @@ import { EventHub } from "../events/hub.js";
 import { EngineLeaseBroker } from "../events/leases.js";
 import { boxSessionLive, scanListeners } from "../ports/scan.js";
 import { PortWatcher } from "../ports/watcher.js";
-import type { AdapterSet } from "../core.js";
+import type { AdapterSet, EngineReviewIsolation } from "../core.js";
+import type { ReviewLauncherProbe } from "@aio/contracts";
 import { createBuildManager, type BuildManager } from "../build/manager.js";
 import { serveBuildSocket, type BuildSocketServer } from "../build-socket/server.js";
 import { createRunManager } from "../state/manager.js";
 import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
-import { ReviewRunner, setReviewRunner } from "../adapters/review-runner.js";
+import { ReviewRunner, launcherProbe, setReviewRunner } from "../adapters/review-runner.js";
 import { REVIEW_PATHS } from "../review-run/paths.js";
 import { sweepReviewRuns } from "../verify/review-user.js";
 import { setCredentialSource } from "../process/credentials.js";
@@ -37,7 +38,11 @@ import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-pa
 import { reapEngineTempPaths } from "../process/temp-reaper.js";
 import { BrokerClient } from "../secrets/broker-client.js";
 import { moveSecretsOutOfEnviron } from "./environ.js";
-import { policyPathSource, projectSettingsFileIn } from "../policy/setting.js";
+import {
+  policyPathSource,
+  projectSettingsFileIn,
+  reviewIsolationSource,
+} from "../policy/setting.js";
 import { startActiveRunsWriter } from "./active-runs.js";
 import { accountDirsFileIn, readAccountDirs } from "../adapters/account-dirs.js";
 import { accountSkillDirs } from "../build/specialties/index.js";
@@ -179,6 +184,14 @@ export interface StartOptions {
    * check. Default: `aio-UID` under the system temporary folder.
    */
   tempParent?: string;
+  /**
+   * Review isolation for review runs: the runner and volume. Without a
+   * `mode`, each run reads the `reviewIsolation` setting from the project
+   * settings file in `configDir`. Absent means no isolation, as in tests.
+   */
+  reviewIsolation?: EngineReviewIsolation;
+  /** The review launcher's answer to the startup probe, which the health route reports. */
+  launcherProbe?: ReviewLauncherProbe;
 }
 
 /** Starts every part of the engine and returns a handle that stops them. */
@@ -218,6 +231,17 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
     options.configDir !== undefined
       ? policyPathSource(projectSettingsFileIn(options.configDir), (message) => log.warn(message))
       : undefined;
+  // The reviewIsolation setting, read as each run starts.
+  const isolationMode =
+    options.reviewIsolation?.mode ??
+    (options.configDir !== undefined
+      ? reviewIsolationSource(projectSettingsFileIn(options.configDir), (message) =>
+          log.warn(message),
+        )
+      : undefined);
+  const reviewIsolation = options.reviewIsolation
+    ? { ...options.reviewIsolation, ...(isolationMode ? { mode: isolationMode } : {}) }
+    : undefined;
   let runs: RunManager;
   // The run manager starts first, and a review run asks the build manager
   // whether the build that started it is live only once it waits.
@@ -237,6 +261,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
           liveBuild: (buildId) => builds?.liveBuild(buildId) ?? false,
           liveBox: (boxId) => boxSessionLive(runner, boxId),
         },
+        ...(reviewIsolation ? { reviewIsolation } : {}),
       }));
   } catch (err) {
     leases.close();
@@ -293,6 +318,7 @@ export async function startEngine(options: StartOptions): Promise<EngineHandle> 
     builds,
     repos,
     ports,
+    ...(options.launcherProbe ? { reviewIsolation: () => options.launcherProbe } : {}),
   });
   const host = options.host ?? "0.0.0.0";
   try {
@@ -488,6 +514,10 @@ export async function main(
       adapters,
       buildSocket: env[BUILD_SOCKET_ENV.socket] || BUILD_SOCKET_PATH,
       configDir,
+      // Every review run reads the reviewIsolation setting at its start and
+      // follows it in every adapter and in its verify stage.
+      reviewIsolation: { runner: reviewRunner, paths: REVIEW_PATHS },
+      launcherProbe: launcherProbe(review.isolation),
       ...(secrets ? { secretNames: () => secrets.names() } : {}),
     });
   } catch (err) {

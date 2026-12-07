@@ -32,6 +32,7 @@ import type {
   CommandRunner,
   EventSink,
   LeaseBroker,
+  EngineReviewIsolation,
   RunOwners,
 } from "../core.js";
 import type { GitHubClient } from "../postpush/github.js";
@@ -182,6 +183,11 @@ export interface CoreDeps {
   policyPath?: PolicyPathSetting;
   /** Tells whether a run's build or box is live. Absent means no run has a live owner. */
   owners?: RunOwners;
+  /**
+   * The review runner and the `reviewIsolation` setting, which each run
+   * reads at its start. Absent means no isolation; see `EngineDeps`.
+   */
+  reviewIsolation?: EngineReviewIsolation;
 }
 
 /** Statuses that count as active for the keeper. */

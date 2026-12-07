@@ -21,6 +21,8 @@ import {
   type UsageSample,
   type Vendor,
   type Effort,
+  type IsolationUser,
+  type ReviewIsolationMode,
 } from "@aio/contracts";
 import { z } from "zod";
 import type { EnvProfile } from "./process/env.js";
@@ -125,6 +127,8 @@ export interface AdapterRequest {
    * means the vendor's default. See `CliRequest.account`.
    */
   account?: string;
+  /** The user the call's run runs review roles as. See `CliRequest.isolation`. */
+  isolation?: IsolationUser;
 }
 
 /**
@@ -593,13 +597,16 @@ export interface EngineDeps {
   /** Runs the policy's test and lint commands through `sh -c`. Defaults to `runner`. */
   shellRunner?: CommandRunner;
   /**
-   * Review isolation for the verify stage: disprover scratch folders,
-   * script and prepared checkouts, setup commands, and script reruns move to
-   * the review user (see `verify/review-user.ts`). Absent means off, and the
-   * engine's user does all of it, as before review isolation. The
-   * `reviewIsolation` setting will choose it.
+   * Review isolation: the review runner and volume, and the
+   * `reviewIsolation` setting. Each run reads the setting and probes the
+   * launcher at its start (`decideRunIsolation()`), records the answer in
+   * `RunState.isolation`, and every consumer follows that one record: the
+   * adapters through `CliRequest.isolation`, and the verify stage's
+   * scratch folders, checkouts, setup commands, and script reruns through
+   * `verify/review-user.ts`. Absent means no isolation: a run in `auto`
+   * runs as the engine's user, and a run in `required` refuses to start.
    */
-  reviewIsolation?: ReviewIsolationOptions;
+  reviewIsolation?: EngineReviewIsolation;
   /** The `gh` client for `base: pr` and the post-push loop. */
   github?: GitHubClient;
   clock?: Clock;
@@ -620,6 +627,12 @@ export interface EngineDeps {
    * a live owner.
    */
   owners?: RunOwners;
+}
+
+/** The engine's review isolation: the runner and volume, and the setting. */
+export interface EngineReviewIsolation extends ReviewIsolationOptions {
+  /** The `reviewIsolation` setting, read at each run's start. Default `auto`. */
+  mode?: () => ReviewIsolationMode;
 }
 
 /** Tells whether a run's build or box is live. */

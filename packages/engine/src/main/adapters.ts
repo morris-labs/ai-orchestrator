@@ -116,8 +116,20 @@ export interface SelectedAdapters {
 }
 
 /**
+ * Review isolation for every vendor's adapter, with the engine's review
+ * runner. Each call's run then decides through `CliRequest.isolation`, so
+ * one setting, `reviewIsolation`, reaches every adapter.
+ */
+export const ENGINE_ISOLATION_OPTIONS = {
+  claude: { reviewIsolation: true },
+  codex: { reviewIsolation: {} },
+  copilot: { reviewIsolation: {} },
+} as const satisfies AdapterOptionsByVendor;
+
+/**
  * The real adapters, each pointed at its vendor's default account folder as
- * the server names it in `account-dirs.json` in `configDir`.
+ * the server names it in `account-dirs.json` in `configDir`, and each with
+ * review isolation (`ENGINE_ISOLATION_OPTIONS`). `options` adds to them.
  */
 export function createEngineAdapters(
   configDir: string,
@@ -126,9 +138,13 @@ export function createEngineAdapters(
 ): Record<Vendor, CliVendorAdapter> {
   const sources = accountDirSources(accountDirsFileIn(configDir), warn);
   return createAdapters({
-    claude: { accountDir: sources.claude, ...options.claude },
-    codex: { accountDir: sources.codex, ...options.codex },
-    copilot: { accountDir: sources.copilot, ...options.copilot },
+    claude: { accountDir: sources.claude, ...ENGINE_ISOLATION_OPTIONS.claude, ...options.claude },
+    codex: { accountDir: sources.codex, ...ENGINE_ISOLATION_OPTIONS.codex, ...options.codex },
+    copilot: {
+      accountDir: sources.copilot,
+      ...ENGINE_ISOLATION_OPTIONS.copilot,
+      ...options.copilot,
+    },
   });
 }
 

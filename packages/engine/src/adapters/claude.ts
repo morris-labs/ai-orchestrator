@@ -25,6 +25,8 @@ import {
 import { parseStructured, parseStructuredText } from "./output.js";
 import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
 import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
+import { refuseScratchOnVolume } from "./isolation.js";
+import type { ReviewPaths } from "../review-run/paths.js";
 import { credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
 import { isAllowedEnvName, type CallSecrets } from "../review-run/request.js";
@@ -235,13 +237,17 @@ export interface ClaudeAdapterOptions extends CliAdapterOptions {
   /**
    * Run read-only calls without the team chat bus as the review user,
    * through the review runner, when the image has it. Off by default; the
-   * `reviewIsolation` setting will turn it on. Calls stay as the container
-   * user when the image has no review launcher, and fail when it has one
-   * that doesn't work. A resumed session keeps the user it started as.
+   * engine turns it on, and each call's run decides through
+   * `CliRequest.isolation` (the `reviewIsolation` setting). Calls stay as
+   * the container user when the image has no review launcher, and fail
+   * when it has one that doesn't work. A resumed session keeps the user it
+   * started as.
    */
   reviewIsolation?: boolean;
   /** The review runner. Default: the engine's, from `reviewRunner()`. */
   reviewRunner?: ReviewRunner;
+  /** The review volume and programs. Default: the image's. */
+  reviewPaths?: ReviewPaths;
   /** Where calls as the review user get their access token. Default: a source of its own. */
   tokenSource?: ClaudeTokenSource;
 }
@@ -419,10 +425,15 @@ export class ClaudeAdapter extends CliAdapter {
     return args;
   }
 
-  protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
+  protected async call<T>(req: CliRequest<T>, ctx: CallContext): Promise<CliResult<T>> {
+    const user = await this.userFor(req);
+    // A call that holds the review volume's scratch folder can't run as the
+    // container user, which can't write there.
+    if (!user.isolated) {
+      refuseScratchOnVolume(this.vendor, req, ctx.role, this.claudeOptions.reviewPaths);
+    }
     // A resumed session's `modelUsage` covers the whole session, so the
     // adapter needs the total from before this call to record the turn alone.
-    const user = await this.userFor(req);
     const before = req.sessionId ? await this.totalBefore(req.sessionId, req, user) : undefined;
     const parser = new ClaudeStreamParser(this.accountFor(req), this.ceiling);
     const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
@@ -573,18 +584,35 @@ export class ClaudeAdapter extends CliAdapter {
    * container user: they write folders the review user can't write, must
    * not read folders that the review user can read, or talk to a socket
    * that refuses the review user.
+   *
+   * The run's isolation (`req.isolation`) decides a fresh call: a
+   * `container-user` run's calls stay the container user, and a
+   * `review-user` run's eligible calls run as the review user or fail.
    */
   private async userFor(req: CliRequest<unknown>): Promise<CallUser> {
     const id = req.sessionId;
     const pinned = id !== undefined ? this.sessionUsers.get(id) : undefined;
     if (pinned === false) return { isolated: false };
+    const required = req.isolation === "review-user";
     if (pinned === undefined) {
       const eligible = req.tools === "read-only" && req.team === undefined;
-      if (!this.claudeOptions.reviewIsolation || !eligible) return { isolated: false };
+      if (!eligible || req.isolation === "container-user") return { isolated: false };
+      if (!this.claudeOptions.reviewIsolation) {
+        if (!required) return { isolated: false };
+        throw new AdapterError(
+          "claude",
+          "unavailable",
+          "The call's run runs review roles as the review user, and this Claude adapter has no review isolation.",
+        );
+      }
     }
     const status = await this.runner().probe();
     if (!status.available) {
-      if (pinned === undefined && (status.kind === "off" || status.kind === "missing")) {
+      if (
+        pinned === undefined &&
+        !required &&
+        (status.kind === "off" || status.kind === "missing")
+      ) {
         return { isolated: false };
       }
       throw new AdapterError(

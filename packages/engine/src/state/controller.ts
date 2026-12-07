@@ -2,6 +2,7 @@
 // controls the engine API exposes (pause, resume, cancel, profile, assign,
 // rebase-base, decision, push). W5's API handlers call these methods.
 import {
+  DEFAULT_REVIEW_ISOLATION,
   EngineRunCreateSchema,
   RUNS_DIR,
   redactSecrets,
@@ -14,6 +15,7 @@ import {
   type Role,
   type RoleOverrides,
   type RoundSummary,
+  type RunIsolation,
   type RunRetry,
   type RunState,
   type Vendor,
@@ -32,6 +34,8 @@ import {
 } from "../policy/load.js";
 import { Git } from "../range/git.js";
 import { reviewUserWork } from "../verify/review-user.js";
+import { decideRunIsolation } from "../adapters/isolation.js";
+import { reviewRunner } from "../adapters/review-runner.js";
 import { baseWorktreePath, removeBaseWorktree } from "../verify/verify.js";
 import { drivePostPush } from "../postpush/loop.js";
 import { resolveRange } from "../range/resolve.js";
@@ -102,6 +106,26 @@ export function runVendors(
   );
 }
 
+/**
+ * The isolation a new run starts with: the `reviewIsolation` setting, and
+ * the launcher's probe. An engine without review isolation probes nothing,
+ * as on an image without the launcher. Throws `IsolationRefused`.
+ */
+function runIsolationAtStart(deps: EngineDeps): Promise<RunIsolation> {
+  const options = deps.reviewIsolation;
+  const mode = options?.mode?.() ?? DEFAULT_REVIEW_ISOLATION;
+  return decideRunIsolation(mode, async () => {
+    if (options === undefined) {
+      return {
+        available: false,
+        kind: "off",
+        reason: "This engine runs without review isolation.",
+      };
+    }
+    return (options.runner ?? reviewRunner()).probe();
+  });
+}
+
 export interface RunLocation {
   /** The project root; run files go under `<projectRoot>/.aio/runs/<run id>/`. */
   projectRoot: string;
@@ -136,6 +160,9 @@ export class RunController {
     // Only a stored run lacks the field. It keeps each vendor's configured model, or takes
     // the safe fallback where a CLI default could be a blocked model.
     const request = { ...fields, modelTier: fields.modelTier ?? ("auto" as const) };
+    // Before anything else: a run that can't run its review roles as the
+    // setting asks refuses to start, with the reason and the fix.
+    const isolation = await runIsolationAtStart(deps);
     const available = runVendors(deps, request.singleVendor);
     const manual = startingRoles(request.roles, available);
     const clock = deps.clock ?? systemClock;
@@ -183,6 +210,7 @@ export class RunController {
       decision: null,
       ...(request.prNumber ? { prNumber: request.prNumber } : {}),
       policyFile: repoPolicyFile(location.projectRoot, location.policyPath, request.repoPath),
+      isolation,
       createdAt: now,
       updatedAt: now,
     };
@@ -232,8 +260,8 @@ export class RunController {
     await removeCheckout(git, scriptCheckoutsDir(runId));
     // The review user's checkouts too; its scratch folders stay for the
     // resumed verify stage.
-    if (deps.reviewIsolation && !isTerminal(state.status)) {
-      const work = await reviewUserWork(deps.reviewIsolation, runId, git).catch(() => null);
+    if (state.isolation?.effective === "review-user" && !isTerminal(state.status)) {
+      const work = await reviewUserWork(deps.reviewIsolation ?? {}, runId, git).catch(() => null);
       await work?.removeCheckouts();
     }
     return new RunController(ctx, location);

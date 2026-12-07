@@ -14,7 +14,11 @@ import {
   repoPolicyFile,
 } from "../../src/policy/load.js";
 import { isRiskPath, policyPromptSection, rulesFor } from "../../src/policy/rules.js";
-import { policyPathSource, projectSettingsFileIn } from "../../src/policy/setting.js";
+import {
+  policyPathSource,
+  projectSettingsFileIn,
+  reviewIsolationSource,
+} from "../../src/policy/setting.js";
 import { tempDir } from "../tmp.js";
 
 describe("glob", () => {
@@ -241,6 +245,21 @@ describe("the project's policy path setting", () => {
     writeFileSync(file, "{");
     expect(read()).toBeUndefined();
     expect(read()).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("reads the reviewIsolation setting on each call, auto when absent or unreadable", () => {
+    const dir = tempDir("aio-isolation-settings-");
+    const file = projectSettingsFileIn(dir);
+    const warnings: string[] = [];
+    const read = reviewIsolationSource(file, (m) => warnings.push(m));
+    expect(read()).toBe("auto");
+    writeFileSync(file, JSON.stringify({ policyPath: "p.yaml", reviewIsolation: "required" }));
+    expect(read()).toBe("required");
+    writeFileSync(file, JSON.stringify({ policyPath: "p.yaml" }));
+    expect(read()).toBe("auto");
+    writeFileSync(file, JSON.stringify({ policyPath: "p.yaml", reviewIsolation: "sometimes" }));
+    expect(read()).toBe("auto");
     expect(warnings).toHaveLength(1);
   });
 });
