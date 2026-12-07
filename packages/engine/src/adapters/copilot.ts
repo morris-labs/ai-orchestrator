@@ -16,6 +16,7 @@ import {
 import { parseStructuredText } from "./output.js";
 import { credentialsFor } from "../process/credentials.js";
 import { copilotTokenProblem } from "../process/env.js";
+import { planIsolation, type ReviewIsolationOptions } from "./isolation.js";
 import { runProcess } from "./process.js";
 import {
   AdapterError,
@@ -78,6 +79,13 @@ export interface CopilotAdapterOptions extends CliAdapterOptions {
   outputFormat?: "json" | "text";
   /** Overrides or extends `COPILOT_PREMIUM_MULTIPLIERS`. */
   premiumMultipliers?: Record<string, number>;
+  /**
+   * Review isolation. Copilot has no path that runs as the review user, so
+   * where a review role must run so, the adapter refuses it with an
+   * `isolation` error and the core moves the call to Claude (owner decision
+   * 2026-12-07). Absent, every call runs as the engine's user.
+   */
+  reviewIsolation?: ReviewIsolationOptions;
 }
 
 export interface CopilotRunSummary {
@@ -154,7 +162,20 @@ export class CopilotAdapter extends CliAdapter {
     return args;
   }
 
-  protected async call<T>(req: CliRequest<T>, _ctx: CallContext): Promise<CliResult<T>> {
+  protected async call<T>(req: CliRequest<T>, ctx: CallContext): Promise<CliResult<T>> {
+    const plan = await planIsolation(
+      this.vendor,
+      this.copilotOptions.reviewIsolation,
+      req,
+      ctx.role,
+    );
+    if (plan.isolated) {
+      throw new AdapterError(
+        this.vendor,
+        "isolation",
+        `Copilot can't run as the review user, and the ${ctx.role} call must run so on this image.`,
+      );
+    }
     const prompt = this.buildPrompt(req);
     const sessionId = req.sessionId ?? randomUUID();
     // `mkdtempSync` makes the directory 0700.
