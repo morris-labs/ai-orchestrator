@@ -81,6 +81,13 @@ section's heading must have the form `## [X.Y.Z]`.
   becomes an intent question instead of a decline. Before, a triage call
   declined a finding that departed from the statement of intent because
   the change's own test asserted the behavior.
+- A disproof or triage decline without `disproofBasis` counts as ruling the
+  behavior intended when its evidence calls the behavior deliberate,
+  intended, expected, designed, done on purpose, or tested and asserted,
+  such as "Tested, deliberate behavior". Such a decline needs a checked
+  citation like any other. Before, the engine read only a few phrases, so
+  such evidence passed as an ordinary disproof. A disproof that says only
+  that the failure can't happen is unaffected.
 
 - A disproof or triage decline without `disproofBasis` counts as ruling the
   behavior intended when its evidence calls the behavior deliberate,
