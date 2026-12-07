@@ -545,7 +545,7 @@ export function coverageLines(s: CoverageStatement): string[] {
       `Script reruns: ${sc.total}: ${sc.reproduced} reproduced the flaw, ${sc.clean} ran clean, ${sc.failed} failed, and ${sc.notRun} didn't run.`,
     );
   }
-  out.push(...isolationLines(s));
+  out.push(...coverageIsolationLines(s));
   out.push("Not checked:", ...s.notChecked.map((n) => `- ${n}`));
   return out;
 }
@@ -555,7 +555,7 @@ export function coverageLines(s: CoverageStatement): string[] {
  * container user, and the roles that moved to Claude to run as the review
  * user. Nothing for a statement from before review isolation.
  */
-function isolationLines(s: CoverageStatement): string[] {
+export function coverageIsolationLines(s: CoverageStatement): string[] {
   const run = s.isolation?.run;
   if (s.isolation === undefined) return [];
   const out: string[] = [];
