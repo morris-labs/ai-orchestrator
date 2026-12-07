@@ -3,7 +3,7 @@
 // directory, and emits handoff events with counts.
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, relative } from "node:path";
 import {
   adaptLegacyFinding,
   VENDOR_ROLES,
@@ -714,6 +714,12 @@ async function runReviewTask(
   const diffBase = reviewRange.changeBase;
   const diff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
   const repoPath = await readOnlyRepo(ctx);
+  const dependencies = await reviewerDependencies(ctx, repoPath);
+  /** The dependency folders a call may read, linked again before each call. */
+  const readable = async (): Promise<{ readDirs?: string[] }> => {
+    const linked = await reviewerDependencies(ctx, repoPath);
+    return linked.readDirs.length > 0 ? { readDirs: linked.readDirs } : {};
+  };
   // A low-yield group's reviewer answers focused questions (yield rules).
   const question = focusedKinds(ctx, group, flow);
   // The checklist template applies to file group and flow reviewers at
@@ -736,6 +742,7 @@ async function runReviewTask(
     intent: ctx.state.request.intent,
     ...(question ? { question } : {}),
     ...(checklist ? { template: "checklist" as const } : {}),
+    ...(dependencies.dirs.length > 0 ? { dependencies: dependencies.dirs } : {}),
     requirements: requirementsFor(requirements, {
       files,
       broad: broad || flow !== undefined || task.groupId === null,
@@ -768,7 +775,14 @@ async function runReviewTask(
     key: `find-${task.key}`,
     vendor: task.vendor,
     method: "review",
-    request: { prompt, repoPath, toolPolicy: "read-only", ...reviewerEffort, ...output },
+    request: {
+      prompt,
+      repoPath,
+      toolPolicy: "read-only",
+      ...(dependencies.readDirs.length > 0 ? { readDirs: dependencies.readDirs } : {}),
+      ...reviewerEffort,
+      ...output,
+    },
     estimateTokens: estimateTokens(prompt) + 4000,
   });
   const vendor = first.vendor;
@@ -825,6 +839,7 @@ async function runReviewTask(
           repoPath,
           toolPolicy: "read-only",
           sessionId,
+          ...(await readable()),
           ...reviewerEffort,
           ...output,
         },
@@ -867,6 +882,7 @@ async function runReviewTask(
           repoPath,
           toolPolicy: "read-only",
           sessionId,
+          ...(await readable()),
           ...reviewerEffort,
           ...output,
         },
@@ -1273,6 +1289,42 @@ async function disproverEnvironment(
     ...(out.baseSetupFailed ? { baseSetupFailed: out.baseSetupFailed } : {}),
   });
   return out;
+}
+
+/** The dependency folders a reviewer's call can read. */
+interface ReviewerDependencies {
+  /** The folders, relative to the checkout, for the prompt. */
+  dirs: string[];
+  /** Where the links point, which the call may read. */
+  readDirs: string[];
+}
+
+/**
+ * Links the dependency folders installed in the checkout under review, such
+ * as `node_modules`, into the read-only checkout at `repoPath` that a
+ * reviewer reads, so the reviewer can check how a library that the change
+ * relies on behaves. Called before each reviewer call, since the tree guard's
+ * reset of the checkout removes the links. Only the `linked` kind applies: a
+ * reviewer never waits for the policy's setup commands, which the verify
+ * stage runs. Gives nothing, and logs why, when linking fails.
+ */
+async function reviewerDependencies(
+  ctx: RunContext,
+  repoPath: string,
+): Promise<ReviewerDependencies> {
+  const env = scriptEnvironment(ctx);
+  if ((await env.kind()) !== "linked") return { dirs: [], readDirs: [] };
+  try {
+    const readDirs = await env.linkInto(repoPath, "tip", await readOnlyState(ctx));
+    const source = ctx.state.request.repoPath;
+    return { dirs: readDirs.map((d) => relative(source, d)), readDirs };
+  } catch (error) {
+    ctx.deps.log?.warn("A reviewer's checkout has no dependencies: linking them failed", {
+      runId: ctx.state.id,
+      error: (error as Error).message.slice(0, 500),
+    });
+    return { dirs: [], readDirs: [] };
+  }
 }
 
 /** Removes the verifier checkout before changing the named base. */
