@@ -13,6 +13,12 @@
 // A setup that fails is an environment failure (`ScriptEnvironmentError`):
 // the script never runs, and its rerun counts as not run, never as evidence
 // for or against the finding.
+//
+// A workspace (`ScriptWorkspace`) says where and as whom the checkouts that
+// run untrusted code live. Without one, they are engine-owned git worktrees
+// and setup commands run as the engine's user. With review isolation on,
+// `ReviewUserWork` (`review-user.ts`) makes them review-user clones and runs
+// setup commands as the review user.
 import { lstat, mkdir, symlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { PolicyCommand } from "@aio/contracts";
@@ -39,6 +45,24 @@ export class ScriptEnvironmentError extends Error {
   }
 }
 
+/** A checkout that `ensure` creates or moves to a state and `dispose` removes. */
+export interface ScriptCheckout {
+  ensure(state: CheckoutState): Promise<string>;
+  dispose(): Promise<void>;
+}
+
+/** Where and as whom the environment makes and fills the checkouts that run untrusted code. */
+export interface ScriptWorkspace {
+  /** The checkout named `name`, which this workspace owns. */
+  checkout(name: string): ScriptCheckout;
+  /** Runs a setup command line through a shell. */
+  shell: CommandRunner;
+  /** The ignored dependency folders in `root`, one of this workspace's checkouts. */
+  dependencyDirs(root: string): Promise<string[]>;
+  /** Links each of `dirs` under `root` into `dir`, one of this workspace's checkouts. */
+  link(dir: string, root: string, dirs: readonly string[]): Promise<void>;
+}
+
 export interface ScriptEnvironmentOptions {
   git: Git;
   /** Runs a setup command line through a shell. */
@@ -52,6 +76,11 @@ export interface ScriptEnvironmentOptions {
   /** The limit for each setup command. */
   timeoutMs: number;
   signal?: AbortSignal;
+  /**
+   * Where the script and prepared checkouts live and as whom setup commands
+   * run. Absent: engine-owned worktrees under `dir`, and `shell`.
+   */
+  workspace?: ScriptWorkspace;
 }
 
 /** Where the dependency folders come from: a root and the folders, relative to it. */
@@ -65,10 +94,13 @@ const TAIL_CHARS = 600;
 export class ScriptEnvironment {
   private kindPromise: Promise<ScriptEnvironmentKind> | null = null;
   private readonly prepared = new Map<string, { key: string; ready: Promise<Prepared> }>();
-  private readonly checkouts = new Map<string, EngineCheckout>();
+  private readonly checkouts = new Map<string, ScriptCheckout>();
   private sourceDirs: Promise<string[]> | null = null;
+  private readonly workspace: ScriptWorkspace;
 
-  constructor(private readonly options: ScriptEnvironmentOptions) {}
+  constructor(private readonly options: ScriptEnvironmentOptions) {
+    this.workspace = options.workspace ?? engineWorkspace(options);
+  }
 
   /** How script checkouts get their dependencies, for the disprover's prompt. */
   kind(): Promise<ScriptEnvironmentKind> {
@@ -96,10 +128,10 @@ export class ScriptEnvironment {
     fn: (dir: string) => Promise<T>,
   ): Promise<T> {
     const deps = await this.prepare(side, state);
-    const checkout = new EngineCheckout(this.options.git, join(this.options.dir, name));
+    const checkout = this.workspace.checkout(name);
     try {
       const dir = await checkout.ensure(state);
-      await linkDirs(deps, dir);
+      await this.workspace.link(dir, deps.root, deps.dirs);
       return await fn(dir);
     } finally {
       await checkout.dispose();
@@ -153,7 +185,7 @@ export class ScriptEnvironment {
     await previous?.catch(() => undefined);
     let checkout = this.checkouts.get(side);
     if (!checkout) {
-      checkout = new EngineCheckout(this.options.git, join(this.options.dir, `prepared-${side}`));
+      checkout = this.workspace.checkout(`prepared-${side}`);
       this.checkouts.set(side, checkout);
     }
     let dir: string;
@@ -165,7 +197,7 @@ export class ScriptEnvironment {
       );
     }
     for (const cmd of this.options.setup) {
-      const result = await this.options.shell.run(cmd.command, [], {
+      const result = await this.workspace.shell.run(cmd.command, [], {
         cwd: cmd.cwd ? join(dir, cmd.cwd) : dir,
         timeoutMs: this.options.timeoutMs,
         ...(this.options.signal ? { signal: this.options.signal } : {}),
@@ -178,7 +210,7 @@ export class ScriptEnvironment {
         );
       }
     }
-    return { root: dir, dirs: await dependencyDirs(this.options.git, dir) };
+    return { root: dir, dirs: await this.workspace.dependencyDirs(dir) };
   }
 
   private dependencyDirsOfSource(): Promise<string[]> {
@@ -187,16 +219,37 @@ export class ScriptEnvironment {
   }
 }
 
-/** The ignored dependency folders in `root`, relative to it. */
-async function dependencyDirs(git: Git, root: string): Promise<string[]> {
-  const out = await git.run(
-    ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-    { cwd: root },
-  );
+/** The engine's own workspace: worktrees under `options.dir`, and `options.shell`. */
+function engineWorkspace(options: ScriptEnvironmentOptions): ScriptWorkspace {
+  return {
+    checkout: (name) => new EngineCheckout(options.git, join(options.dir, name)),
+    shell: options.shell,
+    dependencyDirs: (root) => dependencyDirs(options.git, root),
+    link: (dir, root, dirs) => linkDirs({ root, dirs: [...dirs] }, dir),
+  };
+}
+
+/** The `git` arguments that list a checkout's ignored folders, separated by NUL bytes. */
+export const IGNORED_DIRS_ARGS: readonly string[] = [
+  "ls-files",
+  "--others",
+  "--ignored",
+  "--exclude-standard",
+  "--directory",
+  "-z",
+];
+
+/** The dependency folders in the output of `git ls-files` with `IGNORED_DIRS_ARGS`. */
+export function parseDependencyDirs(out: string): string[] {
   return out
     .split("\0")
     .map((p) => p.replace(/\/$/, ""))
     .filter((p) => p !== "" && DEPENDENCY_DIRS.includes(basename(p)));
+}
+
+/** The ignored dependency folders in `root`, relative to it. */
+async function dependencyDirs(git: Git, root: string): Promise<string[]> {
+  return parseDependencyDirs(await git.run(IGNORED_DIRS_ARGS, { cwd: root }));
 }
 
 /** Links each dependency folder into `dir` at the same path, unless something is there. */
