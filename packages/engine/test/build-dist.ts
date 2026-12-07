@@ -2,7 +2,9 @@
 //
 // A few tests run the built engine in a child process: test/api/environ.test.ts
 // imports dist/main/environ.js, and test/replay/yield-replay.test.ts runs
-// tools/replay/yield-replay.mjs, which imports dist/state/yield.js. Node.js
+// tools/replay/yield-replay.mjs, which imports dist/state/yield.js, and
+// test/review-run/launcher.test.ts runs test/review-run/harness.mjs, which
+// imports dist/review-run/launcher.js. Node.js
 // can't run the TypeScript sources directly, so those tests need dist/.
 // Without this setup, a bare `vitest run` in a fresh checkout fails them, and
 // a dist/ left over from an earlier commit tests stale code. The build takes a
@@ -17,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The built files that tests load in a child process. */
-const REQUIRED = ["dist/main/environ.js", "dist/state/yield.js"];
+const REQUIRED = ["dist/main/environ.js", "dist/state/yield.js", "dist/review-run/launcher.js"];
 
 export default function setup(): void {
   const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
