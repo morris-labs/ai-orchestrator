@@ -437,7 +437,7 @@ describe("the read-only tool rule", () => {
     for (const prompt of [
       finderPrompt(finder),
       finderPrompt({ ...finder, standard: true }),
-      finderPrompt({ ...finder, finderTemplate: "checklist" }),
+      finderPrompt({ ...finder, template: "checklist" }),
       sweepPrompt({ range, patterns: [finding], diff: "", policySection: "" }),
       triagePrompt({ range, findings: [finding] }),
       disproverPrompt({ ...base, finding }),
