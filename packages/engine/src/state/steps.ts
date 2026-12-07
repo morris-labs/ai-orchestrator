@@ -1690,6 +1690,67 @@ async function savedAnswer(
   return null;
 }
 
+type MemberEntry = NonNullable<VerifyOutput["members"]>[number];
+
+/**
+ * The decision a disprover's entry for a cluster member gives, read as code
+ * reading with the representative's `presentAtBase`. `null` for `differs`,
+ * which leaves the member to be checked on its own.
+ */
+function memberEntryDecision(
+  entry: MemberEntry,
+  representative: VerifyOutput,
+  toolErrors: readonly string[],
+  noBase: boolean,
+): ReturnType<typeof decideVerdict> | null {
+  if (entry.verdict === "differs") return null;
+  return decideVerdict(
+    {
+      verdict: entry.verdict,
+      verification: "code-reading",
+      evidence: entry.evidence,
+      presentAtBase: representative.presentAtBase,
+      script: null,
+      ...(entry.question !== undefined ? { question: entry.question } : {}),
+      ...(entry.severityChanges ? { severityChanges: entry.severityChanges } : {}),
+    },
+    null,
+    null,
+    toolErrors,
+    noBase,
+  );
+}
+
+/** A batch finding that an answer settled as a member of another entry. */
+interface MemberAnswer {
+  representative: string;
+  decision: ReturnType<typeof decideVerdict>;
+}
+
+/**
+ * The member entry that settles `id` in a batch answer, under another
+ * entry: the first whose decision isn't `differs` or `unverified`. `null`
+ * when none does, so the finding counts as left out.
+ */
+function memberAnswer(
+  output: VerifyBatchOutput,
+  id: string,
+  toolErrors: readonly string[],
+  noBase: boolean,
+): MemberAnswer | null {
+  for (const v of output.verdicts) {
+    if (v.id === id) continue;
+    for (const entry of v.members ?? []) {
+      if (entry.id !== id) continue;
+      const decision = memberEntryDecision(entry, v, toolErrors, noBase);
+      if (decision && decision.verdict !== "unverified") {
+        return { representative: v.id, decision };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Applies the verdicts a representative's disprover call gave its cluster's
  * members, from the saved call, so a resumed stage applies them too. Each
@@ -1717,24 +1778,12 @@ async function memberVerdicts(
     const entry = found?.answer.members?.find((m) => m.id === id);
     if (!found || !entry) continue;
     answered.add(id);
-    const decision =
-      entry.verdict === "differs"
-        ? null
-        : decideVerdict(
-            {
-              verdict: entry.verdict,
-              verification: "code-reading",
-              evidence: entry.evidence,
-              presentAtBase: found.answer.presentAtBase,
-              script: null,
-              ...(entry.question !== undefined ? { question: entry.question } : {}),
-              ...(entry.severityChanges ? { severityChanges: entry.severityChanges } : {}),
-            },
-            null,
-            null,
-            found.outcome.toolErrors ?? [],
-            noBase,
-          );
+    const decision = memberEntryDecision(
+      entry,
+      found.answer,
+      found.outcome.toolErrors ?? [],
+      noBase,
+    );
     if (!decision || decision.verdict === "unverified") {
       delete plan.duplicates[id];
       plan.split = [...(plan.split ?? []), id];
@@ -2067,16 +2116,24 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       if (findings.length === 1) return { results: [await flag(first, error)], retryAlone: [] };
       return { results: [], retryAlone: findings };
     }
-    type Answer = {
-      out: AgentOutcome<VerifyBatchOutput>;
-      verdict: VerifyBatchOutput["verdicts"][number];
-    };
+    type Answer =
+      | { out: AgentOutcome<VerifyBatchOutput>; verdict: VerifyBatchOutput["verdicts"][number] }
+      | { out: AgentOutcome<VerifyBatchOutput>; member: MemberAnswer };
     const answers = new Map<string, Answer>();
-    /** Keeps the first answer for each finding; returns the findings still without one. */
+    /**
+     * Keeps the first answer for each finding: its own entry, else a member
+     * entry under another entry that settles it. Returns the findings still
+     * without one.
+     */
     const take = (from: AgentOutcome<VerifyBatchOutput>): Finding[] => {
       for (const finding of findings) {
         const verdict = from.output.verdicts.find((v) => v.id === finding.id);
         if (verdict && !answers.has(finding.id)) answers.set(finding.id, { out: from, verdict });
+      }
+      for (const finding of findings) {
+        if (answers.has(finding.id)) continue;
+        const member = memberAnswer(from.output, finding.id, from.toolErrors ?? [], base === null);
+        if (member) answers.set(finding.id, { out: from, member });
       }
       return findings.filter((f) => !answers.has(f.id));
     };
@@ -2128,6 +2185,22 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     for (const finding of findings) {
       const answer = answers.get(finding.id);
       if (!answer) continue;
+      if ("member" in answer) {
+        const { representative, decision } = answer.member;
+        const callKey = plan.answeredBy?.[finding.id] ?? key;
+        const evidence = `The disprover call \`${callKey}\` for ${representative} checked this finding as another report in its cluster. ${decision.evidence}`;
+        results.push(
+          await apply(finding, {
+            findingId: finding.id,
+            vendor: answer.out.vendor,
+            model: answer.out.model,
+            decision: { ...decision, evidence },
+            tipRun: null,
+            baseRun: null,
+          }),
+        );
+        continue;
+      }
       const { id: _id, ...output } = answer.verdict;
       const result = await judgeAnswer(
         finding,
@@ -2335,13 +2408,22 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     );
   };
   const answered = new Set<string>();
-  /** Applies an answer's selections; returns the findings it has no entry for. */
+  /**
+   * Applies an answer's selections; returns the findings it has no entry
+   * for. A finding the answer covers as a member of another entry, selected
+   * or declined, is answered by that member entry.
+   */
   const apply = async (
     out: AgentOutcome<VerifyBatchOutput>,
     findings: readonly Finding[],
   ): Promise<Finding[]> => {
+    const memberEntry = (id: string) =>
+      out.output.verdicts
+        .flatMap((v) => (v.id === id ? [] : (v.members ?? [])))
+        .find((m) => m.id === id && (m.verdict === "confirmed" || m.verdict === "disproved"));
     for (const finding of findings) {
-      const answer = out.output.verdicts.find((v) => v.id === finding.id);
+      const answer =
+        out.output.verdicts.find((v) => v.id === finding.id) ?? memberEntry(finding.id);
       if (!answer) continue;
       answered.add(finding.id);
       if (answer.verdict !== "confirmed" || answer.evidence.trim() === "") continue;

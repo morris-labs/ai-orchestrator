@@ -202,8 +202,10 @@ finding. The batches work as follows:
 - **Missing verdicts**: when an answer has no verdict for a finding in the
   batch, the engine asks the same session once more for the findings it left
   out, and then checks each one still without a verdict in a call of its own.
-  A finding that the single check can't settle stays pending, and the next
-  round checks it.
+  A finding that the answer covers as a cluster member of another entry, with
+  a verdict other than `differs` or `unverified`, has a verdict and takes it,
+  as a cluster member does. A finding that the single check can't settle
+  stays pending, and the next round checks it.
 - **Resume**: the stage saves its batch plan before any call, and each call's key
   comes from the planned finding IDs, so a saved call still answers after a restart.
 - **Scripts**: a verdict can name a reproduction script, which the engine reruns
@@ -1654,6 +1656,8 @@ cost, and it must answer for every finding: `confirmed` to select it, and
   fixer, and records `floorBypassReason`.
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
+- A finding that an answer covers as a member of another entry, `confirmed`
+  or `disproved`, has its answer there.
 - When an answer leaves findings out, the engine asks the same session once
   more for them, and then asks a fresh call with only the findings still left
   out. Findings that both leave out stay `pending` and labeled, and a notice

@@ -20,6 +20,11 @@ section's heading must have the form `## [X.Y.Z]`.
   asks the same session once more for the findings it left out, and then
   checks each one still without a verdict in a call of its own. Before, the
   finding waited for the next round.
+- In a triage or batch verify answer, a finding that the answer covers as a
+  cluster member under another entry, with its own verdict, counts as
+  answered and takes that verdict, as a cluster member's verdict does in
+  verification. Only a member entry that says the finding `differs`, or
+  can't settle it, leaves the finding to be asked again.
 - The disprover prompt and the script follow-up's prompt tell a disprover to
   create its script with its file-writing tool, which creates missing
   folders, and never with a shell redirect, heredoc, or `mkdir`, and to run
