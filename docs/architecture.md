@@ -440,12 +440,20 @@ which parts are untested on a real macOS or Windows host:
   reason, the container user has no passwordless `sudo`, and an agent can't
   become root:
   - Without a sudo password reference in the settings, `sudo` is off: the
-    container has no `sudo` rule for the user, and the user's password is
-    locked.
+    container has no `sudo` rule that lets the user become root, and the
+    user's password is locked.
   - With a reference, `sudo` asks for the password on every use, with no
     cached credentials. You type it from 1Password. The container gets only
     a SHA-512 crypt hash of it, in `/etc/shadow`, which only root can read or
     write. See [The sudo password](secrets.md#the-sudo-password).
+
+  The image's only passwordless rule, in `/etc/sudoers.d/aio-review`, lets
+  the container user run one root-owned program, the review launcher
+  `/usr/local/libexec/aio-review-run`, as the review user `aio-review`. That
+  user holds nothing the container user lacks, has no `sudo` rule, a locked
+  password, and no login shell, and can't run any setuid program: each one
+  is executable only by root and the `aio-trusted` group, which the
+  container user belongs to.
 
   The server drops the `MKNOD` and `SETFCAP` capabilities, which `sudo`
   doesn't need, so even root that you start with `sudo` can't leave a device
