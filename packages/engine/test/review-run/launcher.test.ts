@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../tmp.js";
+import { nprocCap, passThroughPrlimit } from "./nproc.js";
 
 const HARNESS = fileURLToPath(new URL("./harness.mjs", import.meta.url));
 const uid = process.getuid?.() ?? 0;
@@ -49,7 +50,12 @@ interface Layout {
 }
 
 /** Builds the review volume's tree, as the image does, and the harness configuration. */
-function layout(graceMs = 300): Layout {
+/**
+ * A launcher layout under a fresh folder. Only the test of the process cap
+ * passes `realPrlimit`: under the real `prlimit`, the cap counts every task
+ * of the test's uid (see `nproc.ts`).
+ */
+function layout(graceMs = 300, realPrlimit = false): Layout {
   const base = tempDir("review-run-");
   const root = join(base, "aio-review");
   mkdirSync(root, { mode: 0o755 });
@@ -79,7 +85,7 @@ function layout(graceMs = 300): Layout {
           claude: fake,
           codex: fake,
           git: "/usr/bin/git",
-          prlimit: "/usr/bin/prlimit",
+          prlimit: realPrlimit ? "/usr/bin/prlimit" : passThroughPrlimit(base),
           setpriv: "/usr/bin/setpriv",
         },
       },
@@ -156,7 +162,7 @@ function header(extra: Record<string, unknown>): string {
     account: "claude/personal",
     cwd: "/",
     secrets: { oauthToken: "SYNTHETIC_token" },
-    nproc: 4096,
+    nproc: 512,
     ...extra,
   })}\n`;
 }
@@ -277,16 +283,23 @@ describe("call", () => {
     for (const name of Object.keys(vars)) expect(name).not.toMatch(/^(SUDO_|AIO_|VITEST|NODE_)/);
   });
 
-  it("starts the program with umask 022, the process limit, no core files, in the cwd", async () => {
-    const l = layout();
+  it("starts the program with umask 022, the process limit, no core files, in the cwd", async (ctx) => {
+    // The real prlimit, with a cap of the uid's tasks plus a margin, so the
+    // program can start under it however busy the user is.
+    const cap = nprocCap();
+    if (cap === null) {
+      ctx.skip("The test's uid runs too many tasks for a cap under the launcher's largest.");
+      return;
+    }
+    const l = layout(300, true);
     const cwd = tempDir("review-cwd-");
     const r = await run(
       l,
       ["call"],
-      header({ callId: callId(), argv: ["limits"], cwd, nproc: 3000 }),
+      header({ callId: callId(), argv: ["limits"], cwd, nproc: cap }),
     );
     expect(r.code).toBe(0);
-    expect(r.stdout.trim().split("\n")).toEqual(["3000", "0", "0022", cwd]);
+    expect(r.stdout.trim().split("\n")).toEqual([String(cap), "0", "0022", cwd]);
   });
 
   it("exits with the program's code, or 128 plus the signal that ended it", async () => {

@@ -13,12 +13,10 @@ import { CodexAdapter } from "../../src/adapters/codex.js";
 import { ReviewRunner } from "../../src/adapters/review-runner.js";
 import { AdapterError, type CliRequest } from "../../src/adapters/types.js";
 import type { ReviewPaths } from "../../src/review-run/paths.js";
+import { passThroughPrlimit } from "../review-run/nproc.js";
 import { tempDir } from "../tmp.js";
 
 const FAKE_SUDO = fileURLToPath(new URL("../review-run/fake-sudo.mjs", import.meta.url));
-
-/** The launcher's process cap counts every process of the test's user, so allow the most. */
-const NPROC = 8192;
 
 const HOUR = 3_600_000;
 
@@ -128,7 +126,8 @@ function fixture(opts: { expMs?: number; watch?: string } = {}): Fixture {
       claude: "/bin/false",
       codex: fakeCodex,
       git: "/usr/bin/git",
-      prlimit: "/usr/bin/prlimit",
+      // The process cap would count the test user's tasks; see `test/review-run/nproc.ts`.
+      prlimit: passThroughPrlimit(base),
       setpriv: "/usr/bin/setpriv",
     },
   };
@@ -201,7 +200,6 @@ function adapter(
     reviewIsolation: {
       runner: f.runner(extra.launcher ? { launcher: extra.launcher } : {}),
       paths: f.paths,
-      nproc: NPROC,
       refreshAuth: extra.refreshAuth ?? (() => Promise.resolve()),
     },
   });
@@ -302,7 +300,7 @@ describe("CodexAdapter with review isolation", () => {
     const codex = new CodexAdapter({
       command: f.fakeCodex,
       accountDir: plain,
-      reviewIsolation: { runner: f.runner(), paths: f.paths, nproc: NPROC },
+      reviewIsolation: { runner: f.runner(), paths: f.paths },
     });
 
     const error = await codex
