@@ -315,6 +315,28 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
 
 ```
 
+To start the run on another engine in the container, such as a development
+engine that runs a build of this checkout, add `--engine-url URL` and
+`--engine-token-file FILE` with `--engine`. Each one takes the place of the
+variable it matches, so you can give one and take the other from the box:
+
+```bash
+node tools/review-bench/dist/main.js run --case t4-pipeline \
+    --project PROJECT_ID --engine \
+    --engine-url http://127.0.0.1:ENGINE_PORT --engine-token-file TOKEN_FILE \
+    --budget-tokens 6000000 --budget-calls 60 --budget-minutes 90 \
+    -- --depth standard --vendor claude
+
+```
+
+Replace the following:
+
+- `ENGINE_PORT`: the port that the other engine listens on.
+- `TOKEN_FILE`: the file that holds the other engine's bearer token.
+
+The other engine writes the run folder under its own project root, so score
+`ITS_PROJECT_ROOT/.aio/runs/RUN_ID`.
+
 With `--engine`, the options after `--` take only `--depth`, `--tier`,
 `--verify-floor`, `--vendor`, `--finder-template`, `--thorough-shape`,
 `--requirements-inventory`, which takes no value, and `--account VENDOR=NAME`,

@@ -103,7 +103,10 @@ export const USAGE = `Usage:
   review-bench run ... --engine
       [-- --depth D --tier T --verify-floor S --vendor V --finder-template F
           --thorough-shape lean|full]
+      [--engine-url URL] [--engine-token-file FILE]
       Inside a box: starts the run on the box's engine, without aio or the server.
+      --engine-url and --engine-token-file name another engine, such as a
+      development engine, in place of AIO_ENGINE_PORT and AIO_ENGINE_TOKEN_FILE.
 
 Cases: t4-pipeline, t4-baseline. A run refuses to start without a budget.
 Results: score records each run in the results file: --results FILE, else
@@ -249,13 +252,26 @@ function bundle(args: string[], io: Io): number {
   return 0;
 }
 
-/** Reads the box engine's address and token from the environment, or explains what's missing. */
-function engineTarget(io: Io): { url: string; token: string } {
-  const port = io.env.AIO_ENGINE_PORT;
-  const tokenFile = io.env.AIO_ENGINE_TOKEN_FILE;
-  if (!port || !tokenFile) {
+/**
+ * The engine that `run --engine` starts the run on, and its token. `url` is
+ * the engine's address, such as `http://127.0.0.1:20500`, and `tokenFile` the
+ * file that holds its token; either one that is absent comes from the box's
+ * `AIO_ENGINE_PORT` or `AIO_ENGINE_TOKEN_FILE` variable.
+ */
+function engineTarget(
+  io: Io,
+  given: { url?: string; tokenFile?: string } = {},
+): { url: string; token: string } {
+  let base: string | undefined;
+  if (given.url !== undefined) {
+    base = given.url.replace(/\/+$/, "");
+  } else if (io.env.AIO_ENGINE_PORT) {
+    base = `http://127.0.0.1:${io.env.AIO_ENGINE_PORT}`;
+  }
+  const tokenFile = given.tokenFile ?? io.env.AIO_ENGINE_TOKEN_FILE;
+  if (!base || !tokenFile) {
     throw new UsageError(
-      "--engine needs AIO_ENGINE_PORT and AIO_ENGINE_TOKEN_FILE, which a box sets. Outside a box, leave out --engine.",
+      "--engine needs AIO_ENGINE_PORT and AIO_ENGINE_TOKEN_FILE, which a box sets, or --engine-url and --engine-token-file. Outside a box, leave out --engine or give both options.",
     );
   }
   let token: string;
@@ -266,7 +282,22 @@ function engineTarget(io: Io): { url: string; token: string } {
       `Can't read the engine token file ${tokenFile}: ${(error as Error).message}`,
     );
   }
-  return { url: `http://127.0.0.1:${port}/api/v1/runs`, token };
+  return { url: `${base}/api/v1/runs`, token };
+}
+
+/** Checks an `--engine-url` value: an `http` or `https` address. */
+function checkEngineUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new UsageError(
+      `--engine-url takes an http address, such as http://127.0.0.1:20500; ${url} isn't one.`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new UsageError(`--engine-url takes an http or https address; ${url} isn't one.`);
+  }
 }
 
 /** Starts the planned run on the box's engine and prints its ID. */
@@ -282,7 +313,9 @@ async function startOnEngine(
     );
     return 1;
   }
-  io.stdout(`Started run ${String(body.runId)} on the box's engine.\n`);
+  io.stdout(
+    `Started run ${String(body.runId)} on the engine at ${target.url.replace(/\/api\/v1\/runs$/, "")}.\n`,
+  );
   return 0;
 }
 
@@ -303,10 +336,18 @@ async function run(args: string[], io: Io): Promise<number> {
       "finder-template": { type: "string" },
       aio: { type: "string" },
       engine: { type: "boolean" },
+      "engine-url": { type: "string" },
+      "engine-token-file": { type: "string" },
       "dry-run": { type: "boolean" },
       "allow-non-ancestor-base": { type: "boolean" },
     },
   });
+  const engineUrl = values["engine-url"];
+  const engineTokenFile = values["engine-token-file"];
+  if (!values.engine && (engineUrl !== undefined || engineTokenFile !== undefined)) {
+    throw new UsageError("--engine-url and --engine-token-file work only with --engine.");
+  }
+  if (engineUrl !== undefined) checkEngineUrl(engineUrl);
   const dir = caseDirOf(values);
   const caseDef = readCase(dir);
   if (!values.project)
@@ -385,7 +426,10 @@ async function run(args: string[], io: Io): Promise<number> {
       io.stdout(`${JSON.stringify(body, null, 2)}\n`);
       return 0;
     }
-    const target = engineTarget(io);
+    const target = engineTarget(io, {
+      ...(engineUrl !== undefined ? { url: engineUrl } : {}),
+      ...(engineTokenFile !== undefined ? { tokenFile: resolve(engineTokenFile) } : {}),
+    });
     prepareCheckout(dir, workDir);
     io.stdout(`Checked out ${caseDef.id} in ${workDir}.\n`);
     checkBase();
