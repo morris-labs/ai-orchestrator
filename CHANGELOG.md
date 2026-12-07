@@ -6,6 +6,23 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The Codex adapter can run review roles as the review user through the
+  review runner. The `reviewIsolation` option, off by default until the
+  `reviewIsolation` setting arrives, turns it on. An isolated call runs in
+  its account's own `CODEX_HOME` on the review volume, with a generated
+  `config.toml` and a sign-in copy without the refresh token. The engine
+  refreshes a sign-in that expires within a day on its own side, and reads
+  the review user's rollouts as untrusted data. A call without a Codex
+  account is refused. For details, see "Codex as the review user" in
+  `docs/architecture.md`.
+
+- When a review role's vendor can't run it as the review user, such as
+  Codex with a sign-in that can't last the call, or Copilot, the engine
+  moves the call to Claude and records the move with the reason
+  `isolation` in the run's role changes.
+
 ## [3.22.1] - 2026-12-07
 
 ### Added

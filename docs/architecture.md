@@ -644,8 +644,9 @@ check after install.
 ### The engine's review runner
 
 `ReviewRunner` in `packages/engine/src/adapters/review-runner.ts` is the
-engine's side of the launcher. The Claude and Codex adapters don't route
-review calls through it yet.
+engine's side of the launcher. The Codex adapter routes review roles
+through it when its `reviewIsolation` option is set; for details, see
+"Codex as the review user".
 
 - **Availability.** `probe()` runs the launcher's `probe` once and caches
   the answer. Isolation is available only when the launcher is installed,
@@ -689,6 +690,58 @@ parent-death signal when `sudo` dies, and `reap` at engine startup. After
 an install, start a review, cancel it during a call, and check that
 `docker exec CONTAINER ps -u aio-review` lists no processes within 10
 seconds. Replace `CONTAINER` with the project's container name.
+
+### Codex as the review user
+
+With its `reviewIsolation` option, the Codex adapter
+(`packages/engine/src/adapters/codex.ts`) runs a review role as the review
+user. The option is off by default; the `reviewIsolation` setting will
+turn it on.
+
+- **Which calls.** Every role but the fixer, when the call is read-only and
+  has no team chat bus (`isolation.ts`). The fixer and write calls write
+  the checkout, and the bus refuses connections from another uid, so they
+  run as the engine's user. On an image without the launcher, every call
+  runs as the engine's user. On an image whose launcher refuses or belongs
+  to another engine build, the call fails: a review role never falls back
+  to the engine's user on an image that has the review user.
+- **Account.** The call's account id, such as `codex/personal`, names the
+  launcher's account, so the call gets that account's own `CODEX_HOME`
+  under `/var/lib/aio-review/codex/`. A call without a Codex account is
+  refused.
+- **Files.** The launcher writes the answer's schema into the call's own
+  folder, and a generated `config.toml` into `CODEX_HOME`: no MCP servers,
+  no `notify` hooks, no profiles, `approval_policy = "never"`, the
+  container as the sandbox (`danger-full-access`, as for the engine's user,
+  since Codex's own sandbox can't start in the container), and file-based
+  sign-in storage.
+- **Sign-in.** The engine reads the account's `auth.json` as its own user
+  and hands it over in the request line; the launcher writes the copy with
+  an empty refresh token and removes it when the account's last call ends
+  (`codex-auth.ts`). When the access token expires within 24 hours, the
+  engine first runs `codex login status` on the main copy as its own user.
+  When the token still can't last the call's time limit plus 10 minutes,
+  the adapter throws an `isolation` error.
+- **Moves to Claude.** On an `isolation` error, the agent-call core moves
+  the call to Claude, keeps the refusing vendor out of the call's routing,
+  and records the role move with the reason `isolation` in the run's state
+  and its `role.reassigned` event. A continuation fails instead, since its
+  session belongs to the vendor. With isolation on, the Copilot adapter
+  refuses every review role with the same error, so Copilot review roles
+  run on Claude.
+- **Rollouts.** The engine reads the review user's rollout files for usage,
+  tokens, and the model as untrusted data (`reviewRolloutReader`): the real
+  path must stay under the volume, the last component must not be a link,
+  and the file must be a regular file of capped size that the review user
+  owns.
+- **Resume.** A session whose rollout only the engine's user holds resumes
+  as the engine's user; any other session resumes as the review user.
+
+These need a built image and an installed package to check: whether Codex
+runs with an empty refresh token, whether `codex login status` refreshes a
+token near expiry without a model call, that the real Codex CLI accepts the
+generated `config.toml`, and that the main `auth.json` doesn't change
+during an isolated call.
 
 ## Repository layout
 
