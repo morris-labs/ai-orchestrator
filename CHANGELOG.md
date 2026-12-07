@@ -46,39 +46,6 @@ section's heading must have the form `## [X.Y.Z]`.
   `sudo` launcher. `docs/review-isolation-checklist.md` lists the checks
   to run after an install.
 
-- The Claude adapter can run read-only review calls as the review user
-  through the review runner. The `reviewIsolation` adapter option turns it
-  on, and the `reviewIsolation` setting decides each run's user. Such a call gets
-  `--permission-mode bypassPermissions` and no tool lists, since the
-  review user's uid replaces them, and no MCP server, under a process cap
-  of 4096 tasks for the review uid. Fixers, confined calls, and calls with
-  the team chat bus stay as the container user. The engine reads the
-  account's access token, refreshes the account first when the token
-  would expire during the call, and hands only the access token to the
-  launcher; a `claude setup-token` token per account from the broker,
-  `CLAUDE_CODE_OAUTH_TOKEN_NAME`, is the fallback. A call whose folder
-  isn't an account's fails instead of guessing the account, and an image
-  whose launcher fails refuses the call instead of running it as the
-  container user. A session resumes as the user and on the account it
-  started with, and a resumed review user's session counts its tokens
-  through the launcher's `session-usage` mode. For details, see "Claude
-  calls as the review user" in `docs/architecture.md`.
-
-- With the engine's `reviewIsolation` option on, the verify stage runs
-  untrusted code as the review user, `aio-review`. Disprover scratch
-  folders move to `/var/lib/aio-review/runs/RUN_ID/scratch`, and the
-  prompts name that path. Script and prepared checkouts are review-user
-  clones that the launcher's `clone` mode makes, and the policy's `setup`
-  commands and reproduction scripts run in them through the launcher.
-  After a finding's scripts run, the engine copies its scratch folder into
-  the run record, reading only the review user's regular files without
-  following a link. The launcher's `cleanup` mode removes the run's clones
-  when it stops and its whole folder when it ends. At startup, the engine
-  removes the volume folders of runs that can't resume, and of failed runs
-  after 7 days. The `reviewIsolation` setting decides
-  whether a run's verify stage runs as the review user. For more information, see
-  [The verify stage as the review user](docs/architecture.md#the-verify-stage-as-the-review-user).
-
 ### Fixed
 
 - Reviewer calls that start at once no longer lose their linked dependencies.
