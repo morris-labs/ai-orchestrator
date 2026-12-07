@@ -11,6 +11,12 @@ import { toJsonSchema } from "../adapters/output.js";
 import type { Logger } from "../api/core-interface.js";
 import { bearerToken } from "../api/auth.js";
 import {
+  createPeerCheck,
+  guardConnections,
+  type ConnectionEnds,
+  type PeerVerdict,
+} from "../api/peer.js";
+import {
   MessageRefused,
   TeamChannel,
   type TeamChannelOptions,
@@ -50,6 +56,12 @@ export interface TeamBusOptions {
   port?: number;
   /** The engine version, which the bus reports in its handshake. */
   version?: string;
+  /**
+   * Decides whether a connection's peer may go on to the token check.
+   * Default: the `/proc/net/tcp` uid check, which accepts the engine's uid
+   * only. Review calls don't use the bus.
+   */
+  peerCheck?: (conn: ConnectionEnds) => PeerVerdict;
 }
 
 const describeAddressee = (message: Message): string =>
@@ -157,6 +169,14 @@ export class TeamBus {
         } else res.end();
       });
     });
+    // Refuse an agent process of another uid, such as the review user,
+    // before it can try a token.
+    guardConnections(
+      server,
+      this.options.peerCheck ?? createPeerCheck(),
+      this.options.log,
+      "team chat bus",
+    );
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(this.options.port ?? 0, this.options.host ?? "127.0.0.1", () => {
