@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { createPeerCheck, type PeerVerdict } from "../../src/api/peer.js";
+import { createPeerCheck, type ConnectionEnds, type PeerVerdict } from "../../src/api/peer.js";
 import { buildEngineApp } from "../../src/api/server.js";
 import type { Logger } from "../../src/api/core-interface.js";
 import {
@@ -38,7 +38,7 @@ const recordingLogger: Logger = {
   error: (message, fields) => logged.push({ level: "error", message, fields }),
 };
 
-async function start(peerCheck: (conn: unknown) => PeerVerdict): Promise<string> {
+async function start(peerCheck: (conn: ConnectionEnds) => PeerVerdict): Promise<string> {
   const hub = newHub();
   logged = [];
   app = await buildEngineApp({
