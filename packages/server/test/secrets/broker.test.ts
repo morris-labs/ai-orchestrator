@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import {
   MAX_SOCKET_PATH_BYTES,
@@ -98,6 +99,40 @@ describe("SecretsBroker", () => {
     expect(log.join("\n")).not.toContain(VALUE);
     expect(log).toContain(`Secrets broker: ${C} list: ok`);
     expect(log).toContain(`Secrets broker: ${C} read B,A for "aio-secret run B -- make": ok`);
+  });
+
+  it("binds the socket with mode 0600 inside a folder that is already 0700", async () => {
+    // A wide umask and a wide folder left from before: neither may leave a
+    // moment where another user can reach the socket.
+    const { root, broker } = makeBroker();
+    fs.mkdirSync(path.join(root, C), { mode: 0o777 });
+    fs.chmodSync(path.join(root, C), 0o777);
+    const seen: { dir: number; socket: number }[] = [];
+    const listen = vi.spyOn(net.Server.prototype, "listen").mockImplementation(function (
+      this: net.Server,
+      ...args: unknown[]
+    ) {
+      listen.mockRestore();
+      const out = (this.listen as (...a: unknown[]) => net.Server)(...args);
+      // The bind is synchronous: right after `listen` returns, the socket exists.
+      const socket = args[0] as string;
+      seen.push({
+        dir: fs.statSync(path.dirname(socket)).mode & 0o777,
+        socket: fs.statSync(socket).mode & 0o777,
+      });
+      return out;
+    });
+    const umask = process.umask(0);
+    try {
+      await broker.open({ container: C, projectId: "p-00000000" });
+    } finally {
+      process.umask(umask);
+      listen.mockRestore();
+    }
+    expect(seen).toEqual([{ dir: 0o700, socket: 0o600 }]);
+    // The broker puts the process umask back.
+    const after = process.umask(umask);
+    expect(after).toBe(umask);
   });
 
   it("maps errors to the broker's codes and statuses without values", async () => {
