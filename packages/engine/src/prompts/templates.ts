@@ -319,6 +319,22 @@ export function scriptCheckoutRule(environment: ScriptEnvironmentPrompt | undefi
 }
 
 /**
+ * How a disprover creates its script. Under Claude Code's `dontAsk` mode,
+ * `mkdir` is denied, and so is a redirect or a heredoc after `cd` or into a
+ * path held in a variable; the Write tool creates missing folders.
+ */
+const WRITE_SCRIPT_RULE =
+  "Create the script file with your file-writing tool, such as Write, which creates any missing folder; never with the shell: a redirect, a heredoc, or `mkdir` is often denied.";
+
+/**
+ * How a disprover runs its script. Claude Code denies the run form with
+ * `cd` before it or `; echo $?` after it, and no allow rule can cover `$?`.
+ * Its Bash tool reports a nonzero exit status by itself.
+ */
+const RUN_ALONE_RULE =
+  "Run it alone, with no `cd` before it and nothing after it, not even `; echo $?`: any other form is denied. Your shell tool reports the exit status.";
+
+/**
  * How a disprover runs its own script, and the repository's tests when the
  * checkouts have the dependencies. The commands match the shell commands
  * that the disprover's call allows (`disproverShellCommands`).
@@ -332,7 +348,8 @@ export function runScriptRule(input: {
   const scratch = input.scratchDir.replace(/\/+$/, "");
   const base = input.baseWorktree ? `, or with ${input.baseWorktree} in place of the tip` : "";
   const lines = [
-    `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. The script must not write in a checkout; put any temporary file in the scratch directory.`,
+    WRITE_SCRIPT_RULE,
+    `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. ${RUN_ALONE_RULE} The script must not write in a checkout; put any temporary file in the scratch directory.`,
     "That form is allowed even after another command is denied. A denied command doesn't stop the script: write it, or return its text in `script.content`, and the engine reruns it. To run Git in another checkout, use `git -C DIR` with that checkout's path, not `cd`.",
   ];
   const tests = hasDependencies(input.environment) ? (input.environment?.tests ?? []) : [];
@@ -390,6 +407,8 @@ export function scriptFollowUpPrompt(scratchDir: string): string {
   const scratch = scratchDir.replace(/\/+$/, "");
   return [
     `Your answer has no script, but this finding claims a runtime behavior and the checkouts can run the code. Write the script in ${scratch} now, or put its text in \`script.content\`. You don't need to run it: the engine reruns it, and a denied command earlier doesn't matter.`,
+    WRITE_SCRIPT_RULE,
+    `If you run it, use the exact form that the first prompt gives. ${RUN_ALONE_RULE}`,
     "Answer again in full, with the same fields. When running code can't show the claim, keep `script` null and say why in `evidence`.",
   ].join("\n");
 }
@@ -1142,10 +1161,30 @@ export function triageLine(f: Finding): string {
 /** Asks which unchecked P3 findings are real and worth fixing, in one read-only call. */
 export function triagePrompt(input: TriagePromptInput): string {
   return join([
-    `These P3 findings in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read only what you need; you are read-only.`,
-    "Select only findings that are real and worth fixing given the cost each failure case states. Return a `verdicts` entry only for those, with `verdict` `confirmed`, `verification` `code-reading`, `presentAtBase` false, `script` null, and the evidence you read. Omit the rest. Selecting none is acceptable.",
+    `These P3 findings in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read each one's code before you answer; you are read-only.`,
+    `Select only findings that are real and worth fixing given the cost each failure case states. ${TRIAGE_ANSWER_RULE} Selecting none is acceptable.`,
     TERSE_RULE,
     section("Findings", input.findings.map(triageLine).join("\n")),
+    terseJsonInstruction(TERSE_VERIFY_BATCH_SCHEMA),
+  ]);
+}
+
+/** What a triage answer holds for each finding, so a finding left out is an incomplete answer. */
+const TRIAGE_ANSWER_RULE =
+  "Return a `verdicts` entry for every finding: `verdict` `confirmed` for one you select and `disproved` for the rest, each with `verification` `code-reading`, `presentAtBase` false, `script` null, and the evidence you read: why it is real, or why it isn't real or worth fixing.";
+
+/**
+ * The one follow-up, in the same session, for the findings that a batch
+ * answer has no `verdicts` entry for: a triage answer or a disprover's.
+ */
+export function missingVerdictsPrompt(ids: readonly string[], kind: "triage" | "verify"): string {
+  const rule =
+    kind === "triage"
+      ? TRIAGE_ANSWER_RULE
+      : "Check each one by the rules and steps of the first prompt, and return a `verdicts` entry for each, with every field.";
+  return join([
+    `Your answer has no \`verdicts\` entry for ${ids.join(", ")}. Read their code, and answer for these findings only.`,
+    rule,
     terseJsonInstruction(TERSE_VERIFY_BATCH_SCHEMA),
   ]);
 }

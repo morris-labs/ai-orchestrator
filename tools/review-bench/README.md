@@ -226,12 +226,16 @@ apart from the prompts it saves in `rounds/N/calls/*.prompt.txt`. The scorer
 derives the prompt identity from those saved prompts:
 
 1. It sorts the prompts by call kind: find (group), find (flow),
-   continuation, ledger follow-up, cluster, verify, triage, sweep, and other.
+   continuation, ledger follow-up, cluster, verify, verify script follow-up,
+   verify follow-up, triage, triage follow-up, sweep, and other. Each
+   follow-up in the same session has a kind of its own, because its prompt
+   shares no template text with the first call's.
 1. In each prompt, it replaces the checkout path, the run ID, and commit
    hashes with placeholders, and drops every line that names a finding ID.
 1. For each kind, it keeps the lines that every prompt of the kind shares,
    which are the template text and the case's fixed data, such as the intent
-   brief, and hashes them.
+   brief, and hashes them. When the prompts of a kind share no line with
+   text, the kind's hash is `no-shared-lines` instead.
 1. The run's identity is a hash over the kinds and their hashes.
 
 Two runs of one case under the same templates get the same hash for each

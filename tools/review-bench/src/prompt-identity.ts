@@ -19,7 +19,10 @@ import { callKind } from "./cost.js";
 export interface PromptKindIdentity {
   /** How many saved prompts of the kind the run has. */
   prompts: number;
-  /** A short hash of the lines that every prompt of the kind shares. */
+  /**
+   * A short hash of the lines that every prompt of the kind shares, or
+   * `NO_SHARED_LINES` when they share no line with text.
+   */
   hash: string;
 }
 
@@ -31,9 +34,23 @@ export interface PromptIdentity {
 
 const SUFFIX = ".prompt.txt";
 
-/** The kind of call a saved prompt's key names, with ledger follow-ups apart from continuations. */
+/**
+ * The hash of a kind whose prompts share no line with text. Hashing no text
+ * would give the SHA-256 of empty input, which looks like a template hash
+ * and matches every other kind with nothing in common.
+ */
+export const NO_SHARED_LINES = "no-shared-lines";
+
+/**
+ * The kind of call a saved prompt's key names. A follow-up in the same
+ * session, such as a ledger or script follow-up, gets a kind of its own:
+ * its prompt shares no template text with the first call's.
+ */
 export function promptKind(key: string): string {
   if (/^find-.*-ledger\d+$/.test(key)) return "ledger follow-up";
+  if (/^verify-.*-script$/.test(key)) return "verify script follow-up";
+  if (/^verify-.*-missing$/.test(key)) return "verify follow-up";
+  if (/^triage-.*-missing$/.test(key)) return "triage follow-up";
   return callKind(key);
 }
 
@@ -95,7 +112,11 @@ export function promptIdentity(runDir: string): PromptIdentity {
   const kinds: Record<string, PromptKindIdentity> = {};
   for (const kind of [...byKind.keys()].sort()) {
     const prompts = byKind.get(kind) ?? [];
-    kinds[kind] = { prompts: prompts.length, hash: shortHash(sharedLines(prompts).join("\n")) };
+    const shared = sharedLines(prompts);
+    const hash = shared.some((line) => line.trim() !== "")
+      ? shortHash(shared.join("\n"))
+      : NO_SHARED_LINES;
+    kinds[kind] = { prompts: prompts.length, hash };
   }
   const names = Object.keys(kinds);
   if (names.length === 0) return { id: null, kinds };

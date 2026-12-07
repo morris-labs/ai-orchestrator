@@ -70,6 +70,7 @@ import {
   finderPrompt,
   fixerPrompt,
   ledgerFollowUpPrompt,
+  missingVerdictsPrompt,
   disproverShellCommands,
   type ScriptEnvironmentPrompt,
   sweepPrompt,
@@ -82,7 +83,7 @@ import {
   planVerifyBatches,
   relatedFindings,
   rootCauseDuplicates,
-  splitByTokens,
+  planTriageBatches,
   type VerifyBatch,
 } from "../verify/batch.js";
 import {
@@ -1689,6 +1690,67 @@ async function savedAnswer(
   return null;
 }
 
+type MemberEntry = NonNullable<VerifyOutput["members"]>[number];
+
+/**
+ * The decision a disprover's entry for a cluster member gives, read as code
+ * reading with the representative's `presentAtBase`. `null` for `differs`,
+ * which leaves the member to be checked on its own.
+ */
+function memberEntryDecision(
+  entry: MemberEntry,
+  representative: VerifyOutput,
+  toolErrors: readonly string[],
+  noBase: boolean,
+): ReturnType<typeof decideVerdict> | null {
+  if (entry.verdict === "differs") return null;
+  return decideVerdict(
+    {
+      verdict: entry.verdict,
+      verification: "code-reading",
+      evidence: entry.evidence,
+      presentAtBase: representative.presentAtBase,
+      script: null,
+      ...(entry.question !== undefined ? { question: entry.question } : {}),
+      ...(entry.severityChanges ? { severityChanges: entry.severityChanges } : {}),
+    },
+    null,
+    null,
+    toolErrors,
+    noBase,
+  );
+}
+
+/** A batch finding that an answer settled as a member of another entry. */
+interface MemberAnswer {
+  representative: string;
+  decision: ReturnType<typeof decideVerdict>;
+}
+
+/**
+ * The member entry that settles `id` in a batch answer, under another
+ * entry: the first whose decision isn't `differs` or `unverified`. `null`
+ * when none does, so the finding counts as left out.
+ */
+function memberAnswer(
+  output: VerifyBatchOutput,
+  id: string,
+  toolErrors: readonly string[],
+  noBase: boolean,
+): MemberAnswer | null {
+  for (const v of output.verdicts) {
+    if (v.id === id) continue;
+    for (const entry of v.members ?? []) {
+      if (entry.id !== id) continue;
+      const decision = memberEntryDecision(entry, v, toolErrors, noBase);
+      if (decision && decision.verdict !== "unverified") {
+        return { representative: v.id, decision };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Applies the verdicts a representative's disprover call gave its cluster's
  * members, from the saved call, so a resumed stage applies them too. Each
@@ -1716,24 +1778,12 @@ async function memberVerdicts(
     const entry = found?.answer.members?.find((m) => m.id === id);
     if (!found || !entry) continue;
     answered.add(id);
-    const decision =
-      entry.verdict === "differs"
-        ? null
-        : decideVerdict(
-            {
-              verdict: entry.verdict,
-              verification: "code-reading",
-              evidence: entry.evidence,
-              presentAtBase: found.answer.presentAtBase,
-              script: null,
-              ...(entry.question !== undefined ? { question: entry.question } : {}),
-              ...(entry.severityChanges ? { severityChanges: entry.severityChanges } : {}),
-            },
-            null,
-            null,
-            found.outcome.toolErrors ?? [],
-            noBase,
-          );
+    const decision = memberEntryDecision(
+      entry,
+      found.answer,
+      found.outcome.toolErrors ?? [],
+      noBase,
+    );
     if (!decision || decision.verdict === "unverified") {
       delete plan.duplicates[id];
       plan.split = [...(plan.split ?? []), id];
@@ -1997,13 +2047,13 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
   /** Checks a batch's findings that are still open in one call, under a key that outlives a restart. */
   const verifyBatch = async (
     batch: VerifyBatch,
-  ): Promise<Array<VerifyResult | null> | { retryAlone: Finding[] }> => {
+  ): Promise<{ results: Array<VerifyResult | null>; retryAlone: Finding[] }> => {
     const findings = batch.ids.flatMap((id) => {
       const f = ctx.findingById(id);
       return f && pending.includes(f) ? [f] : [];
     });
     const first = findings[0];
-    if (!first) return [];
+    if (!first) return { results: [], retryAlone: [] };
     // The key names the batch as planned, so a saved call still answers when
     // some of its verdicts were applied before a restart.
     const key = `verify-batch-${batchKey(batch.ids)}`;
@@ -2024,6 +2074,17 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     });
     const tier = callTier(ctx, "disprover", groups, files);
     const growth = Math.min(BATCH_TIMEOUT_FACTOR, 1 + (findings.length - 1) / 4);
+    const request = {
+      prompt,
+      repoPath,
+      ...(baseDir ? { extraDirs: [baseDir] } : {}),
+      scratchDir,
+      shellCommands: disproverShellCommands(scratchDir, environment),
+      ...(environment?.readDirs?.length ? { readDirs: [...environment.readDirs] } : {}),
+      toolPolicy: "read-only" as const,
+      timeoutMs: Math.round(ctx.timeouts.disprover * growth),
+      effort: batchEffort(findings.length),
+    };
     let out: AgentOutcome<VerifyBatchOutput>;
     try {
       out = await callWithRefusalFallback<VerifyBatchOutput>(
@@ -2037,17 +2098,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             profile: ctx.state.profile,
           }),
           method: "verifyBatch",
-          request: {
-            prompt,
-            repoPath,
-            ...(baseDir ? { extraDirs: [baseDir] } : {}),
-            scratchDir,
-            shellCommands: disproverShellCommands(scratchDir, environment),
-            ...(environment?.readDirs?.length ? { readDirs: [...environment.readDirs] } : {}),
-            toolPolicy: "read-only",
-            timeoutMs: Math.round(ctx.timeouts.disprover * growth),
-            effort: batchEffort(findings.length),
-          },
+          request,
           groupId: batch.groupId,
           estimateTokens: estimateTokens(prompt) + 6000 * growth,
           allowFallback: true,
@@ -2062,45 +2113,121 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       // One finding must not flag its whole group, so each one tries alone
       // before anything is flagged. The caller runs them after this batch
       // frees its slot, so they share the stage's concurrency.
-      if (findings.length === 1) return [await flag(first, error)];
-      return { retryAlone: findings };
+      if (findings.length === 1) return { results: [await flag(first, error)], retryAlone: [] };
+      return { results: [], retryAlone: findings };
+    }
+    type Answer =
+      | { out: AgentOutcome<VerifyBatchOutput>; verdict: VerifyBatchOutput["verdicts"][number] }
+      | { out: AgentOutcome<VerifyBatchOutput>; member: MemberAnswer };
+    const answers = new Map<string, Answer>();
+    /**
+     * Keeps the first answer for each finding: its own entry, else a member
+     * entry under another entry that settles it. Returns the findings still
+     * without one.
+     */
+    const take = (from: AgentOutcome<VerifyBatchOutput>): Finding[] => {
+      for (const finding of findings) {
+        const verdict = from.output.verdicts.find((v) => v.id === finding.id);
+        if (verdict && !answers.has(finding.id)) answers.set(finding.id, { out: from, verdict });
+      }
+      for (const finding of findings) {
+        if (answers.has(finding.id)) continue;
+        const member = memberAnswer(from.output, finding.id, from.toolErrors ?? [], base === null);
+        if (member) answers.set(finding.id, { out: from, member });
+      }
+      return findings.filter((f) => !answers.has(f.id));
+    };
+    let missing = take(out);
+    // An answer that leaves findings out is asked once more in its session,
+    // which has read their code. What it still leaves out is checked alone.
+    if (missing.length > 0 && out.sessionId) {
+      const ids = missing.map((f) => f.id);
+      const followUp = missingVerdictsPrompt(ids, "verify");
+      const followKey = `${key}-missing`;
+      try {
+        const next = await ctx.callAgent<VerifyBatchOutput>({
+          key: followKey,
+          role: "disprover",
+          vendor: out.vendor,
+          method: "verifyBatch",
+          request: {
+            ...request,
+            prompt: followUp,
+            sessionId: out.sessionId,
+            ...(out.accountFolder !== undefined ? { sessionFolder: out.accountFolder } : {}),
+          },
+          groupId: batch.groupId,
+          estimateTokens: estimateTokens(followUp) + 4000,
+          allowFallback: false,
+          pinVendor: true,
+          ...(tier ? { tier } : {}),
+        });
+        missing = take(next);
+        const answered = ids.filter((id) => answers.get(id)?.out === next);
+        if (answered.length > 0) await answeredBy(answered)(followKey);
+      } catch (error) {
+        if (!(error instanceof AgentFailed) && !(error instanceof SafetyRefused)) throw error;
+        ctx.deps.log?.warn("A disprover's follow-up for left-out verdicts failed", {
+          runId: ctx.state.id,
+          findingIds: ids.join(", "),
+          error: (error as Error).message.slice(0, 500),
+        });
+      }
+    }
+    for (const finding of missing) {
+      ctx.deps.log?.warn("A disprover gave no verdict for a finding; it is checked alone", {
+        runId: ctx.state.id,
+        findingId: finding.id,
+        vendor: out.vendor,
+      });
     }
     const results: Array<VerifyResult | null> = [];
     for (const finding of findings) {
-      const verdict = out.output.verdicts.find((v) => v.id === finding.id);
-      if (!verdict) {
-        ctx.deps.log?.warn("A disprover gave no verdict for a finding; it stays pending", {
-          runId: ctx.state.id,
-          findingId: finding.id,
-          vendor: out.vendor,
-        });
-        results.push(null);
+      const answer = answers.get(finding.id);
+      if (!answer) continue;
+      if ("member" in answer) {
+        const { representative, decision } = answer.member;
+        const callKey = plan.answeredBy?.[finding.id] ?? key;
+        const evidence = `The disprover call \`${callKey}\` for ${representative} checked this finding as another report in its cluster. ${decision.evidence}`;
+        results.push(
+          await apply(finding, {
+            findingId: finding.id,
+            vendor: answer.out.vendor,
+            model: answer.out.model,
+            decision: { ...decision, evidence },
+            tipRun: null,
+            baseRun: null,
+          }),
+        );
         continue;
       }
-      const { id: _id, ...output } = verdict;
+      const { id: _id, ...output } = answer.verdict;
       const result = await judgeAnswer(
         finding,
         {
-          vendor: out.vendor,
-          model: out.model,
+          vendor: answer.out.vendor,
+          model: answer.out.model,
           output,
-          ...(out.toolErrors ? { toolErrors: out.toolErrors } : {}),
+          ...(answer.out.toolErrors ? { toolErrors: answer.out.toolErrors } : {}),
         },
         scratchDir,
         deps(finding.id),
       );
       results.push(await apply(finding, result));
     }
-    return results;
+    return { results, retryAlone: missing };
   };
-  /** Runs one batch, and alone each finding of a batch that every vendor refused. */
+  /**
+   * Runs one batch, then alone each finding of the batch that every vendor
+   * refused, or that the batch's answer and its follow-up left out.
+   */
   const runBatch = async (
     batch: VerifyBatch,
     slot: <R>(task: () => Promise<R>) => Promise<R>,
   ): Promise<Array<VerifyResult | null>> => {
     const out = await slot(() => verifyBatch(batch));
-    if (Array.isArray(out)) return out;
-    return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+    const alone = await Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+    return [...out.results, ...alone];
   };
   /**
    * Verifies `candidates` that are representatives: at the standard depth in
@@ -2239,7 +2366,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   const fresh = unasked.filter((f) => !planned.has(f.id));
   if (fresh.length > 0) {
     plan.batches.push(
-      ...splitByTokens(fresh, (f) => estimateTokens(triageLine(f))).map((part) =>
+      ...planTriageBatches(fresh, (f) => estimateTokens(triageLine(f))).map((part) =>
         part.map((f) => f.id),
       ),
     );
@@ -2247,24 +2374,113 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   }
   const repoPath = await readOnlyRepo(ctx);
   const open = new Set(unasked.map((f) => f.id));
+  const range = await ctx.range(repoPath);
+  const tier = ctx.state.request.modelTier
+    ? { tier: { tier: "medium" as const, reason: "A P3 triage call", fixed: true } }
+    : {};
+  /** A triage call for `findings` under `key`, moved on a safety refusal. */
+  const ask = (key: string, findings: readonly Finding[]) => {
+    const prompt = triagePrompt({ range, findings });
+    return callWithRefusalFallback<VerifyBatchOutput>(
+      ctx,
+      {
+        key,
+        role: "disprover",
+        vendor: chooseDisprover(null, ctx.state.roles, {
+          crossVendor: true,
+          available: ctx.availableVendors,
+          profile: ctx.state.profile,
+        }),
+        method: "verifyBatch",
+        request: {
+          prompt,
+          repoPath,
+          toolPolicy: "read-only",
+          timeoutMs: ctx.timeouts.disprover,
+          effort: "medium",
+        },
+        groupId: null,
+        estimateTokens: estimateTokens(prompt) + 6000,
+        allowFallback: true,
+        ...tier,
+      },
+      "the P3 triage",
+    );
+  };
+  const answered = new Set<string>();
+  /**
+   * Applies an answer's selections; returns the findings it has no entry
+   * for. A finding the answer covers as a member of another entry, selected
+   * or declined, is answered by that member entry.
+   */
+  const apply = async (
+    out: AgentOutcome<VerifyBatchOutput>,
+    findings: readonly Finding[],
+  ): Promise<Finding[]> => {
+    const memberEntry = (id: string) =>
+      out.output.verdicts
+        .flatMap((v) => (v.id === id ? [] : (v.members ?? [])))
+        .find((m) => m.id === id && (m.verdict === "confirmed" || m.verdict === "disproved"));
+    for (const finding of findings) {
+      const answer =
+        out.output.verdicts.find((v) => v.id === finding.id) ?? memberEntry(finding.id);
+      if (!answer) continue;
+      answered.add(finding.id);
+      if (answer.verdict !== "confirmed" || answer.evidence.trim() === "") continue;
+      finding.floorBypassReason = TRIAGE_REASON;
+      await ctx.setVerdict(
+        finding,
+        "confirmed",
+        { kind: "agent", vendor: out.vendor, model: out.model, role: "disprover" },
+        answer.evidence,
+        { verification: "code-reading", introduced: finding.introduced },
+      );
+    }
+    return findings.filter((f) => !answered.has(f.id));
+  };
+  /** Logs a triage call that failed, and rethrows any other error. */
+  const failed = (error: unknown): void => {
+    if (
+      !(error instanceof AgentFailed) &&
+      !(error instanceof SafetyRefused) &&
+      !(error instanceof RefusalFallbackFailed) &&
+      !(error instanceof RoleDenied)
+    ) {
+      throw error;
+    }
+    ctx.deps.log?.warn("A P3 triage call failed; its findings stay labeled", {
+      runId: ctx.state.id,
+      error: (error as Error).message.slice(0, 500),
+    });
+  };
+  const leftOut: Finding[] = [];
   for (const ids of plan.batches) {
     const findings = ids.flatMap((id) => {
       const f = ctx.findingById(id);
       return f && open.has(id) ? [f] : [];
     });
     if (findings.length === 0) continue;
-    const prompt = triagePrompt({ range: await ctx.range(repoPath), findings });
+    const key = `triage-${batchKey(ids)}`;
+    let out: AgentOutcome<VerifyBatchOutput>;
     try {
-      const out = await callWithRefusalFallback<VerifyBatchOutput>(
-        ctx,
-        {
-          key: `triage-${batchKey(ids)}`,
+      out = await ask(key, findings);
+    } catch (error) {
+      failed(error);
+      continue;
+    }
+    let missing = await apply(out, findings);
+    // An answer that leaves findings out is asked once more in its session,
+    // which has read their code, and then once in a fresh call of its own.
+    if (missing.length > 0 && out.sessionId) {
+      const prompt = missingVerdictsPrompt(
+        missing.map((f) => f.id),
+        "triage",
+      );
+      try {
+        const next = await ctx.callAgent<VerifyBatchOutput>({
+          key: `${key}-missing`,
           role: "disprover",
-          vendor: chooseDisprover(null, ctx.state.roles, {
-            crossVendor: true,
-            available: ctx.availableVendors,
-            profile: ctx.state.profile,
-          }),
+          vendor: out.vendor,
           method: "verifyBatch",
           request: {
             prompt,
@@ -2272,41 +2488,28 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
             toolPolicy: "read-only",
             timeoutMs: ctx.timeouts.disprover,
             effort: "medium",
+            sessionId: out.sessionId,
+            ...(out.accountFolder !== undefined ? { sessionFolder: out.accountFolder } : {}),
           },
           groupId: null,
-          estimateTokens: estimateTokens(prompt) + 6000,
-          allowFallback: true,
-          ...(ctx.state.request.modelTier
-            ? { tier: { tier: "medium" as const, reason: "A P3 triage call", fixed: true } }
-            : {}),
-        },
-        "the P3 triage",
-      );
-      for (const finding of findings) {
-        const answer = out.output.verdicts.find((v) => v.id === finding.id);
-        if (answer?.verdict !== "confirmed" || answer.evidence.trim() === "") continue;
-        finding.floorBypassReason = TRIAGE_REASON;
-        await ctx.setVerdict(
-          finding,
-          "confirmed",
-          { kind: "agent", vendor: out.vendor, model: out.model, role: "disprover" },
-          answer.evidence,
-          { verification: "code-reading", introduced: finding.introduced },
-        );
+          estimateTokens: estimateTokens(prompt) + 4000,
+          allowFallback: false,
+          pinVendor: true,
+          ...tier,
+        });
+        missing = await apply(next, missing);
+      } catch (error) {
+        failed(error);
       }
-    } catch (error) {
-      if (
-        !(error instanceof AgentFailed) &&
-        !(error instanceof RefusalFallbackFailed) &&
-        !(error instanceof RoleDenied)
-      ) {
-        throw error;
-      }
-      ctx.deps.log?.warn("A P3 triage call failed; its findings stay labeled", {
-        runId: ctx.state.id,
-        error: (error as Error).message.slice(0, 500),
-      });
     }
+    if (missing.length > 0) {
+      try {
+        missing = await apply(await ask(`${key}-retry`, missing), missing);
+      } catch (error) {
+        failed(error);
+      }
+    }
+    leftOut.push(...missing);
   }
   ctx.eng.triaged = [...ctx.eng.triaged, ...unasked.map((f) => f.id)];
   await followTriage(ctx);
@@ -2319,6 +2522,17 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     ctx,
     `A triage call read ${ids.length} P3 ${ids.length === 1 ? "finding" : "findings"} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}.`,
   );
+  if (leftOut.length > 0) {
+    const named = leftOut.map((f) => f.id).join(", ");
+    ctx.deps.log?.warn("Triage answers left out findings; they stay labeled", {
+      runId: ctx.state.id,
+      findingIds: named,
+    });
+    await addNotice(
+      ctx,
+      `The triage answers left out ${leftOut.length === 1 ? "1 finding" : `${leftOut.length} findings`} even after a follow-up in the same session and a fresh call: ${named}. ${leftOut.length === 1 ? "It stays" : "They stay"} pending and labeled, unchecked.`,
+    );
+  }
   return selected;
 }
 

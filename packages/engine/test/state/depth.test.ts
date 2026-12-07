@@ -15,7 +15,9 @@ import type { EngineDeps, VendorAdapter } from "../../src/core.js";
 import { parsePolicyExtras } from "../../src/policy/load.js";
 import {
   HIGH_EFFORT_BATCH_SIZE,
+  TRIAGE_BATCH_LIMIT,
   batchEffort,
+  planTriageBatches,
   planVerifyBatches,
   rootCauseDuplicates,
   splitByTokens,
@@ -149,14 +151,17 @@ async function verifyRun(adapters: EngineDeps["adapters"], findings: (id: string
 }
 
 describe("batched verification", () => {
-  it("checks a group's findings in one call and leaves a missing verdict pending", async () => {
-    const prompts: string[] = [];
+  it("checks a group's findings in one call, and asks the session for a verdict it left out", async () => {
+    const calls: Array<{ prompt: string; sessionId?: string }> = [];
     const { ctx } = await verifyRun(
       {
         copilot: adapter("copilot", {
-          verifyBatch: ({ prompt }) => {
-            prompts.push(prompt);
-            return { verdicts: [verdict("F-0001"), verdict("F-0002", "confirmed")] };
+          verifyBatch: (request) => {
+            const { prompt, sessionId } = request as { prompt: string; sessionId?: string };
+            calls.push({ prompt, ...(sessionId ? { sessionId } : {}) });
+            return calls.length === 1
+              ? { verdicts: [verdict("F-0001"), verdict("F-0002", "confirmed")] }
+              : { verdicts: [verdict("F-0003", "confirmed")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -164,10 +169,73 @@ describe("batched verification", () => {
       (id) => [finding(1, id), finding(2, id), finding(3, id)],
     );
     await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
-    expect(prompts).toHaveLength(1);
-    expect(idsIn(prompts[0] as string)).toEqual(["F-0001", "F-0002", "F-0003"]);
-    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed", "pending"]);
-    expect(ctx.findings[2]?.followUpReason).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(idsIn(calls[0]?.prompt as string)).toEqual(["F-0001", "F-0002", "F-0003"]);
+    expect(calls[1]?.sessionId).toBe("session");
+    expect(calls[1]?.prompt).toContain("no `verdicts` entry for F-0003.");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed", "confirmed"]);
+  });
+
+  it("takes a batch finding's verdict from a member entry, and asks again only for one that differs", async () => {
+    const calls: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            calls.push(prompt);
+            if (calls.length > 1) return { verdicts: [verdict("F-0003")] };
+            return {
+              verdicts: [
+                {
+                  ...verdict("F-0001"),
+                  members: [
+                    { id: "F-0002", verdict: "confirmed", evidence: "The same path fails here." },
+                    { id: "F-0003", verdict: "differs", evidence: "Another flaw." },
+                  ],
+                },
+              ],
+            };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => [finding(1, id), finding(2, id), finding(3, id)],
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain("no `verdicts` entry for F-0003.");
+    expect(calls[1]).not.toContain("F-0002");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed", "disproved"]);
+    expect(ctx.findings[1]?.evidence).toContain("checked this finding as another report");
+    expect(ctx.findings[1]?.evidence).toContain("The same path fails here.");
+  });
+
+  it("checks a finding alone when the session still leaves it out", async () => {
+    const batches: string[] = [];
+    const alone: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            batches.push(prompt);
+            return { verdicts: batches.length === 1 ? [verdict("F-0001")] : [] };
+          },
+          verify: ({ prompt }) => {
+            alone.push(prompt);
+            const { id: _id, ...answer } = verdict("F-0002", "confirmed");
+            return answer;
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => [finding(1, id), finding(2, id)],
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(batches).toHaveLength(2);
+    expect(alone).toHaveLength(1);
+    expect(alone[0]).toContain("F-0002");
+    expect(alone[0]).not.toContain("F-0001");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed"]);
   });
 
   it("checks a finding with no verdict again in the next round", async () => {
@@ -183,6 +251,8 @@ describe("batched verification", () => {
                 .map((id) => verdict(id as string)),
             };
           },
+          // Checked alone, the disprover can't tell.
+          verify: () => ({ ...verdict("F-0001"), verdict: "unverified" }),
         }),
         codex: adapter("codex", {}),
       },
@@ -190,6 +260,9 @@ describe("batched verification", () => {
     );
     await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
     expect(ctx.findings[0]?.verdict).toBe("pending");
+    // The first call and its follow-up in the same session.
+    expect(calls).toBe(2);
+    calls = 1;
     ctx.state.round = 2;
     await ctx.store.saveGroups([], 2);
     let second: string[] = [];
@@ -867,7 +940,7 @@ describe("P3 triage", () => {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
             seen.push(request.model);
-            return { verdicts: [pick("F-0002"), pick("F-9999")] };
+            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002"), pick("F-9999")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -902,7 +975,7 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: () => {
             calls += 1;
-            return { verdicts: [pick("F-0001")] };
+            return { verdicts: [pick("F-0001"), pick("F-0002", "disproved")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -952,7 +1025,9 @@ describe("P3 triage", () => {
           },
         }),
         codex: adapter("codex", {}),
-        claude: adapter("claude", { verifyBatch: () => ({ verdicts: [pick("F-0001")] }) }),
+        claude: adapter("claude", {
+          verifyBatch: () => ({ verdicts: [pick("F-0001"), pick("F-0002", "disproved")] }),
+        }),
       },
       p3s,
     );
@@ -984,7 +1059,7 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
-            return { verdicts: [pick("F-0002")] };
+            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -1062,6 +1137,92 @@ describe("P3 triage", () => {
     expect(state.error).toBeUndefined();
     expect(fixed).toHaveLength(1);
     expect(state.notices?.join(" ")).toContain("sent 1 to the fixer");
+  });
+
+  it("asks again for findings an answer left out, in the session and then afresh, and records the rest", async () => {
+    const calls: Array<{ prompt: string; sessionId?: string }> = [];
+    const answers = [
+      { verdicts: [pick("F-0001")] },
+      { verdicts: [pick("F-0002", "disproved")] },
+      { verdicts: [] },
+    ];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: (request) => {
+            const { prompt, sessionId } = request as { prompt: string; sessionId?: string };
+            calls.push({ prompt, ...(sessionId ? { sessionId } : {}) });
+            return answers[calls.length - 1] ?? { verdicts: [] };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (runId) => [1, 2, 3].map((n) => finding(n, runId, { severity: "P3", title: `Claim ${n}` })),
+    );
+    ctx.state.roles.disprover = "copilot";
+    await syncFloorLabels(ctx);
+    expect(await triageBelowFloor(ctx)).toBe(1);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.prompt).toMatch(/a `verdicts` entry for every finding/);
+    // The follow-up resumes the session and names only the missing findings.
+    expect(calls[1]?.sessionId).toBe("session");
+    expect(calls[1]?.prompt).toContain("F-0002, F-0003");
+    expect(calls[1]?.prompt).not.toContain("F-0001");
+    // The fresh call reads only the finding still missing.
+    expect(calls[2]?.sessionId).toBeUndefined();
+    expect(calls[2]?.prompt).toContain("F-0003");
+    expect(calls[2]?.prompt).not.toMatch(/F-0001|F-0002/);
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["confirmed", "pending", "pending"]);
+    const notices = ctx.state.notices?.join(" ") ?? "";
+    expect(notices).toContain(
+      "The triage answers left out 1 finding even after a follow-up in the same session and a fresh call: F-0003.",
+    );
+    expect(notices).not.toMatch(/left out.*F-0002/);
+  });
+
+  it("counts a finding that an answer covers as a member as answered", async () => {
+    const prompts: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            prompts.push(prompt);
+            return {
+              verdicts: [
+                {
+                  ...pick("F-0001"),
+                  members: [
+                    { id: "F-0002", verdict: "confirmed", evidence: "The same two-digit year." },
+                    { id: "F-0003", verdict: "disproved", evidence: "Not worth fixing." },
+                  ],
+                },
+              ],
+            };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (runId) => [1, 2, 3].map((n) => finding(n, runId, { severity: "P3", title: `Claim ${n}` })),
+    );
+    ctx.state.roles.disprover = "copilot";
+    await syncFloorLabels(ctx);
+    expect(await triageBelowFloor(ctx)).toBe(2);
+    expect(prompts).toHaveLength(1);
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["confirmed", "confirmed", "pending"]);
+    expect(ctx.findings[1]?.floorBypassReason).toBeDefined();
+    expect(ctx.findings[1]?.evidence).toContain("The same two-digit year.");
+    expect(ctx.state.notices?.join(" ") ?? "").not.toContain("left out");
+  });
+
+  it("caps a triage batch at TRIAGE_BATCH_LIMIT findings, in parts of even size", () => {
+    expect(TRIAGE_BATCH_LIMIT).toBe(8);
+    const ids = Array.from({ length: 22 }, (_, i) => i);
+    const parts = planTriageBatches(ids, () => 10);
+    expect(parts.map((p) => p.length)).toEqual([8, 7, 7]);
+    expect(parts.flat()).toEqual(ids);
+    expect(planTriageBatches([1, 2, 3], () => 10)).toEqual([[1, 2, 3]]);
+    // The token limit still splits first.
+    expect(planTriageBatches([1, 2, 3], () => 600, 1100)).toEqual([[1], [2], [3]]);
   });
 
   it("splits only by token size", () => {

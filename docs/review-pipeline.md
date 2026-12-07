@@ -39,7 +39,7 @@ The following table compares the depths. The `thorough` column describes the
 | Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
 | Disprover | One call per batch | One call per P1 or P2 cluster |
-| P3 findings | One [triage](#p3-triage) call in a run that fixes | One [triage](#p3-triage) call, in every run |
+| P3 findings | [Triage](#p3-triage) calls of up to 8 findings in a run that fixes | [Triage](#p3-triage) calls of up to 8 findings, in every run |
 | Tiers in **Auto** | Medium; large for risk paths; small for docs only | Large for every file group and flow reviewer pass, whatever the group holds; medium for disprovers and sweeps; large for confirmers; the group's tier, at medium or above, for fixers |
 | Round cap | 2 | 25 |
 | Rounds after the first | Review only what changed since the last review | Review the whole range |
@@ -199,8 +199,13 @@ finding. The batches work as follows:
 - **Clusters**: only a cluster's representative is in a prompt, and its members
   take its verdict. See [Cluster step](#cluster-step).
 - **Order**: batches go in the rank order of their most important finding.
-- **Missing verdicts**: a finding with no verdict stays pending, and the next round
-  checks it.
+- **Missing verdicts**: when an answer has no verdict for a finding in the
+  batch, the engine asks the same session once more for the findings it left
+  out, and then checks each one still without a verdict in a call of its own.
+  A finding that the answer covers as a cluster member of another entry, with
+  a verdict other than `differs` or `unverified`, has a verdict and takes it,
+  as a cluster member does. A finding that the single check can't settle
+  stays pending, and the next round checks it.
 - **Resume**: the stage saves its batch plan before any call, and each call's key
   comes from the planned finding IDs, so a saved call still answers after a restart.
 - **Scripts**: a verdict can name a reproduction script, which the engine reruns
@@ -1519,6 +1524,14 @@ A denied command doesn't stop the script: the prompt tells the disprover to
 write the script, or return its text, even when it can't run it, because the
 engine reruns it.
 
+The prompt, and the script follow-up's prompt, also tell the disprover to
+create the script with its file-writing tool, which creates missing folders,
+and to run it alone in the allowed form. Claude Code denies `mkdir`, and a
+redirect or heredoc after `cd` or into a path held in a variable. It also
+denies the run form with `cd` before it or `; echo $?` after it, and no
+allow rule can cover `$?`. The Bash tool reports a nonzero exit status by
+itself.
+
 A Copilot disprover can't write files or run commands in a read-only call,
 so it returns its script's text instead. A setup command that fails before
 the disprovers start leaves their checkouts without dependencies, and the
@@ -1625,21 +1638,30 @@ floor, so it gets no label. To send held findings to the fixer again, retry with
 
 ### P3 triage
 
-After verification, a `standard` run that fixes makes one bulk read-only call
+After verification, a `standard` run that fixes makes read-only triage calls
 with the unchecked P3 findings below the floor. A read-only `standard` run
 does the same under the `checklist` [finder template](#finder-templates),
 whose reviewers report P3 findings, and so does every `thorough` run of the
 `lean` shape: a selected finding becomes `confirmed`
 and appears in the confirmed list, and the rest stay pending and labeled,
 under it. The call goes to the disprover
-role's vendor at the medium tier and medium effort, and it splits only by token
-size. It asks which findings are real and worth fixing given their stated cost.
-Triage works as follows:
+role's vendor at the medium tier and medium effort. A call reads at most 8
+findings, because a call must read each finding's code before it answers;
+more findings split into calls of even size, and a call also splits by token
+size. It asks which findings are real and worth fixing given their stated
+cost, and it must answer for every finding: `confirmed` to select it, and
+`disproved` with a reason otherwise. Triage works as follows:
 
 - A selected finding becomes `confirmed` with the call's evidence, goes to the
   fixer, and records `floorBypassReason`.
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
+- A finding that an answer covers as a member of another entry, `confirmed`
+  or `disproved`, has its answer there.
+- When an answer leaves findings out, the engine asks the same session once
+  more for them, and then asks a fresh call with only the findings still left
+  out. Findings that both leave out stay `pending` and labeled, and a notice
+  names them.
 - `nit` findings and pull request comments aren't included. A `thorough` run
   of the `full` shape skips triage, and so does a read-only `standard` run
   under the `current` finder template.

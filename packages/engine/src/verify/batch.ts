@@ -50,6 +50,37 @@ export function splitByTokens<T>(
   return parts;
 }
 
+/**
+ * The most findings one P3 triage call reads. A triage call must read each
+ * finding's code before it answers, and one call with 22 findings read the
+ * code of 9 and answered for 5. Eight keeps each call to what one call reads
+ * in a pass, and costs a few more medium-tier calls.
+ */
+export const TRIAGE_BATCH_LIMIT = 8;
+
+/**
+ * Splits triage findings in order: by `limit` tokens first, then each part
+ * into the fewest parts of at most `TRIAGE_BATCH_LIMIT` findings, of even
+ * size, so no call gets a small remainder.
+ */
+export function planTriageBatches<T>(
+  items: readonly T[],
+  tokensFor: (item: T) => number,
+  limit = VERIFY_BATCH_TOKEN_LIMIT,
+): T[][] {
+  return splitByTokens(items, tokensFor, limit).flatMap((part) => {
+    const count = Math.ceil(part.length / TRIAGE_BATCH_LIMIT);
+    const parts: T[][] = [];
+    let start = 0;
+    for (let i = 0; i < count; i++) {
+      const size = Math.ceil((part.length - start) / (count - i));
+      parts.push(part.slice(start, start + size));
+      start += size;
+    }
+    return parts;
+  });
+}
+
 export interface VerifyBatch {
   ids: string[];
   groupId: string | null;

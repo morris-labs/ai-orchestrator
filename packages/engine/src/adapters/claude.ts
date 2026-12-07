@@ -119,6 +119,12 @@ export interface ClaudeReadOnlyAccess {
  *   rules with its exact path. Git options before the subcommand, such as
  *   `-c`, match none of them.
  * - `cd DIR && git ...` into another folder is denied whatever the rules.
+ * - A redirect or heredoc into the scratch directory with an absolute path
+ *   passes the `Edit(...)` rule, but one after `cd` or into a path held in a
+ *   variable is denied, and so is `mkdir`. The Write tool creates folders.
+ * - An allowed run form followed by `; echo $?` is denied, even with a
+ *   `Bash(echo $?)` rule, because Claude Code refuses the `$?` expansion.
+ *   So no rule allows it; the Bash tool reports the exit status itself.
  */
 export function claudeReadOnlyPolicy(
   scratchDir?: string,
