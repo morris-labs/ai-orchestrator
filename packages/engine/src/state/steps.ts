@@ -1998,13 +1998,13 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
   /** Checks a batch's findings that are still open in one call, under a key that outlives a restart. */
   const verifyBatch = async (
     batch: VerifyBatch,
-  ): Promise<Array<VerifyResult | null> | { retryAlone: Finding[] }> => {
+  ): Promise<{ results: Array<VerifyResult | null>; retryAlone: Finding[] }> => {
     const findings = batch.ids.flatMap((id) => {
       const f = ctx.findingById(id);
       return f && pending.includes(f) ? [f] : [];
     });
     const first = findings[0];
-    if (!first) return [];
+    if (!first) return { results: [], retryAlone: [] };
     // The key names the batch as planned, so a saved call still answers when
     // some of its verdicts were applied before a restart.
     const key = `verify-batch-${batchKey(batch.ids)}`;
@@ -2025,6 +2025,17 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     });
     const tier = callTier(ctx, "disprover", groups, files);
     const growth = Math.min(BATCH_TIMEOUT_FACTOR, 1 + (findings.length - 1) / 4);
+    const request = {
+      prompt,
+      repoPath,
+      ...(baseDir ? { extraDirs: [baseDir] } : {}),
+      scratchDir,
+      shellCommands: disproverShellCommands(scratchDir, environment),
+      ...(environment?.readDirs?.length ? { readDirs: [...environment.readDirs] } : {}),
+      toolPolicy: "read-only" as const,
+      timeoutMs: Math.round(ctx.timeouts.disprover * growth),
+      effort: batchEffort(findings.length),
+    };
     let out: AgentOutcome<VerifyBatchOutput>;
     try {
       out = await callWithRefusalFallback<VerifyBatchOutput>(
@@ -2038,17 +2049,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
             profile: ctx.state.profile,
           }),
           method: "verifyBatch",
-          request: {
-            prompt,
-            repoPath,
-            ...(baseDir ? { extraDirs: [baseDir] } : {}),
-            scratchDir,
-            shellCommands: disproverShellCommands(scratchDir, environment),
-            ...(environment?.readDirs?.length ? { readDirs: [...environment.readDirs] } : {}),
-            toolPolicy: "read-only",
-            timeoutMs: Math.round(ctx.timeouts.disprover * growth),
-            effort: batchEffort(findings.length),
-          },
+          request,
           groupId: batch.groupId,
           estimateTokens: estimateTokens(prompt) + 6000 * growth,
           allowFallback: true,
@@ -2063,45 +2064,94 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       // One finding must not flag its whole group, so each one tries alone
       // before anything is flagged. The caller runs them after this batch
       // frees its slot, so they share the stage's concurrency.
-      if (findings.length === 1) return [await flag(first, error)];
-      return { retryAlone: findings };
+      if (findings.length === 1) return { results: [await flag(first, error)], retryAlone: [] };
+      return { results: [], retryAlone: findings };
+    }
+    type Answer = { out: AgentOutcome<VerifyBatchOutput>; verdict: VerifyBatchOutput["verdicts"][number] };
+    const answers = new Map<string, Answer>();
+    /** Keeps the first answer for each finding; returns the findings still without one. */
+    const take = (from: AgentOutcome<VerifyBatchOutput>): Finding[] => {
+      for (const finding of findings) {
+        const verdict = from.output.verdicts.find((v) => v.id === finding.id);
+        if (verdict && !answers.has(finding.id)) answers.set(finding.id, { out: from, verdict });
+      }
+      return findings.filter((f) => !answers.has(f.id));
+    };
+    let missing = take(out);
+    // An answer that leaves findings out is asked once more in its session,
+    // which has read their code. What it still leaves out is checked alone.
+    if (missing.length > 0 && out.sessionId) {
+      const ids = missing.map((f) => f.id);
+      const followUp = missingVerdictsPrompt(ids, "verify");
+      const followKey = `${key}-missing`;
+      try {
+        const next = await ctx.callAgent<VerifyBatchOutput>({
+          key: followKey,
+          role: "disprover",
+          vendor: out.vendor,
+          method: "verifyBatch",
+          request: {
+            ...request,
+            prompt: followUp,
+            sessionId: out.sessionId,
+            ...(out.accountFolder !== undefined ? { sessionFolder: out.accountFolder } : {}),
+          },
+          groupId: batch.groupId,
+          estimateTokens: estimateTokens(followUp) + 4000,
+          allowFallback: false,
+          pinVendor: true,
+          ...(tier ? { tier } : {}),
+        });
+        missing = take(next);
+        const answered = ids.filter((id) => answers.get(id)?.out === next);
+        if (answered.length > 0) await answeredBy(answered)(followKey);
+      } catch (error) {
+        if (!(error instanceof AgentFailed) && !(error instanceof SafetyRefused)) throw error;
+        ctx.deps.log?.warn("A disprover's follow-up for left-out verdicts failed", {
+          runId: ctx.state.id,
+          findingIds: ids.join(", "),
+          error: (error as Error).message.slice(0, 500),
+        });
+      }
+    }
+    for (const finding of missing) {
+      ctx.deps.log?.warn("A disprover gave no verdict for a finding; it is checked alone", {
+        runId: ctx.state.id,
+        findingId: finding.id,
+        vendor: out.vendor,
+      });
     }
     const results: Array<VerifyResult | null> = [];
     for (const finding of findings) {
-      const verdict = out.output.verdicts.find((v) => v.id === finding.id);
-      if (!verdict) {
-        ctx.deps.log?.warn("A disprover gave no verdict for a finding; it stays pending", {
-          runId: ctx.state.id,
-          findingId: finding.id,
-          vendor: out.vendor,
-        });
-        results.push(null);
-        continue;
-      }
-      const { id: _id, ...output } = verdict;
+      const answer = answers.get(finding.id);
+      if (!answer) continue;
+      const { id: _id, ...output } = answer.verdict;
       const result = await judgeAnswer(
         finding,
         {
-          vendor: out.vendor,
-          model: out.model,
+          vendor: answer.out.vendor,
+          model: answer.out.model,
           output,
-          ...(out.toolErrors ? { toolErrors: out.toolErrors } : {}),
+          ...(answer.out.toolErrors ? { toolErrors: answer.out.toolErrors } : {}),
         },
         scratchDir,
         deps(finding.id),
       );
       results.push(await apply(finding, result));
     }
-    return results;
+    return { results, retryAlone: missing };
   };
-  /** Runs one batch, and alone each finding of a batch that every vendor refused. */
+  /**
+   * Runs one batch, then alone each finding of the batch that every vendor
+   * refused, or that the batch's answer and its follow-up left out.
+   */
   const runBatch = async (
     batch: VerifyBatch,
     slot: <R>(task: () => Promise<R>) => Promise<R>,
   ): Promise<Array<VerifyResult | null>> => {
     const out = await slot(() => verifyBatch(batch));
-    if (Array.isArray(out)) return out;
-    return Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+    const alone = await Promise.all(out.retryAlone.map((f) => slot(() => verifyOne(f))));
+    return [...out.results, ...alone];
   };
   /**
    * Verifies `candidates` that are representatives: at the standard depth in

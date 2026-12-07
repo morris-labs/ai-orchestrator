@@ -151,14 +151,17 @@ async function verifyRun(adapters: EngineDeps["adapters"], findings: (id: string
 }
 
 describe("batched verification", () => {
-  it("checks a group's findings in one call and leaves a missing verdict pending", async () => {
-    const prompts: string[] = [];
+  it("checks a group's findings in one call, and asks the session for a verdict it left out", async () => {
+    const calls: Array<{ prompt: string; sessionId?: string }> = [];
     const { ctx } = await verifyRun(
       {
         copilot: adapter("copilot", {
-          verifyBatch: ({ prompt }) => {
-            prompts.push(prompt);
-            return { verdicts: [verdict("F-0001"), verdict("F-0002", "confirmed")] };
+          verifyBatch: (request) => {
+            const { prompt, sessionId } = request as { prompt: string; sessionId?: string };
+            calls.push({ prompt, ...(sessionId ? { sessionId } : {}) });
+            return calls.length === 1
+              ? { verdicts: [verdict("F-0001"), verdict("F-0002", "confirmed")] }
+              : { verdicts: [verdict("F-0003", "confirmed")] };
           },
         }),
         codex: adapter("codex", {}),
@@ -166,10 +169,39 @@ describe("batched verification", () => {
       (id) => [finding(1, id), finding(2, id), finding(3, id)],
     );
     await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
-    expect(prompts).toHaveLength(1);
-    expect(idsIn(prompts[0] as string)).toEqual(["F-0001", "F-0002", "F-0003"]);
-    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed", "pending"]);
-    expect(ctx.findings[2]?.followUpReason).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(idsIn(calls[0]?.prompt as string)).toEqual(["F-0001", "F-0002", "F-0003"]);
+    expect(calls[1]?.sessionId).toBe("session");
+    expect(calls[1]?.prompt).toContain("no `verdicts` entry for F-0003.");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed", "confirmed"]);
+  });
+
+  it("checks a finding alone when the session still leaves it out", async () => {
+    const batches: string[] = [];
+    const alone: string[] = [];
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            batches.push(prompt);
+            return { verdicts: batches.length === 1 ? [verdict("F-0001")] : [] };
+          },
+          verify: ({ prompt }) => {
+            alone.push(prompt);
+            const { id: _id, ...answer } = verdict("F-0002", "confirmed");
+            return answer;
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => [finding(1, id), finding(2, id)],
+    );
+    await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
+    expect(batches).toHaveLength(2);
+    expect(alone).toHaveLength(1);
+    expect(alone[0]).toContain("F-0002");
+    expect(alone[0]).not.toContain("F-0001");
+    expect(ctx.findings.map((f) => f.verdict)).toEqual(["disproved", "confirmed"]);
   });
 
   it("checks a finding with no verdict again in the next round", async () => {
@@ -185,6 +217,8 @@ describe("batched verification", () => {
                 .map((id) => verdict(id as string)),
             };
           },
+          // Checked alone, the disprover can't tell.
+          verify: () => ({ ...verdict("F-0001"), verdict: "unverified" }),
         }),
         codex: adapter("codex", {}),
       },
@@ -192,6 +226,9 @@ describe("batched verification", () => {
     );
     await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
     expect(ctx.findings[0]?.verdict).toBe("pending");
+    // The first call and its follow-up in the same session.
+    expect(calls).toBe(2);
+    calls = 1;
     ctx.state.round = 2;
     await ctx.store.saveGroups([], 2);
     let second: string[] = [];
