@@ -12,6 +12,7 @@ import {
   ledgerFollowUpPrompt,
   scriptFollowUpPrompt,
   sweepPrompt,
+  triagePrompt,
   UNTRUSTED_FRAME,
   UNTRUSTED_TEXT_LIMIT,
   untrusted,
@@ -412,5 +413,28 @@ describe("disprover prompts of a whole-project run", () => {
       expect(prompt).not.toMatch(/in untouched code/);
       expect(prompt).toContain("set `presentAtBase` to false");
     }
+  });
+});
+
+describe("the cannot_happen basis in disprover and triage prompts", () => {
+  const base = { range, scratchDir: "/scratch", baseWorktree: null, policySection: "" };
+
+  it("tells a disprover that a rare or harmless failure isn't one that can't happen", () => {
+    for (const prompt of [
+      disproverPrompt({ ...base, finding }),
+      disproverPrompt({ ...base, finding, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [finding] }),
+    ]) {
+      expect(prompt).toMatch(
+        /rare, unlikely, an edge case, or harmless[^\n]*isn't `cannot_happen`/,
+      );
+      expect(prompt).not.toMatch(/`not_worth_fixing`/);
+    }
+  });
+
+  it("gives a triage call the not_worth_fixing basis for a real failure it declines", () => {
+    const prompt = triagePrompt({ range, findings: [finding] });
+    expect(prompt).toMatch(/rare, unlikely, an edge case, or harmless[^\n]*isn't `cannot_happen`/);
+    expect(prompt).toMatch(/`disproofBasis` `not_worth_fixing`/);
   });
 });

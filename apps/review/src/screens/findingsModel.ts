@@ -1,6 +1,7 @@
 // Filtering for the findings browser.
 import {
   rankFindings,
+  triageDeclineText,
   type Finding,
   type Severity,
   type Vendor,
@@ -55,6 +56,18 @@ export function canWaive(f: Finding): boolean {
 
 /** How a finding that the verification floor kept from a disprover reads. */
 export const NOT_VERIFIED_LABEL = "not verified: below the verification floor";
+
+/**
+ * Why a pending finding has no verdict, as ` (LABEL)`, or `""` when it has
+ * no such reason: a triage call's decline with its basis, or the floor.
+ */
+export function unverifiedText(f: Finding): string {
+  if (!f.unverifiedReason) return "";
+  if (f.unverifiedReason === "triage_declined" && f.triageDecline) {
+    return ` (${triageDeclineText(f.triageDecline)})`;
+  }
+  return ` (${NOT_VERIFIED_LABEL})`;
+}
 
 /** How a confirmed finding that the verification floor kept from the fixer reads. */
 export const FIX_HELD_LABEL = "not sent to the fixer: below the verification floor";

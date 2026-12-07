@@ -245,6 +245,7 @@ describe("buildRecord", () => {
         confirmed: 2,
         disproved: 1,
         intentQuestions: 1,
+        triageDeclined: 0,
         outsideKey: 1,
         weightedTokens: 225,
         calls: 2,

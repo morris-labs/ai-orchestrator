@@ -23,6 +23,8 @@ import {
   type RunState,
   type RunTask,
   type StopReason,
+  TRIAGE_DECLINE_BASIS_TEXT,
+  TriageDeclineBasisSchema,
 } from "@aio/contracts";
 import { holdsCode } from "../ledger/ledger.js";
 import type { RequirementsRecord } from "../prompts/requirements.js";
@@ -460,6 +462,7 @@ function candidatesOf(records: CoverageRecords): CoverageCandidates {
     disproved: count((f) => f.verdict === "disproved"),
     waived: count((f) => f.verdict === "waived"),
     belowFloor: pending.filter((f) => f.unverifiedReason === "below_verify_floor").length,
+    triageDeclined: pending.filter((f) => f.unverifiedReason === "triage_declined").length,
     unverified: pending.filter(
       (f) => !f.unverifiedReason && !f.intentQuestion && f.followUpReason === undefined,
     ).length,
@@ -521,6 +524,19 @@ function skippedOf(
     out.push({
       kind: "cap",
       reason: `${plural(candidates.belowFloor, "finding")} below the verification floor (${state.request.verifyFloor ?? "none"}) got no disprover.`,
+    });
+  }
+  if (candidates.triageDeclined) {
+    const declined = records.findings.filter(
+      (f) => f.verdict === "pending" && f.unverifiedReason === "triage_declined",
+    );
+    const bases = TriageDeclineBasisSchema.options.flatMap((basis) => {
+      const n = declined.filter((f) => f.triageDecline?.basis === basis).length;
+      return n > 0 ? [`${n} ${TRIAGE_DECLINE_BASIS_TEXT[basis]}`] : [];
+    });
+    out.push({
+      kind: "cap",
+      reason: `${plural(candidates.triageDeclined, "finding")} below the verification floor ${candidates.triageDeclined === 1 ? "was" : "were"} declined by a P3 triage call: ${bases.join(", ")}. No disprover checked ${candidates.triageDeclined === 1 ? "it" : "them"}.`,
     });
   }
   const failed = (state.tasks ?? []).filter((t) => t.state === "failed");

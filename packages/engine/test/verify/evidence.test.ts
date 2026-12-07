@@ -200,6 +200,66 @@ describe("a disproof that calls the behavior intended", () => {
   });
 });
 
+describe("a disproof whose evidence says the failure can happen", () => {
+  const disproof = (evidence: string, extra: Partial<VerifyOutput> = {}) =>
+    out({
+      verdict: "disproved",
+      verification: "code-reading",
+      evidence,
+      disproofBasis: "cannot_happen",
+      ...extra,
+    });
+
+  it.each([
+    "src/steps.ts:11 maps non-finite input to the first step. Infinity is not a realistic input; trivial cost.",
+    "src/group.tsx:41 uses findIndex on the value. Duplicate values are a caller bug, so it does not occur in practice.",
+    "The handlers call focusControl without a disabled check. A form focusing a disabled control is a caller error. Negligible impact.",
+    "src/a11y.ts:52 misses a closing quote, giving double punctuation. The effect is harmless in speech.",
+    "The race is rare: it needs two saves within one tick.",
+    "This is unlikely, because callers pass a trimmed name.",
+    "An edge case: an empty list reaches the loop at src/a.ts:12.",
+    "It fails only when the list is empty, which callers avoid.",
+    "The overflow happens only if the count passes 2^31.",
+    "In theory a second click can slip through before the flag is set.",
+  ])("doesn't accept it as a disproof: %s", (evidence) => {
+    const decision = decideVerdict(disproof(evidence), null, null);
+    expect(decision.verdict).toBe("unverified");
+    expect(decision.evidence).toMatch(/says the failure can happen/);
+  });
+
+  it("reads the same words in a disproof that gives no basis", () => {
+    const decision = decideVerdict(
+      disproof("The race is rare: it needs two saves within one tick.", {
+        disproofBasis: undefined,
+      }),
+      null,
+      null,
+    );
+    expect(decision.verdict).toBe("unverified");
+  });
+
+  it.each([
+    "The handler at src/a.ts:20 rejects an empty list with 400 before it reads it.",
+    "Cannot happen: the caller validates the id at src/a.ts:12 first.",
+    "The function is only called when the list is non-empty, at src/a.ts:30, the one call site.",
+    "src/a.ts:9 clamps the count to 100, so the overflow can't occur.",
+  ])("accepts a disproof that shows the failure can't happen: %s", (evidence) => {
+    expect(decideVerdict(disproof(evidence), null, null).verdict).toBe("disproved");
+  });
+
+  it("doesn't accept a disproof that only calls the failure not worth fixing", () => {
+    const decision = decideVerdict(
+      disproof("The double period is cosmetic and costs too little to fix.", {
+        disproofBasis: "not_worth_fixing",
+      }),
+      null,
+      null,
+    );
+    expect(decision.verdict).toBe("unverified");
+    expect(decision.evidence).toMatch(/must show that the failure can't happen/);
+  });
+});
+
 describe("checkDesignCitation", () => {
   function dirs() {
     const root = tempDir("aio-cite-");

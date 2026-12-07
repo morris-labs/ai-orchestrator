@@ -3,6 +3,7 @@
 // happened to its candidates, and when it withholds the word "clean".
 import {
   CoverageStatementSchema,
+  coverageLines,
   RunRequestSchema,
   type FileGroup,
   type Finding,
@@ -284,6 +285,7 @@ describe("buildCoverageStatement", () => {
       disproved: 1,
       waived: 0,
       belowFloor: 1,
+      triageDeclined: 0,
       unverified: 0,
       intentQuestions: 1,
       followUps: 0,
@@ -292,6 +294,35 @@ describe("buildCoverageStatement", () => {
     // A P2 intent question has no verdict, so the run isn't called clean.
     expect(s.outcome).toBe("clean_withheld");
     expect(s.cleanWithheld.join(" ")).toMatch(/1 finding at P1 or P2 has no verdict/);
+  });
+
+  it("counts findings that a triage call declined apart from those nobody read", () => {
+    const below = { severity: "P3" as const, verdict: "pending" as const, verification: null };
+    const s = buildCoverageStatement(
+      records({
+        state: runState({ stopReason: "clean_above_floor" }, { verifyFloor: "P2" }),
+        findings: [
+          finding("F-0001", { ...below, unverifiedReason: "below_verify_floor" }),
+          finding("F-0002", {
+            ...below,
+            unverifiedReason: "triage_declined",
+            triageDecline: { basis: "cannot_happen", evidence: "src/a.ts:9 clamps it." },
+          }),
+          finding("F-0003", {
+            ...below,
+            unverifiedReason: "triage_declined",
+            triageDecline: { basis: "not_worth_fixing", evidence: "A cosmetic period." },
+          }),
+        ],
+      }),
+    );
+    expect(s.candidates).toMatchObject({ belowFloor: 1, triageDeclined: 2, unverified: 0 });
+    const skipped = s.skipped.map((k) => k.reason).join(" ");
+    expect(skipped).toMatch(/1 finding below the verification floor \(P2\) got no disprover/);
+    expect(skipped).toMatch(
+      /2 findings below the verification floor were declined by a P3 triage call: 1 can't happen, 1 not worth fixing/,
+    );
+    expect(coverageLines(s).join("\n")).toMatch(/1 below the floor, 2 declined by triage/);
   });
 
   it("counts script checks by what their reruns did, and never counts the environment as a result", () => {

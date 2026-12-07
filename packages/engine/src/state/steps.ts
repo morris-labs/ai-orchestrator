@@ -15,6 +15,7 @@ import {
   finderTemplate,
   takesRequirementsInventory,
   taskLabel,
+  triageDeclineText,
   waitsForPerson,
   yieldRules,
 } from "@aio/contracts";
@@ -113,7 +114,9 @@ import {
   checkDesignCitation,
   chooseDisprover,
   claimsByDesign,
+  concedesFailure,
   decideVerdict,
+  disproofProblem,
   judgeAnswer,
   verifyFinding,
   type VerifyResult,
@@ -1367,8 +1370,9 @@ export function heldByFloor(ctx: RunContext): Finding[] {
 }
 
 /**
- * Makes each finding's floor labels match the run's floor and the finding's
- * verdict, and announces the findings that changed. A retry can move the
+ * Makes each finding's floor labels match the run's floor, the finding's
+ * verdict, and any triage decline (`triage_declined` in place of
+ * `below_verify_floor`), and announces the findings that changed. A retry can move the
  * floor, and a person can waive a finding.
  */
 export async function syncFloorLabels(ctx: RunContext): Promise<void> {
@@ -1376,10 +1380,15 @@ export async function syncFloorLabels(ctx: RunContext): Promise<void> {
   const held = new Set(heldByFloor(ctx));
   const changed: Finding[] = [];
   for (const f of ctx.findings) {
-    const unverified = below.has(f) !== (f.unverifiedReason !== undefined);
+    const reason = below.has(f)
+      ? f.triageDecline
+        ? "triage_declined"
+        : "below_verify_floor"
+      : undefined;
+    const unverified = reason !== f.unverifiedReason;
     const fixHeld = held.has(f) !== (f.fixHeldReason !== undefined);
     if (!unverified && !fixHeld) continue;
-    if (below.has(f)) f.unverifiedReason = "below_verify_floor";
+    if (reason) f.unverifiedReason = reason;
     else delete f.unverifiedReason;
     if (held.has(f)) f.fixHeldReason = "below_verify_floor";
     else delete f.fixHeldReason;
@@ -2496,8 +2505,10 @@ const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 
 /**
  * Asks one read-only call which unchecked P3 findings below the floor are real
- * and worth fixing. Those become confirmed and go to the fixer; the rest stay
- * pending and labeled. `standard` runs do this when they fix, and read-only
+ * and worth fixing. Those become confirmed and go to the fixer. A decline that
+ * holds stays pending, labeled `triage_declined` with its basis; one that
+ * wouldn't hold as a disproof goes to a disprover in the same stage. The rest
+ * stay pending and labeled. `standard` runs do this when they fix, and read-only
  * `standard` runs under the checklist finder template, whose reviewers report
  * P3 findings. Every `lean` thorough run does this too: its reviewers report
  * every severity. A failed call leaves the labels and the run as they were.
@@ -2595,13 +2606,20 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     }
     return decideVerdict(output, null, null, [], base === null, design ? { design } : {});
   };
+  /** The findings this call sent to a disprover. */
+  const routed: Finding[] = [];
   /**
-   * Applies an answer's selections and intent questions; returns the
-   * findings it has no entry for. A finding the answer covers as a member
-   * of another entry, selected, declined, or asked about, is answered by
-   * that member entry. A decline that a disprover's answer couldn't make,
+   * Applies an answer's selections, declines, and intent questions; returns
+   * the findings it has no entry for. A finding the answer covers as a
+   * member of another entry, selected, declined, or asked about, is answered
+   * by that member entry. A decline that a disprover's answer couldn't make,
    * such as one that rules the behavior intended without a checked citation,
    * waits for a person as an intent question, as it would after a disprover.
+   * A decline that holds stays pending, labeled with its basis
+   * (`triageDecline`); a `not_worth_fixing` decline is triage's own and
+   * needs only evidence. One that says the failure can't happen while its
+   * evidence concedes it can (`concedesFailure()`) isn't a disproof, so it
+   * goes to a disprover, as a finding above the floor does.
    */
   const apply = async (
     out: AgentOutcome<VerifyBatchOutput>,
@@ -2642,20 +2660,62 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
         });
         continue;
       }
-      const decision = own
-        ? await judgeDecline(own)
-        : member
-          ? memberEntryDecision(member.entry, member.representative, [], base === null)
-          : null;
-      if (decision?.verdict !== "intent_question") continue;
-      const question = decision.question ?? "";
-      await ctx.setVerdict(
-        finding,
-        "pending",
-        actor,
-        [`Intent question: ${question}`, decision.evidence].join("\n").trim(),
-        { intentQuestion: question },
-      );
+      if (answer.verdict === "unverified" || answer.verdict === "differs") continue;
+      // A member entry's decline has no basis of its own; its words decide it.
+      const declined: VerifyOutput =
+        own ??
+        ({
+          verdict: answer.verdict,
+          verification: "code-reading",
+          evidence: answer.evidence,
+          presentAtBase: false,
+          script: null,
+          ...(answer.question !== undefined ? { question: answer.question } : {}),
+        } satisfies VerifyOutput);
+      const decision =
+        declined.disproofBasis === "not_worth_fixing"
+          ? disproofProblem(declined, [])
+            ? null
+            : ({ verdict: "disproved" } as const)
+          : own
+            ? await judgeDecline(own)
+            : member
+              ? memberEntryDecision(member.entry, member.representative, [], base === null)
+              : null;
+      if (decision?.verdict === "intent_question") {
+        const question = decision.question ?? "";
+        await ctx.setVerdict(
+          finding,
+          "pending",
+          actor,
+          [`Intent question: ${question}`, decision.evidence].join("\n").trim(),
+          { intentQuestion: question },
+        );
+        continue;
+      }
+      if (declined.verdict !== "disproved") continue;
+      const evidence = declined.evidence.trim();
+      if (decision?.verdict === "disproved") {
+        const basis =
+          declined.disproofBasis ?? (claimsByDesign(declined) ? "by_design" : "cannot_happen");
+        await ctx.setVerdict(
+          finding,
+          "pending",
+          actor,
+          `${triageDeclineText({ basis })}. ${evidence}`.trim(),
+          { triageDecline: { basis, evidence } },
+        );
+        continue;
+      }
+      // A decline with no evidence, or one that admits it didn't check,
+      // leaves the finding labeled as unread, as before.
+      if (!concedesFailure(declined)) continue;
+      const reason = `A triage call declined it as unable to happen, but its evidence says the failure can happen, so a disprover checks it.`;
+      delete finding.triageDecline;
+      await ctx.setVerdict(finding, "pending", actor, `${reason} ${evidence}`.trim(), {
+        floorBypassReason: reason,
+      });
+      routed.push(finding);
     }
     return findings.filter((f) => !answered.has(f.id));
   };
@@ -2735,9 +2795,13 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   ctx.eng.triaged = [...ctx.eng.triaged, ...unasked.map((f) => f.id)];
   await followTriage(ctx);
   await syncFloorLabels(ctx);
+  if (routed.length > 0) {
+    // A disprover checks each decline that doesn't hold, as it checks a finding above the floor.
+    await verifyPending(ctx, ctx.store.roundFile(ctx.round, "triage-verify"));
+  }
   const ids = plan.batches.flat();
   const selected = ctx.findings.filter(
-    (f) => ids.includes(f.id) && f.floorBypassReason !== undefined,
+    (f) => ids.includes(f.id) && f.floorBypassReason === TRIAGE_REASON,
   ).length;
   await addNotice(
     ctx,

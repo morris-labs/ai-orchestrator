@@ -57,6 +57,36 @@ export type Verification = z.infer<typeof VerificationSchema>;
 export const EvidenceKindSchema = z.enum(["executed", "static-script", "reading"]);
 export type EvidenceKind = z.infer<typeof EvidenceKindSchema>;
 
+/** Why a pending finding has no verdict. See `Finding.unverifiedReason`. */
+export const UnverifiedReasonSchema = z.enum(["below_verify_floor", "triage_declined"]);
+export type UnverifiedReason = z.infer<typeof UnverifiedReasonSchema>;
+
+/**
+ * Why a P3 triage call declined a finding. `cannot_happen`: the failure case
+ * can't occur. `by_design`: it is intended, with a citation the engine
+ * checked. `not_worth_fixing`: it occurs, but costs too little to fix.
+ */
+export const TriageDeclineBasisSchema = z.enum(["cannot_happen", "by_design", "not_worth_fixing"]);
+export type TriageDeclineBasis = z.infer<typeof TriageDeclineBasisSchema>;
+
+export const TriageDeclineSchema = z.object({
+  basis: TriageDeclineBasisSchema,
+  evidence: z.string(),
+});
+export type TriageDecline = z.infer<typeof TriageDeclineSchema>;
+
+/** How each triage decline basis reads. */
+export const TRIAGE_DECLINE_BASIS_TEXT: Readonly<Record<TriageDeclineBasis, string>> = {
+  cannot_happen: "can't happen",
+  by_design: "by design",
+  not_worth_fixing: "not worth fixing",
+};
+
+/** How a finding's triage decline reads, such as `declined by triage: not worth fixing`. */
+export function triageDeclineText(decline: Pick<TriageDecline, "basis">): string {
+  return `declined by triage: ${TRIAGE_DECLINE_BASIS_TEXT[decline.basis]}`;
+}
+
 /** Where a finding came from. Post-push imports use `pr_comment` and `check_run`. */
 export const FindingOriginSchema = z.enum([
   "reviewer",
@@ -181,9 +211,17 @@ const findingFields = {
   /**
    * Why a pending finding has no verdict. `below_verify_floor`: its severity
    * is below the run's verification floor, so no disprover checked it.
-   * Absent otherwise and on findings stored before the field existed.
+   * `triage_declined`: it is below the floor, and a P3 triage call read it
+   * and declined it (`triageDecline`). Absent otherwise and on findings
+   * stored before the field existed.
    */
-  unverifiedReason: z.enum(["below_verify_floor"]).optional(),
+  unverifiedReason: UnverifiedReasonSchema.optional(),
+  /**
+   * What a P3 triage call said when it declined this finding below the
+   * verification floor: its basis and its evidence. A triage decline isn't a
+   * disproof, so the finding stays pending. Absent otherwise.
+   */
+  triageDecline: TriageDeclineSchema.optional(),
   /**
    * Why a pending finding waits for a person: every vendor that could check it
    * refused or failed. It doesn't hold the run open. A retry checks it again.

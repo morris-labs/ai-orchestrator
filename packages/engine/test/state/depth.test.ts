@@ -959,7 +959,11 @@ describe("P3 triage", () => {
     expect(second?.unverifiedReason).toBeUndefined();
     expect(second?.fixHeldReason).toBeUndefined();
     expect(fixTargets(ctx).map((f) => f.id)).toEqual(["F-0002"]);
-    expect(first).toMatchObject({ verdict: "pending", unverifiedReason: "below_verify_floor" });
+    expect(first).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "triage_declined",
+      triageDecline: { basis: "cannot_happen" },
+    });
     expect(nit).toMatchObject({ verdict: "pending", unverifiedReason: "below_verify_floor" });
     expect(ctx.state.notices?.join(" ")).toContain("read 2 P3 findings");
     expect(ctx.state.notices?.join(" ")).toContain("sent 1 to the fixer");
@@ -1075,7 +1079,7 @@ describe("P3 triage", () => {
     expect(ctx.findings[1]).toMatchObject({ verdict: "confirmed" });
     expect(ctx.findings[0]).toMatchObject({
       verdict: "pending",
-      unverifiedReason: "below_verify_floor",
+      unverifiedReason: "triage_declined",
     });
     const notices = ctx.state.notices?.join(" ") ?? "";
     expect(notices).toContain("selected 1 as real");

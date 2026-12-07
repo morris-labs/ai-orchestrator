@@ -23,6 +23,62 @@ section's heading must have the form `## [X.Y.Z]`.
   moves the call to Claude and records the move with the reason
   `isolation` in the run's role changes.
 
+### Fixed
+
+- A finding that the P3 triage call declined has its own label instead of
+  reading as one that nobody checked. It stays pending with
+  `unverifiedReason` `triage_declined` and a `triageDecline` field that
+  holds the decline's basis and evidence, in place of
+  `below_verify_floor`. The `aio review findings` command, the Review app
+  and its exports, the coverage statement (a `triageDeclined` count and a
+  skipped line by basis), and `review-bench` scoring (a `triage_declined`
+  key status that doesn't count as raised, and a `triageDeclined` metric)
+  show it.
+
+- A disproof that says the failure can't happen while its own evidence
+  says the failure can happen, such as one that calls it rare, unlikely,
+  unrealistic, an edge case, a caller error, or harmless, is no longer
+  accepted. After a disprover, the finding stays pending, as after any
+  disproof the engine rejects. After the P3 triage call, the finding goes
+  to a disprover in the same stage. The triage call can decline a real
+  failure that costs too little to fix with the `not_worth_fixing` basis
+  instead, which a disprover's answer can't use, and the disprover and
+  triage prompts say that a rare or harmless failure isn't `cannot_happen`.
+
+- Reviewers, disprovers, the triage call, the sweep, and the confirmer
+  waste fewer turns on shell commands that the read-only policy denies.
+  Every read-only prompt shares one tool rule: read, search, and list
+  files with the Read, Grep, and Glob tools and absolute paths, and run
+  only read-only Git and the commands the prompt names, one at a time.
+  The rule names the forms the policy denies, such as `cd`, `$(...)`,
+  loops, `xargs`, redirects, `file`, package managers, build tools, and
+  `node -e`. A disprover changes its script with its edit tool, not the
+  shell. A read-only Claude call can also run `git check-ignore`, in its
+  working folder and with `git -C` in each checkout it reads.
+
+- `review-bench bundle` and `review-bench run` refuse a case whose base
+  isn't an ancestor of its tip, which would show changes made only on the
+  base as reverts, and name the merge base to use instead. The
+  `--allow-non-ancestor-base` option goes on with the same text as a
+  warning. `run` checks the case's checkout before it starts the review.
+
+- Reviewers, disprovers, the triage call, the sweep, and the confirmer
+  waste fewer turns on shell commands that the read-only policy denies.
+  Every read-only prompt shares one tool rule: read, search, and list
+  files with the Read, Grep, and Glob tools and absolute paths, and run
+  only read-only Git and the commands the prompt names, one at a time.
+  The rule names the forms the policy denies, such as `cd`, `$(...)`,
+  loops, `xargs`, redirects, `file`, package managers, build tools, and
+  `node -e`. A disprover changes its script with its edit tool, not the
+  shell. A read-only Claude call can also run `git check-ignore`, in its
+  working folder and with `git -C` in each checkout it reads.
+
+- `review-bench bundle` and `review-bench run` refuse a case whose base
+  isn't an ancestor of its tip, which would show changes made only on the
+  base as reverts, and name the merge base to use instead. The
+  `--allow-non-ancestor-base` option goes on with the same text as a
+  warning. `run` checks the case's checkout before it starts the review.
+
 ## [3.22.1] - 2026-12-07
 
 ### Added

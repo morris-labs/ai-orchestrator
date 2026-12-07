@@ -27,7 +27,7 @@ import {
   findingVendors,
   type FindingFilter,
   FIX_HELD_LABEL,
-  NOT_VERIFIED_LABEL,
+  unverifiedText,
 } from "./findingsModel.js";
 import { commitUrl } from "./runModel.js";
 import {
@@ -148,7 +148,7 @@ function FindingDetail({
         <dd>
           {f.verdict}
           {evidenceLabel(f)}
-          {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
+          {unverifiedText(f)}
           {f.followUpReason ? " (needs follow-up: no vendor would check it)" : ""}
           {f.intentQuestion ? ` (intent question: ${f.intentQuestion})` : ""}
           {disputeText(f)}
@@ -552,7 +552,7 @@ export function Findings({ runId, findingId }: { runId: string | null; findingId
                   <span className="muted small">
                     {f.id} · round {f.round} · {f.verdict}
                     {f.duplicateOf ? ` (same flaw as ${f.duplicateOf})` : ""}
-                    {f.unverifiedReason ? ` (${NOT_VERIFIED_LABEL})` : ""}
+                    {unverifiedText(f)}
                     {f.fixHeldReason ? ` (${FIX_HELD_LABEL})` : ""} ·{" "}
                     {findingVendors(f)
                       .map((v) => VENDOR_LABELS[v])

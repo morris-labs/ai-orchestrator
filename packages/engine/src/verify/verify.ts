@@ -321,6 +321,31 @@ export function claimsByDesign(
   return BY_DESIGN.test(output.evidence);
 }
 
+/**
+ * Words with which a disproof concedes that the failure can happen: it calls
+ * the failure rare, unlikely, unrealistic, or an edge case, says it happens
+ * only when or only if something holds, blames a caller's mistake, or plays
+ * down the failure's effect. Each phrase names the failure's occurrence or
+ * its effect, so a disproof that only says a function is called under a
+ * condition doesn't match.
+ */
+const CONCEDES_FAILURE =
+  /\b(?:rare(?:ly)?|seldom|uncommon|unlikely|improbable|(?:edge|corner) cases?|(?:not (?:a |an )?|un)realistic|in practice|in theory|theoretically|(?:happens|occurs|fails|breaks|triggers|matters|overflows|applies) only (?:when|if)|only (?:happens|occurs|fails|breaks|triggers|matters|overflows) (?:when|if)|caller (?:error|bug|mistake|misuse)|negligible (?:impact|effect|cost|harm)|(?:effect|impact|result|cost|harm) is (?:harmless|negligible|minor|cosmetic|small|trivial)|(?:can|could|may|might) (?:still )?(?:happen|occur))\b/i;
+
+/**
+ * True when a disproof that the failure can't happen concedes, in its own
+ * evidence, that it can. Read only for a disproof that doesn't rule the
+ * behavior intended (`claimsByDesign()`), which has its own check.
+ */
+export function concedesFailure(
+  output: Pick<VerifyOutput, "verdict" | "disproofBasis" | "evidence">,
+): boolean {
+  if (output.verdict !== "disproved") return false;
+  if (output.disproofBasis !== undefined && output.disproofBasis !== "cannot_happen") return false;
+  if (claimsByDesign(output)) return false;
+  return CONCEDES_FAILURE.test(output.evidence);
+}
+
 /** Lowercase text with single spaces, so a quote matches across line breaks. */
 function normalize(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -510,7 +535,10 @@ function designQuestion(evidence: string): string {
  * `unverified` answer, or a `disproved` one that `disproofProblem()`
  * rejects, makes the finding `unverified`. A disproof that rules the
  * behavior intended needs a citation that `checkDesignCitation()` accepts;
- * without one the finding becomes an `intent_question` for a person.
+ * without one the finding becomes an `intent_question` for a person. A
+ * disproof that the failure can't happen, whose evidence concedes that it
+ * can (`concedesFailure()`), and a `not_worth_fixing` disproof, which only a
+ * triage call may give, leave the finding `unverified`.
  *
  * Only a script that reproduces the flaw at the tip counts as script
  * verification, and only then does the base run count: the label marks the
@@ -601,6 +629,16 @@ export function decideVerdict(
           evidence: parts.join("\n"),
         };
       }
+    }
+    if (output.disproofBasis === "not_worth_fixing") {
+      return unverified(
+        "A disprover must show that the failure can't happen, and a failure that isn't worth fixing still happens, so the engine leaves the finding pending.",
+      );
+    }
+    if (concedesFailure(output)) {
+      return unverified(
+        "The disproof says the failure can't happen, but its evidence says the failure can happen, only rarely or with little effect. The engine doesn't accept it and leaves the finding pending.",
+      );
     }
     let evidenceKind: EvidenceKind = "reading";
     if (tip && runsCode) {

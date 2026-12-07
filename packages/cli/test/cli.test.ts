@@ -1219,6 +1219,24 @@ describe("review", () => {
     expect(out).toContain("not verified: below floor");
   });
 
+  it("labels a finding that a triage call declined, with its basis", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/findings`, {
+      body: {
+        findings: [
+          {
+            ...finding,
+            verdict: "pending",
+            unverifiedReason: "triage_declined",
+            triageDecline: { basis: "not_worth_fixing", evidence: "A cosmetic period." },
+          },
+        ],
+      },
+    });
+    await cli(["review", "findings", RUN]);
+    expect(out).toContain("pending (declined by triage: not worth fixing)");
+    expect(out).not.toContain("below floor");
+  });
+
   it("shows what each verdict rests on", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, {
       body: {

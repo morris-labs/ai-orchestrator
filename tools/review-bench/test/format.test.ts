@@ -40,7 +40,7 @@ describe("formatReport", () => {
     expect(text).toContain("Recall (found / total): all 1/2, settled 1/1, P2 1/1, P3 0/1");
     expect(text).toMatch(/K-01 +found +P3 \(under P2\) +verify 2 +final 1 +F-0001/);
     expect(text).toMatch(/K-02 +disproved .*F-0002/);
-    expect(text).toContain("Missed or disproved: K-02");
+    expect(text).toContain("Missed, disproved, or declined by triage: K-02");
     expect(text).toContain("To confirm: K-02 (Check the brief.)");
   });
 });

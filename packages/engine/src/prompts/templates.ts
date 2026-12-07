@@ -193,6 +193,20 @@ export const SEVERITY_CHANGE_RULE =
 export const BY_DESIGN_RULE =
   "To disprove a finding because the behavior it describes is intended, set `disproofBasis` to `by_design` and give `designCitation`: the statement of intent, an architecture decision record, or code or docs that existed at the base, with the exact words. Code, comments, docstrings, and tests that the change wrote never show intent. Without such a citation, answer `intent_question`. When the failure case can't happen, set `disproofBasis` to `cannot_happen`.";
 
+/**
+ * A disproof that the failure can't happen must not concede that it can; the
+ * engine reads such words in its evidence (`concedesFailure()`).
+ */
+export const CANNOT_HAPPEN_RULE =
+  "`cannot_happen` means the failure case can never occur. A failure that is rare, unlikely, an edge case, or harmless still occurs, so it isn't `cannot_happen`: confirm it, and let its severity fields rank it. The engine doesn't accept a `cannot_happen` disproof whose evidence says the failure can happen.";
+
+/**
+ * How a triage call declines a real failure that isn't worth fixing: with
+ * its own basis, never as one that can't happen.
+ */
+const TRIAGE_DECLINE_RULE =
+  "`cannot_happen` means the failure case can never occur. A failure that is rare, unlikely, an edge case, or harmless still occurs, so it isn't `cannot_happen`: select it when it is worth fixing, or decline it with `disproofBasis` `not_worth_fixing` and say why it costs too little to fix. A `cannot_happen` decline whose evidence says the failure can happen goes to a disprover.";
+
 /** The precision rules. They appear in the disprover prompt and nowhere else. */
 export const PRECISION_RULES = [
   "Zero confirmed findings is an acceptable outcome. Disprove anything you can't support.",
@@ -204,6 +218,7 @@ export const PRECISION_RULES = [
   SEVERITY_CHANGE_RULE,
   INTENT_QUESTION_RULE,
   BY_DESIGN_RULE,
+  CANNOT_HAPPEN_RULE,
 ];
 
 /** What the `standard` depth asks reviewers for. It doesn't cap the number of findings. */
@@ -238,6 +253,7 @@ const TERSE_PRECISION_RULES = [
   "Style, naming, and preference aren't defects.",
   "Never disprove because tests or comments in the change specify the behavior. When the code and its own tests agree but a higher source of intent says otherwise, answer `intent_question` with a `question` that quotes both.",
   "A `disproved` answer sets `disproofBasis`: `cannot_happen`, or `by_design` with `designCitation` quoting the statement of intent, an ADR, or code at the base. Without that citation, answer `intent_question`.",
+  CANNOT_HAPPEN_RULE,
   "When you confirm, check each severity field. Change one only through `severityChanges` with the evidence for the new value; rare or unlikely is no reason. Return `severity` only for a finding shown without fields.",
   "A flaw in untouched code still counts; set `presentAtBase`.",
   "Assume a trusted owner and machines. Disprove a finding that needs a targeted attack chain, a compromised node, or a hostile container.",
@@ -1242,6 +1258,7 @@ export function triagePrompt(input: TriagePromptInput): string {
     TERSE_RULE,
     intentSection(input.intent),
     section("Intent rules", TRIAGE_INTENT_RULES.map((r) => `- ${r}`).join("\n")),
+    section("Declines", TRIAGE_DECLINE_RULE),
     section("Findings", input.findings.map(triageLine).join("\n")),
     terseJsonInstruction(TERSE_VERIFY_BATCH_SCHEMA),
   ]);

@@ -43,7 +43,7 @@ export function formatReport(report: ScoreReport, key: AnswerKey): string {
     out.push(
       [
         e.id.padEnd(6),
-        e.status.padEnd(9),
+        e.status.padEnd(15),
         severity.padEnd(16),
         `verify ${e.verifyRank ?? "-"}`.padEnd(11),
         `final ${e.finalRank ?? "-"}`.padEnd(10),
@@ -52,8 +52,12 @@ export function formatReport(report: ScoreReport, key: AnswerKey): string {
     );
   }
   out.push("");
-  const lost = report.entries.filter((e) => e.status === "missed" || e.status === "disproved");
-  out.push(`Missed or disproved: ${lost.map((e) => e.id).join(", ") || "none"}`);
+  const lost = report.entries.filter(
+    (e) => e.status === "missed" || e.status === "disproved" || e.status === "triage_declined",
+  );
+  out.push(
+    `Missed, disproved, or declined by triage: ${lost.map((e) => e.id).join(", ") || "none"}`,
+  );
   if (report.misses) {
     const counts = (Object.keys(MISS_SORT_TEXT) as MissSort[])
       .map((sort) => [sort, report.misses?.filter((m) => m.sort === sort).length ?? 0] as const)
