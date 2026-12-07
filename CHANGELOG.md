@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The engine has a review runner that runs a call as the review user
+  through the launcher, for the Claude and Codex adapters to use; they
+  don't use it yet. At startup, the engine probes the launcher, accepts it
+  only when it reports this engine's version and build, and then runs
+  `reap`. A call writes its request line, then the program's input, on the
+  launcher's standard input and streams the output back as other calls
+  do. A launcher or `sudo` failure is reported apart from the program's
+  exit code. Cancel and the time limit signal `sudo`, then run the
+  launcher's `kill CALL_ID`. The call's credential travels only on
+  standard input, and the result's output and errors have secret values
+  replaced. For details, see "The engine's review runner" in
+  `docs/architecture.md`.
+
 ## [3.21.0] - 2026-12-07
 
 ### Added
