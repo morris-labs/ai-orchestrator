@@ -130,13 +130,15 @@ export abstract class CliAdapter implements CliVendorAdapter {
   }
 
   /**
-   * The account id (`VENDOR/NAME`) of one call: the account the request
-   * names, else the account whose folder `dispatch` chose for it. `undefined`
-   * means the call runs on a folder that isn't an account's, such as the
-   * CLI's home folder. A launcher that runs the CLI as another user takes
-   * this id.
+   * The account id (`VENDOR/NAME`) of one call: for a resumed session, the
+   * account whose folder holds it, which `dispatch` chose; else the account
+   * the request names, else the account of the folder `dispatch` chose.
+   * `undefined` means the call runs on a folder that isn't an account's,
+   * such as the CLI's home folder. A launcher that runs the CLI as another
+   * user takes this id.
    */
   protected accountIdFor(req: CliRequest<unknown>): string | undefined {
+    if (req.sessionId !== undefined) return this.accountIn(req.accountFolder);
     return req.account ?? this.accountIn(req.accountFolder);
   }
 

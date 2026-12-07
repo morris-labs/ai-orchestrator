@@ -426,4 +426,20 @@ describe("a run's own account", () => {
     expect(probe.id()).toBe("codex/personal");
     expect(new IdProbe({ accountDir: "/data/elsewhere" }).id()).toBeUndefined();
   });
+
+  it("names the account whose folder holds a resumed session, not the one the request names", () => {
+    class IdProbe extends CodexAdapter {
+      id(folder: string | undefined): string | undefined {
+        return this.accountIdFor({
+          ...request("/"),
+          account: "codex/work",
+          sessionId: "S-1",
+          accountFolder: folder,
+        });
+      }
+    }
+    const probe = new IdProbe();
+    expect(probe.id("/data/accounts/codex/personal")).toBe("codex/personal");
+    expect(probe.id(undefined)).toBeUndefined();
+  });
 });
