@@ -86,6 +86,19 @@ section's heading must have the form `## [X.Y.Z]`.
 - `scripts/build-image.sh` reads `tar --version` without piping it into
   `grep -q`, which under `pipefail` could report GNU tar as another tar
   and fail ShellCheck 0.12 (SC2337).
+- The engine no longer leaves temporary paths behind after a crash or a
+  shutdown mid-call. At startup, before it loads a run, it removes from its
+  temporary folder the run checkouts whose repository no longer has them,
+  the checkouts of the project's finished, failed, and cancelled runs, and
+  the per-call folders and files of a process that has exited. Per-call
+  names carry the process id for this, such as `aio-codex-PID-XXXXXX`. A
+  run that can go on keeps its checkouts, and an entry from before this
+  release whose process the name doesn't give stays.
+- The engine removes the brief test folder and the red check's base clone
+  when filling them fails, instead of leaving them in its temporary folder.
+- When the engine stops, it waits for the closing record of a build that
+  was just cancelled. Before, the record could still be under way, and
+  written after the engine stopped or not at all.
 
 - A P3 triage call gets the run's statement of intent, fenced as untrusted
   data when it comes from a pull request, and the disprover's intent rules:

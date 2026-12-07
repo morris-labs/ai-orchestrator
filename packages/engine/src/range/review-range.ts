@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import {
   FileGroupSchema,
   STANDARD_GROUP_SIZE_LIMIT,
@@ -16,7 +15,7 @@ import { assignTiers } from "../group/signals.js";
 import { parseDiff, type DiffFile } from "./diff.js";
 import type { Git } from "./git.js";
 import type { ResolvedRange } from "./resolve.js";
-import { engineTempDir } from "../process/temp-parent.js";
+import { callTempPrefix } from "../process/temp-parent.js";
 
 /** The saved commits, snapshot, and selected files for one round and tip. */
 export const ReviewRangeSchema = z.object({
@@ -154,9 +153,7 @@ export async function resolveReviewRange(input: ReviewRangeInput): Promise<Revie
     : null;
   if (range.worktree && (!saved || saved.tipCommit === saved.tipSha)) {
     const head = await git.head();
-    const commit = await git.snapshotWorktree(
-      join(engineTempDir(), `aio-index-range-${randomUUID()}`),
-    );
+    const commit = await git.snapshotWorktree(`${callTempPrefix("index-range")}${randomUUID()}`);
     range.tipCommit = commit;
     range.promptRange.tipSha = commit;
     range.tipCheckout = { commit, head };

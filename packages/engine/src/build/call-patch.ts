@@ -15,12 +15,12 @@
 //                                when the patch is missing or over the cap
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { Git } from "../range/git.js";
 import type { BuildStore } from "./store.js";
-import { engineTempDir } from "../process/temp-parent.js";
+import { callTempPrefix } from "../process/temp-parent.js";
 
 const gzipAsync = promisify(gzip);
 
@@ -74,7 +74,7 @@ export interface CallPatchOptions {
 
 /** A snapshot of the worktree, built in a temporary index file. */
 function snapshot(git: Git): Promise<string> {
-  return git.snapshotWorktree(join(engineTempDir(), `aio-index-call-${randomUUID()}`));
+  return git.snapshotWorktree(`${callTempPrefix("index-call")}${randomUUID()}`);
 }
 
 /** Records the worktree before a call that can write. */
@@ -107,7 +107,7 @@ export async function recordCallPatch(
   const base = { key, startHead: start.head, start: start.snapshot, endHead, end, files };
   // Git writes the patch to a file, so a large one never passes through a
   // pipe buffer; the recorder reads it only when it's under the read limit.
-  const raw = join(engineTempDir(), `aio-call-patch-${randomUUID()}.patch`);
+  const raw = `${callTempPrefix("call-patch")}${randomUUID()}.patch`;
   let record: CallPatchRecord;
   try {
     await git.run([

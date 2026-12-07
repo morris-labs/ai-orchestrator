@@ -1,13 +1,23 @@
 // The engine's temporary parent folder: where it is, what it accepts, and
 // what makes the engine refuse to start.
-import { chmodSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  callTempPrefix,
   engineTempDir,
   engineTempParentPath,
   ensureEngineTempParent,
+  makeCallTempDir,
 } from "../../src/process/temp-parent.js";
 import { readOnlyCheckoutPath, scriptCheckoutsDir } from "../../src/state/checkout.js";
 import { baseWorktreePath } from "../../src/verify/verify.js";
@@ -89,5 +99,37 @@ describe("run checkout paths", () => {
     expect(readOnlyCheckoutPath("r1")).toBe(path.join(parent, "aio-tip-r1"));
     expect(scriptCheckoutsDir("r1")).toBe(path.join(parent, "aio-scripts-r1"));
     expect(baseWorktreePath("r1")).toBe(path.join(parent, "aio-base-r1"));
+  });
+});
+
+describe("call temporary folders", () => {
+  it("name the process that makes them, so the startup reaper can tell when it's gone", () => {
+    expect(callTempPrefix("codex")).toBe(
+      path.join(engineTempParentPath(), `aio-codex-${process.pid}-`),
+    );
+  });
+
+  it("are removed when filling them fails", async () => {
+    let made = "";
+    await expect(
+      makeCallTempDir("brief-base", async (dir) => {
+        made = dir;
+        writeFileSync(path.join(dir, "partial"), "");
+        throw new Error("the copy failed");
+      }),
+    ).rejects.toThrow("the copy failed");
+    expect(made.startsWith(callTempPrefix("brief-base"))).toBe(true);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it("are kept, filled, when filling them works", async () => {
+    const dir = await makeCallTempDir("brief-tests", async (at) => {
+      writeFileSync(path.join(at, "brief.md"), "");
+    });
+    try {
+      expect(existsSync(path.join(dir, "brief.md"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

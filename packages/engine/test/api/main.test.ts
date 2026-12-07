@@ -1,6 +1,7 @@
 // The entry point's pieces: arguments, environment, adapter selection, the
 // active-runs file, and a full start and stop.
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import {
@@ -255,6 +256,37 @@ describe("startEngine", () => {
     }
     expect(readFileSync(path.join(dir, "active-runs"), "utf8")).toBe("0\n");
     expect(runs.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("startEngine with a stale temporary folder", () => {
+  it("removes what an exited engine left, and keeps a live process's folders", async () => {
+    const tempParent = path.join(dir, "aio-1000");
+    mkdirSync(tempParent, { mode: 0o755 });
+    const dead = spawnSync("true").pid;
+    const stale = path.join(tempParent, `aio-claude-mcp-${dead}-AbC123`);
+    const live = path.join(tempParent, `aio-claude-mcp-${process.pid}-AbC123`);
+    mkdirSync(stale);
+    mkdirSync(live);
+    const handle = await startEngine({
+      env: {
+        AIO_ENGINE_TOKEN: TOKEN,
+        AIO_ENGINE_PORT: 0,
+        AIO_PROJECT_ROOT: dir,
+        AIO_CONTAINER: CONTAINER,
+        AIO_ENGINE_VERSION: readPackageVersion(),
+      } as unknown as EngineEnv,
+      token: TOKEN,
+      log: silentLogger,
+      stateDir: dir,
+      host: "127.0.0.1",
+      runs: fakeRunManager(),
+      tempParent,
+      runner: { run: async () => ({ code: 1, stdout: "", stderr: "" }) },
+    });
+    await handle.close();
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(live)).toBe(true);
   });
 });
 
