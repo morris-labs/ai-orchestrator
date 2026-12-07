@@ -40,6 +40,9 @@ export const SUDO = "/usr/bin/sudo";
 /** The time limit of `probe`, `kill`, `reap`, and `cleanup`. */
 const MODE_TIMEOUT_MS = 30_000;
 
+/** The time limit of `clone`, which checks out a whole tree. */
+const CLONE_TIMEOUT_MS = 10 * 60_000;
+
 /** The longest time limit the launcher accepts, and the one it gets for a call without one. */
 const MAX_LAUNCHER_TIMEOUT_MS = 86_400_000;
 
@@ -274,13 +277,36 @@ export class ReviewRunner {
     return { ok: true, lines: result.stdout.split("\n").filter((l) => l.trim() !== "") };
   }
 
+  /**
+   * Makes a checkout at `dest`, under the review user's runs folder, that
+   * the review user owns: a shared clone of the repository whose Git folder
+   * is `gitDir`, at `commit`, with `HEAD` at `head`. On failure the launcher
+   * removes what it made, and the error ends with git's last lines. Never
+   * rejects.
+   */
+  async clone(
+    gitDir: string,
+    commit: string,
+    head: string,
+    dest: string,
+  ): Promise<LauncherModeResult> {
+    const result = await this.runRaw(["clone", gitDir, commit, head, dest], CLONE_TIMEOUT_MS);
+    const error = modeFailure("clone", result);
+    if (error === null) return { ok: true };
+    if (error.startsWith("aio-review-run: ") || error.startsWith("sudo")) {
+      return { ok: false, error };
+    }
+    const tail = result.stderr.trim().split("\n").slice(-5).join(" ").slice(-600);
+    return { ok: false, error: tail === "" ? error : `${error} ${tail}` };
+  }
+
   private argv(...mode: string[]): string[] {
     return ["-n", "-u", this.user, this.launcher, ...mode];
   }
 
-  private async runRaw(mode: string[]): Promise<ProcessResult> {
+  private async runRaw(mode: string[], timeoutMs = MODE_TIMEOUT_MS): Promise<ProcessResult> {
     return superviseProcess(
-      { cwd: "/", timeoutMs: MODE_TIMEOUT_MS, killGraceMs: 1000 },
+      { cwd: "/", timeoutMs, killGraceMs: 1000 },
       { command: this.sudo, args: this.argv(...mode), env: { ...SUDO_ENV } },
     );
   }
