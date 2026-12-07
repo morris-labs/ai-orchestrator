@@ -287,6 +287,32 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), '["kill","CALL 1"]')
 
 
+class EngineLauncherTest(unittest.TestCase):
+    """The engine side of the launcher: its entry point and the build-time probe."""
+
+    def setUp(self):
+        text = DOCKERFILE.read_text()
+        self.engine_layer = text[text.index("COPY dist/"):text.index("COPY --chmod=0755 keeper/")]
+
+    def test_engine_builds_the_main_the_wrapper_runs(self):
+        # tsc maps packages/engine/src/X.ts to dist/X.js.
+        rel = LAUNCHER_MAIN.removeprefix("/usr/local/lib/ai-orchestrator/engine/dist/")
+        self.assertTrue((ROOT / "packages/engine/src" / rel).with_suffix(".ts").is_file())
+
+    def test_engine_layer_requires_the_main_and_probes_it_through_sudo(self):
+        self.assertIn('test -f "${engine_pkg}/dist/review-run-main.js"', self.engine_layer)
+        self.assertIn(
+            'runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run probe',
+            self.engine_layer,
+        )
+        # The probe must report the engine the layer installed.
+        self.assertIn('\\"engine\\":\\"${engine_ver}+${engine_hash}\\"', self.engine_layer)
+        self.assertLess(
+            self.engine_layer.index("aio-review-run probe"),
+            self.engine_layer.index("rm -rf /tmp/aio-dist"),
+        )
+
+
 class CheckScriptTest(unittest.TestCase):
     def test_checks_what_the_plan_requires(self):
         text = (REVIEW / "check-review-user.sh").read_text()

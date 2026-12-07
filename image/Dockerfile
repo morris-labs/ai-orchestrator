@@ -262,6 +262,9 @@ RUN [[ "${AIO_REVIEW_UID}" =~ ^[0-9]+$ && "${AIO_REVIEW_GID}" =~ ^[0-9]+$ ]] || 
 # changes most often.
 # The box user runs the engine, so the build makes every engine file
 # readable by all, whatever modes the tarball carries.
+# The build then runs the review launcher's `probe` as the container user
+# through the review user's sudo rule, which checks the rule, the wrapper,
+# the caller check, and that the launcher reports this engine.
 ARG AIO_ENGINE_VERSION
 COPY dist/ /tmp/aio-dist/
 RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
@@ -309,6 +312,11 @@ RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; bu
     printf '#!/bin/sh\n# Drives the boxes of a granted project through the secrets broker, on the system Node.js 22.\nexec /usr/bin/node %s "$@"\n' \
       "${engine_pkg}/${drive_bin#./}" > /usr/local/bin/aio-drive && \
     chmod 0755 /usr/local/bin/aio-drive && \
+    { test -f "${engine_pkg}/dist/review-run-main.js" || \
+      { echo "the engine package has no dist/review-run-main.js, which the review launcher runs" >&2; exit 1; }; } && \
+    probe="$(runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run probe < /dev/null)" && \
+    { [[ "${probe}" == *'"launcher":"aio-review-run"'* && "${probe}" == *"\"engine\":\"${engine_ver}+${engine_hash}\""* ]] || \
+      { echo "the review launcher's probe printed: ${probe}" >&2; exit 1; }; } && \
     rm -rf /tmp/aio-dist
 
 # The keeper scripts the server runs: keeper.sh is the container's PID 1
