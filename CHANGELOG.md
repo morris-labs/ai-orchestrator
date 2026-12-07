@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-07
+
 ### Added
 
 - The image has a review user, `aio-review` (uid and gid 64900), for the
