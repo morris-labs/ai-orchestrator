@@ -24,6 +24,7 @@
 //   review user.
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import type { ReviewIsolationOptions } from "../adapters/isolation.js";
 import { LAUNCHER_FAILED, reviewRunner, type ReviewRunner } from "../adapters/review-runner.js";
 import type { CommandOptions, CommandResult, CommandRunner } from "../core.js";
 import { toCommandResult } from "../range/exec.js";
@@ -39,19 +40,6 @@ import {
   type ScriptWorkspace,
 } from "./environment.js";
 import type { ScratchArea } from "./verify.js";
-
-/**
- * The engine's review isolation option for the verify stage. Absent means
- * off: scratch, checkouts, setup commands, and scripts stay the engine's
- * user's, as before review isolation. The `reviewIsolation` setting will
- * choose it.
- */
-export interface ReviewIsolationOptions {
-  /** The review runner. Default: the engine's, from `reviewRunner()`. */
-  runner?: ReviewRunner;
-  /** The review volume and programs. Default: the image's. */
-  paths?: ReviewPaths;
-}
 
 /**
  * The `RLIMIT_NPROC` of a setup command or a script. The cap counts every

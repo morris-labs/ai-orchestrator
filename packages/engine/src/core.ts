@@ -25,7 +25,7 @@ import {
 import { z } from "zod";
 import type { EnvProfile } from "./process/env.js";
 import type { GitHubClient } from "./postpush/github.js";
-import type { ReviewIsolationOptions } from "./verify/review-user.js";
+import type { ReviewIsolationOptions } from "./adapters/isolation.js";
 
 // ---------------------------------------------------------------------------
 // Processes
