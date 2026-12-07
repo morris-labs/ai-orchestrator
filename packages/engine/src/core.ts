@@ -119,6 +119,11 @@ export interface AdapterRequest {
    * `accountFolder` reported it; `null` for the CLI's home folder.
    */
   sessionFolder?: string | null;
+  /**
+   * The account a fresh call uses, as an account id (`VENDOR/NAME`). Absent
+   * means the vendor's default. See `CliRequest.account`.
+   */
+  account?: string;
 }
 
 /**

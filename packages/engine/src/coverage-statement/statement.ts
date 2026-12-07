@@ -744,6 +744,7 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
       rounds: state.round,
       yieldRulesOff: YIELD_RULE_NAMES.filter((name) => !rules[name]),
       finderTemplate: finderTemplate(state.request),
+      ...(state.request.accounts ? { accounts: state.request.accounts } : {}),
       ...(records.requirements && records.requirements.failed === undefined
         ? {
             requirements: {

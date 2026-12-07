@@ -8,6 +8,7 @@ import { SeveritySchema, type Finding, type Severity } from "./findings.js";
 import type { Reach } from "./severity.js";
 import {
   ProfileSchema,
+  RunAccountsSchema,
   RunDepthSchema,
   RunIntentSourceSchema,
   ThoroughShapeSchema,
@@ -228,6 +229,11 @@ export const CoverageStatementSchema = z.object({
      * statement of intent.
      */
     requirements: z.object({ listed: CountSchema, dropped: CountSchema }).optional(),
+    /**
+     * The account of each vendor that the run asked for (`RunRequest.accounts`).
+     * Absent when the run used every vendor's default account.
+     */
+    accounts: RunAccountsSchema.optional(),
     roles: z.array(CoverageRoleSchema),
   }),
   intent: z.object({ supplied: z.boolean(), source: RunIntentSourceSchema.nullable() }),
@@ -338,6 +344,12 @@ export function stopReasonText(reason: StopReason | null | undefined): string {
   return reason ? STOP_REASON_TEXT[reason] : "no stop reason";
 }
 
+/** `a`, `a and b`, or `a, b, and c`. */
+function joinAnd(items: readonly string[]): string {
+  if (items.length <= 2) return items.join(" and ");
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
+}
+
 function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
@@ -366,6 +378,7 @@ export function coverageLines(s: CoverageStatement): string[] {
     out.push("Not called clean:", ...s.cleanWithheld.map((r) => `- ${r}`));
   }
   const set = s.settings;
+  const accountIds = Object.values(set.accounts ?? {}).filter((id): id is string => !!id);
   out.push(
     `Settings: ${[
       `${set.depth} depth${set.thoroughShape ? ` (${set.thoroughShape})` : ""}`,
@@ -389,6 +402,7 @@ export function coverageLines(s: CoverageStatement): string[] {
             }`,
           ]
         : []),
+      ...(accountIds.length > 0 ? [`accounts ${joinAnd(accountIds)}`] : []),
     ].join(", ")}.`,
   );
   if (set.roles.length > 0) {

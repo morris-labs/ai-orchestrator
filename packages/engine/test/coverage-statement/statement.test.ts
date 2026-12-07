@@ -583,6 +583,17 @@ describe("the review areas under the checklist template", () => {
   });
 });
 
+describe("the run's accounts in the coverage statement", () => {
+  it("names the accounts the run asked for, and none for a run on the defaults", () => {
+    const own = buildCoverageStatement(
+      records({ state: runState({}, { accounts: { claude: "claude/work" } }) }),
+    );
+    expect(CoverageStatementSchema.parse(own)).toEqual(own);
+    expect(own.settings.accounts).toEqual({ claude: "claude/work" });
+    expect(buildCoverageStatement(records()).settings.accounts).toBeUndefined();
+  });
+});
+
 describe("the requirements inventory in the coverage statement", () => {
   it("counts the requirements that reviewers got and those dropped", () => {
     const s = buildCoverageStatement(
