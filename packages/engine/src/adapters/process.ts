@@ -1,5 +1,7 @@
 // Runs a CLI as a child process with a timeout, cancellation, and a line
-// callback for streaming JSON output.
+// callback for streaming JSON output. `superviseProcess` is the shared
+// core; `review-runner.ts` uses it to run a call as the review user through
+// sudo, with its own stop stages.
 import { spawn } from "node:child_process";
 import { trackChild } from "../process/children.js";
 import { credentialsFor } from "../process/credentials.js";
@@ -58,10 +60,65 @@ export interface ProcessResult {
 
 /** Runs one command to completion. It never rejects; inspect the result. */
 export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult> {
-  const started = Date.now();
   const profile = opts.envProfile ?? "untrusted";
   const credentials = opts.credentials ?? (await credentialsFor(profile, opts.command));
   const env = childEnv(profile, { ...credentials, ...opts.env });
+  return superviseProcess(opts, {
+    command: opts.command,
+    args: opts.args,
+    env,
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
+  });
+}
+
+/** What `superviseProcess` takes from `RunProcessOptions`. */
+export type SuperviseOptions = Pick<
+  RunProcessOptions,
+  "cwd" | "timeoutMs" | "signal" | "onLine" | "killGraceMs" | "exitDrainMs"
+>;
+
+/**
+ * How `superviseProcess` starts a child and stops it. The default stop
+ * stages signal the child's process group: SIGTERM, then SIGKILL after the
+ * grace period. The isolated path (`review-runner.ts`) replaces them,
+ * because there the child is `sudo`, and the program runs as a user that
+ * the engine can't signal.
+ */
+export interface ChildLaunch {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  /** Written to the child's stdin, which is then closed. Absent closes stdin at once. */
+  input?: string | Buffer;
+  /** The first stop stage. `leaderAlive` is false once the child itself has exited. */
+  terminate?: (pid: number, leaderAlive: boolean) => void;
+  /**
+   * The second stop stage, one grace period after the first. `leaderExit`
+   * resolves when the child itself exits. The call ends one more grace
+   * period after this stage settles, even when processes still hold the
+   * child's pipes.
+   */
+  forceKill?: (
+    pid: number,
+    leaderAlive: boolean,
+    leaderExit: Promise<void>,
+  ) => void | Promise<void>;
+}
+
+/**
+ * Starts `launch` and supervises it as `runProcess` does: line streaming,
+ * the time limit, cancellation, the exit drain, and the record of child
+ * groups. It never rejects; inspect the result.
+ */
+export function superviseProcess(
+  opts: SuperviseOptions,
+  launch: ChildLaunch,
+): Promise<ProcessResult> {
+  const started = Date.now();
+  const terminate =
+    launch.terminate ?? ((pid: number, alive: boolean) => signalTree(pid, "SIGTERM", alive));
+  const forceKill =
+    launch.forceKill ?? ((pid: number, alive: boolean) => signalTree(pid, "SIGKILL", alive));
 
   return new Promise((resolve) => {
     let stdout = "";
@@ -89,9 +146,9 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
 
     // `detached` puts the child in its own process group, so a kill reaches
     // the tools it started as well.
-    const child = spawn(opts.command, opts.args, {
+    const child = spawn(launch.command, launch.args, {
       cwd: opts.cwd,
-      env,
+      env: launch.env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
@@ -102,6 +159,8 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
         : () => undefined;
 
     let leaderExit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    let markLeaderExited: () => void = () => undefined;
+    const leaderExited = new Promise<void>((done) => (markLeaderExited = done));
     let killing = false;
     const grace = opts.killGraceMs ?? 3000;
 
@@ -126,11 +185,18 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
       if (settled || killing) return;
       if (process.platform === "win32" && leaderExit !== undefined) return;
       killing = true;
-      signalTree(child.pid, "SIGTERM", leaderExit === undefined);
+      const pid = child.pid;
+      if (pid === undefined) return;
+      terminate(pid, leaderExit === undefined);
       killTimer = setTimeout(() => {
-        signalTree(child.pid, "SIGKILL", leaderExit === undefined);
-        killTimer = setTimeout(abandonPipes, grace);
-        killTimer.unref();
+        void Promise.resolve()
+          .then(() => forceKill(pid, leaderExit === undefined, leaderExited))
+          .catch(() => undefined)
+          .then(() => {
+            if (settled) return;
+            killTimer = setTimeout(abandonPipes, grace);
+            killTimer.unref();
+          });
       }, grace);
       killTimer.unref();
     };
@@ -201,6 +267,7 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
     child.on("close", (code, signal) => finish(code, signal));
     child.on("exit", (code, signal) => {
       leaderExit = { code, signal };
+      markLeaderExited();
       // A call with a time limit or a cancel signal must not stay open for a
       // process that the child left running with its output pipes.
       if (killing || (limit <= 0 && !opts.signal)) return;
@@ -209,7 +276,7 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
       child.once("close", () => clearTimeout(drain));
     });
 
-    if (opts.input !== undefined) child.stdin.end(opts.input);
+    if (launch.input !== undefined) child.stdin.end(launch.input);
     else child.stdin.end();
   });
 }
@@ -220,7 +287,11 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
  * process, so only the group is signalled: the kernel doesn't reuse a group
  * id while any member lives.
  */
-function signalTree(pid: number | undefined, signal: NodeJS.Signals, leaderAlive: boolean): void {
+export function signalTree(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+  leaderAlive: boolean,
+): void {
   if (pid === undefined) return;
   try {
     if (process.platform === "win32") process.kill(pid, signal);
