@@ -12,8 +12,11 @@ import {
   type RouteOf,
   type Effort,
   MAX_CONCURRENCY,
+  RUN_ACCOUNTS_CAPABILITY,
   RUN_CONCURRENCY_CAPABILITY,
   stageEfforts,
+  type AccountView,
+  type Vendor,
   type RunDepth,
 } from "@aio/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +61,15 @@ const CONCURRENCY_HINTS: Record<BuildTarget["concurrency"], string> = {
 
 type Preview = RouteOf<"runs.preview">["response"];
 
+/** The vendors whose account a run can choose, in the order the launcher lists them. */
+const ACCOUNT_VENDORS: readonly Vendor[] = ["claude", "codex", "copilot"];
+
+const VENDOR_NAMES: Record<Vendor, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  copilot: "Copilot",
+};
+
 /**
  * `form` with the repository `next` selected, or none for `null`. A tip that
  * is empty or names the old selection's branch follows the new one's
@@ -79,17 +91,18 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
   const fleet = useFleet();
   const fleetState = useFleetState();
   // Without a fleet the launcher has one machine and nothing to check.
+  const supports = (capability: string) =>
+    fleet === null ? "yes" : machineSupports(fleetState, fleetState.selected, capability);
   const target: BuildTarget = {
-    concurrency:
-      fleet === null
-        ? "yes"
-        : machineSupports(fleetState, fleetState.selected, RUN_CONCURRENCY_CAPABILITY),
+    concurrency: supports(RUN_CONCURRENCY_CAPABILITY),
+    accounts: supports(RUN_ACCOUNTS_CAPABILITY),
   };
   const [form, setForm] = useState<LauncherForm>({
     ...DEFAULT_FORM,
     projectId: prefill.project ?? "",
   });
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [accountViews, setAccountViews] = useState<AccountView[]>([]);
   const [repos, setRepos] = useState<RepoInfo[]>([]);
   const [reposFromServer, setReposFromServer] = useState(true);
   const [refs, setRefs] = useState<RepoRefs>(EMPTY_REFS);
@@ -113,6 +126,19 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
 
   useEffect(() => {
     api.call("projects.list").then((r) => setProjects(r.projects), setError);
+  }, [api]);
+
+  // A server that can't list accounts leaves every vendor on its default,
+  // so the pickers stay hidden rather than show an error.
+  useEffect(() => {
+    let live = true;
+    api.call("accounts.list").then(
+      (r) => live && setAccountViews(r.accounts),
+      () => live && setAccountViews([]),
+    );
+    return () => {
+      live = false;
+    };
   }, [api]);
 
   // A later deep link, such as a second-instance launch, changes the prefill
@@ -706,6 +732,42 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
               ) : null}
             </div>
           </fieldset>
+
+          {ACCOUNT_VENDORS.some((v) => accountViews.some((a) => a.account.vendor === v)) ? (
+            <fieldset>
+              <legend>Accounts</legend>
+              <p className="muted small">
+                The account each vendor&apos;s calls sign in and bill with. Each vendor&apos;s
+                default account is selected.
+              </p>
+              {ACCOUNT_VENDORS.map((vendor) => {
+                const own = accountViews.filter((a) => a.account.vendor === vendor);
+                if (own.length === 0) return null;
+                const fallback = own.find((a) => a.isDefault);
+                return (
+                  <Field key={vendor} label={`${VENDOR_NAMES[vendor]} account`}>
+                    <select
+                      value={form.accounts[vendor] ?? ""}
+                      onChange={(e) =>
+                        update({ accounts: { ...form.accounts, [vendor]: e.target.value } })
+                      }
+                    >
+                      <option value="">
+                        {fallback ? `${fallback.account.name} (default)` : "No default"}
+                      </option>
+                      {own
+                        .filter((a) => a !== fallback)
+                        .map((a) => (
+                          <option key={a.account.id} value={a.account.id}>
+                            {a.account.name}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                );
+              })}
+            </fieldset>
+          ) : null}
 
           <fieldset>
             <legend>Depth</legend>

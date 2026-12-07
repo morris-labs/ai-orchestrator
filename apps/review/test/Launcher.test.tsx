@@ -538,6 +538,102 @@ describe("Launcher", () => {
   });
 });
 
+describe("Launcher accounts", () => {
+  const view = (id: string, isDefault: boolean) => {
+    const [vendor, name] = id.split("/") as ["claude" | "codex", string];
+    return {
+      account: {
+        id,
+        vendor,
+        name,
+        label: name,
+        overflow: false,
+        signIn: { state: "signed_in" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      dir: `/home/user/.ai-orchestrator/accounts/${id}`,
+      dirExists: true,
+      isDefault,
+    };
+  };
+
+  const withAccounts = () => ({
+    ...handlers(),
+    "accounts.list": () => ({
+      accounts: [
+        view("claude/personal", true),
+        view("claude/work", false),
+        view("codex/personal", true),
+      ],
+    }),
+  });
+
+  it("offers each vendor's accounts with the default selected, and sends none by default", async () => {
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: null, box: BOX }} />,
+      withAccounts(),
+    );
+    const claude = await screen.findByLabelText("Claude account");
+    expect(claude).toHaveValue("");
+    expect(
+      within(claude)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["personal (default)", "work"]);
+    expect(screen.getByLabelText("Codex account")).toHaveValue("");
+    expect(screen.queryByLabelText("Copilot account")).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).not.toHaveValue(""));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(server.callsTo("runs.create")).toHaveLength(1));
+    expect(server.callsTo("runs.create")[0]!.body).not.toHaveProperty("accounts");
+  });
+
+  it("sends the account a person picks", async () => {
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: null, box: BOX }} />,
+      withAccounts(),
+    );
+    const claude = await screen.findByLabelText("Claude account");
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).not.toHaveValue(""));
+    fireEvent.change(claude, { target: { value: "claude/work" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(server.callsTo("runs.create")).toHaveLength(1));
+    expect(server.callsTo("runs.create")[0]!.body).toMatchObject({
+      accounts: { claude: "claude/work" },
+    });
+  });
+
+  it("hides the pickers when the server lists no accounts", async () => {
+    renderWithStore(<Launcher prefill={{ project: null, box: BOX }} />, {
+      ...handlers(),
+      "accounts.list": () => {
+        throw new FakeApiError("not_found", "No such route.", 404);
+      },
+    });
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).not.toHaveValue(""));
+    expect(screen.queryByLabelText("Claude account")).toBeNull();
+    expect(screen.queryByText(/No such route/)).toBeNull();
+  });
+
+  it("refuses accounts for a server too old to honour them", () => {
+    const form = {
+      ...DEFAULT_FORM,
+      projectId: PROJECT,
+      repoPath: "/repo",
+      accounts: { claude: "claude/work" },
+    };
+    expect(buildRunRequest(form, { concurrency: "yes", accounts: "no" })).toEqual({
+      ok: false,
+      errors: [
+        "The selected machine's server is too old to choose accounts. Select each vendor's default account, or update that machine's server.",
+      ],
+    });
+    const built = buildRunRequest(form);
+    expect(built.ok && built.request.accounts).toEqual({ claude: "claude/work" });
+  });
+});
+
 describe("Launcher folder browsing", () => {
   const ROOT = "/home/user/src/example-app";
   const NESTED = `${ROOT}/repos/WideTrial`;

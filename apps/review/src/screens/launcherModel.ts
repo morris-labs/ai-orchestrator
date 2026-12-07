@@ -9,6 +9,7 @@ import {
   type Pipeline,
   type Profile,
   type Role,
+  type RunAccounts,
   type RunDepth,
   type RunRequest,
   type Severity,
@@ -66,6 +67,11 @@ export interface LauncherForm {
   copilotReview: boolean;
   /** Each yield rule, on unless a person clears it. */
   yieldRules: YieldRules;
+  /**
+   * The account id each vendor's calls use, such as `claude/work`. A vendor
+   * left out, or empty, uses its default account.
+   */
+  accounts: Partial<Record<Vendor, string>>;
 }
 
 /** The launcher's yield rule checkboxes, with what each rule does. */
@@ -123,7 +129,14 @@ export const DEFAULT_FORM: LauncherForm = {
   rootCauses: false,
   copilotReview: false,
   yieldRules: { lowYieldGroups: true, continuations: true, sweep: true, batchVerify: true },
+  accounts: {},
 };
+
+/** The accounts a form names, or `undefined` when every vendor uses its default. */
+export function formAccounts(form: LauncherForm): RunAccounts | undefined {
+  const named = Object.entries(form.accounts).filter(([, id]) => id);
+  return named.length > 0 ? (Object.fromEntries(named) as RunAccounts) : undefined;
+}
 
 /**
  * Turns the whole-project scope on or off. Turning it on selects read-only,
@@ -191,6 +204,11 @@ export interface BuildTarget {
    * refuses the field instead of starting at the defaults.
    */
   concurrency: CapabilitySupport;
+  /**
+   * The same for `accounts`: an older server drops the field and runs on the
+   * default accounts. Absent means "yes".
+   */
+  accounts?: CapabilitySupport;
 }
 
 /** Validates the form and builds the request body; lists every problem at once. */
@@ -233,6 +251,15 @@ export function buildRunRequest(
   ) {
     errors.push("The pull request base needs a tip branch with an open pull request.");
   }
+  const accounts = formAccounts(form);
+  if (accounts && target.accounts === "no")
+    errors.push(
+      "The selected machine's server is too old to choose accounts. Select each vendor's default account, or update that machine's server.",
+    );
+  else if (accounts && target.accounts === "unknown")
+    errors.push(
+      "The app can't confirm that the selected machine's server can choose accounts, because the machine list hasn't loaded or the machine is unreachable. Wait for the machine to come online, or select each vendor's default account.",
+    );
   const draft = formRoles(form);
   if (draft.reviewer.length === 0) errors.push("Choose at least one reviewer.");
   if (errors.length > 0) return { ok: false, errors };
@@ -275,6 +302,7 @@ export function buildRunRequest(
     ...(form.rootCauses ? { rootCauses: true } : {}),
     ...(form.copilotReview ? { copilotReview: true } : {}),
     ...(yieldRulesOff(form.yieldRules) ? { yieldRules: yieldRulesOff(form.yieldRules) } : {}),
+    ...(accounts ? { accounts } : {}),
   });
   if (!parsed.success)
     return {

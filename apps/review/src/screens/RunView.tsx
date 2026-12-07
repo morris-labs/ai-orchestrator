@@ -275,6 +275,16 @@ function RoundTable({ rounds }: { rounds: readonly RoundSummary[] }) {
   );
 }
 
+/** The accounts a run asked for, or nothing for a run on every vendor's default. */
+function accountsNote(accounts: RunState["request"]["accounts"]) {
+  const ids = Object.values(accounts ?? {}).filter((id): id is string => !!id);
+  if (ids.length === 0) return null;
+  const list =
+    ids.length <= 2 ? ids.join(" and ") : `${ids.slice(0, -1).join(", ")}, and ${ids.at(-1) ?? ""}`;
+  const rest = ids.length < 3 ? " Other vendors use their default accounts." : "";
+  return <p className="small">{`Accounts: ${list}.${rest}`}</p>;
+}
+
 function RoleEditor({
   run,
   disabled,
@@ -941,6 +951,7 @@ export function RunView({ runId }: { runId: string }) {
             cross-vendor rule off.
           </p>
         ) : null}
+        {accountsNote(run.request.accounts)}
         <RoleEditor
           run={run}
           disabled={!controls.steer || busy}
