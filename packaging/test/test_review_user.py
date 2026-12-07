@@ -364,7 +364,7 @@ class CheckScriptTest(unittest.TestCase):
     def test_requires_the_programs_the_launcher_starts(self):
         text = (REVIEW / "check-review-user.sh").read_text()
         self.assertIn("for program in /usr/bin/prlimit /usr/bin/setpriv /usr/bin/node; do", text)
-        self.assertIn('[ -f "$program" ] && [ -x "$program" ] || fail', text)
+        self.assertIn('if [ ! -f "$program" ] || [ ! -x "$program" ]; then', text)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,9 @@ fi
 # The programs the wrapper and the launcher start, at the fixed paths the
 # engine's src/review-run/paths.ts names.
 for program in /usr/bin/prlimit /usr/bin/setpriv /usr/bin/node; do
-  [ -f "$program" ] && [ -x "$program" ] || fail "$program is missing or isn't executable"
+  if [ ! -f "$program" ] || [ ! -x "$program" ]; then
+    fail "$program is missing or isn't executable"
+  fi
 done
 
 # Files and modes.
