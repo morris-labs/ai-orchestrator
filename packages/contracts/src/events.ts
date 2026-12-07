@@ -300,7 +300,8 @@ export const RoleReassignedEventSchema = z.object({
   role: RoleSchema,
   from: z.array(VendorSchema).min(1),
   to: z.array(VendorSchema).min(1),
-  reason: z.enum(["ceiling", "limit", "manual", "overlap", "profile"]),
+  /** `isolation`: the role's vendor couldn't run it as the review user, so it moved to Claude. */
+  reason: z.enum(["ceiling", "limit", "manual", "overlap", "profile", "isolation"]),
   /** The first round the change applies to. */
   effectiveRound: CountSchema,
 });

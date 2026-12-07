@@ -203,8 +203,11 @@ export interface PauseStatus {
   held?(held: boolean): Promise<void>;
 }
 
-/** Why a call moved to another vendor. */
-export type MoveReason = "ceiling" | "limit";
+/**
+ * Why a call moved to another vendor. `isolation`: the call had to run as
+ * the review user, and its vendor couldn't run it so.
+ */
+export type MoveReason = "ceiling" | "limit" | "isolation";
 
 /** The caller's rules for which vendor and model take a call. */
 export interface CallRouting {

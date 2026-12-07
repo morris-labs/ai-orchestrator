@@ -185,7 +185,13 @@ export type AdapterErrorKind =
   | "output"
   | "process"
   | "unavailable"
-  | "blocked_model";
+  | "blocked_model"
+  /**
+   * The call must run as the review user, and this vendor can't run it so,
+   * such as Codex with a sign-in that expires before the call can end, or
+   * Copilot, which has no isolated path. The core moves the call to Claude.
+   */
+  | "isolation";
 
 /** The one error type adapters throw. */
 export class AdapterError extends Error {
