@@ -1,6 +1,9 @@
 // A review runner wired to a fake sudo (`test/review-run/fake-sudo.mjs`) that
 // runs the built review launcher as the current user, with a fake vendor CLI
-// as both the Claude and the Codex program.
+// as both the Claude and the Codex program. The launcher runs as the test's
+// user, whose task count a real process cap would see, so the fixture gives
+// it a stand-in `prlimit` that records its limits and drops them (see
+// `test/review-run/nproc.ts`).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +32,8 @@ export interface Fixture {
   cwd: string;
   sudoLog: string;
   killAllLog: string;
+  /** The limit options each call's `prlimit` got, one call per item. */
+  limits: () => string[][];
   runner: (opts?: Partial<ConstructorParameters<typeof ReviewRunner>[0]>) => ReviewRunner;
   invocations: () => Array<{ argv: string[]; envLeak: boolean; pid: number }>;
 }
@@ -62,6 +67,14 @@ export function reviewFixture(opts: FixtureOptions = {}): Fixture {
   writeFileSync(fakeCli, opts.cli ?? FAKE_CLI, { mode: 0o755 });
   const launcher = join(base, "aio-review-run");
   writeFileSync(launcher, "#!/bin/sh\nexit 69\n", { mode: 0o755 });
+  const limitLog = join(base, "prlimit.log");
+  const prlimit = join(base, "prlimit");
+  // Records the options before `--`, then runs the program without limits.
+  writeFileSync(
+    prlimit,
+    `#!/bin/sh\nopts=\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do opts="$opts $1"; shift; done\nshift\nprintf '%s\\n' "$opts" >> "${limitLog}"\nexec "$@"\n`,
+    { mode: 0o755 },
+  );
   const sudoLog = join(base, "sudo.log");
   const killAllLog = join(base, "kill-all.log");
   const config = join(base, "config.json");
@@ -75,7 +88,7 @@ export function reviewFixture(opts: FixtureOptions = {}): Fixture {
           claude: fakeCli,
           codex: fakeCli,
           git: "/usr/bin/git",
-          prlimit: "/usr/bin/prlimit",
+          prlimit,
           setpriv: "/usr/bin/setpriv",
         },
       },
@@ -99,6 +112,13 @@ export function reviewFixture(opts: FixtureOptions = {}): Fixture {
     cwd,
     sudoLog,
     killAllLog,
+    limits: () =>
+      existsSync(limitLog)
+        ? readFileSync(limitLog, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => l.trim().split(" "))
+        : [],
     runner: (o = {}) => new ReviewRunner({ sudo, launcher, engineVersion: "9.9.9+test", ...o }),
     invocations: () =>
       existsSync(sudoLog)
