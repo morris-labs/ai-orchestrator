@@ -4,6 +4,8 @@ import { DEFAULT_POLICY, FindingInputSchema, type RoleAssignment } from "@aio/co
 import { describe, expect, it } from "vitest";
 import type { VerifyOutput } from "../../src/core.js";
 import { ExecaRunner } from "../../src/range/exec.js";
+import { Git } from "../../src/range/git.js";
+import { ReviewUserWork } from "../../src/verify/review-user.js";
 import {
   chooseDisprover,
   classifyRun,
@@ -13,6 +15,7 @@ import {
   type BaseWorktree,
 } from "../../src/verify/verify.js";
 import { tempDir } from "../tmp.js";
+import { reviewUserFixture, type ReviewUserFixture } from "./review-user-fixture.js";
 
 const roles: RoleAssignment = {
   reviewer: ["codex", "copilot"],
@@ -348,7 +351,9 @@ describe("decideVerdict with failed scripts", () => {
   });
 });
 
-describe("verifyFinding", () => {
+type Mode = "engine" | "review user";
+
+describe.each<Mode>(["engine", "review user"])("verifyFinding as the %s", (mode) => {
   const finding = FindingInputSchema.parse({
     id: "F-0001",
     fingerprint: "f",
@@ -368,9 +373,15 @@ describe("verifyFinding", () => {
     origin: "reviewer",
   });
 
+  /** The review user's work of the test's latest `dirs()`, in that mode. */
+  let work: ReviewUserWork | null = null;
+  let fixture: ReviewUserFixture | null = null;
+  let record = "";
+
   function deps(script: VerifyOutput["script"], scratch: string, repo: string, base: string) {
     return {
-      runner: new ExecaRunner(),
+      runner: work ? work.commands : new ExecaRunner(),
+      ...(work ? { scratch: work.scratchArea((name) => join(record, name)) } : {}),
       range: { repoPath: repo, baseSha: "b", tipSha: "t", tipRef: "main" },
       policy: DEFAULT_POLICY,
       baseWorktree: { ensure: () => Promise.resolve(base) } as unknown as BaseWorktree,
@@ -385,10 +396,26 @@ describe("verifyFinding", () => {
 
   function dirs() {
     const root = tempDir("aio-verify-");
-    const scratch = join(root, "scratch");
+    let scratch = join(root, "scratch");
     const repo = join(root, "repo");
     const base = join(root, "base");
-    for (const d of [scratch, repo, base]) mkdirSync(d);
+    record = join(root, "record");
+    work = null;
+    fixture = null;
+    if (mode === "review user") {
+      fixture = reviewUserFixture();
+      work = new ReviewUserWork({
+        runner: fixture.runner(),
+        paths: fixture.paths,
+        reviewUid: process.getuid?.() ?? 0,
+        runId: "01JC0000000000000000000001",
+        git: new Git(new ExecaRunner(), repo),
+      });
+      // The disprover, as the review user, writes here.
+      scratch = work.scratchDir(finding.id);
+      mkdirSync(scratch, { recursive: true });
+    }
+    for (const d of [scratch, repo, base]) mkdirSync(d, { recursive: true });
     return { root, scratch, repo, base };
   }
 
@@ -484,6 +511,71 @@ describe("verifyFinding", () => {
       }),
     ).rejects.toThrow(/cancelled/);
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  if (mode !== "review user") return;
+
+  it("gives the disprover the scratch folder on the review volume, in the request and the prompt", async () => {
+    const { scratch, repo, base } = dirs();
+    const requests: Array<{ scratchDir?: string; prompt: string; shellCommands?: string[] }> = [];
+    await verifyFinding(finding, "codex", {
+      ...deps(null, scratch, repo, base),
+      scratchDirFor: () => join(record, finding.id),
+      callDisprover: (_v, _f, request) => {
+        requests.push(request);
+        return Promise.resolve({ vendor: "codex" as const, model: "m", output: out() });
+      },
+    });
+    const seen = requests[0];
+    const volumeScratch = join(
+      fixture?.root ?? "",
+      "runs",
+      "01JC0000000000000000000001",
+      "scratch",
+      "F-0001",
+    );
+    expect(seen?.scratchDir).toBe(volumeScratch);
+    expect(seen?.prompt).toContain(volumeScratch);
+    expect(seen?.prompt).not.toContain(record);
+    expect(seen?.shellCommands).toContain(`node ${volumeScratch}/*`);
+  });
+
+  it("writes and runs the script as the review user and keeps a copy in the run record", async () => {
+    const { scratch, repo, base } = dirs();
+    const result = await verifyFinding(
+      finding,
+      "codex",
+      deps(
+        { path: "sub/r.sh", interpreter: "sh", content: 'echo "$HOME" > "$1/home.txt"\nexit 1\n' },
+        scratch,
+        repo,
+        base,
+      ),
+    );
+    expect(result?.decision).toMatchObject({ verdict: "confirmed", verification: "script" });
+    // The launcher's environment: the review user's home.
+    expect(readFileSync(join(repo, "home.txt"), "utf8").trim()).toBe(
+      join(fixture?.root ?? "", "home"),
+    );
+    expect(readFileSync(join(scratch, "sub", "r.sh"), "utf8")).toContain("exit 1");
+    expect(readFileSync(join(record, finding.id, "sub", "r.sh"), "utf8")).toContain("exit 1");
+    const calls = fixture?.invocations().filter((a) => a[0] === "call") ?? [];
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("never copies a link planted in the scratch folder into the run record", async () => {
+    const { root, scratch, repo, base } = dirs();
+    const secret = join(root, "engine.token");
+    writeFileSync(secret, "SYNTHETIC-not-for-the-record\n", { mode: 0o600 });
+    writeFileSync(join(scratch, "r.sh"), "exit 0\n");
+    symlinkSync(secret, join(scratch, "token.txt"));
+    await verifyFinding(
+      finding,
+      "codex",
+      deps({ path: "r.sh", interpreter: "sh" }, scratch, repo, base),
+    );
+    expect(readFileSync(join(record, finding.id, "r.sh"), "utf8")).toBe("exit 0\n");
+    expect(existsSync(join(record, finding.id, "token.txt"))).toBe(false);
   });
 });
 

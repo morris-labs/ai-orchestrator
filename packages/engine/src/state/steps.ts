@@ -123,6 +123,7 @@ import {
 } from "../verify/verify.js";
 import { disproverSeverity } from "../verify/severity.js";
 import { ScriptEnvironment, ScriptEnvironmentError } from "../verify/environment.js";
+import { reviewUserWork, type ReviewUserWork } from "../verify/review-user.js";
 import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
 import {
   AgentFailed,
@@ -1191,25 +1192,56 @@ function avoidFor(f: Finding): Vendor[] {
 /** The longest a policy setup command can run for a script checkout. */
 const SCRIPT_SETUP_TIMEOUT_MS = 15 * 60_000;
 
-const scriptEnvironments = new WeakMap<RunContext, ScriptEnvironment>();
+const scriptEnvironments = new WeakMap<RunContext, Promise<ScriptEnvironment>>();
+
+const reviewUsers = new WeakMap<RunContext, Promise<ReviewUserWork | null>>();
+
+/**
+ * The run's work as the review user, or `null` when review isolation is off
+ * or the image has no review launcher. Probes the launcher on first use.
+ * Rejects when the image has a launcher that can't run the work, so no
+ * untrusted code runs as the engine's user on such an image.
+ */
+export function reviewUser(ctx: RunContext): Promise<ReviewUserWork | null> {
+  let work = reviewUsers.get(ctx);
+  if (!work) {
+    work = reviewUserWork(ctx.deps.reviewIsolation, ctx.state.id, ctx.git);
+    reviewUsers.set(ctx, work);
+    const made = work;
+    made.catch(() => {
+      if (reviewUsers.get(ctx) === made) reviewUsers.delete(ctx);
+    });
+  }
+  return work;
+}
 
 /**
  * The run's script environment: how a script checkout gets the dependencies
- * that let a script run the project's code. Made on first use.
+ * that let a script run the project's code. Made on first use. With review
+ * isolation, its checkouts are review-user clones and its setup commands
+ * run as the review user.
  */
-export function scriptEnvironment(ctx: RunContext): ScriptEnvironment {
+export function scriptEnvironment(ctx: RunContext): Promise<ScriptEnvironment> {
   let env = scriptEnvironments.get(ctx);
   if (!env) {
-    env = new ScriptEnvironment({
-      git: ctx.git,
-      shell: ctx.shell,
-      dir: scriptCheckoutsDir(ctx.state.id),
-      sourceRepo: ctx.state.request.repoPath,
-      setup: ctx.policy.setup ?? [],
-      timeoutMs: SCRIPT_SETUP_TIMEOUT_MS,
-      ...(ctx.signal ? { signal: ctx.signal } : {}),
-    });
+    env = reviewUser(ctx).then(
+      (work) =>
+        new ScriptEnvironment({
+          git: ctx.git,
+          shell: ctx.shell,
+          dir: scriptCheckoutsDir(ctx.state.id),
+          sourceRepo: ctx.state.request.repoPath,
+          setup: ctx.policy.setup ?? [],
+          timeoutMs: SCRIPT_SETUP_TIMEOUT_MS,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+          ...(work ? { workspace: work } : {}),
+        }),
+    );
     scriptEnvironments.set(ctx, env);
+    const made = env;
+    made.catch(() => {
+      if (scriptEnvironments.get(ctx) === made) scriptEnvironments.delete(ctx);
+    });
   }
   return env;
 }
@@ -1230,7 +1262,7 @@ async function inScriptCheckout<T>(
   fn: (dir: string) => Promise<T>,
 ): Promise<T> {
   if (ctx.cancelled) throw new RunCancelled();
-  return scriptEnvironment(ctx).inCheckout(name, side, state, fn);
+  return (await scriptEnvironment(ctx)).inCheckout(name, side, state, fn);
 }
 
 /**
@@ -1251,7 +1283,7 @@ async function disproverEnvironment(
   base: CheckoutState | null | undefined,
   baseWorktree: { ensure: () => Promise<string> } | null,
 ): Promise<ScriptEnvironmentPrompt> {
-  const env = scriptEnvironment(ctx);
+  const env = await scriptEnvironment(ctx);
   const setup = env.setupCommands();
   const tests = ctx.policy.tests.filter((t) => !t.cwd).map((t) => t.command);
   let out: ScriptEnvironmentPrompt = { kind: await env.kind(), setup, tests };
@@ -1315,9 +1347,9 @@ async function reviewerDependencies(
   ctx: RunContext,
   repoPath: string,
 ): Promise<ReviewerDependencies> {
-  const env = scriptEnvironment(ctx);
-  if ((await env.kind()) !== "linked") return { dirs: [], readDirs: [] };
   try {
+    const env = await scriptEnvironment(ctx);
+    if ((await env.kind()) !== "linked") return { dirs: [], readDirs: [] };
     const readDirs = await env.linkInto(repoPath, "tip", await readOnlyState(ctx));
     const source = ctx.state.request.repoPath;
     return { dirs: readDirs.map((d) => relative(source, d)), readDirs };
@@ -1335,13 +1367,28 @@ export async function disposeBaseWorktree(ctx: RunContext): Promise<void> {
   await ctx.verificationCheckout.dispose();
 }
 
-/** Removes every checkout the run made: the base, the read-only checkout, and script checkouts. */
-export async function disposeCheckouts(ctx: RunContext): Promise<void> {
+/**
+ * Removes every checkout the run made: the base, the read-only checkout, and
+ * script checkouts, the review user's included. With `final`, for a run
+ * that ends for good, also removes the run's folder on the review volume,
+ * its scratch folders included; otherwise they stay for a resumed verify
+ * stage, which reruns the scripts in them.
+ */
+export async function disposeCheckouts(
+  ctx: RunContext,
+  options: { final?: boolean } = {},
+): Promise<void> {
   await disposeBaseWorktree(ctx);
   await ctx.readOnlyCheckout.dispose();
-  await scriptEnvironments.get(ctx)?.dispose();
+  const env = scriptEnvironments.get(ctx);
   scriptEnvironments.delete(ctx);
+  await (await env?.catch(() => null))?.dispose();
   await removeCheckout(ctx.git, scriptCheckoutsDir(ctx.state.id));
+  const work = await reviewUsers.get(ctx)?.catch(() => null);
+  if (work) {
+    if (options.final) await work.removeRun();
+    else await work.removeCheckouts();
+  }
 }
 
 /** Pending findings that no disprover checks, because of the verification floor. */
@@ -2037,12 +2084,29 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     baseSha: base?.commit ?? "",
     wholeProject: !base,
   };
+  // Resolved before any disprover call, so a launcher that can't run the
+  // scripts fails the stage before anything runs as the engine's user.
+  const work = pending.length > 0 ? await reviewUser(ctx) : null;
+  const scratch = work?.scratchArea(
+    (name) => ctx.store.scratchDir(name),
+    (name, refused) =>
+      ctx.deps.log?.warn("The engine left files of a scratch folder out of the run record", {
+        runId: ctx.state.id,
+        scratch: name,
+        refused: refused
+          .slice(0, 20)
+          .map((r) => `${r.path || "."}: ${r.reason}`)
+          .join("; ")
+          .slice(0, 2000),
+      }),
+  );
   const environment =
     pending.length > 0
       ? await disproverEnvironment(ctx, repoPath, reviewRange.tipCheckout, base, baseWorktree)
       : undefined;
   const deps = (id: string) => ({
-    runner: ctx.deps.runner,
+    runner: work ? work.commands : ctx.deps.runner,
+    ...(scratch ? { scratch } : {}),
     range: verificationRange,
     intent: ctx.state.request.intent,
     policy: ctx.policy,
@@ -2228,8 +2292,13 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
     // The key names the batch as planned, so a saved call still answers when
     // some of its verdicts were applied before a restart.
     const key = `verify-batch-${batchKey(batch.ids)}`;
-    const scratchDir = ctx.store.scratchDir(`batch-${batchKey(batch.ids)}`);
-    await mkdir(scratchDir, { recursive: true });
+    const scratchName = `batch-${batchKey(batch.ids)}`;
+    let scratchDir: string;
+    if (scratch) scratchDir = await scratch.prepare(scratchName);
+    else {
+      scratchDir = ctx.store.scratchDir(scratchName);
+      await mkdir(scratchDir, { recursive: true });
+    }
     const baseDir = (await baseWorktree?.ensure()) ?? null;
     const files = [...new Set(findings.flatMap((f) => (f.file ? [f.file] : [])))];
     const prompt = batchDisproverPrompt({
@@ -2386,6 +2455,7 @@ export async function verifyPending(ctx: RunContext, stageFile: string): Promise
       );
       results.push(await apply(finding, result));
     }
+    await scratch?.keep(scratchName);
     return { results, retryAlone: missing };
   };
   /**

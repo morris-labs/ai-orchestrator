@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { ExecaRunner, ShellRunner } from "../../src/range/exec.js";
 import { Git } from "../../src/range/git.js";
 import { ScriptEnvironment, ScriptEnvironmentError } from "../../src/verify/environment.js";
+import { ReviewUserWork } from "../../src/verify/review-user.js";
 import { tempDir } from "../tmp.js";
+import { reviewUserFixture, type ReviewUserFixture } from "./review-user-fixture.js";
 
 function g(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -35,26 +37,61 @@ function repo(): { dir: string; commit: string } {
   return { dir, commit: g(dir, "rev-parse", "HEAD") };
 }
 
-function environment(source: string, setup: { command: string; cwd?: string }[] = []) {
+type Mode = "engine" | "review user";
+
+const RUN_ID = "01JREVIEWRUN0000000000000B";
+
+/**
+ * An environment as the engine's user, or as the review user through a
+ * fake sudo, with `git` as the review user's git program.
+ */
+function build(
+  source: string,
+  setup: { command: string; cwd?: string }[],
+  mode: Mode,
+  reviewGit?: string,
+): { env: ScriptEnvironment; f: ReviewUserFixture | null; checkouts: string } {
   const runner = new ExecaRunner();
-  return new ScriptEnvironment({
-    git: new Git(runner, source),
+  const git = new Git(runner, source);
+  const f = mode === "review user" ? reviewUserFixture(reviewGit ? { git: reviewGit } : {}) : null;
+  const env = new ScriptEnvironment({
+    git,
     shell: new ShellRunner(runner),
     dir: join(tempDir("aio-env-scripts-"), "scripts"),
     sourceRepo: source,
     setup,
     timeoutMs: 60_000,
+    ...(f
+      ? {
+          workspace: new ReviewUserWork({
+            runner: f.runner(),
+            paths: f.paths,
+            reviewUid: process.getuid?.() ?? 0,
+            runId: RUN_ID,
+            git,
+          }),
+        }
+      : {}),
   });
+  return { env, f, checkouts: f ? join(f.root, "runs", RUN_ID, "checkouts") : "" };
+}
+
+function environment(
+  source: string,
+  setup: { command: string; cwd?: string }[] = [],
+  mode: Mode = "engine",
+): ScriptEnvironment {
+  return build(source, setup, mode).env;
 }
 
 function node(dir: string, code: string): string {
   return execFileSync("node", ["-e", code], { cwd: dir, encoding: "utf8" }).trim();
 }
 
-describe("ScriptEnvironment", () => {
+describe.each<Mode>(["engine", "review user"])("ScriptEnvironment as the %s", (mode) => {
   it("lets a script in its checkout load the reviewed checkout's installed dependencies", async () => {
     const { dir, commit } = repo();
-    const env = environment(dir);
+    const env = environment(dir, [], mode);
     expect(await env.kind()).toBe("linked");
     const loaded = await env.inCheckout("F-0001-tip", "tip", { commit, head: commit }, (co) =>
       Promise.resolve([
@@ -72,7 +109,7 @@ describe("ScriptEnvironment", () => {
 
   it("links the dependencies into a checkout that a disprover reads, so its own runs load them", async () => {
     const { dir, commit } = repo();
-    const env = environment(dir);
+    const env = environment(dir, [], mode);
     const read = join(tempDir("aio-env-read-"), "tip");
     g(dir, "worktree", "add", "-q", "--detach", read, commit);
     const targets = await env.linkInto(read, "tip", { commit, head: commit });
@@ -95,17 +132,21 @@ describe("ScriptEnvironment", () => {
     writeFileSync(join(dir, "a.txt"), "a\n");
     g(dir, "add", ".");
     g(dir, "commit", "-q", "-m", "a");
-    expect(await environment(dir).kind()).toBe("none");
+    expect(await environment(dir, [], mode).kind()).toBe("none");
   });
 
   it("runs the policy's setup commands once per commit and shares what they installed", async () => {
     const { dir, commit } = repo();
     const counter = join(tempDir("aio-env-count-"), "count");
-    const env = environment(dir, [
-      {
-        command: `mkdir -p node_modules/dep && echo 'module.exports = 7;' > node_modules/dep/index.js && echo run >> ${counter}`,
-      },
-    ]);
+    const env = environment(
+      dir,
+      [
+        {
+          command: `mkdir -p node_modules/dep && echo 'module.exports = 7;' > node_modules/dep/index.js && echo run >> ${counter}`,
+        },
+      ],
+      mode,
+    );
     expect(await env.kind()).toBe("setup");
     const state = { commit, head: commit };
     const [a, b] = await Promise.all([
@@ -124,7 +165,7 @@ describe("ScriptEnvironment", () => {
 
   it("reports a failed setup as an environment error and never runs the script", async () => {
     const { dir, commit } = repo();
-    const env = environment(dir, [{ command: "echo no registry >&2; exit 3" }]);
+    const env = environment(dir, [{ command: "echo no registry >&2; exit 3" }], mode);
     let ran = false;
     const error = await env
       .inCheckout("F-0001-tip", "tip", { commit, head: commit }, () => {
@@ -135,6 +176,75 @@ describe("ScriptEnvironment", () => {
     expect(error).toBeInstanceOf(ScriptEnvironmentError);
     expect((error as Error).message).toMatch(/exit 3.*no registry/s);
     expect(ran).toBe(false);
+    await env.dispose();
+  });
+});
+
+describe("ScriptEnvironment as the review user, on the review volume", () => {
+  it("makes each script checkout a launcher clone and removes it with cleanup", async () => {
+    const { dir, commit } = repo();
+    const { env, f, checkouts } = build(dir, [], "review user");
+    const where = await env.inCheckout("F-0001-tip", "tip", { commit, head: commit }, (co) => {
+      expect(existsSync(join(co, "main.js"))).toBe(true);
+      return Promise.resolve(co);
+    });
+    expect(where).toBe(join(checkouts, "F-0001-tip"));
+    expect(existsSync(where)).toBe(false);
+    // The clone reads the repository's common Git folder.
+    const clone = f?.invocations().find((a) => a[0] === "clone");
+    expect(clone).toEqual(["clone", join(dir, ".git"), commit, commit, where]);
+    expect(f?.invocations()).toContainEqual(["cleanup", where]);
+    await env.dispose();
+  });
+
+  it("runs the setup commands through the launcher in the prepared clone", async () => {
+    const { dir, commit } = repo();
+    const seen = join(tempDir("aio-env-seen-"), "seen");
+    const { env, f, checkouts } = build(
+      dir,
+      [
+        {
+          command: `mkdir -p node_modules/dep && echo 'module.exports = 9;' > node_modules/dep/index.js && echo "$HOME $PWD" > ${seen}`,
+        },
+      ],
+      "review user",
+    );
+    const out = await env.inCheckout("F-0001-tip", "tip", { commit, head: commit }, (co) =>
+      Promise.resolve(node(co, "console.log(require('./main.js'))")),
+    );
+    expect(out).toBe("9");
+    // The launcher's environment: the review user's home, in the prepared clone.
+    expect(readFileSync(seen, "utf8").trim()).toBe(
+      `${join(f?.root ?? "", "home")} ${join(checkouts, "prepared-tip")}`,
+    );
+    await env.dispose();
+    expect(f?.invocations()).toContainEqual(["cleanup", join(checkouts, "prepared-tip")]);
+  });
+
+  it("reports a clone that fails as an environment error and never runs the script", async () => {
+    const { dir, commit } = repo();
+    const { env } = build(dir, [], "review user", "/bin/false");
+    let ran = false;
+    const error = await env
+      .inCheckout("F-0001-tip", "tip", { commit, head: commit }, () => {
+        ran = true;
+        return Promise.resolve();
+      })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScriptEnvironmentError);
+    expect((error as Error).message).toMatch(/clone/);
+    expect(ran).toBe(false);
+    await env.dispose();
+  });
+
+  it("reports a prepared clone that fails as a setup failure", async () => {
+    const { dir, commit } = repo();
+    const { env } = build(dir, [{ command: "true" }], "review user", "/bin/false");
+    const error = await env
+      .inCheckout("F-0001-tip", "tip", { commit, head: commit }, () => Promise.resolve())
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScriptEnvironmentError);
+    expect((error as Error).message).toMatch(/couldn't make the tip checkout for the setup/);
     await env.dispose();
   });
 });

@@ -322,7 +322,7 @@ export async function finish(ctx: RunContext, reason: StopReason): Promise<void>
     }
   }
   await summarizeRootCauses(ctx);
-  await disposeCheckouts(ctx);
+  await disposeCheckouts(ctx, { final: true });
   await ctx.setStage("done");
   await ctx.setStatus("finished", { stopReason: reason, decision: null });
 }

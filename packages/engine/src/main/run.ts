@@ -29,6 +29,8 @@ import { createRunManager } from "../state/manager.js";
 import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
 import { ReviewRunner, setReviewRunner } from "../adapters/review-runner.js";
+import { REVIEW_PATHS } from "../review-run/paths.js";
+import { sweepReviewRuns } from "../verify/review-user.js";
 import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
 import { engineTempParentPath, ensureEngineTempParent } from "../process/temp-parent.js";
@@ -444,6 +446,17 @@ export async function main(
       log.warn("The review launcher couldn't reap the review user's processes", {
         reason: review.reap.error,
       });
+    // Scratch folders and clones of runs that can't use them again, such
+    // as a failed run past its retention window, before any run resumes.
+    const swept = await sweepReviewRuns({
+      runner: reviewRunner,
+      paths: REVIEW_PATHS,
+      projectRoot: checked.env[ENGINE_ENV.projectRoot],
+      onError: (runId, error) =>
+        log.warn("The review launcher couldn't remove a run's folder", { runId, error }),
+    });
+    if (swept.length > 0)
+      log.info("Removed run folders on the review volume", { runs: swept.length });
   } else if (review.isolation.kind !== "missing") {
     log.warn("Review calls can't run as the review user", { reason: review.isolation.reason });
   }

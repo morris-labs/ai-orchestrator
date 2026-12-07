@@ -27,6 +27,21 @@ section's heading must have the form `## [X.Y.Z]`.
   through the launcher's `session-usage` mode. For details, see "Claude
   calls as the review user" in `docs/architecture.md`.
 
+- With the engine's `reviewIsolation` option on, the verify stage runs
+  untrusted code as the review user, `aio-review`. Disprover scratch
+  folders move to `/var/lib/aio-review/runs/RUN_ID/scratch`, and the
+  prompts name that path. Script and prepared checkouts are review-user
+  clones that the launcher's `clone` mode makes, and the policy's `setup`
+  commands and reproduction scripts run in them through the launcher.
+  After a finding's scripts run, the engine copies its scratch folder into
+  the run record, reading only the review user's regular files without
+  following a link. The launcher's `cleanup` mode removes the run's clones
+  when it stops and its whole folder when it ends. At startup, the engine
+  removes the volume folders of runs that can't resume, and of failed runs
+  after 7 days. The option is off until
+  the `reviewIsolation` setting turns it on. For more information, see
+  [The verify stage as the review user](docs/architecture.md#the-verify-stage-as-the-review-user).
+
 ### Fixed
 
 - The account id that an adapter gives a launcher for a resumed session

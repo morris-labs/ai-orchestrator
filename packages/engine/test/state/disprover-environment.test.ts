@@ -2,15 +2,21 @@
 // directory, and the repository's tests when the checkouts it reads have the
 // project's dependencies. Without dependencies and setup commands, the
 // prompt and the coverage statement say so instead of promising execution.
+//
+// Each case runs as the engine's user and, with review isolation on, as the
+// review user through a fake sudo (`test/verify/review-user-fixture.ts`).
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FindingInputSchema, type Finding, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TURN_CAPS, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
-import { verifyPending } from "../../src/state/steps.js";
+import { disposeCheckouts, verifyPending } from "../../src/state/steps.js";
+import { reviewUserFixture, type ReviewUserFixture } from "../verify/review-user-fixture.js";
 import { makeRun } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
+
+type Mode = "engine" | "review user";
 
 function finding(runId: string): Finding {
   return FindingInputSchema.parse({
@@ -64,12 +70,21 @@ function disprover(requests: AdapterRequest[]): VendorAdapter {
   } as unknown as VendorAdapter;
 }
 
-async function verify(repo?: string, tests: string[] = [], setup: string[] = []) {
+async function verify(
+  repo?: string,
+  tests: string[] = [],
+  setup: string[] = [],
+  mode: Mode = "engine",
+  fixture: ReviewUserFixture | null = mode === "review user" ? reviewUserFixture() : null,
+) {
   const requests: AdapterRequest[] = [];
   const { ctx } = await makeRun({
     adapters: { claude: disprover(requests) },
     request: { thoroughShape: "lean", singleVendor: "claude" },
     ...(repo ? { repo } : {}),
+    ...(fixture
+      ? { deps: { reviewIsolation: { runner: fixture.runner(), paths: fixture.paths } } }
+      : {}),
   });
   ctx.policy = {
     ...ctx.policy,
@@ -80,7 +95,7 @@ async function verify(repo?: string, tests: string[] = [], setup: string[] = [])
   ctx.findings = [finding(ctx.state.id)];
   await ctx.store.saveGroups([], 1);
   await verifyPending(ctx, ctx.store.roundFile(1, "verify"));
-  return { ctx, requests };
+  return { ctx, requests, fixture };
 }
 
 describe("a disprover's turn cap", () => {
@@ -102,9 +117,9 @@ describe("a disprover's turn cap", () => {
   });
 });
 
-describe("a disprover's environment", () => {
+describe.each<Mode>(["engine", "review user"])("a disprover's environment as the %s", (mode) => {
   it("may run its own script in the scratch directory with a script interpreter", async () => {
-    const { requests } = await verify();
+    const { requests } = await verify(undefined, [], [], mode);
     const request = requests[0];
     expect(request?.scratchDir).toBeDefined();
     expect(request?.shellCommands).toContain(`node ${request?.scratchDir}/*`);
@@ -113,7 +128,7 @@ describe("a disprover's environment", () => {
   });
 
   it("says, with no dependencies and no setup, that nothing can run the repository's packages", async () => {
-    const { ctx, requests } = await verify(undefined, ["pnpm test"]);
+    const { ctx, requests } = await verify(undefined, ["pnpm test"], [], mode);
     expect(requests[0]?.prompt).toMatch(/no setup commands/);
     expect(requests[0]?.shellCommands).not.toContain("pnpm test");
     expect(await ctx.store.readJson(ctx.store.roundFile(1, "script-environment"))).toMatchObject({
@@ -126,7 +141,7 @@ describe("a disprover's environment", () => {
     mkdirSync(join(repo, "node_modules", "dep"), { recursive: true });
     writeFileSync(join(repo, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
     appendFileSync(join(repo, ".git", "info", "exclude"), "\nnode_modules/\n");
-    const { requests } = await verify(repo, ["pnpm test"]);
+    const { requests } = await verify(repo, ["pnpm test"], [], mode);
     const request = requests[0];
     expect(existsSync(join(request?.repoPath ?? "", "node_modules", "dep", "index.js"))).toBe(true);
     expect(request?.shellCommands).toEqual(expect.arrayContaining(["pnpm test", "pnpm test *"]));
@@ -144,7 +159,7 @@ describe("a disprover's environment", () => {
     mkdirSync(join(repo, "node_modules", "dep"), { recursive: true });
     writeFileSync(join(repo, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
     appendFileSync(join(repo, ".git", "info", "exclude"), "\nnode_modules/\n");
-    const { ctx, requests } = await verify(repo, ["pnpm test"]);
+    const { ctx, requests } = await verify(repo, ["pnpm test"], [], mode);
     expect(requests).toHaveLength(2);
     const [first, again] = requests as [
       AdapterRequest & { sessionId?: string },
@@ -161,7 +176,7 @@ describe("a disprover's environment", () => {
   });
 
   it("doesn't ask for a script when the checkouts can't run the code", async () => {
-    const { requests } = await verify();
+    const { requests } = await verify(undefined, [], [], mode);
     expect(requests).toHaveLength(1);
   });
 
@@ -175,6 +190,7 @@ describe("a disprover's environment", () => {
       [
         "test -f docs/reports.md && mkdir -p node_modules/dep && echo 1 > node_modules/dep/index.js",
       ],
+      mode,
     );
     const request = requests[0];
     expect(existsSync(join(request?.repoPath ?? "", "node_modules", "dep", "index.js"))).toBe(true);
@@ -190,5 +206,69 @@ describe("a disprover's environment", () => {
     expect(record).toMatchObject({ kind: "setup" });
     expect(record?.baseSetupFailed).toMatch(/base checkout/);
     expect(record?.setupFailed).toBeUndefined();
+  });
+});
+
+describe("a disprover's environment as the review user, on the review volume", () => {
+  /** A repository whose ignored `node_modules` can run the code, so the disprover is asked for a script. */
+  function withDependencies(): string {
+    const repo = buildSampleRepo();
+    mkdirSync(join(repo, "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(repo, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+    appendFileSync(join(repo, ".git", "info", "exclude"), "\nnode_modules/\n");
+    return repo;
+  }
+
+  it("names the scratch folder on the volume and keeps a copy of its script in the run record", async () => {
+    const { ctx, requests, fixture } = await verify(
+      withDependencies(),
+      ["pnpm test"],
+      [],
+      "review user",
+    );
+    const scratch = join(fixture?.root ?? "", "runs", ctx.state.id, "scratch", "F-0001");
+    expect(requests[0]?.scratchDir).toBe(scratch);
+    expect(requests[0]?.prompt).toContain(scratch);
+    expect(requests[1]?.prompt).toContain(scratch);
+    expect(ctx.findings[0]).toMatchObject({ verdict: "confirmed", evidenceKind: "executed" });
+    // The engine reran the script in a review-user clone, through the launcher.
+    const modes = fixture?.invocations().map((a) => a[0]) ?? [];
+    expect(modes).toEqual(expect.arrayContaining(["probe", "clone", "call", "cleanup"]));
+    expect(readFileSync(join(ctx.store.scratchDir("F-0001"), "repro.sh"), "utf8")).toBe("exit 1\n");
+  });
+
+  it("runs the setup commands in a review-user clone that the disprover's call may read", async () => {
+    const { ctx, requests, fixture } = await verify(
+      withDependencies(),
+      ["pnpm test"],
+      ["mkdir -p node_modules/dep && echo 1 > node_modules/dep/index.js"],
+      "review user",
+    );
+    const prepared = join(fixture?.root ?? "", "runs", ctx.state.id, "checkouts", "prepared-tip");
+    expect(requests[0]?.readDirs).toContain(join(prepared, "node_modules"));
+    expect(existsSync(join(prepared, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("removes the run's checkouts on the volume with the others, and the whole folder at the end", async () => {
+    const { ctx, fixture } = await verify(
+      withDependencies(),
+      ["pnpm test"],
+      ["mkdir -p node_modules/dep && echo 1 > node_modules/dep/index.js"],
+      "review user",
+    );
+    const runDir = join(fixture?.root ?? "", "runs", ctx.state.id);
+    await disposeCheckouts(ctx);
+    expect(existsSync(join(runDir, "checkouts"))).toBe(false);
+    expect(existsSync(join(runDir, "scratch", "F-0001"))).toBe(true);
+    await disposeCheckouts(ctx, { final: true });
+    expect(existsSync(runDir)).toBe(false);
+    expect(fixture?.invocations()).toContainEqual(["cleanup", runDir]);
+  });
+
+  it("fails the stage, and never runs a script as the engine's user, when the launcher refuses", async () => {
+    const fixture = reviewUserFixture({ refuse: true });
+    await expect(
+      verify(withDependencies(), ["pnpm test"], [], "review user", fixture),
+    ).rejects.toThrow(/review launcher/);
   });
 });
