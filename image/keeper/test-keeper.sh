@@ -18,6 +18,8 @@ check() {
   shift
   if "$@"; then pass "$name"; else fail "$name"; fi
 }
+# lacks PATTERN FILE: succeeds when no line of FILE matches PATTERN.
+lacks() { ! grep -q -- "$1" "$2"; }
 
 mkdir -p "$WORK/bin"
 # Fake tmux: list-sessions prints $FAKE_SESSIONS; has-session succeeds for
@@ -31,6 +33,17 @@ case $1 in
     [ -n "${FAKE_FAIL:-}" ] && exit 1
     [ -z "${FAKE_DIE:-}" ] && printf '%s\n' "$4" >> "$FAKE_SESSIONS"
     printf '%s\n' "$*" >> "$FAKE_LOG" ;;
+  server-access)
+    # -l prints $FAKE_ACCESS, one "USER (R|W)" line per grant; -d USER
+    # removes USER's line unless FAKE_ACCESS_STUCK is set.
+    printf '%s\n' "$*" >> "$FAKE_LOG"
+    case $2 in
+      -l) [ -s "$FAKE_ACCESS" ] && cat "$FAKE_ACCESS" ;;
+      -d)
+        [ -n "${FAKE_ACCESS_STUCK:-}" ] && exit 0
+        grep -v "^$3 " "$FAKE_ACCESS" > "$FAKE_ACCESS.new"
+        mv "$FAKE_ACCESS.new" "$FAKE_ACCESS" ;;
+    esac ;;
 esac
 FAKE
 # Fake engine: records each start, exits on SIGTERM, or after
@@ -51,9 +64,9 @@ export AIO_ENGINE_CMD=fake-engine AIO_ENGINE_RESTART_DELAY=1 AIO_ENGINE_STOP_TIM
 new_case() {
   CASE="$WORK/$1"
   mkdir -p "$CASE/state"
-  export FAKE_SESSIONS="$CASE/sessions-list" FAKE_ENGINE_LOG="$CASE/engine.log" FAKE_LOG="$CASE/tmux.log"
+  export FAKE_SESSIONS="$CASE/sessions-list" FAKE_ENGINE_LOG="$CASE/engine.log" FAKE_LOG="$CASE/tmux.log" FAKE_ACCESS="$CASE/access"
   : > "$FAKE_ENGINE_LOG"
-  rm -f "$FAKE_SESSIONS"
+  rm -f "$FAKE_SESSIONS" "$FAKE_ACCESS"
 }
 
 # Waits up to $2 seconds for pid $1 to exit; returns 1 on a timeout.
@@ -161,6 +174,29 @@ check "start-session reports a tmux failure" [ "$status" -eq 1 ]
 status=$?
 check "start-session refuses a missing work directory" [ "$status" -eq 4 ]
 check "start-session starts no session in a missing work directory" [ ! -s "$FAKE_LOG" ]
+
+# 10. start-session.sh revokes a tmux server-access grant to the review
+# user before it starts a session, and refuses when the grant stays.
+new_case access
+printf 'prime (W)\n' > "$FAKE_ACCESS"
+"$HERE/start-session.sh" aio-agent-a /tmp "true" 2>/dev/null
+status=$?
+check "start-session starts a session when no grant names the review user" [ "$status" -eq 0 ]
+check "start-session revokes nothing when no grant names the review user" \
+  lacks "server-access -d" "$FAKE_LOG"
+printf 'aio-review (R)\nprime (W)\n' > "$FAKE_ACCESS"
+"$HERE/start-session.sh" aio-agent-b /tmp "true" 2> "$CASE/stderr"
+status=$?
+check "start-session starts a session after it revokes the review user's grant" [ "$status" -eq 0 ]
+check "start-session revokes the review user's grant" lacks "^aio-review " "$FAKE_ACCESS"
+check "start-session keeps the other grants" grep -qx "prime (W)" "$FAKE_ACCESS"
+check "start-session reports the revoked grant" grep -q "aio-review" "$CASE/stderr"
+printf 'aio-review (W)\n' > "$FAKE_ACCESS"
+: > "$FAKE_LOG"
+FAKE_ACCESS_STUCK=1 "$HERE/start-session.sh" aio-agent-c /tmp "true" 2>/dev/null
+status=$?
+check "start-session refuses when the review user's grant stays" [ "$status" -eq 5 ]
+check "start-session starts no session while the grant stays" lacks "new-session" "$FAKE_LOG"
 
 # 9. A bad GRACE or STATE stops the keeper at once with status 2.
 new_case badargs

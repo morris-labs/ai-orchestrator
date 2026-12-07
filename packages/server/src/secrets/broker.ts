@@ -169,6 +169,29 @@ export function bearerMatches(header: string | undefined, expected: Buffer): boo
   return crypto.timingSafeEqual(given, expected) && m !== null;
 }
 
+/**
+ * Listens on the Unix socket `socketPath` so the socket file is born with
+ * mode 0600: no peer of another uid can connect between the bind and a
+ * later `chmod`. Node binds a Unix socket synchronously inside `listen()`,
+ * so the narrow umask covers the bind and no other JavaScript runs while it
+ * is set. A file that a thread pool task creates in that instant gets the
+ * narrower mode, which only makes it more private.
+ */
+function listenPrivate(server: http.Server, socketPath: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    const umask = process.umask(0o177);
+    try {
+      server.listen(socketPath, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    } finally {
+      process.umask(umask);
+    }
+  });
+}
+
 /** Writes `content` to `file` with mode 0600, replacing it atomically. */
 function writePrivate(file: string, content: string): void {
   const tmp = `${file}.${crypto.randomBytes(6).toString("hex")}.tmp`;
@@ -267,13 +290,7 @@ export class SecretsBroker {
     const server = http.createServer((req, res) => {
       void this.handle(target, req, res);
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
+    await listenPrivate(server, socketPath);
     fs.chmodSync(socketPath, 0o600);
     server.on("error", (err) =>
       this.opts.log(`Secrets broker: ${target.container} socket failed: ${err.message}`),

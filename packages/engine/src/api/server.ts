@@ -21,6 +21,12 @@ import { PROXY_PREFIX, parseProxyUrl, proxyHttp, proxyUpgrade } from "../proxy/p
 import { isAuthorized, isProxyAuthorized, redactUrl } from "./auth.js";
 import type { Logger } from "./core-interface.js";
 import { mapError } from "./errors.js";
+import {
+  createPeerCheck,
+  guardConnections,
+  type ConnectionEnds,
+  type PeerVerdict,
+} from "./peer.js";
 import type { EngineHandlers, EngineHttpKey, HandlerDeps } from "./handlers.js";
 import { createHandlers } from "./handlers.js";
 
@@ -39,6 +45,11 @@ export interface EngineAppOptions extends Omit<HandlerDeps, "health"> {
   startedAt?: number;
   /** Replaces handlers, for tests. */
   handlers?: Partial<EngineHandlers>;
+  /**
+   * Decides whether a connection's peer may go on to the token check.
+   * Default: the `/proc/net/tcp` uid check (see `peer.ts`).
+   */
+  peerCheck?: (conn: ConnectionEnds) => PeerVerdict;
 }
 
 const UNAUTHORIZED: ApiError = {
@@ -88,6 +99,10 @@ export async function buildEngineApp(options: EngineAppOptions): Promise<Fastify
         proxyHttp(req, res, target, proxyOptions);
       }),
   });
+
+  // Refuse a peer of another uid in the container, such as the review user,
+  // on each accepted connection and before any token check.
+  guardConnections(app.server, options.peerCheck ?? createPeerCheck(), log, "engine API");
 
   // JSON bodies: an empty body counts as no body, for routes that take none.
   app.removeContentTypeParser("application/json");

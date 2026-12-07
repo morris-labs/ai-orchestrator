@@ -1,7 +1,9 @@
 // The build socket: build requests only, scoped to the engine's project.
+import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILD_SOCKET_ROUTES, BUILD_SOCKET_SESSION_HEADERS } from "@aio/contracts";
 import { serveBuildSocket, type BuildSocketServer } from "../../src/build-socket/server.js";
 import { silentLogger } from "../../src/main/logger.js";
@@ -448,6 +450,56 @@ describe("the build socket", () => {
       status: 409,
       body: { error: { code: "conflict", message: "A build named x exists." } },
     });
+  });
+
+  it("binds the socket with mode 0600 inside a folder that is already 0700", async () => {
+    const dir = join(tempDir("aio-bs-"), "aio-build");
+    mkdirSync(dir, { mode: 0o777 });
+    chmodSync(dir, 0o777);
+    const path = join(dir, "build.sock");
+    const seen: { dir: number; socket: number }[] = [];
+    const listen = vi.spyOn(net.Server.prototype, "listen").mockImplementation(function (
+      this: net.Server,
+      ...args: unknown[]
+    ) {
+      listen.mockRestore();
+      const out = (this.listen as (...a: unknown[]) => net.Server)(...args);
+      // The bind is synchronous: right after `listen` returns, the socket exists.
+      seen.push({ dir: statSync(dir).mode & 0o777, socket: statSync(path).mode & 0o777 });
+      return out;
+    });
+    const umask = process.umask(0);
+    try {
+      server = await serveBuildSocket({
+        path,
+        builds: fakeBuildManager(),
+        projectId: "proj-1",
+        log: silentLogger,
+      });
+    } finally {
+      process.umask(umask);
+      listen.mockRestore();
+    }
+    expect(seen).toEqual([{ dir: 0o700, socket: 0o600 }]);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses a socket folder that is a link or that another user owns", async () => {
+    const base = tempDir("aio-bs-");
+    mkdirSync(join(base, "real"));
+    symlinkSync(join(base, "real"), join(base, "link"));
+    const options = { builds: fakeBuildManager(), projectId: "proj-1", log: silentLogger };
+    await expect(
+      serveBuildSocket({ ...options, path: join(base, "link", "build.sock") }),
+    ).rejects.toThrow(/symbolic link/);
+    await expect(
+      serveBuildSocket({
+        ...options,
+        path: join(base, "real", "build.sock"),
+        uid: (process.getuid?.() ?? 0) + 1,
+      }),
+    ).rejects.toThrow(/owned by uid/);
+    expect(existsSync(join(base, "real", "build.sock"))).toBe(false);
   });
 
   it("replaces a stale socket file and removes the socket on close", async () => {

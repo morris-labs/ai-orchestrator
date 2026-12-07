@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { MessageSchema, type Message } from "@aio/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createPeerCheck } from "../../src/api/peer.js";
 import { MemoryEventSink } from "../../src/core.js";
 import { silentLogger } from "../../src/main/logger.js";
 import { TEAM_SERVER_NAME, TeamBus, type TeamChannel } from "../../src/team/index.js";
@@ -239,6 +240,29 @@ describe("sending a message", () => {
     );
     expect(message.from).toEqual({ kind: "owner" });
     expect(await channel.list()).toEqual([message]);
+  });
+});
+
+describe.skipIf(!existsSync("/proc/net/tcp"))("the peer uid check", () => {
+  it("serves an agent that runs as the engine's uid", async () => {
+    const { attachment } = open().admit({ seat: "developer", taskId: "T1" });
+    expect((await rpc(attachment.token, "tools/list", {})).status).toBe(200);
+  });
+
+  it("drops a connection from another uid before it reads the token", async () => {
+    await bus.close();
+    const warnings: Record<string, unknown>[] = [];
+    bus = new TeamBus({
+      log: { ...silentLogger, warn: (_message, fields) => warnings.push(fields ?? {}) },
+      // The bus expects another uid, so this test's own socket is foreign.
+      peerCheck: createPeerCheck({ uid: (process.getuid?.() ?? 0) + 1 }),
+    });
+    await bus.start();
+    const { attachment } = open().admit({ seat: "developer", taskId: "T1" });
+    await expect(rpc(attachment.token, "tools/list", {})).rejects.toThrow();
+    expect(warnings).toContainEqual(
+      expect.objectContaining({ listener: "team chat bus", uid: process.getuid?.() ?? 0 }),
+    );
   });
 });
 
