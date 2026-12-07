@@ -54,6 +54,11 @@ section's heading must have the form `## [X.Y.Z]`.
   `node -e`. A disprover changes its script with its edit tool, not the
   shell. A read-only Claude call can also run `git check-ignore`, in its
   working folder and with `git -C` in each checkout it reads.
+- `review-bench bundle` and `review-bench run` refuse a case whose base
+  isn't an ancestor of its tip, which would show changes made only on the
+  base as reverts, and name the merge base to use instead. The
+  `--allow-non-ancestor-base` option goes on with the same text as a
+  warning. `run` checks the case's checkout before it starts the review.
 
 - Reviewers, disprovers, the triage call, the sweep, and the confirmer
   waste fewer turns on shell commands that the read-only policy denies.

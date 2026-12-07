@@ -13,7 +13,7 @@ import {
   type RunBudget,
   type RunStopAfter,
 } from "@aio/contracts";
-import { makeBundle, prepareCheckout, readCase } from "./bundle.js";
+import { checkCaseBase, makeBundle, prepareCheckout, readCase } from "./bundle.js";
 import { formatReport } from "./format.js";
 import { formatComparison, formatResultsTable } from "./format-results.js";
 import { loadKey } from "./key.js";
@@ -92,11 +92,14 @@ export const USAGE = `Usage:
   review-bench results [--case ID] [--results FILE] [--json]
   review-bench compare [--case ID] [--results FILE] RUN_A RUN_B
       RUN_A and RUN_B are recorded run IDs, or the start of one.
-  review-bench bundle (--case ID | --case-dir DIR) --source REPO
+  review-bench bundle (--case ID | --case-dir DIR) --source REPO [--allow-non-ancestor-base]
   review-bench run (--case ID | --case-dir DIR) --project PROJECT_ID
       (--budget-tokens N | --budget-calls N | --budget-minutes N)...
       [--stop-after find|verify] [--intent-file FILE] [--finder-template current|checklist]
-      [--work-dir DIR] [--aio PATH] [--dry-run] [-- AIO_REVIEW_START_OPTIONS...]
+      [--work-dir DIR] [--aio PATH] [--dry-run] [--allow-non-ancestor-base]
+      [-- AIO_REVIEW_START_OPTIONS...]
+      bundle and run refuse a case whose base isn't an ancestor of its tip, and
+      name the merge base; --allow-non-ancestor-base goes on with a warning.
   review-bench run ... --engine
       [-- --depth D --tier T --verify-floor S --vendor V --finder-template F
           --thorough-shape lean|full]
@@ -234,10 +237,14 @@ function bundle(args: string[], io: Io): number {
       case: { type: "string" },
       "case-dir": { type: "string" },
       source: { type: "string" },
+      "allow-non-ancestor-base": { type: "boolean" },
     },
   });
   if (!values.source) throw new UsageError("Give --source, the case's source repository.");
-  const out = makeBundle(caseDirOf(values), values.source);
+  const out = makeBundle(caseDirOf(values), values.source, {
+    allowNonAncestorBase: values["allow-non-ancestor-base"] === true,
+    warn: (m) => io.stderr(`review-bench: ${m}\n`),
+  });
   io.stdout(`Wrote ${out}.\n`);
   return 0;
 }
@@ -297,6 +304,7 @@ async function run(args: string[], io: Io): Promise<number> {
       aio: { type: "string" },
       engine: { type: "boolean" },
       "dry-run": { type: "boolean" },
+      "allow-non-ancestor-base": { type: "boolean" },
     },
   });
   const dir = caseDirOf(values);
@@ -321,6 +329,12 @@ async function run(args: string[], io: Io): Promise<number> {
   if (minutes !== undefined) budget.minutes = minutes;
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
   const workDir = resolve(values["work-dir"] ?? join(".aio", "bench", `${caseDef.id}-${stamp}`));
+  /** Checks the case's base in its new checkout, before the review starts. */
+  const checkBase = () =>
+    checkCaseBase(workDir, caseDef, {
+      allowNonAncestorBase: values["allow-non-ancestor-base"] === true,
+      warn: (m) => io.stderr(`review-bench: ${m}\n`),
+    });
   // Planning first refuses a missing budget before anything is checked out.
   const argv = planStart({
     caseDef,
@@ -374,6 +388,7 @@ async function run(args: string[], io: Io): Promise<number> {
     const target = engineTarget(io);
     prepareCheckout(dir, workDir);
     io.stdout(`Checked out ${caseDef.id} in ${workDir}.\n`);
+    checkBase();
     return startOnEngine(io, target, body);
   }
   const aio = values.aio ?? "aio";
@@ -383,6 +398,7 @@ async function run(args: string[], io: Io): Promise<number> {
   }
   prepareCheckout(dir, workDir);
   io.stdout(`Checked out ${caseDef.id} in ${workDir}.\n`);
+  checkBase();
   return io.exec(aio, argv);
 }
 

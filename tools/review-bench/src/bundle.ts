@@ -60,12 +60,59 @@ function hasCommit(repo: string, sha: string): boolean {
   }
 }
 
+/** What to do about a case whose base isn't an ancestor of its tip. */
+export interface BaseCheckOptions {
+  /** Go on with a warning instead of refusing (`--allow-non-ancestor-base`). */
+  allowNonAncestorBase?: boolean;
+  /** Receives the warning when the case goes on. */
+  warn?: (message: string) => void;
+}
+
+/** True when `ancestor` is an ancestor of `commit` in `repo`, or the same commit. */
+function isAncestor(repo: string, ancestor: string, commit: string): boolean {
+  try {
+    git(repo, "merge-base", "--is-ancestor", ancestor, commit);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks that the case's base is an ancestor of its tip in `repo`. A base on
+ * another line of history makes the review range hold the base's own
+ * changes as if the tip reverted them. Throws, naming the merge base, unless
+ * `allowNonAncestorBase`; then passes the same text to `warn`.
+ */
+export function checkCaseBase(repo: string, def: CaseDef, options: BaseCheckOptions = {}): void {
+  if (isAncestor(repo, def.base, def.tip)) return;
+  let mergeBase: string;
+  try {
+    mergeBase = git(repo, "merge-base", def.base, def.tip);
+  } catch {
+    mergeBase = "";
+  }
+  const where = mergeBase
+    ? `Their merge base is ${mergeBase}; set the case's base to it to review only the tip's changes.`
+    : "They share no history.";
+  const message = `The case ${def.id}'s base ${def.base} isn't an ancestor of the tip ${def.tip}, so the review would show changes made only on the base as reverts. ${where}`;
+  if (!options.allowNonAncestorBase) {
+    throw new Error(`${message} To go on anyway, give --allow-non-ancestor-base.`);
+  }
+  options.warn?.(`Warning: ${message}`);
+}
+
 /**
  * Writes the case's bundle from `sourceRepo`. The source repository is only
  * read: the commits go to a temporary bare repository, which names them on
- * the bench branches and writes the bundle.
+ * the bench branches and writes the bundle. Refuses a case whose base isn't
+ * an ancestor of its tip (`checkCaseBase()`) unless `options` allows it.
  */
-export function makeBundle(caseDir: string, sourceRepo: string): string {
+export function makeBundle(
+  caseDir: string,
+  sourceRepo: string,
+  options: BaseCheckOptions = {},
+): string {
   const def = readCase(caseDir);
   const source = resolve(sourceRepo);
   for (const [name, sha] of [
@@ -76,6 +123,7 @@ export function makeBundle(caseDir: string, sourceRepo: string): string {
       throw new Error(`${source} doesn't have the case's ${name} commit ${sha}.`);
     }
   }
+  checkCaseBase(source, def, options);
   const tmp = mkdtempSync(join(tmpdir(), "review-bench-bundle-"));
   try {
     git(tmp, "init", "-q", "--bare");
