@@ -38,6 +38,7 @@ import {
   type ScriptCheckout,
   type ScriptWorkspace,
 } from "./environment.js";
+import type { ScratchArea } from "./verify.js";
 
 /**
  * The engine's review isolation option for the verify stage. Absent means
@@ -155,6 +156,25 @@ export class ReviewUserWork implements ScriptWorkspace {
       root: this.paths.root,
       uid: this.reviewUid,
     });
+  }
+
+  /**
+   * The scratch folders as the verify stage uses them: on the review
+   * volume, kept in the run record at `recordDir(name)`. `onRefused` hears
+   * what a copy left out, such as a planted link.
+   */
+  scratchArea(
+    recordDir: (name: string) => string,
+    onRefused?: (name: string, refused: ScratchCopyReport["refused"]) => void,
+  ): ScratchArea {
+    return {
+      prepare: (name) => this.prepareScratch(name),
+      writeScript: (path, content) => this.writeScript(path, content),
+      keep: async (name) => {
+        const report = await this.keepScratch(name, recordDir(name));
+        if (report.refused.length > 0) onRefused?.(name, report.refused);
+      },
+    };
   }
 
   checkout(name: string): ScriptCheckout {

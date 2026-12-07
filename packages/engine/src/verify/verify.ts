@@ -192,12 +192,30 @@ function failedRun(message: string): ScriptRun {
 }
 
 /**
+ * Where disprovers' scratch folders live when the engine's user doesn't own
+ * them: with review isolation on, on the review volume, owned by the review
+ * user (`ReviewUserWork.scratchArea()` in `review-user.ts`). The engine
+ * never writes there itself, and keeps a copy of each folder in the run
+ * record.
+ */
+export interface ScratchArea {
+  /** Creates scratch folder `name`, such as a finding's ID, and returns its path. */
+  prepare(name: string): Promise<string>;
+  /** Writes a script's text at `path` in a scratch folder, never over anything there. */
+  writeScript(path: string, content: string): Promise<void>;
+  /** Copies scratch folder `name` into the run record once its scripts ran. */
+  keep(name: string): Promise<void>;
+}
+
+/**
  * Runs a reproduction script against `repoDir`, which must be a checkout the
- * engine owns: the script is repository code with no guard around it.
- * Refuses a path outside the scratch directory, symbolic links included.
- * Writes `script.content` to the path when the agent couldn't write the file
- * itself. A script that doesn't exist comes back as a run that never
- * started. `signal` kills the script's process group, as a cancel does.
+ * engine owns, or with review isolation, a review-user clone: the script is
+ * repository code with no guard around it. `runner` runs it, as the review
+ * user with review isolation. Refuses a path outside the scratch directory,
+ * symbolic links included. Writes `script.content` to the path when the
+ * agent couldn't write the file itself, through `writeScript` when given.
+ * A script that doesn't exist comes back as a run that never started.
+ * `signal` kills the script's process group, as a cancel does.
  */
 export async function runReproScript(
   runner: CommandRunner,
@@ -206,13 +224,15 @@ export async function runReproScript(
   repoDir: string,
   timeoutMs = 120_000,
   signal?: AbortSignal,
+  writeScript?: ScratchArea["writeScript"],
 ): Promise<ScriptRun> {
   const full = resolve(scratchDir, script.path);
   if (!inside(scratchDir, full)) {
     throw new Error(`The reproduction script ${script.path} is outside the scratch directory.`);
   }
   if (script.content && !(await present(full))) {
-    await writeInside(scratchDir, full, script.content);
+    if (writeScript) await writeScript(full, script.content);
+    else await writeInside(scratchDir, full, script.content);
   }
   if (!(await exists(full))) {
     return failedRun(
@@ -731,7 +751,10 @@ export interface VerifyDeps {
   policy: PolicyFile;
   /** The base checkout, or `null` when the run has no base to compare. */
   baseWorktree: Pick<BaseWorktree, "ensure"> | null;
+  /** The engine's own scratch folder of a finding, used without `scratch`. */
   scratchDirFor: (findingId: string) => string;
+  /** The review user's scratch folders. Absent: `scratchDirFor`, which the engine owns. */
+  scratch?: ScratchArea;
   timeoutMs: number;
   /**
    * Runs `fn` in a throwaway checkout that the engine owns, of the tip the
@@ -811,8 +834,12 @@ export async function verifyFinding(
   vendor: Vendor,
   deps: VerifyDeps,
 ): Promise<VerifyResult | null> {
-  const scratchDir = deps.scratchDirFor(finding.id);
-  await mkdir(scratchDir, { recursive: true });
+  let scratchDir: string;
+  if (deps.scratch) scratchDir = await deps.scratch.prepare(finding.id);
+  else {
+    scratchDir = deps.scratchDirFor(finding.id);
+    await mkdir(scratchDir, { recursive: true });
+  }
   const baseDir = deps.baseWorktree ? await deps.baseWorktree.ensure() : null;
   const prompt = disproverPrompt({
     ...(deps.standard ? { standard: true } : {}),
@@ -856,7 +883,9 @@ export async function verifyFinding(
       answer = { ...next, ...(toolErrors.length > 0 ? { toolErrors } : {}) };
     }
   }
-  return judgeAnswer(finding, answer, scratchDir, deps);
+  const result = await judgeAnswer(finding, answer, scratchDir, deps);
+  await deps.scratch?.keep(finding.id);
+  return result;
 }
 
 /**
@@ -875,7 +904,7 @@ export async function judgeAnswer(
     toolErrors?: string[];
   },
   scratchDir: string,
-  deps: Pick<VerifyDeps, "runner" | "signal" | "inScriptCheckout"> & {
+  deps: Pick<VerifyDeps, "runner" | "signal" | "inScriptCheckout" | "scratch"> & {
     baseWorktree?: Pick<BaseWorktree, "ensure"> | null;
     /** The checkout the disprover read and the run's intent, for citations. */
     range?: Pick<RangeInfo, "repoPath">;
@@ -890,10 +919,14 @@ export async function judgeAnswer(
     (answer.output.verdict === "confirmed" ||
       (answer.output.verdict === "disproved" && script.runsCode === true));
   if (script && rerun) {
+    const area = deps.scratch;
+    const writeScript = area
+      ? (path: string, content: string) => area.writeScript(path, content)
+      : undefined;
     const run = async (side: "tip" | "base"): Promise<ScriptRun> => {
       try {
         return await deps.inScriptCheckout(side, (dir) =>
-          runReproScript(deps.runner, scratchDir, script, dir, undefined, deps.signal),
+          runReproScript(deps.runner, scratchDir, script, dir, undefined, deps.signal, writeScript),
         );
       } catch (error) {
         if (error instanceof ScriptEnvironmentError) {
