@@ -286,7 +286,8 @@ The following options are useful:
   "Finder templates" in `docs/review-pipeline.md`. You can also pass it after
   `--`.
 - Options after `--` go to `aio review start` unchanged, such as `--depth`,
-  `--tier`, `--verify-floor`, and `--no-derive-flows`.
+  `--tier`, `--verify-floor`, `--no-derive-flows`, and
+  `--requirements-inventory`.
 
 If the runner can't start `aio`, it says so and exits with status 2. Give the
 path of the command with `--aio PATH`.
@@ -310,8 +311,9 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
 ```
 
 With `--engine`, the options after `--` take only `--depth`, `--tier`,
-`--verify-floor`, `--vendor`, and `--finder-template`. The `--vendor` option gives every role to
-one vendor, as `aio review start --vendor` does. With `--dry-run`, the runner
+`--verify-floor`, `--vendor`, `--finder-template`, and
+`--requirements-inventory`, which takes no value. The `--vendor` option gives
+every role to one vendor, as `aio review start --vendor` does. With `--dry-run`, the runner
 prints the request body without a checkout or a run.
 
 When the run finishes, score it:
@@ -339,6 +341,24 @@ node tools/review-bench/dist/main.js run --case t4-pipeline \
     -- --depth standard --vendor claude
 
 ```
+
+To measure the requirements inventory, start the same case with and without
+`--requirements-inventory` after `--`, with the owner's brief as the
+statement of intent. For example, the arm with the inventory:
+
+```bash
+node tools/review-bench/dist/main.js run --case t4-pipeline \
+    --project PROJECT_ID \
+    --budget-tokens 8000000 --budget-calls 60 --budget-minutes 120 \
+    --stop-after find --intent-file BRIEF_FILE --finder-template checklist \
+    -- --depth standard --vendor claude --requirements-inventory
+
+```
+
+Replace `BRIEF_FILE` with the path of the case's brief. The record of each
+run notes whether it took the inventory, the `results` table shows
+`inventory` in its settings, and `compare` lists the setting when two runs
+differ. The inventory call's prompt has the kind `requirements`.
 
 A read-only run under the `checklist` template triages its P3 findings in one
 call. To send each P3 cluster to a disprover instead, so that P3 findings can

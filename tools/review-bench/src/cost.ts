@@ -67,6 +67,7 @@ export function callKind(key: string): string {
   if (key.startsWith("verify-")) return "verify";
   if (key.startsWith("triage-")) return "triage";
   if (key.startsWith("sweep")) return "sweep";
+  if (key === "requirements") return "requirements";
   return "other";
 }
 
