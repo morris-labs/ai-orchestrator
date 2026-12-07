@@ -6,7 +6,9 @@
 // `build-socket.ts` for the protocol.
 //
 // The socket lives on the container's own file system, so only processes in
-// this project's container reach it. Each request names its project, and
+// this project's container reach it. Its folder is 0700 and owned by the
+// engine's user, and the socket is born 0600, so a process of another user
+// in the container, such as the review user, can't connect. Each request names its project, and
 // the socket refuses a project other than the engine's own, and a build
 // whose saved state belongs to another project. A build that a box started
 // takes pause, resume, cancel, and resolve requests only from that box; any
@@ -69,6 +71,52 @@ export interface BuildSocketOptions {
   log: Logger;
   /** The running engine's version, which a status answer names. Default: `runningEngineVersion()`. */
   engineVersion?: string;
+  /** The uid that must own the socket's folder. Default: this process's uid. */
+  uid?: number;
+}
+
+/**
+ * Makes the socket's folder, mode 0700, or checks the existing one: it must
+ * be a real folder, not a symbolic link, that `uid` owns. It then narrows
+ * the folder to 0700, before the socket exists. The default folder sits in
+ * the shared temporary folder, where another user, such as the review user,
+ * could make it first.
+ */
+function ensurePrivateFolder(dir: string, uid: number): void {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") mkdirSync(dir, { recursive: true, mode: 0o700 });
+    else if (code !== "EEXIST") throw error;
+  }
+  const stat = lstatSync(dir);
+  if (stat.isSymbolicLink()) throw new Error(`The build socket folder ${dir} is a symbolic link.`);
+  if (!stat.isDirectory()) throw new Error(`The build socket folder ${dir} isn't a folder.`);
+  if (stat.uid !== uid) {
+    throw new Error(`The build socket folder ${dir} is owned by uid ${stat.uid}, not uid ${uid}.`);
+  }
+  if ((stat.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
+}
+
+/**
+ * Listens on the Unix socket `path` so the socket file is born with mode
+ * 0600. Node binds a Unix socket synchronously inside `listen()`, so the
+ * narrow umask covers the bind and no other JavaScript runs while it's set.
+ */
+function listenPrivate(server: http.Server, path: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    const umask = process.umask(0o177);
+    try {
+      server.listen(path, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    } finally {
+      process.umask(umask);
+    }
+  });
 }
 
 export interface BuildSocketServer {
@@ -142,7 +190,7 @@ function answers(path: string): Promise<boolean> {
 export async function serveBuildSocket(options: BuildSocketOptions): Promise<BuildSocketServer> {
   const { path, builds, projectId, log } = options;
   const engine = options.engineVersion ?? runningEngineVersion();
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  ensurePrivateFolder(dirname(path), options.uid ?? process.getuid?.() ?? 0);
   let existing: ReturnType<typeof lstatSync> | null;
   try {
     existing = lstatSync(path);
@@ -341,13 +389,7 @@ export async function serveBuildSocket(options: BuildSocketOptions): Promise<Bui
     })();
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(path, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
+  await listenPrivate(server, path);
   chmodSync(path, 0o600);
   log.info("The build socket is listening", { path });
 
