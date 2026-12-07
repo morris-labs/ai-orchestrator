@@ -671,7 +671,9 @@ class ImageTest(unittest.TestCase):
                 (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
             version = read_versions()["AIO_ENGINE_VERSION"]
             (tmp / f"image/dist/aio-engine-{version}.tgz").write_bytes(b"")
-            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data")}
+            # An empty AIO_BUILD_CGROUP_PARENT turns the parent off, so the
+            # result doesn't depend on whether this host has aio.slice.
+            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""}
             out = subprocess.run(
                 [str(tmp / "scripts/build-image.sh"), "--print", "--tag", "aio-test"],
                 check=True, capture_output=True, text=True, env=env,
