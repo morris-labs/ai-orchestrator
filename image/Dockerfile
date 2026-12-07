@@ -86,8 +86,9 @@ RUN [[ "${USER_UID}" =~ ^[0-9]+$ && "${USER_GID}" =~ ^[0-9]+$ ]] || \
 
 # No passwordless sudo: container root is host root on the bind mounts (see
 # "Container boundaries" in docs/architecture.md), so an agent must not be
-# able to become root. The image has no sudo rule for the user and locks the
-# user's password. When the settings name a sudo password reference, the
+# able to become root. The image has no sudo rule that lets the user become
+# root, and it locks the user's password. Its one passwordless rule runs the
+# review launcher as the review user (see the review layer below). When the settings name a sudo password reference, the
 # server's root setup step installs the password's hash and a rule that asks
 # for it in each container it starts (docs/secrets.md). The server runs what
 # needs root through `docker exec --user root`, never sudo.
@@ -189,6 +190,68 @@ RUN echo "agent CLI cache key: ${CACHEBUST}" && \
       /usr/bin/node -p "require('${root}/${pkg}/package.json').version" > "$file" && \
       test "$(cat "$file")" = "${!pin}" || { echo "$file doesn't match ${pin}" >&2; exit 1; }; \
     done
+
+# The review user, aio-review, runs review agents and the untrusted code
+# they start, apart from the container user. scripts/build-image.sh passes a
+# uid and gid that no host user or group has, so a file the review user
+# makes never belongs to someone on the host. The review user has no sudo
+# rule, a locked password, and no login shell. The container user reaches
+# it through one passwordless sudo rule (image/review/sudoers) for one
+# root-owned launcher (image/review/aio-review-run).
+#
+# Every setuid program that any user could run becomes executable only by
+# its owner and the aio-trusted group, which the container user joins: the
+# container user keeps su, sudo, passwd, mount, and the rest, and the review
+# user can run none of them. The sweep comes after every package install,
+# so it sees every setuid program the image has.
+#
+# sudo is pinned to sudo.ws: the rule relies on its sudoers semantics, and a
+# newer base image could switch the alternative to sudo-rs.
+#
+# image/review/check-review-user.sh checks the result, including what sudo
+# lets each user do, and fails the build when a check fails.
+ARG AIO_REVIEW_UID=64900
+ARG AIO_REVIEW_GID=64900
+COPY --chmod=0755 review/aio-review-run review/check-review-user.sh /tmp/aio-review/
+COPY --chmod=0644 review/sudoers review/gitconfig /tmp/aio-review/
+RUN [[ "${AIO_REVIEW_UID}" =~ ^[0-9]+$ && "${AIO_REVIEW_GID}" =~ ^[0-9]+$ ]] || \
+      { echo "AIO_REVIEW_UID and AIO_REVIEW_GID must be numbers." >&2; exit 1; } && \
+    [[ "${AIO_REVIEW_UID}" != 0 && "${AIO_REVIEW_GID}" != 0 ]] || \
+      { echo "The review user can't be root (uid or gid 0)." >&2; exit 1; } && \
+    [[ "${AIO_REVIEW_UID}" != "${USER_UID}" && "${AIO_REVIEW_GID}" != "${USER_GID}" ]] || \
+      { echo "The review user needs a uid and gid of its own, not the container user's." >&2; exit 1; } && \
+    [[ "${USER_NAME}" =~ ^[a-z_][a-z0-9_-]*$ ]] || \
+      { echo "USER_NAME ${USER_NAME} can't go in a sudo rule." >&2; exit 1; } && \
+    { ! getent passwd "${AIO_REVIEW_UID}" > /dev/null || \
+      { echo "uid ${AIO_REVIEW_UID} belongs to $(getent passwd "${AIO_REVIEW_UID}" | cut -d: -f1) in the image." >&2; exit 1; }; } && \
+    { ! getent group "${AIO_REVIEW_GID}" > /dev/null || \
+      { echo "gid ${AIO_REVIEW_GID} belongs to $(getent group "${AIO_REVIEW_GID}" | cut -d: -f1) in the image." >&2; exit 1; }; } && \
+    update-alternatives --set sudo /usr/bin/sudo.ws && \
+    groupadd -g "${AIO_REVIEW_GID}" aio-review && \
+    useradd -l -u "${AIO_REVIEW_UID}" -g aio-review -M -d /var/lib/aio-review/home \
+      -s /usr/sbin/nologin -c "AI Orchestrator review user" aio-review && \
+    usermod -p '!' aio-review && \
+    groupadd -r aio-trusted && \
+    usermod -aG aio-trusted "${USER_NAME}" && \
+    install -d -o aio-review -g aio-review -m 0755 /var/lib/aio-review \
+      /var/lib/aio-review/codex /var/lib/aio-review/runs /var/lib/aio-review/calls && \
+    install -d -o aio-review -g aio-review -m 0700 /var/lib/aio-review/home \
+      /var/lib/aio-review/claude /var/lib/aio-review/tmp && \
+    install -d -o root -g root -m 0755 /etc/aio-review /usr/local/libexec && \
+    install -o root -g root -m 0644 /tmp/aio-review/gitconfig /etc/aio-review/gitconfig && \
+    sed "s/@USER_NAME@/${USER_NAME}/g" /tmp/aio-review/sudoers > /tmp/aio-review/sudoers.rule && \
+    install -o root -g root -m 0440 /tmp/aio-review/sudoers.rule /etc/sudoers.d/aio-review && \
+    visudo -cf /etc/sudoers.d/aio-review && \
+    install -o root -g root -m 0755 /tmp/aio-review/aio-review-run /usr/local/libexec/aio-review-run && \
+    while IFS= read -r -d '' program; do \
+      if [[ -g "${program}" ]]; then \
+        chmod o-x "${program}"; \
+      else \
+        chgrp aio-trusted "${program}" && chmod u=rwxs,g=rx,o= "${program}"; \
+      fi; \
+    done < <(find / -xdev -type f -perm -4000 -perm -0001 -print0) && \
+    /tmp/aio-review/check-review-user.sh "${USER_NAME}" "${AIO_REVIEW_UID}" "${AIO_REVIEW_GID}" && \
+    rm -rf /tmp/aio-review
 
 # The engine, from the tarball scripts/build-image.sh packs into dist/: a
 # `pnpm deploy` of @aio/engine with node_modules already in it, at the

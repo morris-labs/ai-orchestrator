@@ -72,6 +72,10 @@ PIN_VALUES=()
 USER_NAME=""
 USER_UID=""
 USER_GID=""
+# The review user's uid and gid (see the review layer in image/Dockerfile).
+# Neither may belong to a user or group on the host.
+REVIEW_UID=64900
+REVIEW_GID=64900
 BUILD_ARGS=()
 VERSIONS="$IMAGE_DIR/versions.env"
 
@@ -92,6 +96,10 @@ Options:
                          only their owner can read.
   --gid GID              Give the image's user gid GID. Default: \$(id -g) on Linux,
                          else 1000.
+  --review-uid UID       Give the review user, aio-review, uid UID. Default: 64900.
+                         No host user may have it.
+  --review-gid GID       Give the review user's group gid GID. Default: 64900.
+                         No host group may have it.
   --upgrade              Build latest CLIs, fall back to pins on failure, and keep one previous image.
   --reuse-cli            With --upgrade, build with the --pin versions instead of
                          the latest CLIs. Nothing busts the CLI layer, so Docker's
@@ -129,6 +137,8 @@ while (($#)); do
     --user) FORWARD_ARGS+=("$2"); USER_NAME="${2:?--user needs a value}"; shift ;;
     --uid) FORWARD_ARGS+=("$2"); USER_UID="${2:?--uid needs a value}"; shift ;;
     --gid) FORWARD_ARGS+=("$2"); USER_GID="${2:?--gid needs a value}"; shift ;;
+    --review-uid) FORWARD_ARGS+=("$2"); REVIEW_UID="${2:?--review-uid needs a value}"; shift ;;
+    --review-gid) FORWARD_ARGS+=("$2"); REVIEW_GID="${2:?--review-gid needs a value}"; shift ;;
     --upgrade) UPGRADE=1 ;;
     --reuse-cli) REUSE_CLI=1 ;;
     --pin)
@@ -317,7 +327,8 @@ fi
 [[ -f "$ENGINE_TARBALL" ]] ||
   die "$ENGINE_TARBALL is missing. Its version must match AIO_ENGINE_VERSION in $VERSIONS; run scripts/set-version.sh to align them."
 ((PACK_ONLY)) && { log "Packed $ENGINE_TARBALL"; exit 0; }
-for f in keeper/keeper.sh keeper/start-session.sh; do
+for f in keeper/keeper.sh keeper/start-session.sh review/aio-review-run review/check-review-user.sh \
+  review/gitconfig review/sudoers; do
   [[ -f "$IMAGE_DIR/$f" ]] || die "$IMAGE_DIR/$f is missing"
 done
 
@@ -333,8 +344,24 @@ fi
 [[ "$USER_UID" =~ ^[0-9]+$ && "$USER_GID" =~ ^[0-9]+$ ]] || die "--uid and --gid take numbers."
 [[ "$USER_UID" != 0 && "$USER_GID" != 0 ]] ||
   die "The image's user can't be root. Run this script as the user who runs the server, or pass --uid and --gid."
+[[ "$REVIEW_UID" =~ ^[0-9]+$ && "$REVIEW_GID" =~ ^[0-9]+$ ]] || die "--review-uid and --review-gid take numbers."
+[[ "$REVIEW_UID" != 0 && "$REVIEW_GID" != 0 ]] || die "The review user can't be root (uid or gid 0)."
+[[ "$REVIEW_UID" != "$USER_UID" && "$REVIEW_GID" != "$USER_GID" ]] ||
+  die "The review user needs a uid and gid of its own: pass --review-uid and --review-gid that differ from the image user's."
+# A file the review user makes, such as one on its Docker volume, must not
+# belong to anyone on the host. macOS has no getent; Docker Desktop maps
+# ownership itself there.
+if command -v getent > /dev/null 2>&1; then
+  if owner="$(getent passwd "$REVIEW_UID")"; then
+    die "The review uid $REVIEW_UID belongs to ${owner%%:*} on this host. Pass --review-uid with a uid no host user has."
+  fi
+  if owner="$(getent group "$REVIEW_GID")"; then
+    die "The review gid $REVIEW_GID belongs to group ${owner%%:*} on this host. Pass --review-gid with a gid no host group has."
+  fi
+fi
 CMD=(docker build -t "$TAG" --build-arg "USER_NAME=$USER_NAME"
-  --build-arg "USER_UID=$USER_UID" --build-arg "USER_GID=$USER_GID")
+  --build-arg "USER_UID=$USER_UID" --build-arg "USER_GID=$USER_GID"
+  --build-arg "AIO_REVIEW_UID=$REVIEW_UID" --build-arg "AIO_REVIEW_GID=$REVIEW_GID")
 while IFS= read -r pair; do
   override="$(override_of "${pair%%=*}")"
   [[ -n "$override" ]] && pair="${pair%%=*}=$override"

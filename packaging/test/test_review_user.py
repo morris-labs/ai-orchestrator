@@ -1,0 +1,313 @@
+"""Checks for the review user in the image.
+
+Run from the repository root:
+
+    python3 -m unittest discover -s packaging/test -v
+
+The image runs review agents as a second user, `aio-review`, which `prime`
+reaches through one passwordless sudo rule for one root-owned launcher. These
+tests cover the build script's review uid and gid options, the Dockerfile's
+review layer, the sudo rule, the git configuration, the launcher, and the
+packaging of the files the layer copies. The image build itself runs the
+check script in `image/review/`, which needs root.
+"""
+
+import grp
+import os
+import pathlib
+import platform
+import pwd
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+DOCKERFILE = ROOT / "image/Dockerfile"
+VERSIONS = ROOT / "image/versions.env"
+REVIEW = ROOT / "image/review"
+REVIEW_FILES = ("aio-review-run", "check-review-user.sh", "gitconfig", "sudoers")
+LAUNCHER_MAIN = "/usr/local/lib/ai-orchestrator/engine/dist/review-run-main.js"
+SUDOERS_LINES = [
+    "Defaults!/usr/local/libexec/aio-review-run env_reset, !setenv, !use_pty, !log_output, "
+    "closefrom=3, umask=0077, umask_override",
+    "Defaults:aio-review !mail_no_user, !mail_badpass",
+    "USER_NAME ALL=(aio-review:aio-review) NOPASSWD: /usr/local/libexec/aio-review-run",
+]
+
+
+def engine_version():
+    for line in VERSIONS.read_text().splitlines():
+        if line.startswith("AIO_ENGINE_VERSION="):
+            return line.split("=", 1)[1]
+    raise AssertionError("versions.env has no AIO_ENGINE_VERSION")
+
+
+def render_sudoers(user):
+    """Renders the sudoers template the way the Dockerfile does."""
+    return (REVIEW / "sudoers").read_text().replace("@USER_NAME@", user)
+
+
+def rule_lines(text):
+    return [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+class InstalledLayout:
+    """An installed image context: scripts/ and image/ side by side, no workspace."""
+
+    def __init__(self, tmp):
+        self.tmp = pathlib.Path(tmp)
+        shutil.copytree(ROOT / "scripts", self.tmp / "scripts")
+        image = self.tmp / "image"
+        (image / "keeper").mkdir(parents=True)
+        (image / "dist").mkdir()
+        shutil.copytree(REVIEW, image / "review")
+        shutil.copy(DOCKERFILE, image)
+        shutil.copy(VERSIONS, image)
+        for name in ("keeper.sh", "start-session.sh"):
+            (image / "keeper" / name).write_text("#!/bin/sh\n")
+        (image / f"dist/aio-engine-{engine_version()}.tgz").write_bytes(b"")
+        self.env = {**os.environ, "AIO_DATA_DIR": str(self.tmp / "data")}
+
+    def run(self, *args):
+        return subprocess.run(
+            [str(self.tmp / "scripts/build-image.sh"), "--print", *args],
+            capture_output=True, text=True, env=self.env,
+        )
+
+
+def taken_id(entries, skip):
+    """Returns an id from ENTRIES that isn't in SKIP, or None."""
+    for entry in entries:
+        if entry not in skip:
+            return entry
+    return None
+
+
+class ReviewIdsTest(unittest.TestCase):
+    def test_passes_the_default_review_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = InstalledLayout(tmp).run("--uid", "1000", "--gid", "1000")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("--build-arg AIO_REVIEW_UID=64900", out.stdout)
+            self.assertIn("--build-arg AIO_REVIEW_GID=64900", out.stdout)
+
+    def test_passes_the_given_review_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = InstalledLayout(tmp).run(
+                "--uid", "1000", "--gid", "1000", "--review-uid", "64901", "--review-gid", "64902"
+            )
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("--build-arg AIO_REVIEW_UID=64901", out.stdout)
+            self.assertIn("--build-arg AIO_REVIEW_GID=64902", out.stdout)
+
+    def test_refuses_bad_review_ids(self):
+        cases = {
+            "root uid": ["--review-uid", "0"],
+            "root gid": ["--review-gid", "0"],
+            "not a number": ["--review-uid", "x"],
+            "the user's uid": ["--uid", "64900"],
+            "the user's gid": ["--gid", "64900"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = InstalledLayout(tmp)
+            for name, args in cases.items():
+                with self.subTest(name):
+                    base = {"--uid": "1000", "--gid": "1000"}
+                    for i in range(0, len(args), 2):
+                        base[args[i]] = args[i + 1]
+                    flat = [part for pair in base.items() for part in pair]
+                    out = layout.run(*flat)
+                    self.assertNotEqual(out.returncode, 0, name)
+                    self.assertIn("review", out.stderr)
+
+    @unittest.skipUnless(platform.system() == "Linux" and shutil.which("getent"), "needs getent")
+    def test_refuses_review_ids_the_host_uses(self):
+        uid = taken_id((p.pw_uid for p in pwd.getpwall()), {0, 1000, os.getuid()})
+        gid = taken_id((g.gr_gid for g in grp.getgrall()), {0, 1000, os.getgid()})
+        if uid is None or gid is None:
+            self.skipTest("the host has no spare user or group to collide with")
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = InstalledLayout(tmp)
+            out = layout.run("--uid", "1000", "--gid", "1000", "--review-uid", str(uid))
+            self.assertNotEqual(out.returncode, 0)
+            self.assertRegex(out.stderr, rf"uid {uid} .*host")
+            out = layout.run("--uid", "1000", "--gid", "1000", "--review-gid", str(gid))
+            self.assertNotEqual(out.returncode, 0)
+            self.assertRegex(out.stderr, rf"gid {gid} .*host")
+
+    def test_refuses_a_missing_review_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = InstalledLayout(tmp)
+            (layout.tmp / "image/review/sudoers").unlink()
+            out = layout.run("--uid", "1000", "--gid", "1000")
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("review/sudoers is missing", out.stderr)
+
+
+class ReviewLayerTest(unittest.TestCase):
+    def setUp(self):
+        text = DOCKERFILE.read_text()
+        self.text = text
+        self.layer = text[text.index("ARG AIO_REVIEW_UID"):text.index("COPY dist/")]
+
+    def test_layer_sits_between_the_cli_and_engine_layers(self):
+        # The engine layer changes with every release, so the review layer
+        # comes before it; it comes after every package install, so its
+        # setuid sweep sees every program.
+        order = [self.text.index(s) for s in ("ARG CACHEBUST=", "ARG AIO_REVIEW_UID", "COPY dist/")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("apt-get install", self.text[self.text.index("ARG AIO_REVIEW_UID"):])
+
+    def test_creates_a_locked_user_that_cant_log_in(self):
+        self.assertIn('groupadd -g "${AIO_REVIEW_GID}" aio-review', self.layer)
+        # -l keeps a high uid from making huge sparse lastlog and faillog files.
+        self.assertRegex(self.layer, r'useradd -l -u "\$\{AIO_REVIEW_UID\}" -g aio-review')
+        self.assertIn("-s /usr/sbin/nologin", self.layer)
+        self.assertIn("usermod -p '!' aio-review", self.layer)
+        self.assertNotRegex(self.layer, r"usermod [^\n]*-a?G [^\n]*aio-review")
+
+    def test_prime_joins_the_trusted_group(self):
+        self.assertIn("groupadd -r aio-trusted", self.layer)
+        self.assertIn('usermod -aG aio-trusted "${USER_NAME}"', self.layer)
+
+    def test_pins_sudo_ws(self):
+        self.assertIn("update-alternatives --set sudo /usr/bin/sudo.ws", self.layer)
+
+    def test_installs_the_rule_the_launcher_and_the_git_config(self):
+        self.assertIn("visudo -cf /etc/sudoers.d/aio-review", self.layer)
+        self.assertIn("/usr/local/libexec/aio-review-run", self.layer)
+        self.assertIn("/etc/aio-review/gitconfig", self.layer)
+        self.assertIn("/var/lib/aio-review", self.layer)
+
+    def test_strips_world_execute_from_setuid_programs(self):
+        self.assertIn("-perm -4000", self.layer)
+        self.assertIn("chgrp aio-trusted", self.layer)
+
+    def test_runs_the_check_script_last(self):
+        check = self.layer.rindex("check-review-user.sh")
+        self.assertGreater(check, self.layer.index("update-alternatives"))
+        self.assertGreater(check, self.layer.index("-perm -4000"))
+        self.assertIn('"${USER_NAME}" "${AIO_REVIEW_UID}" "${AIO_REVIEW_GID}"', self.layer[check:])
+
+    def test_review_files_reach_every_build_context(self):
+        ignore = (ROOT / "image/.dockerignore").read_text().splitlines()
+        deb = (ROOT / "scripts/build-deb.sh").read_text()
+        stage = (ROOT / "scripts/stage-runtime.mjs").read_text()
+        for name in REVIEW_FILES:
+            with self.subTest(name):
+                self.assertTrue((REVIEW / name).is_file())
+                self.assertIn(f"!review/{name}", ignore)
+                self.assertIn(f"image/review/{name}", deb)
+        self.assertIn('copyDir(path.join(ROOT, "image", "review"), path.join(image, "review"))', stage)
+
+
+class SudoRuleTest(unittest.TestCase):
+    def test_rule_is_the_planned_one(self):
+        self.assertEqual(rule_lines(render_sudoers("USER_NAME")), SUDOERS_LINES)
+
+    def test_only_passwordless_rule_targets_the_review_user_and_one_program(self):
+        rules = [line for line in rule_lines(render_sudoers("prime")) if "NOPASSWD" in line]
+        self.assertEqual(len(rules), 1)
+        target, command = re.fullmatch(r"prime ALL=\(([^)]*)\) NOPASSWD: (.*)", rules[0]).groups()
+        self.assertEqual(target, "aio-review:aio-review")
+        self.assertEqual(command, "/usr/local/libexec/aio-review-run")
+
+    def test_visudo_accepts_the_rule(self):
+        visudo = shutil.which("visudo") or (
+            "/usr/sbin/visudo" if os.access("/usr/sbin/visudo", os.X_OK) else None
+        )
+        if visudo is None:
+            self.skipTest("visudo is missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            rule = pathlib.Path(tmp) / "aio-review"
+            rule.write_text(render_sudoers("prime"))
+            rule.chmod(0o440)
+            result = subprocess.run([visudo, "-cf", str(rule)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_dockerfile_has_no_other_passwordless_rule(self):
+        text = DOCKERFILE.read_text()
+        self.assertNotIn("NOPASSWD", text)
+
+
+class GitConfigTest(unittest.TestCase):
+    def test_trusts_every_checkout_and_runs_no_hooks(self):
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("git is missing")
+        config = str(REVIEW / "gitconfig")
+
+        def get(key):
+            return subprocess.run(
+                [git, "config", "--file", config, "--get-all", key],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+        self.assertEqual(get("safe.directory"), "*")
+        self.assertEqual(get("core.hooksPath"), "/dev/null")
+        self.assertEqual(get("protocol.file.allow"), "always")
+
+
+class LauncherTest(unittest.TestCase):
+    def launcher(self, tmp, main):
+        text = (REVIEW / "aio-review-run").read_text()
+        self.assertIn(LAUNCHER_MAIN, text)
+        path = pathlib.Path(tmp) / "aio-review-run"
+        path.write_text(text.replace(LAUNCHER_MAIN, str(main)))
+        path.chmod(0o755)
+        return path
+
+    def test_is_a_posix_shell_script(self):
+        self.assertTrue((REVIEW / "aio-review-run").read_text().startswith("#!/bin/sh\n"))
+        self.assertTrue(os.access(REVIEW / "aio-review-run", os.X_OK))
+
+    def test_refuses_to_run_until_the_engine_provides_its_main(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = self.launcher(tmp, pathlib.Path(tmp) / "missing.js")
+            result = subprocess.run([str(launcher), "probe"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 69)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("has no review launcher", result.stderr)
+
+    @unittest.skipUnless(
+        os.access("/usr/bin/node", os.X_OK) and os.access("/usr/bin/setpriv", os.X_OK),
+        "needs /usr/bin/node and /usr/bin/setpriv",
+    )
+    def test_runs_the_engine_main_with_its_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = pathlib.Path(tmp) / "main.js"
+            main.write_text("console.log(JSON.stringify(process.argv.slice(2)));\nprocess.exit(7);\n")
+            launcher = self.launcher(tmp, main)
+            result = subprocess.run(
+                [str(launcher), "kill", "CALL 1"], capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(result.stdout.strip(), '["kill","CALL 1"]')
+
+
+class CheckScriptTest(unittest.TestCase):
+    def test_checks_what_the_plan_requires(self):
+        text = (REVIEW / "check-review-user.sh").read_text()
+        for needle in (
+            "/usr/sbin/nologin",
+            "/usr/bin/sudo.ws",
+            "aio-trusted",
+            "/etc/sudoers.d/aio-review",
+            "/usr/local/libexec/aio-review-run",
+            "/etc/aio-review/gitconfig",
+            "/var/lib/aio-review/home",
+            "-perm -4000",
+            "sudo -n -u aio-review",
+        ):
+            self.assertIn(needle, text)
+        for program in ("su", "chsh", "chfn", "passwd", "gpasswd", "mount", "umount", "sudo.ws"):
+            self.assertRegex(text, rf"\b{re.escape(program)}\b")
+
+    def test_is_executable(self):
+        self.assertTrue(os.access(REVIEW / "check-review-user.sh", os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()

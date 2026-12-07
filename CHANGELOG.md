@@ -6,6 +6,19 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The image has a review user, `aio-review` (uid and gid 64900), for the
+  review isolation work. It has a locked password, the `nologin` shell, no
+  `sudo` rule, and a writable area at `/var/lib/aio-review`. The container
+  user can run one root-owned launcher, `/usr/local/libexec/aio-review-run`,
+  as the review user without a password; no other `sudo` use changes. Until
+  the engine provides the launcher's code, the launcher exits with status
+  69. `scripts/build-image.sh` takes `--review-uid` and `--review-gid` and
+  refuses ids that a host user or group has, that are 0, or that the image
+  user has. The image also installs `/etc/aio-review/gitconfig` for the
+  review user's git commands.
+
 ### Changed
 
 - The engine makes every temporary path in a folder of its own, `aio-UID`
@@ -18,6 +31,13 @@ section's heading must have the form `## [X.Y.Z]`.
   other users can't write, and refuses to start otherwise. Another user in
   the container can no longer plant a link or a folder at a name the
   engine is about to use. This prepares review isolation.
+- The image pins `sudo` to `sudo.ws`. Every setuid program that any user
+  could run, such as `su`, `sudo.ws`, `passwd`, `mount`, and `umount`, is
+  `root:aio-trusted` with mode `4750`, and the container user joins the
+  `aio-trusted` group, so the container user runs them as before and the
+  review user can run none of them. The image build checks the review
+  user, the file modes, the sudo rule, and what `sudo` allows each user,
+  and fails when a check fails.
 
 ## [3.19.1] - 2026-12-07
 

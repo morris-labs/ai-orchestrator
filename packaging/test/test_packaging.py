@@ -48,6 +48,8 @@ SHELL_SCRIPTS = [
     ROOT / "image/keeper/keeper.sh",
     ROOT / "image/keeper/start-session.sh",
     ROOT / "image/keeper/test-keeper.sh",
+    ROOT / "image/review/aio-review-run",
+    ROOT / "image/review/check-review-user.sh",
 ]
 
 
@@ -644,6 +646,7 @@ class ImageTest(unittest.TestCase):
             (tmp / "image/dist").mkdir()
             shutil.copy(DOCKERFILE, tmp / "image")
             shutil.copy(VERSIONS, tmp / "image")
+            shutil.copytree(ROOT / "image/review", tmp / "image/review")
             for name in ("keeper.sh", "start-session.sh"):
                 (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
             version = read_versions()["AIO_ENGINE_VERSION"]
@@ -931,6 +934,7 @@ class ScriptsTest(unittest.TestCase):
         (tmp / "image/dist").mkdir()
         shutil.copy(DOCKERFILE, tmp / "image")
         shutil.copy(VERSIONS, tmp / "image")
+        shutil.copytree(ROOT / "image/review", tmp / "image/review")
         for name in ("keeper.sh", "start-session.sh"):
             (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
         version = read_versions()["AIO_ENGINE_VERSION"]
