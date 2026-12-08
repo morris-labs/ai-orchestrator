@@ -10,9 +10,20 @@ import { isAllowedEnvName, type CallRequest } from "./request.js";
 const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /**
+ * The image's Playwright browsers and the folder that holds the `playwright`
+ * package, both root-owned and readable by all (see the Playwright layer in
+ * `image/Dockerfile`). With `NODE_PATH`, a script's `require("playwright")`
+ * finds the package without an install.
+ */
+export const PLAYWRIGHT_BROWSERS_PATH = "/opt/ms-playwright";
+export const PLAYWRIGHT_NODE_PATH = "/opt/playwright/node_modules";
+
+/**
  * The variables every process gets: the review user's own home, the
  * caller's nvm and SDKMAN `current` folders on `PATH` (the image's
- * toolchains, readable by all), and the review user's git configuration.
+ * toolchains, readable by all), the review user's git configuration, and
+ * the image's Playwright browsers and package. A request can't replace any
+ * of them.
  */
 export function buildBaseEnv(paths: ReviewPaths, caller: Caller): Record<string, string> {
   const nvm = join(caller.home, ".nvm");
@@ -28,6 +39,8 @@ export function buildBaseEnv(paths: ReviewPaths, caller: Caller): Record<string,
     SDKMAN_DIR: sdkman,
     GIT_CONFIG_GLOBAL: paths.gitConfig,
     GIT_TERMINAL_PROMPT: "0",
+    PLAYWRIGHT_BROWSERS_PATH,
+    NODE_PATH: PLAYWRIGHT_NODE_PATH,
   };
 }
 

@@ -282,7 +282,12 @@ describe("call", () => {
       CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "3",
     });
     expect(vars.TMPDIR).toMatch(new RegExp(`^${l.root}/tmp/01JF`));
-    for (const name of Object.keys(vars)) expect(name).not.toMatch(/^(SUDO_|AIO_|VITEST|NODE_)/);
+    // NODE_PATH is the launcher's own fixed value, the image's root-owned
+    // Playwright folder; no other NODE_ variable, such as NODE_OPTIONS, passes.
+    expect(vars.NODE_PATH).toBe("/opt/playwright/node_modules");
+    for (const name of Object.keys(vars)) {
+      if (name !== "NODE_PATH") expect(name).not.toMatch(/^(SUDO_|AIO_|VITEST|NODE_)/);
+    }
   });
 
   it("starts the program with umask 022, the process limit, no core files, in the cwd", async (ctx) => {

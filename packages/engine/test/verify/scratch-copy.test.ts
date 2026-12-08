@@ -87,6 +87,64 @@ describe("copyScratchBack", () => {
     expect(outside.refused[0]?.reason).toMatch(/outside/);
   });
 
+  it("keeps the script when an installed node_modules would fill the limits", async () => {
+    // A disprover may install a tool into its scratch folder. The installed
+    // files must not crowd the script and its output out of the record.
+    const v = volume();
+    writeFileSync(join(v.scratch, "zz-repro.js"), "process.exit(1);\n");
+    writeFileSync(join(v.scratch, "zz-output.txt"), "reproduced\n");
+    const pkg = join(v.scratch, "node_modules", "playwright-extra");
+    mkdirSync(pkg, { recursive: true });
+    for (let i = 0; i < 300; i++) writeFileSync(join(pkg, `f${i}.js`), "x".repeat(64 * 1024));
+    const report = await copyScratchBack(v.scratch, v.record, { root: v.root, uid });
+    expect(report.copied).toEqual(["zz-output.txt", "zz-repro.js"]);
+    expect(readFileSync(join(v.record, "zz-repro.js"), "utf8")).toBe("process.exit(1);\n");
+    expect(existsSync(join(v.record, "node_modules"))).toBe(false);
+    expect(report.refused).toEqual([
+      { path: "node_modules", reason: expect.stringMatching(/dependency or cache folder/) },
+    ]);
+  });
+
+  it("reports each dependency and cache folder it skips, at any depth", async () => {
+    const v = volume();
+    writeFileSync(join(v.scratch, "repro.py"), "print(1)\n");
+    for (const dir of [
+      ".venv/lib/python3.14/site-packages",
+      "__pycache__",
+      ".cache/pip",
+      ".npm/_cacache",
+      "tools/node_modules/x",
+      "py/lib/site-packages/y",
+    ]) {
+      mkdirSync(join(v.scratch, dir), { recursive: true });
+      writeFileSync(join(v.scratch, dir, "file"), "data\n");
+    }
+    writeFileSync(join(v.scratch, "tools", "run.sh"), "exit 1\n");
+    writeFileSync(join(v.scratch, "py", "lib", "keep.txt"), "kept\n");
+    const report = await copyScratchBack(v.scratch, v.record, { root: v.root, uid });
+    expect([...report.copied].sort()).toEqual(["py/lib/keep.txt", "repro.py", "tools/run.sh"]);
+    expect(report.refused.map((r) => r.path).sort()).toEqual(
+      [".cache", ".npm", ".venv", "__pycache__", "py/lib/site-packages", "tools/node_modules"].sort(),
+    );
+    for (const r of report.refused) expect(r.reason).toMatch(/dependency or cache folder/);
+  });
+
+  it("copies the top-level files before any subfolder", async () => {
+    // A subfolder that fills the file limit can't push out the script.
+    const v = volume();
+    mkdirSync(join(v.scratch, "a-out"));
+    for (let i = 0; i < 5; i++) writeFileSync(join(v.scratch, "a-out", `${i}.txt`), "x\n");
+    writeFileSync(join(v.scratch, "z-repro.sh"), "exit 1\n");
+    const report = await copyScratchBack(v.scratch, v.record, {
+      root: v.root,
+      uid,
+      maxFiles: 3,
+    });
+    expect(report.copied[0]).toBe("z-repro.sh");
+    expect(report.copied).toHaveLength(3);
+    expect(report.refused.map((r) => r.path)).toEqual(["a-out/2.txt", "a-out/3.txt", "a-out/4.txt"]);
+  });
+
   it("reports nothing to copy for a missing scratch folder", async () => {
     const v = volume();
     const report = await copyScratchBack(join(v.scratch, "..", "F-0404"), v.record, {

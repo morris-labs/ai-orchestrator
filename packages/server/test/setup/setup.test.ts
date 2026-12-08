@@ -293,6 +293,8 @@ describe("SetupService image builds and fixes", () => {
     for (const name of ["aio-review-run", "check-review-user.sh", "gitconfig", "sudoers"]) {
       await writeFile(join(img, "review", name), "");
     }
+    await mkdir(join(img, "browsers"), { recursive: true });
+    await writeFile(join(img, "browsers", "check-browsers.cjs"), "");
     const engine = /^AIO_ENGINE_VERSION=(.+)$/m.exec(versions)?.[1];
     await writeFile(join(img, "dist", `aio-engine-${engine}.tgz`), "");
 

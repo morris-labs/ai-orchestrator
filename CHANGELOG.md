@@ -6,6 +6,47 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The image has Playwright, pinned as `PLAYWRIGHT_VERSION` in
+  `image/versions.env`, with headless Chromium and Firefox and the system
+  libraries and fonts they need, in root-owned folders that every user can
+  read: the package in `/opt/playwright` and the browsers in
+  `/opt/ms-playwright`. `PLAYWRIGHT_BROWSERS_PATH` and `NODE_PATH` point
+  every process at them, including review-user calls, so a script can
+  `require("playwright")` without an install. `/usr/local/bin/playwright`
+  runs the CLI, and `/usr/local/bin/chromium` is Playwright's full Chromium,
+  for tools such as Puppeteer. The layer adds about 1.2 GB to the image.
+  `scripts/bump-versions.sh` refreshes the pin.
+- The image build launches Chromium and Firefox through Playwright as the
+  container user, and Chromium as the review user through the review
+  launcher, and fails when a browser doesn't start.
+- The image build checks that the review user can install tools into its
+  own home with `npm install`, `npx`, `pnpm`, and `pip install --user` over
+  the network, and that it can't write the image's shared tools.
+- Disprover prompts say that a script can use the headless browser, that
+  the disprover may install other tools into its home or scratch directory
+  with `npm`, `npx`, or `pip install --user`, and that when its shell
+  refuses a package manager, it can install from inside its script.
+- CI builds the image on pull requests and pushes to `main`, with the GitHub
+  Actions build cache, so the image's build-time checks run before a
+  release. `scripts/build-image.sh` takes `--cache-from` and `--cache-to`,
+  which it passes to `docker build`.
+
+### Fixed
+
+- `pip install --user` works in the image. Ubuntu marks its Python as
+  externally managed, so pip refused every install outside a virtual
+  environment; `/etc/pip.conf` now allows installs into each user's
+  `~/.local`. The image also has `python3-venv`, so `python3 -m venv` works.
+- The run record keeps a review-user disprover's reproduction script and its
+  output when the scratch folder also holds installed packages. The copy
+  into the record has file and size limits, and a `node_modules` folder could
+  fill them first. It now leaves out dependency and cache folders, such as
+  `node_modules`, `.venv`, `__pycache__`, `site-packages`, `.cache`, and
+  `.npm`, at any depth and names each in its report, and it copies a folder's
+  own files before its subfolders.
+
 ## [3.25.4] - 2026-12-08
 
 ## [3.25.3] - 2026-12-08

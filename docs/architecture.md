@@ -312,6 +312,21 @@ The image, `aio-agent` by default, is built on the host from
   pinned in `image/versions.env`, because Node.js 25 and later ship none.
   The box user owns the nvm directory, so a project's `corepack enable`
   works without root.
+- Playwright at the version pinned in `image/versions.env`, with headless
+  Chromium and Firefox and the system libraries and fonts they need. The
+  package is in `/opt/playwright` and the browsers in `/opt/ms-playwright`,
+  both root-owned and readable by every user. `PLAYWRIGHT_BROWSERS_PATH`
+  and `NODE_PATH` point every process at them, so a script can
+  `require("playwright")` without an install. `/usr/local/bin/playwright`
+  runs the CLI, and `/usr/local/bin/chromium` links to the full Chromium,
+  for Puppeteer (`PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium`) and
+  other tools that take a Chrome binary; it needs `--no-sandbox`. A project
+  that pins another Playwright version installs that version's browsers
+  with its own `PLAYWRIGHT_BROWSERS_PATH`. WebKit isn't installed: its
+  system libraries alone add about 400 MB.
+- `/etc/pip.conf` allows `pip install --user`, which Ubuntu's externally
+  managed Python otherwise refuses, and `python3-venv` gives
+  `python3 -m venv`, so every user can add Python tools without root.
 - The Claude Code, Codex, and GitHub Copilot CLIs at the versions pinned in
   `image/versions.env`, with their versions in `/etc/claude-code-version`,
   `/etc/codex-version`, and `/etc/copilot-version`.
@@ -570,7 +585,9 @@ The launcher protects the call as follows:
   look like a credential. Unknown fields are refused.
 - It builds the environment from nothing: the review user's `HOME`, a fixed
   `PATH`, a `TMPDIR` for the call, `GIT_CONFIG_GLOBAL=/etc/aio-review/gitconfig`,
-  and `CLAUDE_CONFIG_DIR` or `CODEX_HOME` on the volume.
+  the image's Playwright folders in `PLAYWRIGHT_BROWSERS_PATH` and
+  `NODE_PATH`, and `CLAUDE_CONFIG_DIR` or `CODEX_HOME` on the volume. A
+  request can't replace any of them.
 - It sets `umask` 022, starts the program in a new session, and starts it
   under `prlimit` with the request's `RLIMIT_NPROC` and `RLIMIT_CORE=0`, and
   under `setpriv --pdeathsig KILL`. It relays `SIGTERM`, `SIGINT`, and
@@ -598,8 +615,13 @@ The image build checks that `/usr/bin/prlimit`, `/usr/bin/setpriv`, and
 `/usr/bin/node` are executable. It runs `probe` through the sudo rule as
 the container user, and fails unless it reports the engine it installed.
 It then runs one `command` call of `/bin/cat` through the launcher, and
-fails unless the input comes back unchanged and the call leaves nothing in
-`/var/lib/aio-review`. These checks need a
+one that launches headless Chromium through Playwright, and fails unless
+the input comes back unchanged, the browser reads a page's title, and the
+calls leave nothing in `/var/lib/aio-review`. Before that, the review
+layer's check script installs a package with `npm`, `npx`, `pnpm`, and
+`pip install --user` as the review user, which needs the network, checks
+that the review user can't write the image's shared tools, and empties
+the review user's home again. These checks need a
 built image and an installed package. Replace `CONTAINER` with the
 project's container name:
 

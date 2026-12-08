@@ -74,7 +74,7 @@ for app in boxes review; do
   [[ -f "$ROOT/apps/$app/package.json" ]] || die "apps/$app is missing"
 done
 for f in keeper/keeper.sh keeper/start-session.sh review/aio-review-run review/check-review-user.sh \
-  review/gitconfig review/sudoers; do
+  review/gitconfig review/sudoers browsers/check-browsers.cjs; do
   [[ -f "$ROOT/image/$f" ]] || die "image/$f is missing"
 done
 
@@ -150,11 +150,12 @@ install -m 0644 "$ROOT/packaging/ufw/aio-hub-gui" "$R/etc/ufw/applications.d/"
 log "Staging the image build context"
 "$SCRIPT_DIR/build-image.sh" --pack-only
 IMG="$R/usr/share/ai-orchestrator/image"
-mkdir -p "$IMG/keeper" "$IMG/review" "$IMG/dist"
+mkdir -p "$IMG/keeper" "$IMG/review" "$IMG/browsers" "$IMG/dist"
 install -m 0644 "$ROOT/image/Dockerfile" "$ROOT/image/versions.env" "$ROOT/image/.dockerignore" "$IMG/"
 install -m 0755 "$ROOT/image/keeper/keeper.sh" "$ROOT/image/keeper/start-session.sh" "$IMG/keeper/"
 install -m 0755 "$ROOT/image/review/aio-review-run" "$ROOT/image/review/check-review-user.sh" "$IMG/review/"
 install -m 0644 "$ROOT/image/review/gitconfig" "$ROOT/image/review/sudoers" "$IMG/review/"
+install -m 0644 "$ROOT/image/browsers/check-browsers.cjs" "$IMG/browsers/"
 install -m 0644 "$ROOT"/image/dist/*.tgz "$ROOT/image/dist/engine-identity" "$IMG/dist/"
 mkdir -p "$R/usr/share/ai-orchestrator/scripts/lib"
 install -m 0755 "$SCRIPT_DIR/build-image.sh" "$SCRIPT_DIR/install-server-unit.sh" "$R/usr/share/ai-orchestrator/scripts/"

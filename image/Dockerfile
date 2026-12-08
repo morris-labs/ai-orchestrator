@@ -56,12 +56,18 @@ RUN echo "packages cache key: ${CACHEBUST_PACKAGES}" && \
     build-essential cmake ninja-build clang gdb valgrind pkg-config \
     # Java and Maven
     openjdk-21-jdk maven \
-    # Python
-    python3 python3-pip \
+    # Python, with venv for `python3 -m venv`
+    python3 python3-pip python3-venv \
     # libfaketime gives a process a moved clock, which measurement suites
     # use to move a server's clock
     libfaketime \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* && \
+    # Ubuntu marks its Python as externally managed (PEP 668), and pip then
+    # refuses every install outside a virtual environment, even
+    # `pip install --user`. Allow them, so the container user and the review
+    # user can each add a Python tool to their own ~/.local without root.
+    # Only root can write the system site-packages.
+    printf '%s\n' '[install]' 'break-system-packages = true' > /etc/pip.conf
 
 # Ubuntu 24.04 and later base images ship a uid and gid 1000 "ubuntu" user.
 # Rename it to match the host user's name, then give it the host user's uid
@@ -154,6 +160,72 @@ RUN test -n "${COREPACK_VERSION}" || { echo "COREPACK_VERSION is not set; build 
     { test "$(corepack --version)" = "${COREPACK_VERSION}" || \
       { echo "the corepack in ${bin} isn't ${COREPACK_VERSION}" >&2; exit 1; }; }
 
+# Playwright, pinned (PLAYWRIGHT_VERSION), with its headless Chromium and
+# Firefox and the system libraries and fonts they need, so an agent can
+# drive a browser without an install. Non-root users can't install the
+# system libraries themselves. WebKit is left out: its libraries add about
+# 400 MB, on top of its own 250 MB.
+#
+# Root installs the package into /opt/playwright and the browsers into
+# /opt/ms-playwright, both root-owned and readable by every user, so the
+# container user and the review user share them and neither can change
+# them. PLAYWRIGHT_BROWSERS_PATH points every Playwright at the browsers,
+# and NODE_PATH lets a script `require("playwright")` without an install;
+# the review launcher sets both for review calls too
+# (packages/engine/src/review-run/environment.ts). A project that pins
+# another Playwright version needs that version's browsers: it can install
+# them with its own PLAYWRIGHT_BROWSERS_PATH, such as a folder in its home.
+#
+# /usr/local/bin/playwright runs the pinned CLI, and /usr/local/bin/chromium
+# links to Playwright's full Chromium, for Puppeteer
+# (PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium) and other tools that
+# take a Chrome binary. Without a user namespace, Chromium runs only with
+# --no-sandbox, which Playwright passes by itself.
+#
+# The layer comes after the toolchains, which rarely change, and before the
+# agent CLIs, which change most often. Like the CLI layer, it runs npm with
+# PATH reset to system directories, so the system Node.js 22 installs it.
+# It ends by launching both browsers through Playwright, and Chromium
+# directly, as the container user; the engine layer does the same for the
+# review user through the review launcher.
+USER root
+ARG PLAYWRIGHT_VERSION
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+ENV NODE_PATH=/opt/playwright/node_modules
+# BuildKit gives the folder that COPY creates the same --chmod mode as the
+# file, so the RUN sets the folder back to 0755: without the execute bit, no
+# other user can reach the check script.
+COPY --chmod=0644 browsers/check-browsers.cjs /usr/local/lib/ai-orchestrator/
+RUN test -n "${PLAYWRIGHT_VERSION}" || { echo "PLAYWRIGHT_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
+    chmod 0755 /usr/local/lib/ai-orchestrator && \
+    image_path="${PATH}" && \
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive && \
+    mkdir -p /opt/playwright && \
+    /usr/bin/npm install --prefix /opt/playwright --no-audit --no-fund --no-update-notifier \
+      "playwright@${PLAYWRIGHT_VERSION}" && \
+    version="$(/usr/bin/node -p "require('/opt/playwright/node_modules/playwright/package.json').version")" && \
+    { test "${version}" = "${PLAYWRIGHT_VERSION}" || \
+      { echo "npm installed playwright ${version}, not ${PLAYWRIGHT_VERSION}" >&2; exit 1; }; } && \
+    /opt/playwright/node_modules/.bin/playwright install --with-deps chromium firefox && \
+    rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache && \
+    chmod -R a+rX,go-w /opt/playwright /opt/ms-playwright && \
+    printf '%s\n' "${version}" > /etc/playwright-version && \
+    chromium="$(/usr/bin/node -p "require('/opt/playwright/node_modules/playwright').chromium.executablePath()")" && \
+    { test -x "${chromium}" || { echo "Playwright's Chromium isn't at ${chromium}" >&2; exit 1; }; } && \
+    ln -s "${chromium}" /usr/local/bin/chromium && \
+    ln -s /opt/playwright/node_modules/.bin/playwright /usr/local/bin/playwright && \
+    check_home="$(mktemp -d)" && \
+    chown "${USER_NAME}:" "${check_home}" && \
+    runuser -u "${USER_NAME}" -- env HOME="${check_home}" TMPDIR="${check_home}" PATH="${image_path}" \
+      node /usr/local/lib/ai-orchestrator/check-browsers.cjs chromium firefox && \
+    { dom="$(runuser -u "${USER_NAME}" -- env HOME="${check_home}" TMPDIR="${check_home}" PATH="${image_path}" \
+        chromium --headless --no-sandbox --disable-gpu --user-data-dir="${check_home}/chromium" \
+        --dump-dom 'data:text/html,<title>aio-browser-check</title>' 2>&1)" || \
+      { echo "chromium --dump-dom failed: ${dom}" >&2; exit 1; }; } && \
+    { [[ "${dom}" == *'<title>aio-browser-check</title>'* ]] || \
+      { echo "chromium --dump-dom printed: ${dom}" >&2; exit 1; }; } && \
+    rm -rf "${check_home}"
+
 # The agent CLIs, pinned in image/versions.env. They sit after the toolchain
 # so a version bump, or --build-arg CACHEBUST=$(date +%s), rebuilds only
 # this layer and the ones after it. /usr/bin/npm is the system npm, not the
@@ -209,7 +281,9 @@ RUN echo "agent CLI cache key: ${CACHEBUST}" && \
 # newer base image could switch the alternative to sudo-rs.
 #
 # image/review/check-review-user.sh checks the result, including what sudo
-# lets each user do, and fails the build when a check fails.
+# lets each user do, and that the review user can install tools with npm,
+# npx, pnpm, and pip into its own home over the network but can't write the
+# image's shared tools. It fails the build when a check fails.
 ARG AIO_REVIEW_UID=64900
 ARG AIO_REVIEW_GID=64900
 COPY --chmod=0755 review/aio-review-run review/check-review-user.sh /tmp/aio-review/
@@ -266,8 +340,12 @@ RUN [[ "${AIO_REVIEW_UID}" =~ ^[0-9]+$ && "${AIO_REVIEW_GID}" =~ ^[0-9]+$ ]] || 
 # through the review user's sudo rule, which checks the rule, the wrapper,
 # the caller check, and that the launcher reports this engine. Then it runs
 # one real call, `/bin/cat` on a short input, which exercises prlimit,
-# setpriv, the request checks, and the input and output relay, and checks
-# that the call leaves nothing in /var/lib/aio-review.
+# setpriv, the request checks, and the input and output relay. A second
+# call launches headless Chromium through Playwright as the review user,
+# which checks that the launcher's environment reaches the image's
+# browsers. The build then empties the review user's home, where the
+# browser might leave a cache, and checks that the calls leave nothing in
+# /var/lib/aio-review.
 ARG AIO_ENGINE_VERSION
 COPY dist/ /tmp/aio-dist/
 RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
@@ -324,6 +402,11 @@ RUN test -n "${AIO_ENGINE_VERSION}" || { echo "AIO_ENGINE_VERSION is not set; bu
       | runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run call)" && \
     { test "${call_out}" = review-call-ok || \
       { echo "the review launcher's call check printed: ${call_out}" >&2; exit 1; }; } && \
+    browser_out="$(printf '%s\n' '{"v":1,"callId":"01JF0000000000000000000001","kind":"command","argv":["node","/usr/local/lib/ai-orchestrator/check-browsers.cjs","chromium"],"cwd":"/var/lib/aio-review","timeoutMs":180000,"nproc":4096}' \
+      | runuser -u "${USER_NAME}" -- sudo -n -u aio-review /usr/local/libexec/aio-review-run call)" && \
+    { test "${browser_out}" = "chromium ok" || \
+      { echo "the review launcher's browser check printed: ${browser_out}" >&2; exit 1; }; } && \
+    find /var/lib/aio-review/home -mindepth 1 -delete && \
     { test -z "$(find /var/lib/aio-review/calls /var/lib/aio-review/tmp -mindepth 1 -print -quit)" || \
       { echo "the review launcher's call check left files in /var/lib/aio-review:" >&2; \
         ls -laR /var/lib/aio-review/calls /var/lib/aio-review/tmp >&2; exit 1; }; } && \

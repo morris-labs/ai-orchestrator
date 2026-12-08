@@ -2,8 +2,10 @@ name: CI
 
 # Runs on every push and pull request: the workspace checks, then the
 # packaging checks (version agreement, YAML and shell lint, Dockerfile lint,
-# an nfpm dry run, and the keeper script tests). The release workflow calls
-# it too, and builds the .deb only when it passes.
+# an nfpm dry run, and the keeper script tests). On pull requests and pushes
+# to main, it also builds the container image, which runs the image's
+# build-time checks. The release workflow calls it too, and builds the .deb
+# only when it passes.
 on:
   push:
   pull_request:
@@ -109,3 +111,55 @@ jobs:
 
       - name: Run the keeper script tests
         run: image/keeper/test-keeper.sh
+
+  image:
+    name: Build the image
+    # Building the image runs its build-time checks: the review user and its
+    # tool installs, the review launcher's probe and calls, and the headless
+    # browsers. The build takes minutes, so it runs on pull requests and on
+    # pushes to main, not on every branch push. It builds as the runner's
+    # user, with its uid and gid; the review user keeps uid 64900.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm through corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The engine is packed before the cache token is in the environment,
+      # so no package script can read it.
+      - name: Pack the engine
+        run: scripts/build-image.sh --pack-only
+
+      # The image and the build cache take several gigabytes, so remove
+      # preinstalled SDKs that the build doesn't use.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+
+      # Exposes the cache service's URL and token, which docker build's
+      # type=gha cache needs, to the steps that follow.
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+
+      - name: Build the image and run its checks
+        env:
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
+        run: >-
+          scripts/build-image.sh --no-pack --tag aio-agent:ci
+          --cache-from type=gha,scope=aio-agent
+          --cache-to type=gha,mode=max,scope=aio-agent,ignore-error=true

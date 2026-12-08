@@ -22,6 +22,7 @@ class ImageUpgradeTest(unittest.TestCase):
             for name in ['Dockerfile', 'versions.env']:
                 shutil.copy2(ROOT / 'image' / name, image / name)
             shutil.copytree(ROOT / 'image' / 'review', image / 'review')
+            shutil.copytree(ROOT / 'image' / 'browsers', image / 'browsers')
             before = (image / 'versions.env').read_text()
             version = next(line.split('=', 1)[1] for line in before.splitlines() if line.startswith('AIO_ENGINE_VERSION='))
             (image / 'dist' / f'aio-engine-{version}.tgz').touch()

@@ -126,6 +126,17 @@ right values inside the container.
 
    Expect a nonzero exit status, then `writable`.
 
+1. A review call reaches the image's browsers, and the review user can't
+   change them:
+
+   ```bash
+   docker exec CONTAINER sh -c 'echo "{\"v\":1,\"callId\":\"01JF0000000000000000000002\",\"kind\":\"command\",\"argv\":[\"node\",\"/usr/local/lib/ai-orchestrator/check-browsers.cjs\",\"chromium\",\"firefox\"],\"cwd\":\"/var/lib/aio-review\",\"nproc\":4096}" | sudo -n -u aio-review /usr/local/libexec/aio-review-run call'
+   docker exec -u aio-review CONTAINER sh -c 'touch /opt/ms-playwright/x /opt/playwright/x' ; echo "exit $?"
+
+   ```
+
+   Expect `chromium ok` and `firefox ok`, then a nonzero exit status.
+
 1. `sudo` allows the launcher only, and the review user has no `sudo`:
 
    ```bash

@@ -316,6 +316,28 @@ describe("disprover prompts' reproduction scripts", () => {
     }
   });
 
+  it("tell the disprover that a script has a headless browser and can install tools", () => {
+    for (const baseWorktree of [null, "/base"]) {
+      const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
+      for (const prompt of [
+        disproverPrompt({ ...base, finding }),
+        disproverPrompt({ ...base, finding, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding] }),
+      ]) {
+        expect(prompt).toContain('`require("playwright")`');
+        expect(prompt).toMatch(/headless Chromium and Firefox are installed/);
+        // True in both modes: a review-user call's shell allows package
+        // managers, and a container-user call's read-only policy denies
+        // them but allows the script run.
+        expect(prompt).toMatch(/You may install other tools you need into your home or the scratch directory/);
+        expect(prompt).toContain("`npx`");
+        expect(prompt).toContain("`pip install --user`");
+        expect(prompt).toMatch(/If your shell refuses a package manager, install from inside your script/);
+        expect(prompt).not.toMatch(/the shell still denies package managers/);
+      }
+    }
+  });
+
   it("tell the disprover how to run its own script against the checkouts", () => {
     for (const baseWorktree of [null, "/base"]) {
       const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };

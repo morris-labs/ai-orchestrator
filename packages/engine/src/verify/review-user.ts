@@ -396,12 +396,32 @@ function within(dir: string, path: string): boolean {
 }
 
 /**
+ * Folders a scratch copy leaves out at any depth: what a disprover's
+ * installs and caches put in its scratch folder. Their files could fill the
+ * copy's limits before the script and its output.
+ */
+export const SKIPPED_SCRATCH_DIRS: ReadonlySet<string> = new Set([
+  "node_modules",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "site-packages",
+  "dist-packages",
+  ".cache",
+  ".npm",
+  ".pnpm-store",
+  ".pytest_cache",
+]);
+
+/**
  * Copies the regular files of `scratch`, a review user's scratch folder,
  * into `dest`, a folder of the run record that the engine owns. Never
- * follows a link: links, FIFOs, devices, files of another owner, and files
- * past the limits are left out and named in the report. The copies are
- * written mode 0644, never executable. Never rejects for what it finds in
- * `scratch`; a failed write into `dest` rejects.
+ * follows a link: links, FIFOs, devices, files of another owner, files past
+ * the limits, and dependency and cache folders (`SKIPPED_SCRATCH_DIRS`) are
+ * left out and named in the report. Each folder's own files go before its
+ * subfolders. The copies are written mode 0644, never executable. Never
+ * rejects for what it finds in `scratch`; a failed write into `dest`
+ * rejects.
  */
 export async function copyScratchBack(
   scratch: string,
@@ -464,11 +484,20 @@ export async function copyScratchBack(
       refuse(rel, (error as Error).message);
       return;
     }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    // A folder's own files come before its subfolders, so the script and
+    // its output at the top of the scratch folder fit within the limits
+    // whatever a subfolder holds.
+    const ordered = entries.sort(
+      (a, b) =>
+        Number(a.isDirectory()) - Number(b.isDirectory()) || a.name.localeCompare(b.name),
+    );
+    for (const entry of ordered) {
       const path = join(dir, entry.name);
       const name = relative(scratch, path);
       if (entry.isSymbolicLink()) {
         refuse(name, "A symbolic link.");
+      } else if (entry.isDirectory() && SKIPPED_SCRATCH_DIRS.has(entry.name)) {
+        refuse(name, "A dependency or cache folder; the record keeps scripts and their output.");
       } else if (entry.isDirectory()) {
         if (depth >= maxDepth) refuse(name, `Deeper than ${maxDepth} folders.`);
         else await walk(path, depth + 1);

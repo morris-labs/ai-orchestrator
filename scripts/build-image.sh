@@ -120,6 +120,11 @@ Options:
   --update-packages      Rebuild every layer after the base image
                          (--build-arg CACHEBUST_PACKAGES=<now>).
   --no-cache             Pass --no-cache --pull to docker build.
+  --cache-from SPEC      Pass --cache-from SPEC to docker build, such as
+                         type=gha in GitHub Actions. Needs a buildx builder
+                         that supports the cache type.
+  --cache-to SPEC        Pass --cache-to SPEC to docker build, such as
+                         type=gha,mode=max.
   --no-pack              Use the tarball already in image/dist/.
   --pack-only            Pack the engine into image/dist/ and stop.
   --print                Print the docker build command instead of running it.
@@ -157,6 +162,9 @@ while (($#)); do
     --update-cli) UPDATE_CLI=1; BUILD_ARGS+=(--build-arg "CACHEBUST=$(date +%s)") ;;
     --update-packages) BUILD_ARGS+=(--build-arg "CACHEBUST_PACKAGES=$(date +%s)") ;;
     --no-cache) BUILD_ARGS+=(--no-cache --pull) ;;
+    --cache-from | --cache-to)
+      [[ -n "${2:-}" ]] || die "$1 needs a value"
+      FORWARD_ARGS+=("$2"); BUILD_ARGS+=("$1" "$2"); shift ;;
     --no-pack) PACK=no ;;
     --pack-only) PACK_ONLY=1 ;;
     --print) PRINT=1 ;;
@@ -328,7 +336,7 @@ fi
   die "$ENGINE_TARBALL is missing. Its version must match AIO_ENGINE_VERSION in $VERSIONS; run scripts/set-version.sh to align them."
 ((PACK_ONLY)) && { log "Packed $ENGINE_TARBALL"; exit 0; }
 for f in keeper/keeper.sh keeper/start-session.sh review/aio-review-run review/check-review-user.sh \
-  review/gitconfig review/sudoers; do
+  review/gitconfig review/sudoers browsers/check-browsers.cjs; do
   [[ -f "$IMAGE_DIR/$f" ]] || die "$IMAGE_DIR/$f is missing"
 done
 

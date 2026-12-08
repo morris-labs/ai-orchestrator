@@ -32,6 +32,8 @@ const BASE = {
   SDKMAN_DIR: "/home/prime/.sdkman",
   GIT_CONFIG_GLOBAL: "/etc/aio-review/gitconfig",
   GIT_TERMINAL_PROMPT: "0",
+  PLAYWRIGHT_BROWSERS_PATH: "/opt/ms-playwright",
+  NODE_PATH: "/opt/playwright/node_modules",
 };
 
 function request(extra: Partial<CallRequest>): CallRequest {
@@ -51,7 +53,7 @@ function request(extra: Partial<CallRequest>): CallRequest {
 }
 
 describe("buildBaseEnv", () => {
-  it("names the review user's home, the caller's toolchains, and the review git config", () => {
+  it("names the review user's home, the caller's toolchains, the image's Playwright, and the review git config", () => {
     expect(buildBaseEnv(paths, caller)).toEqual(BASE);
   });
 });
@@ -121,5 +123,18 @@ describe("buildCallEnv", () => {
     expect(env.HOME).toBe(BASE.HOME);
     expect(env.PATH).toBe(BASE.PATH);
     expect(env.LD_PRELOAD).toBeUndefined();
+  });
+
+  it("never lets a request move the image's Playwright browsers or modules", () => {
+    // A call can't point Playwright at browsers or modules it wrote itself.
+    const env = buildCallEnv(
+      request({
+        env: { PLAYWRIGHT_BROWSERS_PATH: "/var/lib/aio-review/tmp/x", NODE_PATH: "/tmp/x" },
+      }),
+      paths,
+      caller,
+    );
+    expect(env.PLAYWRIGHT_BROWSERS_PATH).toBe("/opt/ms-playwright");
+    expect(env.NODE_PATH).toBe("/opt/playwright/node_modules");
   });
 });

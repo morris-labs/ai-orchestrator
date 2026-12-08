@@ -11,7 +11,9 @@
 # It checks the user and its groups, the modes of every file the layer
 # installs, the sudo rule, the setuid hardening, and what sudo lets each
 # user do, with and without a password rule like the one the server's root
-# setup step writes.
+# setup step writes. It then checks that the review user can install tools
+# into its home with npm, npx, pnpm, and pip, which needs the network, and
+# can't write the image's shared tools, and it empties the home again.
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -136,6 +138,58 @@ printf '%s ALL=(ALL:ALL) ALL\nDefaults:%s timestamp_timeout=0\n' "$user" "$user"
 chmod 0440 "$password_rule"
 visudo -cqf "$password_rule" || fail "visudo rejects the test password rule"
 check_sudo "with a password rule"
-rm -f -- "$password_rule" /tmp/aio-review-check.out
+rm -f -- "$password_rule"
+
+# Installing tools. A review agent's script can install what it needs into
+# the review user's home, over the network, without root, and write nothing
+# that the container user or the image shares. `as_review COMMAND...` runs
+# COMMAND as aio-review in an environment like the one the review launcher
+# builds (packages/engine/src/review-run/environment.ts), and prints its
+# exit status.
+user_home="$(getent passwd "$user" | cut -d: -f6)"
+review_home=/var/lib/aio-review/home
+review_path="$user_home/.nvm/current/bin:$user_home/.sdkman/candidates/gradle/current/bin"
+review_path="$review_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+as_review() {
+  status=0
+  runuser -u aio-review -- env -i HOME="$review_home" USER=aio-review LOGNAME=aio-review \
+    SHELL=/bin/bash LANG=C.UTF-8 PATH="$review_path" TMPDIR="$review_home" \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright NODE_PATH=/opt/playwright/node_modules \
+    "$@" < /dev/null > /tmp/aio-review-check.out 2>&1 || status=$?
+  echo "$status"
+}
+
+# Bash's own test, which asks the kernel, as in the setuid checks.
+for path in /opt/ms-playwright /opt/playwright /opt/playwright/node_modules /usr/lib/node_modules \
+  /usr/local/bin /usr/local/lib/ai-orchestrator "$user_home" "$user_home/.nvm/current/bin" \
+  "$user_home/.nvm/current/lib/node_modules"; do
+  [ -e "$path" ] || continue
+  # shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
+  [ "$(as_review bash -c '[ -w "$1" ]' _ "$path")" != 0 ] || fail "aio-review can write $path"
+done
+# shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
+[ "$(as_review bash -c '[ -w "$1" ]' _ "$review_home")" = 0 ] || fail "aio-review can't write $review_home"
+
+[ "$(as_review npm install --prefix "$review_home/check" --no-audit --no-fund --no-update-notifier \
+  is-number@7.0.0)" = 0 ] || fail "npm install failed for aio-review: $(cat /tmp/aio-review-check.out)"
+[ "$(as_review node -e "require('$review_home/check/node_modules/is-number')")" = 0 ] ||
+  fail "aio-review can't load the package npm installed: $(cat /tmp/aio-review-check.out)"
+if [ "$(as_review npx --yes --package=semver@7.6.3 -- semver 1.2.3)" != 0 ] ||
+  ! grep -qx 1.2.3 /tmp/aio-review-check.out; then
+  fail "npx failed for aio-review: $(cat /tmp/aio-review-check.out)"
+fi
+[ "$(as_review pnpm --version)" = 0 ] ||
+  fail "pnpm (through corepack) failed for aio-review: $(cat /tmp/aio-review-check.out)"
+[ "$(as_review python3 -m pip install --user --no-deps --no-warn-script-location six==1.17.0)" = 0 ] ||
+  fail "pip install --user failed for aio-review: $(cat /tmp/aio-review-check.out)"
+[ "$(as_review python3 -c 'import six')" = 0 ] ||
+  fail "aio-review can't import the package pip installed: $(cat /tmp/aio-review-check.out)"
+# The installs went to the review user's own home.
+[ -d "$review_home/.npm" ] || fail "npm didn't cache in $review_home/.npm"
+[ -n "$(find "$review_home/.local/lib" -name six.py -print -quit 2>/dev/null)" ] ||
+  fail "pip didn't install into $review_home/.local"
+# The image ships an empty review home.
+find /var/lib/aio-review/home -mindepth 1 -delete
+rm -f -- /tmp/aio-review-check.out
 
 echo "The review user checks passed."

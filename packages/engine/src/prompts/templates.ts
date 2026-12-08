@@ -362,6 +362,29 @@ const RUN_ALONE_RULE =
   "Run it alone, with no `cd` before it and nothing after it, not even `; echo $?`: any other form is denied. Your shell tool reports the exit status.";
 
 /**
+ * What a disprover can use beyond the checkouts. The image installs
+ * Playwright with headless Chromium and Firefox for every user, and sets
+ * `NODE_PATH` so a script finds the package (see the Playwright layer in
+ * `image/Dockerfile`). Agents may install the tools they lack, and the rule
+ * holds for both users a disprover runs as:
+ *
+ * - As the review user, the call has no permission lists, so its shell runs
+ *   `npm`, `npx`, and `pip` (`ClaudeAdapter`, `mode.isolated`).
+ * - As the container user, the read-only policy denies package managers
+ *   but allows the script run (`disproverShellCommands`), so a script can
+ *   install what it needs. No allow rule can hold an install to the scratch
+ *   directory: Claude Code matches a rule as a command prefix, so a rule for
+ *   `npm install --prefix SCRATCH` also matches the same command with `-g`
+ *   or a second `--prefix` after it.
+ *
+ * The home comes first: the scratch folder belongs to the run record, whose
+ * copy of a review-user scratch folder leaves out dependency and cache
+ * folders (`SKIPPED_SCRATCH_DIRS` in `verify/review-user.ts`).
+ */
+const SCRIPT_TOOLS_RULE =
+  'Playwright and its headless Chromium and Firefox are installed: a `node` script can `require("playwright")` without an install, and `chromium` is on `PATH`. You may install other tools you need into your home or the scratch directory, with `npm install --prefix DIR`, `npx`, or `pip install --user`. If your shell refuses a package manager, install from inside your script instead, which also installs the tool when the engine reruns the script.';
+
+/**
  * How a disprover runs its own script, and the repository's tests when the
  * checkouts have the dependencies. The commands match the shell commands
  * that the disprover's call allows (`disproverShellCommands`).
@@ -379,6 +402,7 @@ export function runScriptRule(input: {
     WRITE_SCRIPT_RULE,
     `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. ${RUN_ALONE_RULE} The script must not write in a checkout; put any temporary file in the scratch directory.`,
     "That form is allowed even after another command is denied. A denied command doesn't stop the script: write it, or return its text in `script.content`, and the engine reruns it. To run Git in another checkout, use `git -C DIR` with that checkout's path, not `cd`.",
+    SCRIPT_TOOLS_RULE,
   ];
   const tests = hasDependencies(input.environment) ? (input.environment?.tests ?? []) : [];
   if (tests.length > 0) {
