@@ -47,6 +47,26 @@ section's heading must have the form `## [X.Y.Z]`.
   `.npm`, at any depth and names each in its report, and it copies a folder's
   own files before its subfolders.
 
+## [3.25.4] - 2026-12-08
+
+## [3.25.3] - 2026-12-08
+
+### Fixed
+
+- The review user's session logs no longer grow without bound. Claude
+  calls as the review user left their logs in
+  `/var/lib/aio-review/claude/ACCOUNT_NAME/projects`, about 1 MB a run, and
+  Codex calls leave rollouts in `/var/lib/aio-review/codex/ACCOUNT_NAME/sessions`.
+  When a run finishes or is cancelled, the engine removes the logs of the
+  calls that ran in the run's checkouts. At startup, it removes those of
+  runs that ended, and of failed runs older than 7 days. A log that
+  belongs to no run of the project, such as a clustering call's or another
+  engine's, goes once it hasn't changed for 7 days. A run that can go on
+  keeps its logs, since a resumed session reads them. The review launcher
+  has a `session-logs` mode that lists the logs, and its `cleanup` mode
+  takes several paths, Claude project folders and session logs and Codex
+  rollouts among them, and refuses every path when one goes through a link.
+
 ## [3.25.2] - 2026-12-07
 
 ### Fixed
