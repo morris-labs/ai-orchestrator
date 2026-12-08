@@ -34,6 +34,13 @@ CALL_CHECK_HEADER = (
     '{"v":1,"callId":"01JF0000000000000000000000","kind":"command","argv":["/bin/cat"],'
     '"cwd":"/var/lib/aio-review","timeoutMs":60000}'
 )
+# The browser check's request: node runs the image's check script, with the
+# process limit that review calls get.
+BROWSER_CHECK_HEADER = (
+    '{"v":1,"callId":"01JF0000000000000000000001","kind":"command",'
+    '"argv":["node","/usr/local/lib/ai-orchestrator/check-browsers.cjs","chromium"],'
+    '"cwd":"/var/lib/aio-review","timeoutMs":180000,"nproc":4096}'
+)
 SUDOERS_LINES = [
     "Defaults!/usr/local/libexec/aio-review-run env_reset, !setenv, !use_pty, !log_output, "
     "closefrom=3, umask=0077, umask_override",
@@ -68,6 +75,7 @@ class InstalledLayout:
         (image / "keeper").mkdir(parents=True)
         (image / "dist").mkdir()
         shutil.copytree(REVIEW, image / "review")
+        shutil.copytree(ROOT / "image/browsers", image / "browsers")
         shutil.copy(DOCKERFILE, image)
         shutil.copy(VERSIONS, image)
         for name in ("keeper.sh", "start-session.sh"):
@@ -344,6 +352,21 @@ class EngineLauncherTest(unittest.TestCase):
         ]
         self.assertEqual(order, sorted(order))
 
+    def test_engine_layer_launches_chromium_through_the_launcher(self):
+        # A command call that launches headless Chromium through Playwright
+        # proves that the launcher's environment reaches the image's browsers
+        # and package, as the review user, under the call's limits.
+        layer = self.engine_layer
+        self.assertIn("'" + BROWSER_CHECK_HEADER + "'", layer)
+        self.assertIn('test "${browser_out}" = "chromium ok"', layer)
+        self.assertLess(layer.index("aio-review-run call)"), layer.index("browser_out="))
+        # The call leaves nothing behind, and the image ships an empty home.
+        self.assertLess(
+            layer.index("browser_out="),
+            layer.index('test -z "$(find /var/lib/aio-review/calls /var/lib/aio-review/tmp -mindepth 1 -print -quit)"'),
+        )
+        self.assertIn("find /var/lib/aio-review/home -mindepth 1 -delete", layer)
+
 
 class CheckScriptTest(unittest.TestCase):
     def test_checks_what_the_plan_requires(self):
@@ -362,6 +385,24 @@ class CheckScriptTest(unittest.TestCase):
             self.assertIn(needle, text)
         for program in ("su", "chsh", "chfn", "passwd", "gpasswd", "mount", "umount", "sudo.ws"):
             self.assertRegex(text, rf"\b{re.escape(program)}\b")
+
+    def test_checks_that_the_review_user_can_install_tools(self):
+        # The review user installs into its own home with npm, corepack's
+        # pnpm, and pip, over the network, without root.
+        text = (REVIEW / "check-review-user.sh").read_text()
+        for needle in (
+            "npm install",
+            "pnpm --version",
+            "pip install --user",
+            "sudo -n true",
+        ):
+            self.assertIn(needle, text)
+        # It can write nowhere outside the review volume that the image
+        # shares: not the browsers, the Playwright package, or the toolchains.
+        for path in ("/opt/ms-playwright", "/opt/playwright", "/usr/lib/node_modules", "/usr/local/bin"):
+            self.assertIn(path, text)
+        # The checks leave the image's review home empty.
+        self.assertIn("find /var/lib/aio-review/home -mindepth 1 -delete", text)
 
     def test_is_executable(self):
         self.assertTrue(os.access(REVIEW / "check-review-user.sh", os.X_OK))

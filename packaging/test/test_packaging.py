@@ -427,7 +427,7 @@ class ImageTest(unittest.TestCase):
             set(pins),
             {
                 "AIO_ENGINE_VERSION", "CLAUDE_CODE_VERSION", "CODEX_VERSION", "COPILOT_VERSION",
-                "COREPACK_VERSION", "NVM_VERSION",
+                "COREPACK_VERSION", "NVM_VERSION", "PLAYWRIGHT_VERSION",
             },
         )
         for key, value in pins.items():
@@ -496,6 +496,81 @@ class ImageTest(unittest.TestCase):
         reset = step.index("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
         self.assertLess(reset, step.index("/usr/bin/npm install -g"))
         self.assertIn('test "${root}" = /usr/lib/node_modules', step)
+
+    def playwright_layer(self):
+        text = DOCKERFILE.read_text()
+        return text[text.index("ARG PLAYWRIGHT_VERSION"):text.index("ARG CACHEBUST=")]
+
+    def test_playwright_layer_sits_between_the_toolchains_and_the_clis(self):
+        # The browsers are large and change only with their pin, so they come
+        # after the toolchains, which rarely change, and before the CLI
+        # layer, which --update-cli rebuilds.
+        text = DOCKERFILE.read_text()
+        order = [
+            text.index(s)
+            for s in ("ARG COREPACK_VERSION", "ARG PLAYWRIGHT_VERSION", "ARG CACHEBUST=", "COPY dist/")
+        ]
+        self.assertEqual(order, sorted(order))
+        self.assertTrue(self.playwright_layer().lstrip().startswith("ARG PLAYWRIGHT_VERSION"))
+
+    def test_playwright_installs_shared_read_only_browsers(self):
+        layer = self.playwright_layer()
+        self.assertIn("ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright", layer)
+        self.assertIn("ENV NODE_PATH=/opt/playwright/node_modules", layer)
+        # Root installs both with the system npm, never into the nvm node.
+        reset = layer.index("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        install = layer.index('/usr/bin/npm install --prefix /opt/playwright')
+        self.assertLess(reset, install)
+        self.assertIn('"playwright@${PLAYWRIGHT_VERSION}"', layer)
+        self.assertIn("playwright install --with-deps chromium firefox", layer)
+        self.assertNotIn("webkit", layer)
+        self.assertIn("rm -rf /var/lib/apt/lists/*", layer[install:])
+        self.assertIn("chmod -R a+rX,go-w /opt/playwright /opt/ms-playwright", layer)
+        self.assertIn("/usr/local/bin/playwright", layer)
+        self.assertIn("/usr/local/bin/chromium", layer)
+        self.assertIn("/etc/playwright-version", layer)
+
+    def test_playwright_layer_launches_the_browsers_as_the_container_user(self):
+        layer = self.playwright_layer()
+        self.assertIn("COPY --chmod=0644 browsers/check-browsers.cjs /usr/local/lib/ai-orchestrator/", layer)
+        # The check runs on the container user's own PATH, the nvm node first.
+        self.assertIn('image_path="${PATH}"', layer)
+        self.assertRegex(
+            layer,
+            r'runuser -u "\$\{USER_NAME\}" -- env HOME="\$\{check_home\}" [^\n]*PATH="\$\{image_path\}" \\\n'
+            r"\s+node /usr/local/lib/ai-orchestrator/check-browsers\.cjs chromium firefox",
+        )
+        self.assertIn("--dump-dom", layer)
+
+    def test_browser_check_reaches_every_build_context(self):
+        ignore = (ROOT / "image/.dockerignore").read_text().splitlines()
+        self.assertIn("!browsers/check-browsers.cjs", ignore)
+        self.assertTrue((ROOT / "image/browsers/check-browsers.cjs").is_file())
+        self.assertIn("image/browsers/check-browsers.cjs", (ROOT / "scripts/build-deb.sh").read_text())
+        self.assertIn("browsers/check-browsers.cjs", (ROOT / "scripts/build-image.sh").read_text())
+        stage = (ROOT / "scripts/stage-runtime.mjs").read_text()
+        self.assertIn('copyDir(path.join(ROOT, "image", "browsers"), path.join(image, "browsers"))', stage)
+
+    def test_browser_check_reads_a_page_title(self):
+        script = (ROOT / "image/browsers/check-browsers.cjs").read_text()
+        self.assertIn('require("playwright")', script)
+        self.assertIn("data:text/html", script)
+        self.assertIn("page.title()", script)
+
+    def test_pip_installs_for_the_user_work(self):
+        # Ubuntu marks its Python as externally managed (PEP 668), which
+        # refuses even `pip install --user`. The image allows user installs
+        # and ships venv, so every user can add a Python tool without root.
+        text = DOCKERFILE.read_text()
+        start = text.index("ARG CACHEBUST_PACKAGES")
+        layer = text[start : text.index("rm -rf /var/lib/apt/lists/*", start)]
+        self.assertIn("python3-venv", layer)
+        self.assertIn("/etc/pip.conf", text)
+        self.assertIn("break-system-packages = true", text)
+
+    def test_bump_versions_refreshes_the_playwright_pin(self):
+        script = (ROOT / "scripts/bump-versions.sh").read_text()
+        self.assertIn("pin_npm_latest PLAYWRIGHT_VERSION playwright", script)
 
     def test_no_passwordless_sudo(self):
         # Container root is host root on the bind mounts, so the image must
@@ -660,6 +735,7 @@ class ImageTest(unittest.TestCase):
             shutil.copy(DOCKERFILE, tmp / "image")
             shutil.copy(VERSIONS, tmp / "image")
             shutil.copytree(ROOT / "image/review", tmp / "image/review")
+            shutil.copytree(ROOT / "image/browsers", tmp / "image/browsers")
             for name in ("keeper.sh", "start-session.sh"):
                 (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
             version = read_versions()["AIO_ENGINE_VERSION"]
@@ -963,6 +1039,7 @@ class ScriptsTest(unittest.TestCase):
         shutil.copy(DOCKERFILE, tmp / "image")
         shutil.copy(VERSIONS, tmp / "image")
         shutil.copytree(ROOT / "image/review", tmp / "image/review")
+        shutil.copytree(ROOT / "image/browsers", tmp / "image/browsers")
         for name in ("keeper.sh", "start-session.sh"):
             (tmp / "image/keeper" / name).write_text("#!/bin/sh\n")
         version = read_versions()["AIO_ENGINE_VERSION"]

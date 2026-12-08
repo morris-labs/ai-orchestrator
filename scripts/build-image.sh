@@ -328,7 +328,7 @@ fi
   die "$ENGINE_TARBALL is missing. Its version must match AIO_ENGINE_VERSION in $VERSIONS; run scripts/set-version.sh to align them."
 ((PACK_ONLY)) && { log "Packed $ENGINE_TARBALL"; exit 0; }
 for f in keeper/keeper.sh keeper/start-session.sh review/aio-review-run review/check-review-user.sh \
-  review/gitconfig review/sudoers; do
+  review/gitconfig review/sudoers browsers/check-browsers.cjs; do
   [[ -f "$IMAGE_DIR/$f" ]] || die "$IMAGE_DIR/$f is missing"
 done
 

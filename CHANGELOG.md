@@ -6,25 +6,34 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
-## [3.25.4] - 2026-12-08
+### Added
 
-## [3.25.3] - 2026-12-08
+- The image has Playwright, pinned as `PLAYWRIGHT_VERSION` in
+  `image/versions.env`, with headless Chromium and Firefox and the system
+  libraries and fonts they need, in root-owned folders that every user can
+  read: the package in `/opt/playwright` and the browsers in
+  `/opt/ms-playwright`. `PLAYWRIGHT_BROWSERS_PATH` and `NODE_PATH` point
+  every process at them, including review-user calls, so a script can
+  `require("playwright")` without an install. `/usr/local/bin/playwright`
+  runs the CLI, and `/usr/local/bin/chromium` is Playwright's full Chromium,
+  for tools such as Puppeteer. The layer adds about 1.2 GB to the image.
+  `scripts/bump-versions.sh` refreshes the pin.
+- The image build launches Chromium and Firefox through Playwright as the
+  container user, and Chromium as the review user through the review
+  launcher, and fails when a browser doesn't start.
+- The image build checks that the review user can install tools into its
+  own home with `npm install`, `npx`, `pnpm`, and `pip install --user` over
+  the network, and that it can't write the image's shared tools.
+- Disprover prompts say that a script can use the headless browser and can
+  install another tool it needs into the scratch directory or the home
+  directory.
 
 ### Fixed
 
-- The review user's session logs no longer grow without bound. Claude
-  calls as the review user left their logs in
-  `/var/lib/aio-review/claude/ACCOUNT_NAME/projects`, about 1 MB a run, and
-  Codex calls leave rollouts in `/var/lib/aio-review/codex/ACCOUNT_NAME/sessions`.
-  When a run finishes or is cancelled, the engine removes the logs of the
-  calls that ran in the run's checkouts. At startup, it removes those of
-  runs that ended, and of failed runs older than 7 days. A log that
-  belongs to no run of the project, such as a clustering call's or another
-  engine's, goes once it hasn't changed for 7 days. A run that can go on
-  keeps its logs, since a resumed session reads them. The review launcher
-  has a `session-logs` mode that lists the logs, and its `cleanup` mode
-  takes several paths, Claude project folders and session logs and Codex
-  rollouts among them, and refuses every path when one goes through a link.
+- `pip install --user` works in the image. Ubuntu marks its Python as
+  externally managed, so pip refused every install outside a virtual
+  environment; `/etc/pip.conf` now allows installs into each user's
+  `~/.local`. The image also has `python3-venv`, so `python3 -m venv` works.
 
 ## [3.25.2] - 2026-12-07
 

@@ -149,8 +149,9 @@ In Chrome, first remove the old entry with
 ## Build the container image
 
 Every project runs in one container from the `aio-agent` image. The image
-carries the toolchain, the Claude Code, Codex, and GitHub Copilot CLIs at the
-versions pinned in `image/versions.env`, and the AI Orchestrator engine.
+carries the toolchain, Playwright with headless Chromium and Firefox, the
+Claude Code, Codex, and GitHub Copilot CLIs at the versions pinned in
+`image/versions.env`, and the AI Orchestrator engine.
 
 To build the image, open **AI Orchestrator** from your applications menu. The setup
 wizard checks Docker, the image, the engine version, SSH, 1Password, `sudo`
@@ -474,7 +475,7 @@ The `scripts/` directory holds the following release tools:
   `package.json` file and in the `AIO_ENGINE_VERSION` pin. CI runs
   `scripts/set-version.sh --check` and fails when they disagree.
 - `scripts/bump-versions.sh`: refreshes the Claude Code, Codex, Copilot,
-  corepack, and nvm pins in `image/versions.env`. With `--base`, it also moves the base
+  corepack, Playwright, and nvm pins in `image/versions.env`. With `--base`, it also moves the base
   image digest in `image/Dockerfile`.
 - `scripts/build-image.sh --update-cli`: resolves the latest CLI versions from
   npm, writes them to `image/versions.env`, and builds the image with them.

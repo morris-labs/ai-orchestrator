@@ -38,4 +38,11 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // CommonJS scripts, such as the image's browser check, which loads
+    // Playwright through NODE_PATH; only require() reads NODE_PATH.
+    files: ["**/*.cjs"],
+    languageOptions: { sourceType: "commonjs" },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
 );

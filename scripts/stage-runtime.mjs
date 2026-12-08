@@ -313,6 +313,7 @@ function stageShare(out) {
   copyDir(path.join(ROOT, "image", "keeper"), path.join(image, "keeper"));
   fs.rmSync(path.join(image, "keeper", "test-keeper.sh"), { force: true });
   copyDir(path.join(ROOT, "image", "review"), path.join(image, "review"));
+  copyDir(path.join(ROOT, "image", "browsers"), path.join(image, "browsers"));
   fs.copyFileSync(tarball, path.join(image, "dist", path.basename(tarball)));
   fs.copyFileSync(
     path.join(ROOT, "image", "dist", "engine-identity"),
