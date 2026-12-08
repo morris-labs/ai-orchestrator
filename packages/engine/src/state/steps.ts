@@ -2640,7 +2640,8 @@ async function confirmAsNit(
  * failure that the call judges not worth fixing becomes a confirmed nit
  * (`confirmAsNit()`). The rest stay pending and labeled. `standard` runs do
  * this when they fix, and read-only `standard` runs under the checklist
- * finder template, whose reviewers report P3 findings. Every `lean` thorough run does this too: its reviewers report
+ * finder template, whose reviewers report P3 findings. Every `lean` thorough
+ * run does this too: its reviewers report
  * every severity. A failed call leaves the labels and the run as they were.
  * Returns the number selected.
  */
