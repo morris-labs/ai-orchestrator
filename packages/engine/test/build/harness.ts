@@ -66,6 +66,22 @@ export interface MockCall {
   resumeId?: string | null;
 }
 
+/**
+ * The calls in a mock CLI log, oldest first. A mock CLI can still be
+ * appending its line while a test polls, so the file can end in part of a
+ * line. Each whole call ends in a newline, so the read leaves any text after
+ * the last newline for a later read.
+ */
+export function readCalls(log: string): MockCall[] {
+  if (!existsSync(log)) return [];
+  const text = readFileSync(log, "utf8");
+  return text
+    .slice(0, text.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as MockCall);
+}
+
 /** The project id the build requests name. */
 export const PROJECT_ID = "proj-shop";
 
@@ -335,12 +351,7 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
       );
     },
     calls() {
-      if (!existsSync(log)) return [];
-      return readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .filter((line) => line !== "")
-        .map((line) => JSON.parse(line) as MockCall);
+      return readCalls(log);
     },
     async restart() {
       await current.manager.close();

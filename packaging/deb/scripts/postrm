@@ -2,13 +2,18 @@
 # postrm for the aio package.
 set -e
 
+# Tests set AIO_MAINT_ROOT to a scratch tree, so that this script reads and
+# changes files only under it. A package install leaves it unset, and every
+# path stays at its place on the host.
+root="${AIO_MAINT_ROOT:-}"
+
 case "$1" in
   purge)
     # apparmor_parser -W in postinst cached the compiled profiles. The
     # profiles themselves are conffiles that dpkg removes on purge, so their
     # cache entries go too.
     for app in boxes review; do
-      rm -f /var/cache/apparmor/*/"aio-$app" || true
+      rm -f "$root"/var/cache/apparmor/*/"aio-$app" || true
     done
     ;;
 esac
@@ -16,7 +21,7 @@ esac
 # Forget the removed aio.slice unit. A host without systemd skips this.
 case "$1" in
   remove | purge)
-    if [ -d /run/systemd/system ] && command -v systemctl > /dev/null 2>&1; then
+    if [ -d "$root/run/systemd/system" ] && command -v systemctl > /dev/null 2>&1; then
       systemctl daemon-reload || true
     fi
     ;;

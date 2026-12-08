@@ -2,6 +2,11 @@
 # postinst for the aio package.
 set -e
 
+# Tests set AIO_MAINT_ROOT to a scratch tree, so that this script reads and
+# changes files only under it. A package install leaves it unset, and every
+# path stays at its place on the host.
+root="${AIO_MAINT_ROOT:-}"
+
 case "$1" in
   configure)
     # Load the AppArmor profiles that let the Electron apps use their
@@ -12,20 +17,20 @@ case "$1" in
     # get the setuid bit, unless the kernel turns user namespaces off for
     # unprivileged users, where only the helper works.
     have_apparmor=0
-    if command -v apparmor_parser > /dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+    if command -v apparmor_parser > /dev/null 2>&1 && [ -d "$root/sys/kernel/security/apparmor" ]; then
       have_apparmor=1
     fi
     userns_off=0
-    if [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2> /dev/null || echo 1)" = 0 ] ||
-      [ "$(cat /proc/sys/user/max_user_namespaces 2> /dev/null || echo 1)" = 0 ]; then
+    if [ "$(cat "$root/proc/sys/kernel/unprivileged_userns_clone" 2> /dev/null || echo 1)" = 0 ] ||
+      [ "$(cat "$root/proc/sys/user/max_user_namespaces" 2> /dev/null || echo 1)" = 0 ]; then
       userns_off=1
     fi
     for app in boxes review; do
       loaded=0
-      if [ "$have_apparmor" = 1 ] && apparmor_parser -r -T -W "/etc/apparmor.d/aio-$app"; then
+      if [ "$have_apparmor" = 1 ] && apparmor_parser -r -T -W "$root/etc/apparmor.d/aio-$app"; then
         loaded=1
       fi
-      helper="/usr/lib/ai-orchestrator/$app/chrome-sandbox"
+      helper="$root/usr/lib/ai-orchestrator/$app/chrome-sandbox"
       if [ -f "$helper" ]; then
         chown root:root "$helper"
         if [ "$loaded" = 1 ] && [ "$userns_off" = 0 ]; then
@@ -38,28 +43,29 @@ case "$1" in
 
     # Load aio.slice, so containers and image builds created from now on
     # get its weights. A host without systemd skips this.
-    if [ -d /run/systemd/system ]; then
+    if [ -d "$root/run/systemd/system" ]; then
       systemctl daemon-reload || true
     fi
 
     if command -v update-desktop-database > /dev/null 2>&1; then
-      update-desktop-database -q /usr/share/applications || true
+      update-desktop-database -q "$root/usr/share/applications" || true
     fi
     if command -v gtk-update-icon-cache > /dev/null 2>&1; then
-      gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+      gtk-update-icon-cache -q -t -f "$root/usr/share/icons/hicolor" || true
     fi
 
     # dpkg keeps the last configured version on a failed configure, so
     # dpkg --configure -a follows this same retry path.
     if [ -n "${2:-}" ]; then
       users=$(getent passwd | cut -d: -f1)
+      unit_script="$root/usr/share/ai-orchestrator/scripts/install-server-unit.sh"
       failed=0
       for owner in $users; do
         if systemctl --user --machine="$owner@" is-enabled aio-server > /dev/null 2>&1; then
           echo "Upgrading AI Orchestrator for $owner"
           # Capture open work before restarting the old process. The record
           # lives in the user's data directory and survives a failed retry.
-          if ! runuser -u "$owner" -- /usr/share/ai-orchestrator/scripts/install-server-unit.sh --upgrade-prepare; then
+          if ! runuser -u "$owner" -- "$unit_script" --upgrade-prepare; then
             echo "Could not record open work for $owner; upgrade failed." >&2
             failed=1
             continue
@@ -67,7 +73,7 @@ case "$1" in
           # Migration preserves custom server arguments, including data-dir.
           if ! systemctl --user --machine="$owner@" daemon-reload ||
              ! systemctl --user --machine="$owner@" restart aio-server ||
-             ! runuser -u "$owner" -- /usr/share/ai-orchestrator/scripts/install-server-unit.sh --upgrade-finish; then
+             ! runuser -u "$owner" -- "$unit_script" --upgrade-finish; then
             echo "Upgrade failed for $owner. Retry with sudo dpkg --configure -a." >&2
             failed=1
           fi

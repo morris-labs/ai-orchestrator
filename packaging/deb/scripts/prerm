@@ -2,13 +2,18 @@
 # prerm for the aio package.
 set -e
 
+# Tests set AIO_MAINT_ROOT to a scratch tree, so that this script reads and
+# changes files only under it. A package install leaves it unset, and every
+# path stays at its place on the host.
+root="${AIO_MAINT_ROOT:-}"
+
 case "$1" in
   remove | purge)
     # Unload the AppArmor profiles before dpkg removes their files.
-    if command -v apparmor_parser > /dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+    if command -v apparmor_parser > /dev/null 2>&1 && [ -d "$root/sys/kernel/security/apparmor" ]; then
       for app in boxes review; do
-        if [ -f "/etc/apparmor.d/aio-$app" ]; then
-          apparmor_parser -R "/etc/apparmor.d/aio-$app" > /dev/null 2>&1 || true
+        if [ -f "$root/etc/apparmor.d/aio-$app" ]; then
+          apparmor_parser -R "$root/etc/apparmor.d/aio-$app" > /dev/null 2>&1 || true
         fi
       done
     fi

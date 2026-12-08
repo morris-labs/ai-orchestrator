@@ -296,10 +296,21 @@ describe("SetupService image builds and fixes", () => {
     const engine = /^AIO_ENGINE_VERSION=(.+)$/m.exec(versions)?.[1];
     await writeFile(join(img, "dist", `aio-engine-${engine}.tgz`), "");
 
+    // The script refuses a review uid that a host user holds, and asks
+    // getent. A stand-in with empty databases keeps the host's users, such
+    // as aio-review in an aio-agent box, out of the result.
+    const bin = join(home, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "getent"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+
     const { svc } = make({ imageContext: img, settings: { engineImage: "aio-agent:v4test" } });
     const argv = svc.buildArgv("packages");
     const out = execFileSync(argv[0] as string, [...argv.slice(1), "--print"], {
-      env: { ...process.env, AIO_DATA_DIR: join(home, ".ai-orchestrator") },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        AIO_DATA_DIR: join(home, ".ai-orchestrator"),
+      },
       encoding: "utf8",
     });
     expect(out).toContain("docker build -t aio-agent:v4test");

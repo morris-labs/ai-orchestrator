@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
+from host_stand_ins import add_getent, with_getent
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NFPM = ROOT / "packaging/deb/nfpm.yaml"
 WORKFLOWS = ROOT / ".github/workflows"
@@ -664,7 +666,11 @@ class ImageTest(unittest.TestCase):
             (tmp / f"image/dist/aio-engine-{version}.tgz").write_bytes(b"")
             # An empty AIO_BUILD_CGROUP_PARENT turns the parent off, so the
             # result doesn't depend on whether this host has aio.slice.
-            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""}
+            # The host's own users never decide the result: getent is a stand-in.
+            env = with_getent(
+                {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""},
+                tmp / "host-bin",
+            )
             out = subprocess.run(
                 [str(tmp / "scripts/build-image.sh"), "--print", "--tag", "aio-test"],
                 check=True, capture_output=True, text=True, env=env,
@@ -979,6 +985,8 @@ class ScriptsTest(unittest.TestCase):
             "esac\n"
         )
         fake.chmod(0o755)
+        # The host's own users never decide the result: getent is a stand-in.
+        add_getent(bin_dir)
         return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "AIO_DATA_DIR": str(tmp / "data")}
 
     def test_build_image_update_cli_writes_the_latest_versions(self):
@@ -1082,8 +1090,9 @@ class ScriptsTest(unittest.TestCase):
                 for folder in os.environ["PATH"].split(":"):
                     for tool in pathlib.Path(folder).glob("*"):
                         link = tools / tool.name
-                        if tool.name != "npm" and not link.is_symlink():
+                        if tool.name not in ("npm", "getent") and not link.is_symlink():
                             link.symlink_to(tool)
+                add_getent(tools)
                 env = {**os.environ, "PATH": str(tools), "AIO_DATA_DIR": str(pathlib.Path(tmp, "data"))}
                 runtime = pathlib.Path(tmp, "My Runtime")
                 self._installed_layout_in(runtime / "share")
@@ -1124,13 +1133,13 @@ class ScriptsTest(unittest.TestCase):
 
     def test_postinst_fresh_install_instructions(self):
         # PATH holds only cat, so the script skips AppArmor and the desktop
-        # caches; no chrome-sandbox helper exists outside an installed host.
-        if pathlib.Path("/usr/lib/ai-orchestrator").exists():
-            self.skipTest("aio is installed on this host")
+        # caches. AIO_MAINT_ROOT points at an empty tree, so no chrome-sandbox
+        # helper exists, even on a host with the package installed.
         restart = "systemctl --user daemon-reload && systemctl --user restart aio-server"
         with tempfile.TemporaryDirectory() as tmp:
             (pathlib.Path(tmp) / "cat").symlink_to(shutil.which("cat"))
-            env = {"PATH": tmp}
+            (pathlib.Path(tmp) / "root").mkdir()
+            env = {"PATH": tmp, "AIO_MAINT_ROOT": str(pathlib.Path(tmp) / "root")}
             postinst = str(ROOT / "packaging/deb/scripts/postinst")
             fresh = subprocess.run(
                 [postinst, "configure", ""], env=env, check=True, capture_output=True, text=True
@@ -1149,16 +1158,26 @@ class ScriptsTest(unittest.TestCase):
         self.assertIn('"$ROOT/packaging/deb/scripts/postrm"', (ROOT / "scripts/build-deb.sh").read_text())
         text = (ROOT / "packaging/deb/scripts/postrm").read_text()
         purge = text[text.index("purge)"):text.index(";;")]
-        self.assertIn('rm -f /var/cache/apparmor/*/"aio-$app"', purge)
-        if pathlib.Path("/usr/lib/ai-orchestrator").exists():
-            self.skipTest("aio is installed on this host")
+        self.assertIn('rm -f "$root"/var/cache/apparmor/*/"aio-$app"', purge)
+        # AIO_MAINT_ROOT points at a scratch tree, so the purge removes only
+        # its cache entries, never the host's.
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("rm",):
                 (pathlib.Path(tmp) / name).symlink_to(shutil.which(name))
-            for action in ("remove", "purge", "upgrade"):
+            root = pathlib.Path(tmp) / "root"
+            cache = root / "var/cache/apparmor/0123abcd.0"
+            cache.mkdir(parents=True)
+            for action in ("remove", "upgrade", "purge"):
+                for name in ("aio-boxes", "aio-review", "other"):
+                    (cache / name).write_text("x")
                 subprocess.run(
-                    [str(ROOT / "packaging/deb/scripts/postrm"), action], env={"PATH": tmp}, check=True
+                    [str(ROOT / "packaging/deb/scripts/postrm"), action],
+                    env={"PATH": tmp, "AIO_MAINT_ROOT": str(root)},
+                    check=True,
                 )
+                left = sorted(path.name for path in cache.iterdir())
+                kept = ["other"] if action == "purge" else ["aio-boxes", "aio-review", "other"]
+                self.assertEqual(left, kept, action)
 
     def test_postinst_sets_the_setuid_bit_only_without_a_profile(self):
         text = (ROOT / "packaging/deb/scripts/postinst").read_text()
@@ -1167,7 +1186,8 @@ class ScriptsTest(unittest.TestCase):
         branch = text.rindex("if ", 0, setuid)
         self.assertIn('"$loaded" = 1', text[branch:setuid])
         self.assertIn('"$userns_off" = 0', text[branch:setuid])
-        self.assertNotIn("apparmor_parser -r -T -W \"/etc/apparmor.d/aio-$app\" || true", text)
+        self.assertNotIn("apparmor_parser -r -T -W \"$root/etc/apparmor.d/aio-$app\" || true", text)
+        self.assertIn("apparmor_parser -r -T -W \"$root/etc/apparmor.d/aio-$app\"; then", text)
 
     def test_build_deb_fails_clearly_without_tools(self):
         # With an empty PATH apart from bash and coreutils, the script must
