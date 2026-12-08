@@ -203,11 +203,12 @@ export const CANNOT_HAPPEN_RULE =
   "`cannot_happen` means the failure case can never occur. A failure that is rare, unlikely, an edge case, or harmless still occurs, so it isn't `cannot_happen`: confirm it, and let its severity fields rank it. The engine doesn't accept a `cannot_happen` disproof whose evidence says the failure can happen.";
 
 /**
- * How a triage call declines a real failure that isn't worth fixing: with
- * its own basis, never as one that can't happen.
+ * How a triage call answers a real failure that isn't worth fixing: with
+ * its own basis, never as one that can't happen. The basis concedes the
+ * failure, so the engine confirms the finding as a nit; it doesn't dismiss it.
  */
 const TRIAGE_DECLINE_RULE =
-  "`cannot_happen` means the failure case can never occur. A failure that is rare, unlikely, an edge case, or harmless still occurs, so it isn't `cannot_happen`: select it when it is worth fixing, or decline it with `disproofBasis` `not_worth_fixing` and say why it costs too little to fix. A `cannot_happen` decline whose evidence says the failure can happen goes to a disprover.";
+  "`cannot_happen` means the failure case can never occur. A failure that is rare, unlikely, an edge case, or harmless still occurs, so it isn't `cannot_happen`: select it when it is worth fixing, or answer `disproved` with `disproofBasis` `not_worth_fixing` and say why it costs too little to fix. `not_worth_fixing` doesn't dismiss the finding: it concedes that the failure occurs, so the engine confirms the finding as a nit. A `cannot_happen` decline whose evidence says the failure can happen goes to a disprover.";
 
 /** The precision rules. They appear in the disprover prompt and nowhere else. */
 export const PRECISION_RULES = [

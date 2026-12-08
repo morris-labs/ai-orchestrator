@@ -329,10 +329,14 @@ describe("disprover prompts' reproduction scripts", () => {
         // True in both modes: a review-user call's shell allows package
         // managers, and a container-user call's read-only policy denies
         // them but allows the script run.
-        expect(prompt).toMatch(/You may install other tools you need into your home or the scratch directory/);
+        expect(prompt).toMatch(
+          /You may install other tools you need into your home or the scratch directory/,
+        );
         expect(prompt).toContain("`npx`");
         expect(prompt).toContain("`pip install --user`");
-        expect(prompt).toMatch(/If your shell refuses a package manager, install from inside your script/);
+        expect(prompt).toMatch(
+          /If your shell refuses a package manager, install from inside your script/,
+        );
         expect(prompt).not.toMatch(/the shell still denies package managers/);
       }
     }
@@ -506,9 +510,12 @@ describe("the cannot_happen basis in disprover and triage prompts", () => {
     }
   });
 
-  it("gives a triage call the not_worth_fixing basis for a real failure it declines", () => {
+  it("gives a triage call the not_worth_fixing basis, which confirms a real failure as a nit", () => {
     const prompt = triagePrompt({ range, findings: [finding] });
     expect(prompt).toMatch(/rare, unlikely, an edge case, or harmless[^\n]*isn't `cannot_happen`/);
     expect(prompt).toMatch(/`disproofBasis` `not_worth_fixing`/);
+    expect(prompt).toMatch(
+      /concedes that the failure occurs, so the engine confirms the finding as a nit/,
+    );
   });
 });

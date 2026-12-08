@@ -557,8 +557,9 @@ function designQuestion(evidence: string): string {
  * behavior intended needs a citation that `checkDesignCitation()` accepts;
  * without one the finding becomes an `intent_question` for a person. A
  * disproof that the failure can't happen, whose evidence concedes that it
- * can (`concedesFailure()`), and a `not_worth_fixing` disproof, which only a
- * triage call may give, leave the finding `unverified`.
+ * can (`concedesFailure()`), and a `not_worth_fixing` disproof leave the
+ * finding `unverified`. Only a triage call may give `not_worth_fixing`, and
+ * there it confirms the finding as a nit instead of declining it.
  *
  * Only a script that reproduces the flaw at the tip counts as script
  * verification, and only then does the base run count: the label marks the

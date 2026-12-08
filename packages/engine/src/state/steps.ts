@@ -20,6 +20,7 @@ import {
   yieldRules,
 } from "@aio/contracts";
 import type {
+  Actor,
   AgentRole,
   RootCause,
   FileGroup,
@@ -2591,13 +2592,56 @@ async function followTriage(ctx: RunContext): Promise<void> {
 const TRIAGE_REASON = "A triage call selected it as real and worth fixing.";
 
 /**
+ * The recorded reason a finding that triage confirmed as a nit passes the
+ * verification floor. It differs from `TRIAGE_REASON`, so the finding doesn't
+ * count as selected and its cluster members don't follow it to the fixer.
+ */
+const TRIAGE_NIT_REASON =
+  "A triage call confirmed it as real but not worth fixing, so it lowered it to nit.";
+
+/**
+ * Confirms a finding that a triage call declined as `not_worth_fixing`, at
+ * `nit` severity. Such a decline concedes, on a reading of the code, that the
+ * failure occurs, so it is a confirmation with a severity judgment, not a
+ * disproof: whether a real flaw is worth fixing is the owner's call. Like a
+ * selected finding, it records `floorBypassReason`. As a nit, it never goes
+ * to the fixer. The history entry records the severity change, and the
+ * evidence says why, followed by the call's own evidence.
+ */
+async function confirmAsNit(
+  ctx: RunContext,
+  finding: Finding,
+  actor: Actor,
+  evidence: string,
+): Promise<void> {
+  const from = finding.severity;
+  const reason = `A triage call lowered it from ${from} to nit: it conceded that the failure occurs, but judged that it costs too little to fix, so the engine confirms it as a nit.`;
+  delete finding.triageDecline;
+  await ctx.setVerdict(
+    finding,
+    "confirmed",
+    actor,
+    `${reason} ${evidence}`.trim(),
+    {
+      severity: "nit",
+      floorBypassReason: TRIAGE_NIT_REASON,
+      verification: "code-reading",
+      introduced: finding.introduced,
+    },
+    from === "nit" ? {} : { severityChange: { from, to: "nit", fields: [] } },
+  );
+}
+
+/**
  * Asks one read-only call which unchecked P3 findings below the floor are real
  * and worth fixing. Those become confirmed and go to the fixer. A decline that
  * holds stays pending, labeled `triage_declined` with its basis; one that
- * wouldn't hold as a disproof goes to a disprover in the same stage. The rest
- * stay pending and labeled. `standard` runs do this when they fix, and read-only
- * `standard` runs under the checklist finder template, whose reviewers report
- * P3 findings. Every `lean` thorough run does this too: its reviewers report
+ * wouldn't hold as a disproof goes to a disprover in the same stage. A real
+ * failure that the call judges not worth fixing becomes a confirmed nit
+ * (`confirmAsNit()`). The rest stay pending and labeled. `standard` runs do
+ * this when they fix, and read-only `standard` runs under the checklist
+ * finder template, whose reviewers report P3 findings. Every `lean` thorough
+ * run does this too: its reviewers report
  * every severity. A failed call leaves the labels and the run as they were.
  * Returns the number selected.
  */
@@ -2703,10 +2747,11 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
    * such as one that rules the behavior intended without a checked citation,
    * waits for a person as an intent question, as it would after a disprover.
    * A decline that holds stays pending, labeled with its basis
-   * (`triageDecline`); a `not_worth_fixing` decline is triage's own and
-   * needs only evidence. One that says the failure can't happen while its
-   * evidence concedes it can (`concedesFailure()`) isn't a disproof, so it
-   * goes to a disprover, as a finding above the floor does.
+   * (`triageDecline`). A `not_worth_fixing` decline concedes that the
+   * failure occurs, so it isn't a decline: with evidence, it confirms the
+   * finding as a nit (`confirmAsNit()`). One that says the failure can't
+   * happen while its evidence concedes it can (`concedesFailure()`) isn't a
+   * disproof, so it goes to a disprover, as a finding above the floor does.
    */
   const apply = async (
     out: AgentOutcome<VerifyBatchOutput>,
@@ -2759,16 +2804,18 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
           script: null,
           ...(answer.question !== undefined ? { question: answer.question } : {}),
         } satisfies VerifyOutput);
-      const decision =
-        declined.disproofBasis === "not_worth_fixing"
-          ? disproofProblem(declined, [])
-            ? null
-            : ({ verdict: "disproved" } as const)
-          : own
-            ? await judgeDecline(own)
-            : member
-              ? memberEntryDecision(member.entry, member.representative, [], base === null)
-              : null;
+      if (declined.verdict === "disproved" && declined.disproofBasis === "not_worth_fixing") {
+        // A decline with no evidence, or one that admits it didn't check,
+        // leaves the finding labeled as unread, as before.
+        if (disproofProblem(declined, [])) continue;
+        await confirmAsNit(ctx, finding, actor, declined.evidence.trim());
+        continue;
+      }
+      const decision = own
+        ? await judgeDecline(own)
+        : member
+          ? memberEntryDecision(member.entry, member.representative, [], base === null)
+          : null;
       if (decision?.verdict === "intent_question") {
         const question = decision.question ?? "";
         await ctx.setVerdict(

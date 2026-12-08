@@ -6,6 +6,19 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A P3 triage call that judges a real failure not worth fixing (the
+  `not_worth_fixing` basis) no longer leaves the finding pending as
+  `triage_declined`, where no disprover checked it and the report left it
+  out. Such an answer concedes, on a reading of the code, that the failure
+  occurs, so the engine confirms the finding as a `nit` by code reading. The
+  history records the change from P3 to `nit`, and the evidence says why,
+  followed by the call's evidence. As a nit, it never goes to the fixer.
+  The triage prompt and the output schema say so.
+  `cannot_happen` and `by_design` declines are unchanged, and older run
+  records that hold a `not_worth_fixing` decline still parse.
+
 ## [3.26.0] - 2026-12-08
 
 ### Added

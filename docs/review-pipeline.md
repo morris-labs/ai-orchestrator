@@ -1886,6 +1886,17 @@ cost, and it must answer for every finding: `confirmed` to select it, and
   fixer, and records `floorBypassReason`.
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
+- A `disproved` answer with the `cannot_happen` or `by_design` basis that
+  holds labels the finding `triage_declined`, with its basis and evidence.
+- A `disproved` answer with the `not_worth_fixing` basis concedes, on a
+  reading of the code, that the failure occurs, so it doesn't decline the
+  finding. Whether a real flaw is worth fixing is your call, so the engine
+  confirms the finding as a `nit`, by code reading. Its history records the
+  change from P3 to `nit`, and its evidence says why, followed by the call's
+  evidence. It records `floorBypassReason`, like a selected finding, but as a
+  nit it never goes to the fixer, and the notice doesn't count it. An answer
+  with no evidence, or one that admits it didn't check, leaves the finding
+  `pending` and labeled.
 - A finding that an answer covers as a member of another entry, `confirmed`
   or `disproved`, has its answer there.
 - When an answer leaves findings out, the engine asks the same session once
