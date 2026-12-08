@@ -124,6 +124,10 @@ export async function startStack(options: StackOptions): Promise<Stack> {
     AIO_STATE_DIR: stateDir,
     AIO_PROJECT_ID: projectId,
     AIO_BUILD_SOCKET: path.join(stateDir, "build.sock"),
+    // In a project container, the image's review launcher is real: with
+    // isolation on, this engine would probe it, and with a matching build,
+    // kill the live engine's review calls and sweep its review volume.
+    AIO_REVIEW_ISOLATION: "off",
     ...options.engineEnv(dir),
   });
   const launchEngine = async () => {
