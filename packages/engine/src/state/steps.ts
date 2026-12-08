@@ -1377,8 +1377,9 @@ export async function disposeBaseWorktree(ctx: RunContext): Promise<void> {
  * Removes every checkout the run made: the base, the read-only checkout, and
  * script checkouts, the review user's included. With `final`, for a run
  * that ends for good, also removes the run's folder on the review volume,
- * its scratch folders included; otherwise they stay for a resumed verify
- * stage, which reruns the scripts in them.
+ * its scratch folders included, and the review user's session logs of its
+ * calls; otherwise they stay for a resumed verify stage, which reruns the
+ * scripts in them, and for resumed sessions, which read their logs.
  */
 export async function disposeCheckouts(
   ctx: RunContext,
@@ -1390,10 +1391,20 @@ export async function disposeCheckouts(
   scriptEnvironments.delete(ctx);
   await (await env?.catch(() => null))?.dispose();
   await removeCheckout(ctx.git, scriptCheckoutsDir(ctx.state.id));
-  const work = await reviewUsers.get(ctx)?.catch(() => null);
+  // A run that ends removes its session logs on the review volume too, so
+  // its review-user work is needed even when the verify stage never made it.
+  const ending = options.final === true && ctx.state.isolation?.effective === "review-user";
+  const work = await (ending ? reviewUser(ctx) : reviewUsers.get(ctx))?.catch(() => null);
   if (work) {
-    if (options.final) await work.removeRun();
-    else await work.removeCheckouts();
+    if (options.final) {
+      await work.removeRun();
+      await work.removeLogs((error) =>
+        ctx.deps.log?.warn("The review launcher couldn't remove the run's session logs", {
+          runId: ctx.state.id,
+          error,
+        }),
+      );
+    } else await work.removeCheckouts();
   }
 }
 

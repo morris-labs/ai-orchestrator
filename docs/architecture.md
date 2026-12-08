@@ -543,8 +543,9 @@ starts it through the review runner, `packages/engine/src/adapters/review-runner
 | `call` | Reads one JSON request line on standard input, then relays the rest of standard input to the program. Runs `/usr/bin/claude`, `/usr/bin/codex`, or a command on pipes of its own, and copies its standard output and standard error unchanged. |
 | `kill CALL_ID` | Sends `SIGKILL` to the process group recorded in `/var/lib/aio-review/calls/CALL_ID.pgid`. |
 | `reap` | Kills every process of the review user but itself, then clears call records, temporary folders, and Codex sign-in copies. |
-| `cleanup PATH` | Removes a path under `/var/lib/aio-review/runs`. |
+| `cleanup PATH...` | Removes up to 256 paths: a path under `/var/lib/aio-review/runs`, a Claude project folder (`claude/ACCOUNT_NAME/projects/FOLDER`), a Claude session log (`FOLDER/SESSION_ID.jsonl`), or a Codex rollout (`codex/ACCOUNT_NAME/sessions/YYYY/MM/DD/rollout-*.jsonl`). |
 | `session-usage claude ACCOUNT_NAME SESSION_ID` | Prints the message ID, model, and token counts of each response in a Claude session's transcripts, which are mode 0600. |
+| `session-logs` | Prints one JSON line for each Claude project folder, with its sessions, and for each Codex rollout, with the working folder on its first line, each with the time it last changed. |
 | `clone SRC_GIT_DIR COMMIT HEAD DEST` | Makes a `git clone --shared` checkout of `COMMIT` at `/var/lib/aio-review/runs/RUN_ID/checkouts/NAME`, with `HEAD` as its head. |
 
 A launcher failure, including a refused caller, argument, or request,
@@ -584,6 +585,14 @@ The launcher protects the call as follows:
   replaces configuration files by rename, reads records and transcripts
   with `O_NOFOLLOW` after checking type and owner on the open descriptor,
   and refuses a folder that is a link or that another uid owns.
+- `cleanup` checks every path before it removes any: each must have one of
+  the shapes in the table and be reached without a link, its last
+  component included, or the mode removes nothing and exits 125. A Claude
+  project folder or session log goes with the `session-env/SESSION_ID`
+  and `file-history/SESSION_ID` folders of its sessions, and a session log
+  with its subagents' folder. Removal never follows a link inside what it
+  removes. `session-logs` walks only real folders and lists only regular
+  files, so it never lists a link.
 
 The image build checks that `/usr/bin/prlimit`, `/usr/bin/setpriv`, and
 `/usr/bin/node` are executable. It runs `probe` through the sudo rule as
@@ -661,7 +670,7 @@ calls; see
   image without the launcher), `refused`, or `mismatch`.
 - **Startup.** Next to the cleanup of `engine-children.json`, the engine
   probes and, when isolation is available, runs `reap` and sweeps the
-  review volume, before any run resumes. Only the engine starts the review
+  review volume's run folders and session logs, before any run resumes. Only the engine starts the review
   user's processes, so none of them can belong to a live call at startup.
   With the `reviewIsolation` setting `off`, or `AIO_REVIEW_ISOLATION=off`
   in the engine's environment, the engine does none of the three, so a
@@ -697,11 +706,14 @@ calls; see
   environment, or in a file the engine writes. The result's output,
   streamed lines, standard error, and `launcherError` have every secret
   value replaced with `[redacted]`.
-- **Cleanup.** `cleanup(PATH)` removes a run folder under
-  `/var/lib/aio-review/runs` through the launcher; the engine never
-  deletes the review user's files itself.
+- **Cleanup.** `cleanup(PATH...)` removes run folders under
+  `/var/lib/aio-review/runs`, and session logs, through the launcher; the
+  engine never deletes the review user's files itself.
 - **Session usage.** `sessionUsage(ACCOUNT_NAME, SESSION_ID)` runs the
   launcher's `session-usage` mode and returns its lines.
+- **Session logs.** `sessionLogs()` runs the launcher's `session-logs`
+  mode and returns its entries. See
+  [The review user's session logs](#the-review-users-session-logs).
 
 These need a built image and an installed package to check: the sudo rule
 with a real `sudo`, the signal relay from `sudo` to the launcher, the
@@ -831,7 +843,10 @@ chose the container user, every Claude call runs as the container user.
   the review user. The turn's tokens of a review user's session come from the launcher's
   `session-usage` mode, since its transcripts are mode 0600. Review
   transcripts live on the volume, so the transcript catalog doesn't list
-  them.
+  them. Only a resumed session reads them: a call's tokens and usage go
+  into the run record when the call ends, so nothing reads a run's
+  transcripts after the run ends. See
+  [The review user's session logs](#the-review-users-session-logs).
 
 These need an installed image to check: that Claude
 Code reads the token from descriptor 3, that the refresh call renews a
@@ -895,6 +910,47 @@ These need a built image to check: `clone` against a repository that the
 container user owns (git's ownership check), setup commands that install
 packages with the review user's empty caches, and the copy into the run
 record from a volume that the container user can read but not write.
+
+### The review user's session logs
+
+Claude calls as the review user keep their session logs in
+`/var/lib/aio-review/claude/ACCOUNT_NAME/projects/FOLDER`, where `FOLDER`
+is Claude Code's name for the call's working folder: the path with every
+character but a letter or digit replaced by `-`. Codex calls as the review
+user keep rollouts in
+`/var/lib/aio-review/codex/ACCOUNT_NAME/sessions/YYYY/MM/DD`, and each
+rollout's first line names its working folder. The engine removes both
+through the launcher. The code is in
+`packages/engine/src/verify/review-logs.ts`.
+
+- **Which run a log belongs to.** Reviewers and disprovers run in the
+  run's own checkouts, `aio-tip-RUN_ID` and `aio-base-RUN_ID` in the
+  engine's temporary folder, `/tmp/aio-UID`. So a Claude project folder
+  named after one, such as `-tmp-aio-1000-aio-tip-RUN_ID`, or a rollout
+  whose working folder is one, belongs to that run and no other. Run IDs
+  are ULIDs, and an engine that shares the volume names its checkouts
+  after its own runs. Clustering, root causes, and the requirements
+  inventory run in the repository itself, whose folder every run of the
+  project shares, so their logs belong to no run.
+- **When a run ends.** When a run finishes or is cancelled, the engine
+  removes its project folders and rollouts, and the logs that belong to no
+  run and haven't changed for 7 days. A failed run, and one that waits for
+  a decision or is paused, keeps its logs: a resumed session reads its
+  log, and the turn's tokens come from it.
+- **At startup.** Next to the run folders, the engine removes the logs of
+  runs whose record in the project says they finished or were cancelled,
+  or failed more than 7 days ago. It removes a log that belongs to no run,
+  or to a run without a record in the project, such as another engine's,
+  only when it hasn't changed for 7 days. A live call writes to its log,
+  so the sweep never removes one in use.
+- **What goes.** A run's Claude project folder goes whole, with the
+  `session-env` and `file-history` folders of its sessions. In a shared
+  folder, only the old sessions go, and the folder stays. Each rollout
+  goes on its own. One `session-logs` call lists them and one `cleanup`
+  call per 256 paths removes them.
+
+The account's `.claude.json` file and its `backups` folder keep growing
+with each new working folder; the engine leaves them alone.
 
 ## Repository layout
 
