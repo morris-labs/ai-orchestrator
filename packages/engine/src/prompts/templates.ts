@@ -362,6 +362,16 @@ const RUN_ALONE_RULE =
   "Run it alone, with no `cd` before it and nothing after it, not even `; echo $?`: any other form is denied. Your shell tool reports the exit status.";
 
 /**
+ * What a disprover's script can use beyond the checkouts. The image installs
+ * Playwright with headless Chromium and Firefox for every user, and sets
+ * `NODE_PATH` so a script finds the package (see the Playwright layer in
+ * `image/Dockerfile`). The read-only policy still denies package managers in
+ * the shell, so only the script itself can install a tool.
+ */
+const SCRIPT_TOOLS_RULE =
+  'A headless browser is installed: a `node` script can `require("playwright")` without an install and launch Chromium or Firefox, and `chromium` is on `PATH`. A script can install another tool it needs into the scratch directory or your home, such as with `npm install --prefix`, but the shell still denies package managers.';
+
+/**
  * How a disprover runs its own script, and the repository's tests when the
  * checkouts have the dependencies. The commands match the shell commands
  * that the disprover's call allows (`disproverShellCommands`).
@@ -379,6 +389,7 @@ export function runScriptRule(input: {
     WRITE_SCRIPT_RULE,
     `Where your tools allow, run the script yourself before you answer, in exactly this form: \`node ${scratch}/NAME ${input.range.repoPath}\`, with \`python3\`, \`bash\`, or \`sh\` in place of \`node\`${base}. ${RUN_ALONE_RULE} The script must not write in a checkout; put any temporary file in the scratch directory.`,
     "That form is allowed even after another command is denied. A denied command doesn't stop the script: write it, or return its text in `script.content`, and the engine reruns it. To run Git in another checkout, use `git -C DIR` with that checkout's path, not `cd`.",
+    SCRIPT_TOOLS_RULE,
   ];
   const tests = hasDependencies(input.environment) ? (input.environment?.tests ?? []) : [];
   if (tests.length > 0) {

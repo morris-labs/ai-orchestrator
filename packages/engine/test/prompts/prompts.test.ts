@@ -316,6 +316,21 @@ describe("disprover prompts' reproduction scripts", () => {
     }
   });
 
+  it("tell the disprover that a script has a headless browser and can install tools", () => {
+    for (const baseWorktree of [null, "/base"]) {
+      const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
+      for (const prompt of [
+        disproverPrompt({ ...base, finding }),
+        disproverPrompt({ ...base, finding, standard: true }),
+        batchDisproverPrompt({ ...base, findings: [finding] }),
+      ]) {
+        expect(prompt).toContain('`require("playwright")`');
+        expect(prompt).toMatch(/Chromium or Firefox/);
+        expect(prompt).toMatch(/install another tool it needs into the scratch directory or your home/);
+      }
+    }
+  });
+
   it("tell the disprover how to run its own script against the checkouts", () => {
     for (const baseWorktree of [null, "/base"]) {
       const base = { range, scratchDir: "/scratch", baseWorktree, policySection: "" };
