@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from host_stand_ins import add_getent
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -52,6 +54,8 @@ exit 0
             npm.write_text('#!/bin/sh\necho "npm $*" >> "$CALLS"\necho 99.0.0\n')
             for program in [docker, npm]:
                 program.chmod(0o755)
+            # The host's own users never decide the result: getent is a stand-in.
+            add_getent(bin_dir)
             env = dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}', AIO_DATA_DIR=str(tmp / 'data'), CALLS=str(tmp / 'calls'), BUILT=str(tmp / 'built'), MODE=mode)
             command = [str(tmp / 'scripts/build-image.sh')]
             if upgrade:

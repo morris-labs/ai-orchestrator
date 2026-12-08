@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
+from host_stand_ins import add_getent, with_getent
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NFPM = ROOT / "packaging/deb/nfpm.yaml"
 WORKFLOWS = ROOT / ".github/workflows"
@@ -664,7 +666,11 @@ class ImageTest(unittest.TestCase):
             (tmp / f"image/dist/aio-engine-{version}.tgz").write_bytes(b"")
             # An empty AIO_BUILD_CGROUP_PARENT turns the parent off, so the
             # result doesn't depend on whether this host has aio.slice.
-            env = {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""}
+            # The host's own users never decide the result: getent is a stand-in.
+            env = with_getent(
+                {**os.environ, "AIO_DATA_DIR": str(tmp / "data"), "AIO_BUILD_CGROUP_PARENT": ""},
+                tmp / "host-bin",
+            )
             out = subprocess.run(
                 [str(tmp / "scripts/build-image.sh"), "--print", "--tag", "aio-test"],
                 check=True, capture_output=True, text=True, env=env,
@@ -979,6 +985,8 @@ class ScriptsTest(unittest.TestCase):
             "esac\n"
         )
         fake.chmod(0o755)
+        # The host's own users never decide the result: getent is a stand-in.
+        add_getent(bin_dir)
         return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "AIO_DATA_DIR": str(tmp / "data")}
 
     def test_build_image_update_cli_writes_the_latest_versions(self):
@@ -1082,8 +1090,9 @@ class ScriptsTest(unittest.TestCase):
                 for folder in os.environ["PATH"].split(":"):
                     for tool in pathlib.Path(folder).glob("*"):
                         link = tools / tool.name
-                        if tool.name != "npm" and not link.is_symlink():
+                        if tool.name not in ("npm", "getent") and not link.is_symlink():
                             link.symlink_to(tool)
+                add_getent(tools)
                 env = {**os.environ, "PATH": str(tools), "AIO_DATA_DIR": str(pathlib.Path(tmp, "data"))}
                 runtime = pathlib.Path(tmp, "My Runtime")
                 self._installed_layout_in(runtime / "share")

@@ -12,16 +12,15 @@ packaging of the files the layer copies. The image build itself runs the
 check script in `image/review/`, which needs root.
 """
 
-import grp
 import os
 import pathlib
-import platform
-import pwd
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from host_stand_ins import with_getent
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "image/Dockerfile"
@@ -74,21 +73,14 @@ class InstalledLayout:
         for name in ("keeper.sh", "start-session.sh"):
             (image / "keeper" / name).write_text("#!/bin/sh\n")
         (image / f"dist/aio-engine-{engine_version()}.tgz").write_bytes(b"")
-        self.env = {**os.environ, "AIO_DATA_DIR": str(self.tmp / "data")}
+        # The host's own users never decide the result: getent is a stand-in.
+        self.env = with_getent({**os.environ, "AIO_DATA_DIR": str(self.tmp / "data")}, self.tmp / "bin")
 
     def run(self, *args):
         return subprocess.run(
             [str(self.tmp / "scripts/build-image.sh"), "--print", *args],
             capture_output=True, text=True, env=self.env,
         )
-
-
-def taken_id(entries, skip):
-    """Returns an id from ENTRIES that isn't in SKIP, or None."""
-    for entry in entries:
-        if entry not in skip:
-            return entry
-    return None
 
 
 class ReviewIdsTest(unittest.TestCase):
@@ -128,20 +120,20 @@ class ReviewIdsTest(unittest.TestCase):
                     self.assertNotEqual(out.returncode, 0, name)
                     self.assertIn("review", out.stderr)
 
-    @unittest.skipUnless(platform.system() == "Linux" and shutil.which("getent"), "needs getent")
     def test_refuses_review_ids_the_host_uses(self):
-        uid = taken_id((p.pw_uid for p in pwd.getpwall()), {0, 1000, os.getuid()})
-        gid = taken_id((g.gr_gid for g in grp.getgrall()), {0, 1000, os.getgid()})
-        if uid is None or gid is None:
-            self.skipTest("the host has no spare user or group to collide with")
         with tempfile.TemporaryDirectory() as tmp:
             layout = InstalledLayout(tmp)
-            out = layout.run("--uid", "1000", "--gid", "1000", "--review-uid", str(uid))
+            # The stand-in getent reports one host user and one host group.
+            layout.env["GETENT_TAKEN"] = "passwd:64950 group:64951"
+            ids = ("--uid", "1000", "--gid", "1000")
+            out = layout.run(*ids, "--review-uid", "64950", "--review-gid", "64952")
             self.assertNotEqual(out.returncode, 0)
-            self.assertRegex(out.stderr, rf"uid {uid} .*host")
-            out = layout.run("--uid", "1000", "--gid", "1000", "--review-gid", str(gid))
+            self.assertRegex(out.stderr, r"uid 64950 .*host")
+            out = layout.run(*ids, "--review-uid", "64952", "--review-gid", "64951")
             self.assertNotEqual(out.returncode, 0)
-            self.assertRegex(out.stderr, rf"gid {gid} .*host")
+            self.assertRegex(out.stderr, r"gid 64951 .*host")
+            out = layout.run(*ids, "--review-uid", "64952", "--review-gid", "64952")
+            self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_refuses_a_missing_review_file(self):
         with tempfile.TemporaryDirectory() as tmp:
