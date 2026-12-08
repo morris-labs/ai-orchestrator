@@ -424,6 +424,16 @@ class WorkflowTest(unittest.TestCase):
 
 
 class ImageTest(unittest.TestCase):
+    def test_browser_check_folder_is_traversable(self):
+        # BuildKit applies COPY --chmod to the folder it creates, so the
+        # folder needs its execute bit back before another user runs the
+        # check script inside it.
+        text = DOCKERFILE.read_text()
+        copy = text.index("COPY --chmod=0644 browsers/check-browsers.cjs /usr/local/lib/ai-orchestrator/")
+        fix = text.index("chmod 0755 /usr/local/lib/ai-orchestrator &&", copy)
+        run_check = text.index("node /usr/local/lib/ai-orchestrator/check-browsers.cjs", copy)
+        self.assertLess(fix, run_check)
+
 
     def test_review_check_tests_access_with_the_kernel(self):
         # The uutils test in Ubuntu 26.04 ignores supplementary groups, so a

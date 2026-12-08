@@ -192,8 +192,12 @@ USER root
 ARG PLAYWRIGHT_VERSION
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 ENV NODE_PATH=/opt/playwright/node_modules
+# BuildKit gives the folder that COPY creates the same --chmod mode as the
+# file, so the RUN sets the folder back to 0755: without the execute bit, no
+# other user can reach the check script.
 COPY --chmod=0644 browsers/check-browsers.cjs /usr/local/lib/ai-orchestrator/
 RUN test -n "${PLAYWRIGHT_VERSION}" || { echo "PLAYWRIGHT_VERSION is not set; build with scripts/build-image.sh" >&2; exit 1; } && \
+    chmod 0755 /usr/local/lib/ai-orchestrator && \
     image_path="${PATH}" && \
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive && \
     mkdir -p /opt/playwright && \
