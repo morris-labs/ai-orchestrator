@@ -1124,13 +1124,13 @@ class ScriptsTest(unittest.TestCase):
 
     def test_postinst_fresh_install_instructions(self):
         # PATH holds only cat, so the script skips AppArmor and the desktop
-        # caches; no chrome-sandbox helper exists outside an installed host.
-        if pathlib.Path("/usr/lib/ai-orchestrator").exists():
-            self.skipTest("aio is installed on this host")
+        # caches. AIO_MAINT_ROOT points at an empty tree, so no chrome-sandbox
+        # helper exists, even on a host with the package installed.
         restart = "systemctl --user daemon-reload && systemctl --user restart aio-server"
         with tempfile.TemporaryDirectory() as tmp:
             (pathlib.Path(tmp) / "cat").symlink_to(shutil.which("cat"))
-            env = {"PATH": tmp}
+            (pathlib.Path(tmp) / "root").mkdir()
+            env = {"PATH": tmp, "AIO_MAINT_ROOT": str(pathlib.Path(tmp) / "root")}
             postinst = str(ROOT / "packaging/deb/scripts/postinst")
             fresh = subprocess.run(
                 [postinst, "configure", ""], env=env, check=True, capture_output=True, text=True
@@ -1149,16 +1149,26 @@ class ScriptsTest(unittest.TestCase):
         self.assertIn('"$ROOT/packaging/deb/scripts/postrm"', (ROOT / "scripts/build-deb.sh").read_text())
         text = (ROOT / "packaging/deb/scripts/postrm").read_text()
         purge = text[text.index("purge)"):text.index(";;")]
-        self.assertIn('rm -f /var/cache/apparmor/*/"aio-$app"', purge)
-        if pathlib.Path("/usr/lib/ai-orchestrator").exists():
-            self.skipTest("aio is installed on this host")
+        self.assertIn('rm -f "$root"/var/cache/apparmor/*/"aio-$app"', purge)
+        # AIO_MAINT_ROOT points at a scratch tree, so the purge removes only
+        # its cache entries, never the host's.
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("rm",):
                 (pathlib.Path(tmp) / name).symlink_to(shutil.which(name))
-            for action in ("remove", "purge", "upgrade"):
+            root = pathlib.Path(tmp) / "root"
+            cache = root / "var/cache/apparmor/0123abcd.0"
+            cache.mkdir(parents=True)
+            for action in ("remove", "upgrade", "purge"):
+                for name in ("aio-boxes", "aio-review", "other"):
+                    (cache / name).write_text("x")
                 subprocess.run(
-                    [str(ROOT / "packaging/deb/scripts/postrm"), action], env={"PATH": tmp}, check=True
+                    [str(ROOT / "packaging/deb/scripts/postrm"), action],
+                    env={"PATH": tmp, "AIO_MAINT_ROOT": str(root)},
+                    check=True,
                 )
+                left = sorted(path.name for path in cache.iterdir())
+                kept = ["other"] if action == "purge" else ["aio-boxes", "aio-review", "other"]
+                self.assertEqual(left, kept, action)
 
     def test_postinst_sets_the_setuid_bit_only_without_a_profile(self):
         text = (ROOT / "packaging/deb/scripts/postinst").read_text()
@@ -1167,7 +1177,8 @@ class ScriptsTest(unittest.TestCase):
         branch = text.rindex("if ", 0, setuid)
         self.assertIn('"$loaded" = 1', text[branch:setuid])
         self.assertIn('"$userns_off" = 0', text[branch:setuid])
-        self.assertNotIn("apparmor_parser -r -T -W \"/etc/apparmor.d/aio-$app\" || true", text)
+        self.assertNotIn("apparmor_parser -r -T -W \"$root/etc/apparmor.d/aio-$app\" || true", text)
+        self.assertIn("apparmor_parser -r -T -W \"$root/etc/apparmor.d/aio-$app\"; then", text)
 
     def test_build_deb_fails_clearly_without_tools(self):
         # With an empty PATH apart from bash and coreutils, the script must
