@@ -377,9 +377,9 @@ const RUN_ALONE_RULE =
  *   `npm install --prefix SCRATCH` also matches the same command with `-g`
  *   or a second `--prefix` after it.
  *
- * The home comes first because the engine copies a review-user scratch
- * folder into the run record with file and size limits, which an installed
- * package can exhaust.
+ * The home comes first: the scratch folder belongs to the run record, whose
+ * copy of a review-user scratch folder leaves out dependency and cache
+ * folders (`SKIPPED_SCRATCH_DIRS` in `verify/review-user.ts`).
  */
 const SCRIPT_TOOLS_RULE =
   'Playwright and its headless Chromium and Firefox are installed: a `node` script can `require("playwright")` without an install, and `chromium` is on `PATH`. You may install other tools you need into your home or the scratch directory, with `npm install --prefix DIR`, `npx`, or `pip install --user`. If your shell refuses a package manager, install from inside your script instead, which also installs the tool when the engine reruns the script.';

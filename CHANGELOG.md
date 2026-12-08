@@ -39,6 +39,13 @@ section's heading must have the form `## [X.Y.Z]`.
   externally managed, so pip refused every install outside a virtual
   environment; `/etc/pip.conf` now allows installs into each user's
   `~/.local`. The image also has `python3-venv`, so `python3 -m venv` works.
+- The run record keeps a review-user disprover's reproduction script and its
+  output when the scratch folder also holds installed packages. The copy
+  into the record has file and size limits, and a `node_modules` folder could
+  fill them first. It now leaves out dependency and cache folders, such as
+  `node_modules`, `.venv`, `__pycache__`, `site-packages`, `.cache`, and
+  `.npm`, at any depth and names each in its report, and it copies a folder's
+  own files before its subfolders.
 
 ## [3.25.2] - 2026-12-07
 
