@@ -2,6 +2,8 @@ import { fromVendorFinding } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema, VerifyOutputSchema } from "../../src/core.js";
 import {
+  CAPTURED_VALUE_RULE,
+  COMMENT_CLAIM_RULE,
   PRECISION_RULES,
   READ_ONLY_TOOLS_RULE,
   batchDisproverPrompt,
@@ -517,5 +519,79 @@ describe("the cannot_happen basis in disprover and triage prompts", () => {
     expect(prompt).toMatch(
       /concedes that the failure occurs, so the engine confirms the finding as a nit/,
     );
+  });
+});
+
+describe("captured values and comment claims in finder and disprover prompts", () => {
+  const group = {
+    range,
+    round: 1,
+    groupId: "G01",
+    files: ["web/field.tsx"],
+    hunks: [{ id: "G01-H01", file: "web/field.tsx", start: 1, end: 9 }],
+    diff: "+x",
+    focusAreas: null,
+    findingsLog: [],
+    policySection: "",
+  };
+  const flow = {
+    ...group,
+    groupId: null,
+    flow: { title: "Focus a field", brief: "A form focuses its field." },
+  };
+
+  it.each([
+    ["the current template at the thorough depth", group],
+    ["the current template at the standard depth", { ...group, standard: true }],
+    ["a current-template flow reviewer", flow],
+    ["a current-template flow reviewer at the standard depth", { ...flow, standard: true }],
+  ])("asks %s to follow captured values and check comment claims", (_name, input) => {
+    const prompt = finderPrompt(input);
+    expect(prompt).toContain(CAPTURED_VALUE_RULE);
+    expect(prompt).toContain(COMMENT_CLAIM_RULE);
+  });
+
+  it.each([
+    ["a checklist file group reviewer", { ...group, template: "checklist" as const }],
+    ["a checklist flow reviewer", { ...flow, template: "checklist" as const }],
+  ])("asks %s about captured values in its areas and carries the comment rule", (_name, input) => {
+    const prompt = finderPrompt(input);
+    const state = prompt.split("\n").find((line) => line.startsWith("- `state` ("));
+    expect(state).toMatch(/captures a value for later use/);
+    expect(state).toMatch(/replaced, created again, or mounted again/);
+    expect(state).toMatch(/dependency list or cache key/);
+    expect(state).toMatch(/spread that no caller in the change uses yet/);
+    expect(prompt).toContain(COMMENT_CLAIM_RULE);
+    expect(prompt.indexOf(COMMENT_CLAIM_RULE)).toBeLessThan(prompt.indexOf("## This review"));
+  });
+
+  it("asks a checklist file group reviewer about captured elements in interface code", () => {
+    const prompt = finderPrompt({ ...group, template: "checklist" });
+    const ui = prompt.split("\n").find((line) => line.startsWith("- `ui` ("));
+    expect(ui).toMatch(/imperative handle/);
+    expect(ui).toMatch(/render a different element or mount it again/);
+    expect(ui).toMatch(/props that arrive through a spread that no caller in the change passes/);
+  });
+
+  it("tells a reviewer that a comment's safety claim never makes a hunk sound", () => {
+    expect(COMMENT_CLAIM_RULE).toMatch(/is a claim to check on every path/);
+    expect(COMMENT_CLAIM_RULE).toMatch(/later renders, retries, re-entry, and remounts/);
+    expect(COMMENT_CLAIM_RULE).toMatch(/never a reason to mark a hunk sound/);
+  });
+
+  it("tells every disprover that a comment's safety claim isn't evidence", () => {
+    const base = { range, scratchDir: "/scratch", baseWorktree: "/base", policySection: "" };
+    expect(disproverPrompt({ ...base, finding })).toContain(
+      "A comment, docstring, or commit message that claims the code is safe or correct is a claim to check on every path, never evidence that the failure case can't happen.",
+    );
+    for (const prompt of [
+      disproverPrompt({ ...base, finding, standard: true }),
+      batchDisproverPrompt({ ...base, findings: [finding] }),
+      batchDisproverPrompt({ ...base, baseWorktree: null, findings: [finding] }),
+    ]) {
+      expect(prompt).toContain(
+        "or because a comment or commit message claims the code is safe: check that claim on every path.",
+      );
+    }
   });
 });

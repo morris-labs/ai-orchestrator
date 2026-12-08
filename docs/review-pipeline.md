@@ -121,8 +121,13 @@ parts:
   `resources`, `concurrency`, `ui`, `build`, and `intent`. The `ui` area
   covers interface code: states that must stay visible in every display
   mode, such as forced colors, key and pointer events that must reach or
-  pass the right handler, and what assistive technology reads on each
-  platform. A flow reviewer gets the
+  pass the right handler, what assistive technology reads on each
+  platform, and whether a captured element follows a prop change that
+  renders a different one. The `state` area also covers values that a
+  closure, memoized value, imperative handle, effect, or cache captures:
+  what happens when the value changes or is replaced, whether the
+  dependency list covers it, and which inputs, including props passed
+  through a spread, cause the replacement. A flow reviewer gets the
   six cross-file areas: `contract`, `errors`, `state`, `access`,
   `concurrency`, and `intent`, and a method that pairs the operations of
   different features.
@@ -1554,6 +1559,12 @@ disprover never disproves a finding because tests or comments in the change
 specify the behavior. When the code and its own tests agree but a higher
 source says otherwise, the disprover answers `intent_question` with the
 question a person must decide.
+
+A comment, docstring, or commit message in the change that explains why the
+code is safe, such as why a value can't be null or why a dependency list is
+empty, is a claim to check on every path, including later renders, retries,
+re-entry, and remounts. A reviewer never marks a hunk sound because of one,
+and a disprover never takes one as evidence that a failure can't happen.
 
 An intent question leaves the finding `pending` with its `intentQuestion`
 field set. The finding doesn't hold the run open, no disprover checks it
