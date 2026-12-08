@@ -27,6 +27,10 @@ section's heading must have the form `## [X.Y.Z]`.
 - Disprover prompts say that a script can use the headless browser and can
   install another tool it needs into the scratch directory or the home
   directory.
+- CI builds the image on pull requests and pushes to `main`, with the GitHub
+  Actions build cache, so the image's build-time checks run before a
+  release. `scripts/build-image.sh` takes `--cache-from` and `--cache-to`,
+  which it passes to `docker build`.
 
 ### Fixed
 

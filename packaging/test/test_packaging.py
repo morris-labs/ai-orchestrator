@@ -393,6 +393,26 @@ class WorkflowTest(unittest.TestCase):
                     downloads = len(re.findall(r"\bcurl\b", run))
                     self.assertEqual(downloads, len(set(re.findall(r"\$([A-Z_]+_SHA256)", run))), f.name)
 
+    def test_ci_builds_the_image(self):
+        # The image build runs the build-time checks: the review user, the
+        # launcher's probe and call, and the browsers. CI builds the image on
+        # pull requests and on pushes to main, with the GitHub Actions cache.
+        doc = load_yaml(WORKFLOWS / "ci.yml")
+        self.assertEqual(set(doc["jobs"]), {"workspace", "packaging", "image"})
+        job = doc["jobs"]["image"]
+        self.assertTrue(job["runs-on"].startswith("ubuntu"), job["runs-on"])
+        condition = job["if"]
+        self.assertIn("github.event_name == 'pull_request'", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+        self.assertLessEqual(job["timeout-minutes"], 45)
+        runs = " ".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("pnpm install --frozen-lockfile", runs)
+        self.assertIn("scripts/build-image.sh", runs)
+        self.assertIn("--cache-from type=gha", runs)
+        self.assertIn("--cache-to type=gha", runs)
+        uses = [s.get("uses", "") for s in job["steps"]]
+        self.assertTrue(any(u.startswith("docker/setup-buildx-action@") for u in uses), uses)
+
     def test_ci_runs_the_keeper_tests(self):
         doc = load_yaml(WORKFLOWS / "ci.yml")
         runs = [s.get("run", "") for s in doc["jobs"]["packaging"]["steps"]]
@@ -777,6 +797,20 @@ class ImageTest(unittest.TestCase):
                 env={**env, "AIO_BUILD_CGROUP_PARENT": "aio.slice:aio-build:"},
             ).stdout
             self.assertRegex(parent, r"--cgroup-parent aio.slice:aio-build: \S+/image\s*$")
+            # CI passes a build cache through to docker build.
+            cached = subprocess.run(
+                [str(tmp / "scripts/build-image.sh"), "--print",
+                 "--cache-from", "type=gha,scope=image", "--cache-to", "type=gha,mode=max,scope=image"],
+                check=True, capture_output=True, text=True, env=env,
+            ).stdout
+            self.assertIn("--cache-from type=gha\\,scope=image", cached)
+            self.assertIn("--cache-to type=gha\\,mode=max\\,scope=image", cached)
+            self.assertNotIn("--cache-from", out)
+            refused = subprocess.run(
+                [str(tmp / "scripts/build-image.sh"), "--print", "--cache-to"],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertNotEqual(refused.returncode, 0)
 
             (tmp / f"image/dist/aio-engine-{version}.tgz").unlink()
             failed = subprocess.run(
