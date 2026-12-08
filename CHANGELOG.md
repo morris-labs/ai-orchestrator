@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.26.1] - 2026-12-08
+
 ### Fixed
 
 - A P3 triage call that judges a real failure not worth fixing (the
