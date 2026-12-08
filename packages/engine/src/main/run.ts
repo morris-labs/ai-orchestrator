@@ -31,6 +31,7 @@ import { TeamBus } from "../team/index.js";
 import { ChildRegistry, setChildRegistry } from "../process/children.js";
 import { ReviewRunner, launcherProbe, setReviewRunner } from "../adapters/review-runner.js";
 import { REVIEW_PATHS } from "../review-run/paths.js";
+import { sweepReviewLogs } from "../verify/review-logs.js";
 import { sweepReviewRuns } from "../verify/review-user.js";
 import { setCredentialSource } from "../process/credentials.js";
 import { looksLikeCredential } from "../process/env.js";
@@ -116,8 +117,8 @@ export function engineIsolationOverride(
 
 /**
  * Review isolation at startup, before any run resumes: probes the launcher,
- * runs `reap`, and sweeps the review volume's run folders that no run can
- * use again. `off` does none of them, since `reap` kills every process of
+ * runs `reap`, and sweeps the review volume's run folders and session logs
+ * that no run can use again. `off` does none of them, since `reap` kills every process of
  * the review user, which another engine in the container might own. Returns
  * the probe for the health route.
  */
@@ -548,14 +549,26 @@ export async function main(
   const probe = await startReviewIsolation({
     runner: reviewRunner,
     mode: startupMode,
-    sweep: () =>
-      sweepReviewRuns({
+    sweep: async () => {
+      const projectRoot = checked.env[ENGINE_ENV.projectRoot];
+      const runs = await sweepReviewRuns({
         runner: reviewRunner,
         paths: REVIEW_PATHS,
-        projectRoot: checked.env[ENGINE_ENV.projectRoot],
+        projectRoot,
         onError: (runId, error) =>
           log.warn("The review launcher couldn't remove a run's folder", { runId, error }),
-      }),
+      });
+      const logs = await sweepReviewLogs({
+        runner: reviewRunner,
+        paths: REVIEW_PATHS,
+        projectRoot,
+        onError: (error) =>
+          log.warn("The review launcher couldn't list or remove session logs", { error }),
+      });
+      if (logs.length > 0)
+        log.info("Removed session logs on the review volume", { logs: logs.length });
+      return runs;
+    },
     log,
   });
 

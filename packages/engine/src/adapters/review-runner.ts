@@ -20,6 +20,7 @@
 // program or an error message repeats one.
 import type { ReviewLauncherProbe } from "@aio/contracts";
 import { existsSync } from "node:fs";
+import { z } from "zod";
 import { ulid } from "../build/ids.js";
 import { runningEngineVersion } from "../main/version.js";
 import { LAUNCHER_FAILED } from "../review-run/launcher.js";
@@ -38,7 +39,7 @@ export { LAUNCHER_FAILED } from "../review-run/launcher.js";
 /** The `sudo` the image pins. */
 export const SUDO = "/usr/bin/sudo";
 
-/** The time limit of `probe`, `kill`, `reap`, and `cleanup`. */
+/** The time limit of `probe`, `kill`, `reap`, `cleanup`, and the other short modes. */
 const MODE_TIMEOUT_MS = 30_000;
 
 /** The time limit of `clone`, which checks out a whole tree. */
@@ -99,6 +100,32 @@ export type ReviewIsolationStatus =
       kind: "off" | "missing" | "refused" | "mismatch";
       reason: string;
     };
+
+const SessionLogEntrySchema = z.discriminatedUnion("vendor", [
+  z.object({
+    vendor: z.literal("claude"),
+    account: z.string(),
+    folder: z.string(),
+    mtimeMs: z.number(),
+    sessions: z.array(z.object({ id: z.string(), mtimeMs: z.number() })),
+  }),
+  z.object({
+    vendor: z.literal("codex"),
+    account: z.string(),
+    file: z.string(),
+    cwd: z.string().nullable(),
+    mtimeMs: z.number(),
+  }),
+]);
+
+/**
+ * One line of the launcher's `session-logs`: a Claude project folder, named
+ * after the calls' working folder, with its sessions, or a Codex rollout,
+ * with the working folder its first line names (`null` when it names
+ * none). `file` is the rollout's path under the account's `sessions`
+ * folder. Times are in milliseconds.
+ */
+export type SessionLogEntry = z.infer<typeof SessionLogEntrySchema>;
 
 /** The result of `probe`'s sibling modes: `kill`, `reap`, and `cleanup`. */
 export type LauncherModeResult = { ok: true } | { ok: false; error: string };
@@ -256,9 +283,40 @@ export class ReviewRunner {
     return this.runMode(["reap"]);
   }
 
-  /** Removes `path`, under the review user's runs folder. Never rejects. */
-  cleanup(path: string): Promise<LauncherModeResult> {
-    return this.runMode(["cleanup", path]);
+  /**
+   * Removes `paths`: run folders or paths inside them, Claude project
+   * folders and session logs, and Codex rollouts on the review volume. The
+   * launcher refuses them all when one is none of these or goes through a
+   * link. Never rejects.
+   */
+  cleanup(...paths: string[]): Promise<LauncherModeResult> {
+    return this.runMode(["cleanup", ...paths]);
+  }
+
+  /**
+   * The review user's session logs: each Claude project folder with its
+   * sessions, and each Codex rollout with its working folder, with when
+   * each last changed. The Claude folders are mode 0700, so only the
+   * launcher can list them. Lines that don't have the expected shape are
+   * left out. Never rejects.
+   */
+  async sessionLogs(): Promise<
+    { ok: true; entries: SessionLogEntry[] } | { ok: false; error: string }
+  > {
+    const result = await this.runRaw(["session-logs"]);
+    const error = modeFailure("session-logs", result);
+    if (error !== null) return { ok: false, error };
+    const entries: SessionLogEntry[] = [];
+    for (const line of result.stdout.split("\n")) {
+      if (line.trim() === "") continue;
+      try {
+        const parsed = SessionLogEntrySchema.safeParse(JSON.parse(line));
+        if (parsed.success) entries.push(parsed.data);
+      } catch {
+        // Not a JSON line.
+      }
+    }
+    return { ok: true, entries };
   }
 
   /**
