@@ -35,8 +35,8 @@ export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; 
   },
   state: {
     appliesTo:
-      "code that creates, edits, deletes, archives, undoes, restores, imports, migrates, or schedules stored or shared state",
-    asks: "Does every operation that writes this state keep the rules that the other writers and the schema enforce? After an edit, is every value derived from the edited fields recomputed, and nothing else reset? Does an operation that reverses or replays an earlier one stay correct when the state changed in between?",
+      "code that creates, edits, deletes, archives, undoes, restores, imports, migrates, or schedules stored or shared state, or that captures a value for later use in a closure, a memoized value, a handle, or a cache",
+    asks: "Does every operation that writes this state keep the rules that the other writers and the schema enforce? After an edit, is every value derived from the edited fields recomputed, and nothing else reset? Does an operation that reverses or replays an earlier one stay correct when the state changed in between? For each value that a closure, memoized callback or value, imperative handle, effect, or cache captures, what happens when the value changes, or when the thing it points at is replaced, created again, or mounted again? Does the dependency list or cache key cover it, and which inputs can cause the replacement, including options passed through a spread that no caller in the change uses yet?",
   },
   access: {
     appliesTo:
@@ -64,7 +64,7 @@ export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; 
   ui: {
     appliesTo:
       "interface code: components, styles, layout, focus, keyboard and pointer handlers, and what assistive technology reads",
-    asks: "Does each state that a person must tell apart, such as selected, checked, focused, disabled, invalid, or done, stay visible in every display mode the product supports, forced colors and high contrast, dark mode, zoom, and small screens included, and not only through a background fill or a fixed color? Does each key and pointer event reach the handler that the intent and the control's pattern expect, and does the component, or the library it builds on, stop or pass on the event that a parent such as a form needs? Does each control give assistive technology the right name, role, state, and value, and act the same way on every platform the code targets?",
+    asks: "Does each state that a person must tell apart, such as selected, checked, focused, disabled, invalid, or done, stay visible in every display mode the product supports, forced colors and high contrast, dark mode, zoom, and small screens included, and not only through a background fill or a fixed color? Does each key and pointer event reach the handler that the intent and the control's pattern expect, and does the component, or the library it builds on, stop or pass on the event that a parent such as a form needs? Does each control give assistive technology the right name, role, state, and value, and act the same way on every platform the code targets? Does each memoized callback or value, imperative handle, effect, or ref that captures an element, a prop, or a callback follow it when a prop change makes the component, or the library it builds on, render a different element or mount it again? Does each dependency list cover what the code captures, including props that arrive through a spread that no caller in the change passes yet?",
   },
   build: {
     appliesTo: "manifests, lockfiles, scripts, CI, container files, migrations, config",

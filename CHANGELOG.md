@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- Reviewer prompts ask what happens to each value that a closure, memoized
+  callback or value, imperative handle, effect, or cache captures when the
+  value changes or the thing it points at is replaced or mounted again:
+  whether the dependency list or cache key covers it, and which inputs,
+  including props or options passed through a spread that no caller in the
+  change uses yet, can cause the replacement. The `checklist` template asks
+  this in its `state` area, which flow reviewers get too, and in its `ui`
+  area; the `current` template carries it as a report rule.
+- Reviewer prompts treat a comment, docstring, or commit message in the
+  change that explains why the code is safe as a claim to check on every
+  path, never as a reason to mark a hunk sound. Disprover and triage prompts
+  never accept such a claim as evidence that a failure can't happen.
+
 ## [3.26.1] - 2026-12-08
 
 ### Fixed

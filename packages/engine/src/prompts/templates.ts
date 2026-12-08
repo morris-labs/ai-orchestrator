@@ -146,9 +146,24 @@ export const INTENT_RANK_RULE =
 const FINDER_INTENT_RULE =
   "Report code that departs from a higher source of intent, even when its own tests and comments agree with the code.";
 
+/**
+ * A comment that explains why code is safe is a claim, not evidence. Every
+ * finder prompt carries it; the disprover's form is in
+ * `INTENT_QUESTION_RULE` and `TERSE_PRECISION_RULES`.
+ */
+export const COMMENT_CLAIM_RULE =
+  "A comment, docstring, or commit message in the change that explains why the code is safe or correct, such as why a value can't be null, why a dependency list is empty, why a check is skipped, or why an order holds, is a claim to check on every path, including later renders, retries, re-entry, and remounts. It is never a reason to mark a hunk sound.";
+
+/**
+ * Asks a reviewer to follow each captured value past its first use. The
+ * checklist template asks the same in its `state` and `ui` areas.
+ */
+export const CAPTURED_VALUE_RULE =
+  "For each value that a closure, memoized callback or value, imperative handle, effect, or cache captures, check what happens when the value changes, or when the thing it points at is replaced, created again, or mounted again; whether the dependency list or cache key covers it; and which inputs can cause the replacement, including options or props passed through a spread that no caller in the change uses yet. A value that is right on the first call or render can be stale on the next.";
+
 /** What a disprover does when the code and a higher source of intent disagree. */
 export const INTENT_QUESTION_RULE =
-  "Never disprove a finding because tests, docstrings, or comments in the change specify the behavior. When the code and its own tests or comments agree but a higher source of intent says otherwise, or when you can't tell which behavior is meant, answer `intent_question` and put in `question` what a person must decide, quoting both sources.";
+  "Never disprove a finding because tests, docstrings, or comments in the change specify the behavior. A comment, docstring, or commit message that claims the code is safe or correct is a claim to check on every path, never evidence that the failure case can't happen. When the code and its own tests or comments agree but a higher source of intent says otherwise, or when you can't tell which behavior is meant, answer `intent_question` and put in `question` what a person must decide, quoting both sources.";
 
 const INTENT_SOURCES: Readonly<Record<RunIntent["source"], string>> = {
   owner: "the owner",
@@ -254,7 +269,7 @@ const TERSE_PRECISION_RULES = [
   "Zero confirmed is acceptable. Confirm only when you can name the triggering input or state.",
   "`disproved` needs positive evidence that the failure can't happen. When tools fail and the code doesn't settle it, answer `unverified`.",
   "Style, naming, and preference aren't defects.",
-  "Never disprove because tests or comments in the change specify the behavior. When the code and its own tests agree but a higher source of intent says otherwise, answer `intent_question` with a `question` that quotes both.",
+  "Never disprove because tests or comments in the change specify the behavior, or because a comment or commit message claims the code is safe: check that claim on every path. When the code and its own tests agree but a higher source of intent says otherwise, answer `intent_question` with a `question` that quotes both.",
   "A `disproved` answer sets `disproofBasis`: `cannot_happen`, or `by_design` with `designCitation` quoting the statement of intent, an ADR, or code at the base. Without that citation, answer `intent_question`.",
   CANNOT_HAPPEN_RULE,
   "When you confirm, check each severity field. Change one only through `severityChanges` with the evidence for the new value; rare or unlikely is no reason. Return `severity` only for a finding shown without fields.",
@@ -692,6 +707,7 @@ export function finderPrompt(input: FinderPromptInput): string {
           ...STANDARD_REPORT_RULES,
           "A separate verifier checks each finding, so report an issue that meets this bar even when you aren't certain.",
           "Keep reading until you have examined every hunk below.",
+          CAPTURED_VALUE_RULE,
           "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
           introducedRule(input.range),
         ]
@@ -700,10 +716,11 @@ export function finderPrompt(input: FinderPromptInput): string {
           "A separate verifier checks each finding and removes false positives, so don't hold back an issue because you aren't certain. A missed bug costs more than a finding the verifier rejects.",
           "Keep reading until you have examined every hunk below. Don't stop after the first few issues.",
           focus,
+          CAPTURED_VALUE_RULE,
           "For each finding, give the failure case: the input or state, and the wrong behavior it leads to.",
           introducedRule(input.range),
         ];
-  report.push(INTENT_RANK_RULE, FINDER_INTENT_RULE, VALUE_REDACTION_RULE);
+  report.push(INTENT_RANK_RULE, FINDER_INTENT_RULE, COMMENT_CLAIM_RULE, VALUE_REDACTION_RULE);
   return join([
     input.range.wholeProject
       ? `You are a code reviewer in round ${input.round} of an automated review. Review ${scope} of the project at ${input.range.tipSha} in the repository at ${input.range.repoPath}.`
@@ -776,6 +793,7 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
         introducedRule(input.range),
         INTENT_RANK_RULE,
         FINDER_INTENT_RULE,
+        COMMENT_CLAIM_RULE,
         TERSE_RULE,
       ]
         .map((r) => `- ${r}`)
@@ -835,8 +853,10 @@ function terseFinderPrompt(input: FinderPromptInput): string {
         ...STANDARD_REPORT_RULES,
         "A verifier checks each finding, so report what meets this bar even when unsure. Examine every hunk.",
         terseSeverityGuide(),
+        CAPTURED_VALUE_RULE,
         INTENT_RANK_RULE,
         FINDER_INTENT_RULE,
+        COMMENT_CLAIM_RULE,
         VALUE_REDACTION_RULE,
         TERSE_RULE,
       ].join("\n"),
