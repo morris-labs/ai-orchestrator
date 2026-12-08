@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.27.0] - 2026-12-08
+
 ### Changed
 
 - Reviewer prompts ask what happens to each value that a closure, memoized
