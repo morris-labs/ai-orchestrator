@@ -10,8 +10,10 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -201,7 +203,7 @@ describe("probe", () => {
       launcher: "aio-review-run",
       engine: "0.0.0-test",
       uid,
-      modes: ["probe", "call", "kill", "reap", "cleanup", "session-usage", "clone"],
+      modes: ["probe", "call", "kill", "reap", "cleanup", "session-usage", "session-logs", "clone"],
     });
   });
 
@@ -549,6 +551,202 @@ describe("cleanup", () => {
     expect(existsSync(join(outside, "x"))).toBe(true);
     expect((await run(l, ["cleanup", join(l.root, "runs/none")])).code).toBe(0);
     expect((await run(l, ["cleanup", "/etc"])).code).toBe(125);
+  });
+
+  const S1 = "0f8e2a6c-1234-4abc-9def-0123456789a1";
+  const S2 = "0f8e2a6c-1234-4abc-9def-0123456789a2";
+  const S3 = "0f8e2a6c-1234-4abc-9def-0123456789a3";
+
+  /** A Claude account folder with two project folders, as Claude Code leaves them. */
+  function claudeAccount(l: Layout) {
+    const account = join(l.root, "claude/personal");
+    const run = join(account, "projects/-tmp-aio-1000-aio-tip-01JREVIEWRUN00000000000001");
+    const shared = join(account, "projects/-home-u-p");
+    mkdirSync(join(run, S1, "subagents"), { recursive: true });
+    writeFileSync(join(run, `${S1}.jsonl`), "{}\n");
+    writeFileSync(join(run, S1, "subagents", "agent-1.jsonl"), "{}\n");
+    writeFileSync(join(run, `${S2}.jsonl`), "{}\n");
+    mkdirSync(join(shared, "memory"), { recursive: true });
+    writeFileSync(join(shared, `${S3}.jsonl`), "{}\n");
+    for (const s of [S1, S2, S3]) {
+      mkdirSync(join(account, "session-env", s), { recursive: true });
+      mkdirSync(join(account, "file-history", s), { recursive: true });
+    }
+    writeFileSync(join(account, "settings.json"), "{}\n");
+    return { account, run, shared };
+  }
+
+  it("removes a Claude project folder with its sessions' leftovers, and one session log", async () => {
+    const l = layout();
+    const { account, run: folder, shared } = claudeAccount(l);
+    const r = await run(l, ["cleanup", folder, join(shared, `${S3}.jsonl`)]);
+    expect([r.code, r.stderr]).toEqual([0, ""]);
+    expect(existsSync(folder)).toBe(false);
+    expect(readdirSync(shared)).toEqual(["memory"]);
+    expect(readdirSync(join(account, "session-env"))).toEqual([]);
+    expect(readdirSync(join(account, "file-history"))).toEqual([]);
+    expect(existsSync(join(account, "settings.json"))).toBe(true);
+  });
+
+  it("removes a session log's subagent folder with it, and leaves the folder's other sessions", async () => {
+    const l = layout();
+    const { account, run: folder } = claudeAccount(l);
+    const r = await run(l, ["cleanup", join(folder, `${S1}.jsonl`)]);
+    expect(r.code).toBe(0);
+    expect(readdirSync(folder)).toEqual([`${S2}.jsonl`]);
+    expect(readdirSync(join(account, "session-env")).sort()).toEqual([S2, S3]);
+  });
+
+  it("removes a Codex rollout", async () => {
+    const l = layout();
+    const day = join(l.root, "codex/work/sessions/2026/12/07");
+    mkdirSync(day, { recursive: true });
+    const rollout = join(day, "rollout-2026-12-07T10-00-00-0f8e2a6c.jsonl");
+    writeFileSync(rollout, "{}\n");
+    writeFileSync(join(day, "rollout-2026-12-07T11-00-00-0f8e2a6d.jsonl"), "{}\n");
+    const r = await run(l, ["cleanup", rollout]);
+    expect(r.code).toBe(0);
+    expect(readdirSync(day)).toEqual(["rollout-2026-12-07T11-00-00-0f8e2a6d.jsonl"]);
+  });
+
+  it("refuses log paths through a link, and removes nothing when one path is refused", async () => {
+    const l = layout();
+    const { account, run: folder } = claudeAccount(l);
+    const outside = tempDir("review-outside-");
+    mkdirSync(join(outside, "-x"));
+    writeFileSync(join(outside, "-x", `${S1}.jsonl`), "keep");
+    mkdirSync(join(l.root, "claude/linked"));
+    symlinkSync(outside, join(l.root, "claude/linked/projects"));
+    symlinkSync(join(outside, "-x"), join(account, "projects/-y"));
+    symlinkSync(
+      join(outside, "-x", `${S1}.jsonl`),
+      join(account, "projects/-home-u-p", `${S2}.jsonl`),
+    );
+    for (const p of [
+      join(l.root, "claude/linked/projects/-x"),
+      join(l.root, "claude/linked/projects/-x", `${S1}.jsonl`),
+      join(account, "projects/-y"),
+      join(account, "projects/-y", `${S1}.jsonl`),
+      join(account, "projects/-home-u-p", `${S2}.jsonl`),
+    ]) {
+      const r = await run(l, ["cleanup", folder, p]);
+      expect([p, r.code]).toEqual([p, 125]);
+      expect(r.stderr).toMatch(/^aio-review-run: cleanup: /);
+    }
+    expect(readFileSync(join(outside, "-x", `${S1}.jsonl`), "utf8")).toBe("keep");
+    expect(existsSync(folder)).toBe(true);
+    // A link at a session's leftover folder goes, never what it points at.
+    mkdirSync(join(outside, "env"));
+    rmSync(join(account, "session-env", S1), { recursive: true });
+    symlinkSync(join(outside, "env"), join(account, "session-env", S1));
+    expect((await run(l, ["cleanup", folder])).code).toBe(0);
+    expect(existsSync(join(outside, "env"))).toBe(true);
+    expect(existsSync(join(account, "session-env", S1))).toBe(false);
+  });
+});
+
+describe("session-logs", () => {
+  const S1 = "0f8e2a6c-1234-4abc-9def-0123456789a1";
+  const S2 = "0f8e2a6c-1234-4abc-9def-0123456789a2";
+  const T1 = Date.parse("2026-12-01T10:00:00Z");
+  const T2 = Date.parse("2026-12-03T10:00:00Z");
+  const T3 = Date.parse("2026-12-05T10:00:00Z");
+
+  function touch(path: string, ms: number): void {
+    utimesSync(path, new Date(ms), new Date(ms));
+  }
+
+  async function list(l: Layout): Promise<Array<Record<string, unknown>>> {
+    const r = await run(l, ["session-logs"]);
+    expect([r.code, r.stderr]).toEqual([0, ""]);
+    return r.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((s) => JSON.parse(s) as Record<string, unknown>);
+  }
+
+  it("lists each Claude project folder with its sessions, and when each last changed", async () => {
+    const l = layout();
+    const folder = join(l.root, "claude/personal/projects/-tmp-aio-1000-aio-tip-run1");
+    mkdirSync(join(folder, S1, "subagents"), { recursive: true });
+    writeFileSync(join(folder, `${S1}.jsonl`), "{}\n");
+    writeFileSync(join(folder, `${S2}.jsonl`), "{}\n");
+    touch(join(folder, `${S1}.jsonl`), T1);
+    touch(join(folder, S1), T2);
+    touch(join(folder, `${S2}.jsonl`), T3);
+    touch(folder, T1);
+    const empty = join(l.root, "claude/work/projects/-home-u-p");
+    mkdirSync(join(empty, "memory"), { recursive: true });
+    touch(join(empty, "memory"), T1);
+    touch(empty, T1);
+    const entries = await list(l);
+    expect(entries).toEqual([
+      {
+        vendor: "claude",
+        account: "personal",
+        folder: "-tmp-aio-1000-aio-tip-run1",
+        mtimeMs: T3,
+        sessions: [
+          { id: S1, mtimeMs: T2 },
+          { id: S2, mtimeMs: T3 },
+        ],
+      },
+      { vendor: "claude", account: "work", folder: "-home-u-p", mtimeMs: T1, sessions: [] },
+    ]);
+  });
+
+  it("lists each Codex rollout with the working folder its first line names", async () => {
+    const l = layout();
+    const day = join(l.root, "codex/work/sessions/2026/12/07");
+    mkdirSync(day, { recursive: true });
+    const meta = (cwd: string) =>
+      `${JSON.stringify({ type: "session_meta", payload: { id: S1, cwd, instructions: "x".repeat(200_000) } })}\n{"type":"event"}\n`;
+    writeFileSync(join(day, "rollout-a.jsonl"), meta("/tmp/aio-1000/aio-tip-run1"));
+    writeFileSync(join(day, "rollout-b.jsonl"), "not json\n");
+    touch(join(day, "rollout-a.jsonl"), T1);
+    touch(join(day, "rollout-b.jsonl"), T2);
+    expect(await list(l)).toEqual([
+      {
+        vendor: "codex",
+        account: "work",
+        file: "2026/12/07/rollout-a.jsonl",
+        cwd: "/tmp/aio-1000/aio-tip-run1",
+        mtimeMs: T1,
+      },
+      {
+        vendor: "codex",
+        account: "work",
+        file: "2026/12/07/rollout-b.jsonl",
+        cwd: null,
+        mtimeMs: T2,
+      },
+    ]);
+  });
+
+  it("leaves out links, odd names, and what isn't a log", async () => {
+    const l = layout();
+    const outside = tempDir("review-outside-");
+    mkdirSync(join(outside, "-x"));
+    writeFileSync(join(outside, "-x", `${S1}.jsonl`), "{}\n");
+    writeFileSync(join(outside, "rollout-z.jsonl"), "{}\n");
+    const projects = join(l.root, "claude/personal/projects");
+    mkdirSync(join(projects, "-real"), { recursive: true });
+    symlinkSync(join(outside, "-x"), join(projects, "-linked"));
+    symlinkSync(join(outside, "-x", `${S1}.jsonl`), join(projects, "-real", `${S1}.jsonl`));
+    writeFileSync(join(projects, "-real", "notes.txt"), "x");
+    mkdirSync(join(projects, "not-encoded"));
+    mkdirSync(join(l.root, "claude/linked"));
+    symlinkSync(outside, join(l.root, "claude/linked/projects"));
+    symlinkSync(join(l.root, "claude/personal"), join(l.root, "claude/alias"));
+    const day = join(l.root, "codex/work/sessions/2026/12/07");
+    mkdirSync(day, { recursive: true });
+    symlinkSync(join(outside, "rollout-z.jsonl"), join(day, "rollout-z.jsonl"));
+    writeFileSync(join(day, "other.jsonl"), "{}\n");
+    symlinkSync(join(l.root, "codex/work/sessions/2026"), join(l.root, "codex/work/sessions/2027"));
+    const entries = await list(l);
+    expect(entries.map((e) => [e.account, e.folder ?? e.file, e.sessions])).toEqual([
+      ["personal", "-real", []],
+    ]);
   });
 });
 

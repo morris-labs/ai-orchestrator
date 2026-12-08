@@ -53,7 +53,7 @@ export const DEFAULT_NPROC = 512;
 /** A ULID: 26 characters of Crockford base 32, the first 0 to 7. */
 const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 /** A plain file or folder name: no path, not hidden. */
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ACCOUNT = /^(claude|codex)\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -270,16 +270,97 @@ function namesUnder(p: string, prefix: string): string[] | null {
   return names.every((n) => NAME.test(n)) ? names : null;
 }
 
-/** `cleanup PATH`: a run folder, or a path inside one, under the runs folder. */
+/** The most paths one `cleanup` takes. */
+export const MAX_CLEANUP_PATHS = 256;
+
+/**
+ * A Claude project folder: Claude Code's name for a working folder, the
+ * absolute path with every character but a letter or digit replaced by `-`.
+ */
+export const PROJECT_FOLDER = /^-[A-Za-z0-9-]{0,254}$/;
+/** A Codex rollout file, `rollout-TIME-THREAD_ID.jsonl`. */
+export const ROLLOUT = /^rollout-[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.jsonl$/;
+export const YEAR = /^[0-9]{4}$/;
+export const MONTH_OR_DAY = /^[0-9]{2}$/;
+
+/** One path that `cleanup` removes, by what it is. */
+export type CleanupTarget =
+  /** A run folder, or a path inside one, under the runs folder. */
+  | { kind: "run"; path: string }
+  /** A Claude project folder, `claude/ACCOUNT/projects/FOLDER`. */
+  | { kind: "claude-folder"; path: string; account: string; folder: string }
+  /** A Claude session log, `claude/ACCOUNT/projects/FOLDER/SESSION_ID.jsonl`. */
+  | { kind: "claude-session"; path: string; account: string; folder: string; sessionId: string }
+  /** A Codex rollout, `codex/ACCOUNT/sessions/YYYY/MM/DD/rollout-*.jsonl`. */
+  | { kind: "codex-rollout"; path: string; account: string };
+
+/** What one `cleanup` path is, or `null` when it isn't one that the mode removes. */
+function cleanupTarget(p: string, paths: ReviewPaths): CleanupTarget | null {
+  if (!isCleanAbsolutePath(p)) return null;
+  if (namesUnder(p, runsDir(paths)) !== null) return { kind: "run", path: p };
+  const claude = `${paths.root}/claude/`;
+  if (p.startsWith(claude)) {
+    const [account, projects, folder, file, ...rest] = p.slice(claude.length).split("/");
+    if (
+      account === undefined ||
+      !NAME.test(account) ||
+      projects !== "projects" ||
+      folder === undefined ||
+      !PROJECT_FOLDER.test(folder) ||
+      rest.length > 0
+    ) {
+      return null;
+    }
+    if (file === undefined) return { kind: "claude-folder", path: p, account, folder };
+    const sessionId = file.endsWith(".jsonl") ? file.slice(0, -".jsonl".length) : "";
+    if (!SESSION_ID.test(sessionId)) return null;
+    return { kind: "claude-session", path: p, account, folder, sessionId };
+  }
+  const codex = `${paths.root}/codex/`;
+  if (p.startsWith(codex)) {
+    const [account, sessions, year, month, day, file, ...rest] = p.slice(codex.length).split("/");
+    if (
+      account === undefined ||
+      !NAME.test(account) ||
+      sessions !== "sessions" ||
+      year === undefined ||
+      !YEAR.test(year) ||
+      month === undefined ||
+      !MONTH_OR_DAY.test(month) ||
+      day === undefined ||
+      !MONTH_OR_DAY.test(day) ||
+      file === undefined ||
+      !ROLLOUT.test(file) ||
+      rest.length > 0
+    ) {
+      return null;
+    }
+    return { kind: "codex-rollout", path: p, account };
+  }
+  return null;
+}
+
+/**
+ * `cleanup PATH...`: one to `MAX_CLEANUP_PATHS` paths, each a run folder or
+ * a path inside one, a Claude project folder or session log, or a Codex
+ * rollout. One path that is none of these refuses them all.
+ */
 export function parseCleanupArgs(
   args: readonly string[],
   paths: ReviewPaths,
-): Parsed<{ path: string }> {
-  const [p] = args;
-  if (args.length !== 1 || p === undefined || namesUnder(p, runsDir(paths)) === null) {
-    return { ok: false, error: `Usage: cleanup PATH, where PATH is under ${runsDir(paths)}/.` };
+): Parsed<{ targets: CleanupTarget[] }> {
+  const usage =
+    `Usage: cleanup PATH..., where each PATH is under ${runsDir(paths)}/, ` +
+    `is a project folder or a session log under ${paths.root}/claude/ACCOUNT/projects/, ` +
+    `or is a rollout under ${paths.root}/codex/ACCOUNT/sessions/.`;
+  if (args.length === 0 || args.length > MAX_CLEANUP_PATHS) return { ok: false, error: usage };
+  const targets: CleanupTarget[] = [];
+  for (const p of args) {
+    const target = cleanupTarget(p, paths);
+    if (target === null) return { ok: false, error: usage };
+    targets.push(target);
   }
-  return { ok: true, value: { path: p } };
+  return { ok: true, value: { targets } };
 }
 
 export interface CloneArgs {

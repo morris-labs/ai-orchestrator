@@ -14,8 +14,9 @@
 // | `call` | Runs one vendor CLI call or one command from a request on standard input. |
 // | `kill CALL_ID` | Sends SIGKILL to the process group recorded for the call. |
 // | `reap` | Kills every process of the review user but itself, and clears call leftovers. |
-// | `cleanup PATH` | Removes a path under the runs folder. |
+// | `cleanup PATH...` | Removes paths under the runs folder, Claude project folders and session logs, and Codex rollouts. |
 // | `session-usage claude ACCOUNT_NAME SESSION_ID` | Prints the usage of a Claude session's transcripts. |
+// | `session-logs` | Lists the Claude project folders and Codex rollouts, with when each last changed. |
 // | `clone SRC_GIT_DIR COMMIT HEAD DEST` | Makes a checkout of a snapshot for script reruns. |
 //
 // The launcher's own failures, a refused caller or request included, exit
@@ -37,7 +38,13 @@ import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 import { parseStat } from "../process/children.js";
 import { buildBaseEnv, buildCallEnv } from "./environment.js";
-import { ensureOwnDir, readOwnFile, replaceFile, writeNewFile } from "./files.js";
+import {
+  ensureOwnDir,
+  readOwnFile,
+  readOwnFilePrefix,
+  replaceFile,
+  writeNewFile,
+} from "./files.js";
 import { RefusedError, type Caller } from "./identity.js";
 import {
   callFilesDir,
@@ -57,7 +64,13 @@ import {
   parseCloneArgs,
   parseKillArgs,
   parseSessionUsageArgs,
+  MONTH_OR_DAY,
+  NAME,
+  PROJECT_FOLDER,
+  ROLLOUT,
+  YEAR,
   type CallRequest,
+  type CleanupTarget,
 } from "./request.js";
 
 export const MODES = [
@@ -67,6 +80,7 @@ export const MODES = [
   "reap",
   "cleanup",
   "session-usage",
+  "session-logs",
   "clone",
 ] as const;
 
@@ -125,6 +139,9 @@ export async function runLauncher(argv: readonly string[], deps: LauncherDeps): 
         return cleanup(deps, args);
       case "session-usage":
         return sessionUsage(deps, args);
+      case "session-logs":
+        if (args.length !== 0) throw new RefusedError("Usage: session-logs.");
+        return sessionLogs(deps);
       case "clone":
         return await clone(deps, caller, args);
       default:
@@ -546,21 +563,93 @@ function reap(deps: LauncherDeps): number {
   return 0;
 }
 
+/**
+ * True when `path` exists and is reached without a link, the last
+ * component included; false when it is gone. Throws `RefusedError` for a
+ * path through a link.
+ */
+function reachedWithoutLinks(path: string): boolean {
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (real !== path) throw new RefusedError(`cleanup: ${path} goes through a symbolic link.`);
+  return true;
+}
+
+/** A session log's name in a Claude project folder: `SESSION_ID.jsonl`. */
+const SESSION_LOG = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
+
+/** The folders Claude Code keeps per session in an account folder, named after the session. */
+const SESSION_LEFTOVERS = ["session-env", "file-history"] as const;
+
+/**
+ * Removes what session `sessionId` left in the account folder `account`
+ * besides its log: its `session-env` and `file-history` folders. A link at
+ * either name goes without being followed; a parent folder that is a link
+ * is left alone.
+ */
+function removeSessionLeftovers(account: string, sessionId: string): void {
+  for (const name of SESSION_LEFTOVERS) {
+    const parent = join(account, name);
+    try {
+      if (!reachedWithoutLinks(parent) || !lstatSync(parent).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    rmSync(join(parent, sessionId), { recursive: true, force: true });
+  }
+}
+
+/** Removes one checked `cleanup` target. `rmSync` removes links inside a tree without following them. */
+function removeTarget(deps: LauncherDeps, target: CleanupTarget): void {
+  switch (target.kind) {
+    case "run":
+      ensureOwnDir(runsDir(deps.paths), 0o755, deps.uid);
+      rmSync(target.path, { recursive: true, force: true });
+      return;
+    case "claude-folder": {
+      const account = vendorDir(deps.paths, "claude", target.account);
+      let names: string[];
+      try {
+        names = readdirSync(target.path);
+      } catch {
+        // Not a folder: nothing of a session's to remove with it.
+        names = [];
+      }
+      for (const name of names) {
+        const id = SESSION_LOG.exec(name)?.[1];
+        if (id !== undefined) removeSessionLeftovers(account, id);
+      }
+      rmSync(target.path, { recursive: true, force: true });
+      return;
+    }
+    case "claude-session": {
+      const account = vendorDir(deps.paths, "claude", target.account);
+      rmSync(target.path, { force: true });
+      // Its subagents' logs.
+      rmSync(join(account, "projects", target.folder, target.sessionId), {
+        recursive: true,
+        force: true,
+      });
+      removeSessionLeftovers(account, target.sessionId);
+      return;
+    }
+    case "codex-rollout":
+      rmSync(target.path, { force: true });
+      return;
+  }
+}
+
 function cleanup(deps: LauncherDeps, args: readonly string[]): number {
   const parsed = parseCleanupArgs(args, deps.paths);
   if (!parsed.ok) throw new RefusedError(parsed.error);
-  const target = parsed.value.path;
-  let real: string;
-  try {
-    real = realpathSync(target);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw error;
-  }
-  if (real !== target) throw new RefusedError(`cleanup: ${target} goes through a symbolic link.`);
-  ensureOwnDir(runsDir(deps.paths), 0o755, deps.uid);
-  // rmSync removes links inside the tree without following them.
-  rmSync(target, { recursive: true, force: true });
+  // Every path is checked before any goes, so a refused path removes nothing.
+  const present = parsed.value.targets.filter((t) => reachedWithoutLinks(t.path));
+  for (const target of present) removeTarget(deps, target);
   return 0;
 }
 
@@ -575,6 +664,108 @@ function realFolders(dir: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** The most of a rollout's first line that `session-logs` reads for its working folder. */
+const MAX_META_BYTES = 1024 * 1024;
+
+/** The time `path` last changed, in whole milliseconds, without following a link; 0 when gone. */
+function mtimeOf(path: string): number {
+  try {
+    return Math.trunc(lstatSync(path).mtimeMs);
+  } catch {
+    return 0;
+  }
+}
+
+/** The working folder on a rollout's first line, its `session_meta`, or `null`. */
+function rolloutCwd(file: string, uid: number): string | null {
+  try {
+    const head = readOwnFilePrefix(file, uid, MAX_META_BYTES).toString("utf8");
+    const end = head.indexOf("\n");
+    if (end === -1) return null;
+    const entry = JSON.parse(head.slice(0, end)) as {
+      type?: unknown;
+      payload?: { cwd?: unknown };
+    };
+    return entry.type === "session_meta" && typeof entry.payload?.cwd === "string"
+      ? entry.payload.cwd
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prints one JSON line for each Claude project folder of each account, with
+ * its sessions (`SESSION_ID.jsonl` files), and one for each Codex rollout,
+ * with the working folder its first line names. Each line carries the time
+ * the folder, session, or rollout last changed. Walks only real folders and
+ * lists only regular files: a link is never followed or listed.
+ */
+function sessionLogs(deps: LauncherDeps): number {
+  const lines: string[] = [];
+  const claude = join(deps.paths.root, "claude");
+  for (const account of realFolders(claude).filter((n) => NAME.test(n))) {
+    const projects = join(claude, account, "projects");
+    for (const folder of realFolders(projects).filter((n) => PROJECT_FOLDER.test(n))) {
+      const dir = join(projects, folder);
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      let mtimeMs = mtimeOf(dir);
+      const sessions: Array<{ id: string; mtimeMs: number }> = [];
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(dir, entry.name);
+        mtimeMs = Math.max(mtimeMs, mtimeOf(path));
+        const id = SESSION_LOG.exec(entry.name)?.[1];
+        if (id === undefined || !entry.isFile()) continue;
+        // The session's subagents write to the folder named after it.
+        const sub = entries.find((e) => e.name === id && e.isDirectory());
+        sessions.push({
+          id,
+          mtimeMs: Math.max(mtimeOf(path), sub ? mtimeOf(join(dir, id)) : 0),
+        });
+      }
+      lines.push(JSON.stringify({ vendor: "claude", account, folder, mtimeMs, sessions }));
+    }
+  }
+  const codex = join(deps.paths.root, "codex");
+  for (const account of realFolders(codex).filter((n) => NAME.test(n))) {
+    const sessions = join(codex, account, "sessions");
+    for (const year of realFolders(sessions).filter((n) => YEAR.test(n))) {
+      for (const month of realFolders(join(sessions, year)).filter((n) => MONTH_OR_DAY.test(n))) {
+        const monthDir = join(sessions, year, month);
+        for (const day of realFolders(monthDir).filter((n) => MONTH_OR_DAY.test(n))) {
+          const dayDir = join(monthDir, day);
+          let names;
+          try {
+            names = readdirSync(dayDir, { withFileTypes: true });
+          } catch {
+            continue;
+          }
+          for (const e of names.sort((a, b) => a.name.localeCompare(b.name))) {
+            if (!e.isFile() || !ROLLOUT.test(e.name)) continue;
+            const path = join(dayDir, e.name);
+            lines.push(
+              JSON.stringify({
+                vendor: "codex",
+                account,
+                file: `${year}/${month}/${day}/${e.name}`,
+                cwd: rolloutCwd(path, deps.uid),
+                mtimeMs: mtimeOf(path),
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+  if (lines.length > 0) write(deps, `${lines.join("\n")}\n`);
+  return 0;
 }
 
 /** The usage fields `claudeTranscriptTotals` in `adapters/claude.ts` reads. */

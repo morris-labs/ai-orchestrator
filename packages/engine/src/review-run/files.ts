@@ -81,6 +81,29 @@ export function ensureOwnDir(path: string, mode: number, uid: number): void {
 }
 
 /**
+ * Reads at most the first `maxBytes` of `path`, which must be a regular
+ * file that `uid` owns. Opens it as `readOwnFile` does.
+ */
+export function readOwnFilePrefix(path: string, uid: number, maxBytes: number): Buffer {
+  const fd = openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${path} isn't a regular file.`);
+    if (stat.uid !== uid) throw new Error(`${path} is owned by uid ${stat.uid}, not uid ${uid}.`);
+    const buf = Buffer.alloc(Math.min(stat.size, maxBytes));
+    let off = 0;
+    while (off < buf.length) {
+      const n = readSync(fd, buf, off, buf.length - off, off);
+      if (n === 0) break;
+      off += n;
+    }
+    return buf.subarray(0, off);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Reads `path`, which must be a regular file of at most `maxBytes` that
  * `uid` owns. Opens it without following a link at the last component and
  * without blocking on a FIFO, and checks the open descriptor.

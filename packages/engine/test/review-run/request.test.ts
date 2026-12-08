@@ -287,10 +287,72 @@ describe("parseSessionUsageArgs", () => {
 });
 
 describe("parseCleanupArgs", () => {
+  const SESSION = "0f8e2a6c-1234-4abc-9def-0123456789ab";
+  const folder = "-tmp-aio-1000-aio-tip-01JREVIEWRUN00000000000001";
+
   it("takes a run folder or a path inside one", () => {
     for (const p of ["/var/lib/aio-review/runs/run1", "/var/lib/aio-review/runs/run1/scratch/F1"]) {
-      expect(parseCleanupArgs([p], paths)).toEqual({ ok: true, value: { path: p } });
+      expect(parseCleanupArgs([p], paths)).toEqual({
+        ok: true,
+        value: { targets: [{ kind: "run", path: p }] },
+      });
     }
+  });
+
+  it("takes Claude project folders, Claude session logs, and Codex rollouts, several at once", () => {
+    const projects = "/var/lib/aio-review/claude/personal/projects";
+    const rollout =
+      "/var/lib/aio-review/codex/work/sessions/2026/12/07/rollout-2026-12-07T10-00-00-0f8e2a6c.jsonl";
+    expect(
+      parseCleanupArgs(
+        [`${projects}/${folder}`, `${projects}/-home-u-p/${SESSION}.jsonl`, rollout],
+        paths,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        targets: [
+          { kind: "claude-folder", path: `${projects}/${folder}`, account: "personal", folder },
+          {
+            kind: "claude-session",
+            path: `${projects}/-home-u-p/${SESSION}.jsonl`,
+            account: "personal",
+            folder: "-home-u-p",
+            sessionId: SESSION,
+          },
+          { kind: "codex-rollout", path: rollout, account: "work" },
+        ],
+      },
+    });
+  });
+
+  it("refuses any other path under the vendor folders", () => {
+    const claude = "/var/lib/aio-review/claude/personal";
+    for (const p of [
+      `${claude}/projects`,
+      `${claude}/settings.json`,
+      `${claude}/.credentials.json`,
+      `${claude}/projects/..`,
+      `${claude}/projects/-x/../../settings.json`,
+      `${claude}/projects/x`,
+      `${claude}/projects/-x/memory`,
+      `${claude}/projects/-x/${SESSION}`,
+      `${claude}/projects/-x/../${SESSION}.jsonl`,
+      `/var/lib/aio-review/claude/.hidden/projects/-x`,
+      "/var/lib/aio-review/codex/work/auth.json",
+      "/var/lib/aio-review/codex/work/config.toml",
+      "/var/lib/aio-review/codex/work/sessions/2026/12/07",
+      "/var/lib/aio-review/codex/work/sessions/2026/12/07/other.jsonl",
+      "/var/lib/aio-review/codex/work/sessions/26/12/07/rollout-x.jsonl",
+      "/var/lib/aio-review/codex/claude/sessions/2026/12/07/rollout-x.jsonl/x",
+    ]) {
+      expect(parseCleanupArgs([p], paths).ok, p).toBe(false);
+    }
+  });
+
+  it("refuses the whole list when one path is wrong, and an empty list", () => {
+    expect(parseCleanupArgs(["/var/lib/aio-review/runs/run1", "/etc"], paths).ok).toBe(false);
+    expect(parseCleanupArgs([], paths).ok).toBe(false);
   });
 
   it("refuses the runs folder itself and anything outside it", () => {
