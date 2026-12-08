@@ -1,6 +1,6 @@
 {
   "name": "@aio/review-bench",
-  "version": "3.25.2",
+  "version": "3.25.3",
   "description": "A review benchmark: frozen cases with answer keys, a scorer for run folders, and a bounded runner.",
   "private": true,
   "type": "module",

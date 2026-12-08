@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.25.3] - 2026-12-08
+
 ### Fixed
 
 - The review user's session logs no longer grow without bound. Claude
