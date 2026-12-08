@@ -325,8 +325,15 @@ describe("disprover prompts' reproduction scripts", () => {
         batchDisproverPrompt({ ...base, findings: [finding] }),
       ]) {
         expect(prompt).toContain('`require("playwright")`');
-        expect(prompt).toMatch(/Chromium or Firefox/);
-        expect(prompt).toMatch(/install another tool it needs into the scratch directory or your home/);
+        expect(prompt).toMatch(/headless Chromium and Firefox are installed/);
+        // True in both modes: a review-user call's shell allows package
+        // managers, and a container-user call's read-only policy denies
+        // them but allows the script run.
+        expect(prompt).toMatch(/You may install other tools you need into your home or the scratch directory/);
+        expect(prompt).toContain("`npx`");
+        expect(prompt).toContain("`pip install --user`");
+        expect(prompt).toMatch(/If your shell refuses a package manager, install from inside your script/);
+        expect(prompt).not.toMatch(/the shell still denies package managers/);
       }
     }
   });

@@ -24,9 +24,10 @@ section's heading must have the form `## [X.Y.Z]`.
 - The image build checks that the review user can install tools into its
   own home with `npm install`, `npx`, `pnpm`, and `pip install --user` over
   the network, and that it can't write the image's shared tools.
-- Disprover prompts say that a script can use the headless browser and can
-  install another tool it needs into the scratch directory or the home
-  directory.
+- Disprover prompts say that a script can use the headless browser, that
+  the disprover may install other tools into its home or scratch directory
+  with `npm`, `npx`, or `pip install --user`, and that when its shell
+  refuses a package manager, it can install from inside its script.
 - CI builds the image on pull requests and pushes to `main`, with the GitHub
   Actions build cache, so the image's build-time checks run before a
   release. `scripts/build-image.sh` takes `--cache-from` and `--cache-to`,

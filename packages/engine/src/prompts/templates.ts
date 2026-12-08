@@ -362,14 +362,27 @@ const RUN_ALONE_RULE =
   "Run it alone, with no `cd` before it and nothing after it, not even `; echo $?`: any other form is denied. Your shell tool reports the exit status.";
 
 /**
- * What a disprover's script can use beyond the checkouts. The image installs
+ * What a disprover can use beyond the checkouts. The image installs
  * Playwright with headless Chromium and Firefox for every user, and sets
  * `NODE_PATH` so a script finds the package (see the Playwright layer in
- * `image/Dockerfile`). The read-only policy still denies package managers in
- * the shell, so only the script itself can install a tool.
+ * `image/Dockerfile`). Agents may install the tools they lack, and the rule
+ * holds for both users a disprover runs as:
+ *
+ * - As the review user, the call has no permission lists, so its shell runs
+ *   `npm`, `npx`, and `pip` (`ClaudeAdapter`, `mode.isolated`).
+ * - As the container user, the read-only policy denies package managers
+ *   but allows the script run (`disproverShellCommands`), so a script can
+ *   install what it needs. No allow rule can hold an install to the scratch
+ *   directory: Claude Code matches a rule as a command prefix, so a rule for
+ *   `npm install --prefix SCRATCH` also matches the same command with `-g`
+ *   or a second `--prefix` after it.
+ *
+ * The home comes first because the engine copies a review-user scratch
+ * folder into the run record with file and size limits, which an installed
+ * package can exhaust.
  */
 const SCRIPT_TOOLS_RULE =
-  'A headless browser is installed: a `node` script can `require("playwright")` without an install and launch Chromium or Firefox, and `chromium` is on `PATH`. A script can install another tool it needs into the scratch directory or your home, such as with `npm install --prefix`, but the shell still denies package managers.';
+  'Playwright and its headless Chromium and Firefox are installed: a `node` script can `require("playwright")` without an install, and `chromium` is on `PATH`. You may install other tools you need into your home or the scratch directory, with `npm install --prefix DIR`, `npx`, or `pip install --user`. If your shell refuses a package manager, install from inside your script instead, which also installs the tool when the engine reruns the script.';
 
 /**
  * How a disprover runs its own script, and the repository's tests when the
