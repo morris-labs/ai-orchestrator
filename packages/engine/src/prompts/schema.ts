@@ -158,7 +158,7 @@ export const VERIFY_OUTPUT_JSON_SCHEMA = {
     disproofBasis: {
       enum: ["cannot_happen", "by_design", "not_worth_fixing"],
       description:
-        "With disproved only: cannot_happen when the failure can never occur; by_design when it occurs and is intended, which needs designCitation; not_worth_fixing, for a triage decline only, when it occurs but costs too little to fix.",
+        "With disproved only: cannot_happen when the failure can never occur; by_design when it occurs and is intended, which needs designCitation; not_worth_fixing, for a triage call only, when it occurs but costs too little to fix; the engine takes it as a concession that the failure occurs and confirms the finding as a nit.",
     },
     designCitation: {
       type: "object",

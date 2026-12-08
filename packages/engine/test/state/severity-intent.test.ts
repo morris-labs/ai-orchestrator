@@ -513,18 +513,47 @@ describe("intent in the P3 triage", () => {
     expect(f.history.at(-1)?.evidence).toContain(evidence);
   });
 
-  it("labels a decline of a real failure that costs too little to fix", async () => {
-    const { finding: f } = await triageWith(() => [
-      decline({
-        disproofBasis: "not_worth_fixing",
-        evidence: "src/a11y.ts:52 adds a second period after a quote; speech reads it the same.",
-      }),
+  it("confirms a real failure that costs too little to fix as a nit", async () => {
+    const evidence = "src/dot.css:12 drops the dot in forced colors; the label still reads.";
+    const {
+      ctx,
+      finding: f,
+      prompts,
+    } = await triageWith(() => [decline({ disproofBasis: "not_worth_fixing", evidence })]);
+    expect(prompts).toHaveLength(1);
+    expect(f).toMatchObject({
+      verdict: "confirmed",
+      severity: "nit",
+      verification: "code-reading",
+      evidenceKind: "reading",
+    });
+    expect(f.unverifiedReason).toBeUndefined();
+    expect(f.triageDecline).toBeUndefined();
+    expect(f.fixHeldReason).toBeUndefined();
+    expect(f.floorBypassReason).toMatch(/triage call confirmed it as real but not worth fixing/);
+    const last = f.history.at(-1);
+    expect(last).toMatchObject({
+      verdict: "confirmed",
+      actor: { kind: "agent", vendor: "copilot", role: "disprover" },
+      severityChange: { from: "P3", to: "nit", fields: [] },
+    });
+    expect(last?.evidence).toMatch(/^A triage call lowered it from P3 to nit: .*costs too little/);
+    expect(last?.evidence).toContain(evidence);
+    // A nit never goes to the fixer, so triage doesn't count it as sent there.
+    expect(ctx.state.notices?.join(" ")).toContain("sent 0 to the fixer");
+  });
+
+  it("leaves a not_worth_fixing decline with no evidence pending and unread", async () => {
+    const { finding: f, prompts } = await triageWith(() => [
+      decline({ disproofBasis: "not_worth_fixing", evidence: "" }),
     ]);
+    expect(prompts).toHaveLength(1);
     expect(f).toMatchObject({
       verdict: "pending",
-      unverifiedReason: "triage_declined",
-      triageDecline: { basis: "not_worth_fixing" },
+      severity: "P3",
+      unverifiedReason: "below_verify_floor",
     });
+    expect(f.triageDecline).toBeUndefined();
   });
 
   it("sends a decline whose evidence says the failure can happen to a disprover", async () => {

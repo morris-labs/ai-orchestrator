@@ -64,7 +64,10 @@ export type UnverifiedReason = z.infer<typeof UnverifiedReasonSchema>;
 /**
  * Why a P3 triage call declined a finding. `cannot_happen`: the failure case
  * can't occur. `by_design`: it is intended, with a citation the engine
- * checked. `not_worth_fixing`: it occurs, but costs too little to fix.
+ * checked. `not_worth_fixing`: it occurs, but costs too little to fix. The
+ * engine doesn't record `not_worth_fixing` as a decline: such an answer
+ * concedes the failure, so the engine confirms the finding as a `nit`. Only
+ * older run records hold it, so the schema keeps it.
  */
 export const TriageDeclineBasisSchema = z.enum(["cannot_happen", "by_design", "not_worth_fixing"]);
 export type TriageDeclineBasis = z.infer<typeof TriageDeclineBasisSchema>;
@@ -171,7 +174,10 @@ const findingFields = {
   /**
    * Computed from `severityFields` by `severityFromFields` when the finding
    * has them. Otherwise the reporter's label, as on an imported pull request
-   * comment or a finding stored before the fields existed.
+   * comment or a finding stored before the fields existed. A P3 triage call
+   * that judges a real failure not worth fixing confirms it with the label
+   * lowered to `nit` and leaves the fields; the history entry records the
+   * change.
    */
   severity: SeveritySchema,
   /** The fields that decide `severity`. Absent on imports and older findings. */
@@ -242,7 +248,7 @@ const findingFields = {
   fixHeldReason: z.enum(["below_verify_floor"]).optional(),
   /**
    * Why a finding below the verification floor counts as above it: a bulk
-   * triage call selected it, or it shares a cluster with a finding at or
+   * triage call selected it or confirmed it as a nit, or it shares a cluster with a finding at or
    * above the floor and takes that finding's verdict. Absent otherwise.
    */
   floorBypassReason: z.string().optional(),
