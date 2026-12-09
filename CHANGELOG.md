@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-12-09
+
 ### Changed
 
 - The pattern sweep splits its patterns into batches of at most four, one
