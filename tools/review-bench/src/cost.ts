@@ -58,7 +58,11 @@ function add(table: Record<string, CostCell>, name: string, weighted: number): v
   cell.weightedTokens += weighted;
 }
 
-/** The kind of call a call file's key names. */
+/**
+ * The kind of call a call file's key names. The pattern sweep's calls are
+ * `sweep` for one batch and `sweep-1`, `sweep-2`, and so on for more; a key
+ * such as `sweep-verify-...` names no sweep call.
+ */
 export function callKind(key: string): string {
   if (/^find-.*-(more|ledger)\d+$/.test(key)) return "continuation";
   if (key.startsWith("find-flow-")) return "find (flow)";
@@ -66,7 +70,7 @@ export function callKind(key: string): string {
   if (key.startsWith("cluster-")) return "cluster";
   if (key.startsWith("verify-")) return "verify";
   if (key.startsWith("triage-")) return "triage";
-  if (key.startsWith("sweep")) return "sweep";
+  if (/^sweep(-\d+)?$/.test(key)) return "sweep";
   if (key === "requirements") return "requirements";
   return "other";
 }

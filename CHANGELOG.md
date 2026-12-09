@@ -6,6 +6,22 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The pattern sweep splits its patterns into batches of at most four, one
+  sweeper call each, so each pattern gets a real search. Given 8 or more
+  patterns in one call, a sweeper searched for one or two and skipped the
+  rest. The batches run side by side, take the patterns most severe first
+  and then by finding ID, and differ in size by one at most. Every batch's
+  findings merge once, so an instance that two batches report becomes one
+  finding. One batch keeps the call key `sweep`, and more take `sweep-1`,
+  `sweep-2`, and so on; a stage that an earlier engine started under
+  `sweep` replays that call. A batch whose call fails leaves the other
+  batches' findings in place, and a notice names its patterns. A notice
+  also names any pattern that the sweep leaves out because it doesn't fit
+  a sweeper's context window. The review benchmark's cost report counts
+  only `sweep` and `sweep-N` keys as sweep calls.
+
 ## [3.27.3] - 2026-12-09
 
 ### Fixed

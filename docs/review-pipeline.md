@@ -1145,8 +1145,19 @@ and the `standard` depth change some of them, as the depth table shows.
      see [Intent](#intent).
 1. **Sweep**: turns each product bug at P3 or above that the round
    confirmed into a pattern, and searches the whole diff for other
-   instances. See [Yield rules](#yield-rules). In a run that triages P3
-   findings, the stage works in this order:
+   instances. See [Yield rules](#yield-rules). A sweeper given many
+   patterns at once searches for only a few, so the sweep splits the
+   patterns into batches of at most four, most severe first and then by
+   finding ID, with sizes that differ by one at most: 9 patterns make 3
+   batches of 3. Each batch gets its own sweeper call, and the calls run
+   side by side, up to the run's concurrency. One batch's call has the key
+   `sweep`; with more, the keys are `sweep-1`, `sweep-2`, and so on. The
+   findings of every batch merge together, so an instance that two batches
+   report becomes one finding. When a batch's call fails, the other
+   batches' findings stand, and a notice names the patterns that the sweep
+   didn't search for. When every call fails, the stage fails, and a resumed
+   stage makes the calls again. In a run that triages P3 findings, the
+   stage works in this order:
    1. A triage call reads the unchecked P3 findings and nits below the
       verification floor, so a P3 product bug that it selects is a pattern.
       See [P3 triage](#p3-triage).
