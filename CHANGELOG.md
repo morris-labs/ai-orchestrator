@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.27.3] - 2026-12-09
+
 ### Fixed
 
 - A P3 product bug that triage confirms seeds the pattern sweep, as the
