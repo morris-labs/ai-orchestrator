@@ -39,7 +39,7 @@ The following table compares the depths. The `thorough` column describes the
 | Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
 | Disprover | One call per batch | One call per P1 or P2 cluster |
-| P3 findings | [Triage](#p3-triage) calls of up to 8 findings in a run that fixes | [Triage](#p3-triage) calls of up to 8 findings, in every run |
+| P3 findings and nits | [Triage](#p3-triage) calls of up to 8 findings in a run that fixes | [Triage](#p3-triage) calls of up to 8 findings, in every run |
 | Tiers in **Auto** | Medium; large for risk paths; small for docs only | Large for every file group and flow reviewer pass, whatever the group holds; medium for disprovers and sweeps; large for confirmers; the group's tier, at medium or above, for fixers |
 | Round cap | 2 | 25 |
 | Rounds after the first | Review only what changed since the last review | Review the whole range |
@@ -1212,8 +1212,9 @@ flaw and its reports can't get different verdicts. The step works as follows:
   and its `floorBypassReason` field says why. A cluster whose representative
   is below the floor is listed without a disprover call. At the `standard`
   depth, the P3 triage call reads only representatives, and when it selects
-  one, the members take its verdict, and their evidence names the
-  representative.
+  a P3 representative, the members take its verdict, and their evidence names
+  the representative. A representative that triage confirms as a nit sends
+  no member to the fixer: its members stay pending and labeled.
 - **Resume**: the stage saves its clusters in the round's
   `verify-batches.json` file before any disprover call, and a resumed stage
   keeps them. A stage that a run saved before the cluster step existed
@@ -1880,21 +1881,28 @@ floor, so it gets no label. To send held findings to the fixer again, retry with
 ### P3 triage
 
 After verification, a `standard` run that fixes makes read-only triage calls
-with the unchecked P3 findings below the floor. A read-only `standard` run
+with the unchecked P3 findings and `nit` findings below the floor. A read-only `standard` run
 does the same under the `checklist` [finder template](#finder-templates),
 whose reviewers report P3 findings, and so does every `thorough` run of the
 `lean` shape: a selected finding becomes `confirmed`
 and appears in the confirmed list, and the rest stay pending and labeled,
 under it. The call goes to the disprover
 role's vendor at the medium tier and medium effort. A call reads at most 8
-findings, because a call must read each finding's code before it answers;
-more findings split into calls of even size, and a call also splits by token
-size. It asks which findings are real and worth fixing given their stated
+findings, P3 findings and nits together, because a call must read each
+finding's code before it answers; more findings split into calls of even
+size, and a call also splits by token size. Each finding's line gives its
+severity. It asks which findings are real and worth fixing given their stated
 cost, and it must answer for every finding: `confirmed` to select it, and
-`disproved` with a reason otherwise. Triage works as follows:
+`disproved` with a reason otherwise. The prompt mentions nits only when the
+call has one, and tells the call that a selected nit stays a nit and isn't
+fixed. Triage works as follows:
 
-- A selected finding becomes `confirmed` with the call's evidence, goes to the
-  fixer, and records `floorBypassReason`.
+- A selected P3 finding becomes `confirmed` with the call's evidence, goes to
+  the fixer, and records `floorBypassReason`.
+- A selected nit becomes `confirmed` at `nit` severity by code reading, with
+  the call's evidence and no severity change. It records `floorBypassReason`,
+  but as a nit it never goes to the fixer, the notice doesn't count it as
+  selected, and its cluster members don't take its verdict.
 - The other findings stay `pending` and labeled. The engine doesn't ask about
   them again.
 - A `disproved` answer with the `cannot_happen` or `by_design` basis that
@@ -1905,7 +1913,9 @@ cost, and it must answer for every finding: `confirmed` to select it, and
   confirms the finding as a `nit`, by code reading. Its history records the
   change from P3 to `nit`, and its evidence says why, followed by the call's
   evidence. It records `floorBypassReason`, like a selected finding, but as a
-  nit it never goes to the fixer, and the notice doesn't count it. An answer
+  nit it never goes to the fixer, and the notice doesn't count it as
+  selected. A finding reported as a nit stays a nit, with no severity change
+  in its history. An answer
   with no evidence, or one that admits it didn't check, leaves the finding
   `pending` and labeled.
 - A finding that an answer covers as a member of another entry, `confirmed`
@@ -1914,13 +1924,17 @@ cost, and it must answer for every finding: `confirmed` to select it, and
   more for them, and then asks a fresh call with only the findings still left
   out. Findings that both leave out stay `pending` and labeled, and a notice
   names them.
-- `nit` findings and pull request comments aren't included. A `thorough` run
+- A `nit` finding has the same declines and outcomes as a P3 finding: a
+  decline that holds labels it `triage_declined`, and a nit that no answer
+  covers, or that a failed call read, stays `pending` and labeled.
+- Pull request comments aren't included. A `thorough` run
   of the `full` shape skips triage, and so does a read-only `standard` run
   under the `current` finder template.
 - A refused call uses the fallback in [Retry a failed run](#retry-a-failed-run).
   Any other failure leaves the labels as they were, and the run goes on.
-- A resumed stage reuses the saved call. A notice gives the number of findings read
-  and sent to the fixer, or in a read-only run, selected as real.
+- A resumed stage reuses the saved call. A notice gives the number of P3
+  findings and nits read and the number sent to the fixer, or in a read-only
+  run, selected as real, and the number it confirmed as nits.
 
 To send P3 findings to a disprover each instead, pass `--verify-floor P3`.
 

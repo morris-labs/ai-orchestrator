@@ -931,7 +931,7 @@ describe("P3 triage", () => {
   ];
   const pick = (id: string, v = "confirmed") => ({ ...verdict(id), verdict: v });
 
-  it("sends the selected P3 to the fixer, and keeps the rest labeled", async () => {
+  it("sends the selected P3 to the fixer, confirms the selected nit as a nit, and keeps the rest labeled", async () => {
     const prompts: string[] = [];
     const seen: unknown[] = [];
     const { ctx } = await verifyRun(
@@ -940,7 +940,14 @@ describe("P3 triage", () => {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
             seen.push(request.model);
-            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002"), pick("F-9999")] };
+            return {
+              verdicts: [
+                pick("F-0001", "disproved"),
+                pick("F-0002"),
+                pick("F-0003"),
+                pick("F-9999"),
+              ],
+            };
           },
         }),
         codex: adapter("codex", {}),
@@ -952,7 +959,7 @@ describe("P3 triage", () => {
     expect(await triageBelowFloor(ctx)).toBe(1);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("F-0001");
-    expect(prompts[0]).not.toContain("F-0003");
+    expect(prompts[0]).toContain("F-0003");
     const [first, second, nit] = ctx.findings;
     expect(second).toMatchObject({ verdict: "confirmed", verification: "code-reading" });
     expect(second?.floorBypassReason).toBeDefined();
@@ -964,9 +971,10 @@ describe("P3 triage", () => {
       unverifiedReason: "triage_declined",
       triageDecline: { basis: "cannot_happen" },
     });
-    expect(nit).toMatchObject({ verdict: "pending", unverifiedReason: "below_verify_floor" });
-    expect(ctx.state.notices?.join(" ")).toContain("read 2 P3 findings");
-    expect(ctx.state.notices?.join(" ")).toContain("sent 1 to the fixer");
+    expect(nit).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(nit?.unverifiedReason).toBeUndefined();
+    expect(ctx.state.notices?.join(" ")).toContain("read 2 P3 findings and 1 nit");
+    expect(ctx.state.notices?.join(" ")).toContain("sent 1 to the fixer; it confirmed 1 as a nit.");
     // A finding it read isn't asked about again.
     await triageBelowFloor(ctx);
     expect(prompts).toHaveLength(1);
@@ -979,7 +987,9 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: () => {
             calls += 1;
-            return { verdicts: [pick("F-0001"), pick("F-0002", "disproved")] };
+            return {
+              verdicts: [pick("F-0001"), pick("F-0002", "disproved"), pick("F-0003", "disproved")],
+            };
           },
         }),
         codex: adapter("codex", {}),
@@ -1063,7 +1073,9 @@ describe("P3 triage", () => {
         copilot: adapter("copilot", {
           verifyBatch: (request) => {
             prompts.push(request.prompt);
-            return { verdicts: [pick("F-0001", "disproved"), pick("F-0002")] };
+            return {
+              verdicts: [pick("F-0001", "disproved"), pick("F-0002"), pick("F-0003", "disproved")],
+            };
           },
         }),
         codex: adapter("codex", {}),

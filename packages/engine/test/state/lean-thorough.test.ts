@@ -234,7 +234,7 @@ function finding(n: number, runId: string, severity: Finding["severity"]): Findi
 }
 
 describe("verification in a lean thorough run", () => {
-  it("leaves P3 findings below the P2 floor to one triage call, and nits unchecked", async () => {
+  it("leaves P3 findings and nits below the P2 floor to one triage call", async () => {
     const prompts: string[] = [];
     const disprover = {
       vendor: "claude" as Vendor,
@@ -256,6 +256,14 @@ describe("verification in a lean thorough run", () => {
                 verdict: "confirmed",
                 verification: "code-reading",
                 evidence: "The code path shows what happens with this input.",
+                presentAtBase: false,
+                script: null,
+              },
+              {
+                id: "F-0003",
+                verdict: "confirmed",
+                verification: "code-reading",
+                evidence: "The name reads as a count but holds a list.",
                 presentAtBase: false,
                 script: null,
               },
@@ -287,11 +295,10 @@ describe("verification in a lean thorough run", () => {
     expect(await triageBelowFloor(ctx)).toBe(1);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("F-0001");
-    expect(prompts[0]).not.toContain("F-0003");
+    expect(prompts[0]).toContain("F-0003");
     expect(ctx.findings[1]).toMatchObject({ verdict: "confirmed" });
-    expect(ctx.findings[2]).toMatchObject({
-      verdict: "pending",
-      unverifiedReason: "below_verify_floor",
-    });
+    // A selected nit is confirmed as a nit; it doesn't count as selected.
+    expect(ctx.findings[2]).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(ctx.findings[2]?.unverifiedReason).toBeUndefined();
   });
 });

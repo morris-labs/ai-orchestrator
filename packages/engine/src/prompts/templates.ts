@@ -1298,15 +1298,29 @@ const TRIAGE_INTENT_RULES = [INTENT_RANK_RULE, INTENT_QUESTION_RULE, BY_DESIGN_R
 
 /** One finding's line in a triage prompt. Its length decides when a triage call splits. */
 export function triageLine(f: Finding): string {
-  return `- ${f.id} ${location(f)} ${f.title} | ${f.failureCase}`;
+  return `- ${f.id} [${f.severity}] ${location(f)} ${f.title} | ${f.failureCase}`;
 }
 
-/** Asks which unchecked P3 findings are real and worth fixing, in one read-only call. */
+/**
+ * What a triage call does with a nit: the engine never sends a nit to the
+ * fixer, so selecting one confirms it as a nit and nothing more.
+ */
+const TRIAGE_NIT_RULE =
+  "A finding marked `[nit]` is a nit, and the engine never sends a nit to the fixer. Select a nit when it is real: a selected nit stays a nit, confirmed for the owner to read, and isn't fixed. Decline a nit only on the same grounds as any other finding.";
+
+/**
+ * Asks which unchecked P3 findings and nits are real, and which P3 findings
+ * are worth fixing, in one read-only call.
+ */
 export function triagePrompt(input: TriagePromptInput): string {
+  const nits = input.findings.some((f) => f.severity === "nit");
+  const p3 = input.findings.some((f) => f.severity !== "nit");
+  const kinds = nits ? (p3 ? "P3 findings and nits" : "nits") : "P3 findings";
   return join([
-    `These P3 findings in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read each one's code before you answer; you are read-only.`,
+    `These ${kinds} in ${input.range.repoPath} at ${input.range.tipSha} are unchecked. Read each one's code before you answer; you are read-only.`,
     READ_ONLY_TOOLS_RULE,
     `Select only findings that are real and worth fixing given the cost each failure case states. ${TRIAGE_ANSWER_RULE} Selecting none is acceptable.`,
+    nits ? TRIAGE_NIT_RULE : "",
     TERSE_RULE,
     intentSection(input.intent),
     section("Intent rules", TRIAGE_INTENT_RULES.map((r) => `- ${r}`).join("\n")),

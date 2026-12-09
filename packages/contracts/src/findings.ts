@@ -217,13 +217,13 @@ const findingFields = {
   /**
    * Why a pending finding has no verdict. `below_verify_floor`: its severity
    * is below the run's verification floor, so no disprover checked it.
-   * `triage_declined`: it is below the floor, and a P3 triage call read it
+   * `triage_declined`: it is below the floor, and a triage call read it
    * and declined it (`triageDecline`). Absent otherwise and on findings
    * stored before the field existed.
    */
   unverifiedReason: UnverifiedReasonSchema.optional(),
   /**
-   * What a P3 triage call said when it declined this finding below the
+   * What a triage call said when it declined this finding below the
    * verification floor: its basis and its evidence. A triage decline isn't a
    * disproof, so the finding stays pending. Absent otherwise.
    */
