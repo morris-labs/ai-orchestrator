@@ -488,8 +488,7 @@ export async function copyScratchBack(
     // its output at the top of the scratch folder fit within the limits
     // whatever a subfolder holds.
     const ordered = entries.sort(
-      (a, b) =>
-        Number(a.isDirectory()) - Number(b.isDirectory()) || a.name.localeCompare(b.name),
+      (a, b) => Number(a.isDirectory()) - Number(b.isDirectory()) || a.name.localeCompare(b.name),
     );
     for (const entry of ordered) {
       const path = join(dir, entry.name);

@@ -124,7 +124,14 @@ describe("copyScratchBack", () => {
     const report = await copyScratchBack(v.scratch, v.record, { root: v.root, uid });
     expect([...report.copied].sort()).toEqual(["py/lib/keep.txt", "repro.py", "tools/run.sh"]);
     expect(report.refused.map((r) => r.path).sort()).toEqual(
-      [".cache", ".npm", ".venv", "__pycache__", "py/lib/site-packages", "tools/node_modules"].sort(),
+      [
+        ".cache",
+        ".npm",
+        ".venv",
+        "__pycache__",
+        "py/lib/site-packages",
+        "tools/node_modules",
+      ].sort(),
     );
     for (const r of report.refused) expect(r.reason).toMatch(/dependency or cache folder/);
   });
@@ -142,7 +149,11 @@ describe("copyScratchBack", () => {
     });
     expect(report.copied[0]).toBe("z-repro.sh");
     expect(report.copied).toHaveLength(3);
-    expect(report.refused.map((r) => r.path)).toEqual(["a-out/2.txt", "a-out/3.txt", "a-out/4.txt"]);
+    expect(report.refused.map((r) => r.path)).toEqual([
+      "a-out/2.txt",
+      "a-out/3.txt",
+      "a-out/4.txt",
+    ]);
   });
 
   it("reports nothing to copy for a missing scratch folder", async () => {
