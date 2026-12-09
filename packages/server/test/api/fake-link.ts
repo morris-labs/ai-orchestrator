@@ -21,6 +21,12 @@ export class FakeNodeLink implements NodeLink {
   delayMs = 0;
   /** When set, `request` and `openStream` reject with it. */
   fail: Error | null = null;
+  /**
+   * When set, the caller header that the node's API sees, whatever the request
+   * carries, as an older node's dispatcher sets it. Unset, the header passes as
+   * the hub sent it, as a newer node keeps a GUI app's caller.
+   */
+  callerOverride: string | null = null;
 
   constructor(
     readonly machineId: string,
@@ -31,6 +37,12 @@ export class FakeNodeLink implements NodeLink {
   private url(req: { path: string; query?: string }, scheme: "http" | "ws"): string {
     const origin = this.base.replace(/^http/, scheme);
     return `${origin}${req.path}${req.query === undefined ? "" : `?${req.query}`}`;
+  }
+
+  private headers(headers: Record<string, string>): Record<string, string> {
+    const out: Record<string, string> = { ...headers, authorization: `Bearer ${this.token}` };
+    if (this.callerOverride !== null) out["x-aio-link-caller"] = this.callerOverride;
+    return out;
   }
 
   private async gate(): Promise<void> {
@@ -44,7 +56,7 @@ export class FakeNodeLink implements NodeLink {
     await this.gate();
     const res = await fetch(this.url(req, "http"), {
       method: req.method,
-      headers: { ...req.headers, authorization: `Bearer ${this.token}` },
+      headers: this.headers(req.headers),
       body: req.body,
     });
     const headers: Record<string, string> = {};
@@ -56,7 +68,7 @@ export class FakeNodeLink implements NodeLink {
     this.streams.push(req);
     await this.gate();
     const ws = new WebSocket(this.url(req, "ws"), {
-      headers: { ...req.headers, authorization: `Bearer ${this.token}` },
+      headers: this.headers(req.headers),
     });
     // Frames that arrive before the caller registers its listener wait here.
     const early: [Buffer, boolean][] = [];

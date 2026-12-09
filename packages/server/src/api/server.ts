@@ -30,44 +30,18 @@ import type { ApiDeps } from "./deps.js";
 import { ApiError, toApiError } from "./errors.js";
 import { createHandlers, type HttpHandlers, type HttpRouteKey } from "./handlers.js";
 import { localMachineRewrite, registerMachineProxy } from "./machines.js";
-import { GUI_CALLER_PREFIX, LINK_CALLER_HEADER } from "../hub/protocol.js";
+import {
+  GUI_REFUSED_ROUTES,
+  LINK_REFUSED_ROUTES,
+  guiRouteRefusal,
+  guiSettingsRefusal,
+  isGuiCaller,
+  linkRouteRefusal,
+} from "./gui-limits.js";
+import { LINK_CALLER_HEADER } from "../hub/protocol.js";
 import { attachCmd, shellCmd, sideSessionName } from "../terminals/attach.js";
 import type { ExecRequest } from "../terminals/exec.js";
 import { sendControl, serveTerminal } from "../terminals/terminal-socket.js";
-
-/** The routes that no call over a link reaches, by their route pattern. */
-const LINK_REFUSED_ROUTES: ReadonlySet<string> = new Set([
-  serverRoutes["node.join"].path,
-  serverRoutes["auth.session"].path,
-]);
-
-/**
- * The routes that a GUI app on another PC can't reach, by their route pattern,
- * beyond `LINK_REFUSED_ROUTES`. Enrollment and revocation stay on the hub, so a
- * stolen GUI key can't enroll another client, or revoke the ones that could
- * remove it.
- */
-const GUI_REFUSED_ROUTES: ReadonlySet<string> = new Set([
-  serverRoutes["machines.enroll"].path,
-  serverRoutes["machines.revoke"].path,
-  serverRoutes["gui.list"].path,
-  serverRoutes["gui.enroll"].path,
-  serverRoutes["gui.revoke"].path,
-]);
-
-/**
- * The settings a GUI app on another PC can't change. They decide what the hub
- * trusts and where it listens: a grant hands 1Password values and sign-ins to a
- * machine.
- */
-const GUI_REFUSED_SETTINGS = [
-  "role",
-  "nodeGrants",
-  "linkPort",
-  "guiPort",
-  "linkHost",
-  "linkAddress",
-];
 
 interface RouteConfig {
   auth: boolean;
@@ -212,33 +186,19 @@ export async function createApiServer(deps: ApiDeps & { tls?: TlsIdentity }): Pr
         new ApiError("unauthorized", "The upgrade came from another origin.", undefined, 403),
       );
     }
-    // The check runs on the matched route, so no path form gets around it. The
-    // hub may call this machine's API, but not make it join another hub or hand
-    // out a session cookie, which would outlast the link.
+    // The checks run on the matched route, so no path form gets around them.
+    // The hub may call this machine's API, but not make it join another hub or
+    // hand out a session cookie, which would outlast the link. A call that the
+    // machine proxy forwards matches the proxy route here; the proxy checks the
+    // route it reaches on the other machine (see `gui-limits.ts`).
     if (
       request.headers[LINK_CALLER_HEADER] !== undefined &&
       LINK_REFUSED_ROUTES.has(request.routeOptions.url ?? "")
     ) {
-      return sendFailure(
-        reply,
-        new ApiError("unauthorized", "This route can't be called over a link.", undefined, 403),
-      );
+      return sendFailure(reply, linkRouteRefusal());
     }
-    const caller = request.headers[LINK_CALLER_HEADER];
-    if (
-      typeof caller === "string" &&
-      caller.startsWith(GUI_CALLER_PREFIX) &&
-      GUI_REFUSED_ROUTES.has(request.routeOptions.url ?? "")
-    ) {
-      return sendFailure(
-        reply,
-        new ApiError(
-          "unauthorized",
-          "Manage enrollment on the hub. A GUI app on another PC can't.",
-          undefined,
-          403,
-        ),
-      );
+    if (isGuiCaller(request.headers) && GUI_REFUSED_ROUTES.has(request.routeOptions.url ?? "")) {
+      return sendFailure(reply, guiRouteRefusal());
     }
     if (!config?.auth) return;
     if (!isAuthorized(authInput(request), deps.token)) {
@@ -249,21 +209,10 @@ export async function createApiServer(deps: ApiDeps & { tls?: TlsIdentity }): Pr
   });
 
   app.addHook("preHandler", async (request, reply) => {
-    const caller = request.headers[LINK_CALLER_HEADER];
-    if (typeof caller !== "string" || !caller.startsWith(GUI_CALLER_PREFIX)) return;
+    if (!isGuiCaller(request.headers)) return;
     if (request.routeOptions.url !== serverRoutes["settings.patch"].path) return;
-    const body = (request.body ?? {}) as Record<string, unknown>;
-    const refused = GUI_REFUSED_SETTINGS.filter((name) => name in body);
-    if (refused.length === 0) return;
-    return sendFailure(
-      reply,
-      new ApiError(
-        "unauthorized",
-        `Change ${refused.join(", ")} on the hub. A GUI app on another PC can't.`,
-        undefined,
-        403,
-      ),
-    );
+    const refusal = guiSettingsRefusal(request.body);
+    if (refusal) return sendFailure(reply, refusal);
   });
 
   // An upgrade request answered with a plain HTTP response keeps a detached

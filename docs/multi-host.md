@@ -312,16 +312,25 @@ An enrolled app gets the same API, event streams, and terminals as the app on th
 hub, including every machine's boxes. **Treat its key as an administrator's
 credential**: it can open a shell in any box, and change most settings.
 
-The following stay on the hub. The listener refuses them with status 403, in every
-path form:
+The following stay on the hub and on each node. The hub refuses them with status
+403, in every path form, on its own routes and on a call that it forwards to a node
+through `/api/v1/machines/ID/proxy/`:
 
 - Enrolling and revoking machines and GUI apps, and listing GUI apps. A stolen key
   can't enroll another client, or remove the record of itself.
 - `POST /api/v1/auth/session` and every other way to get the hub's token or
   session cookie. No route returns the token.
 - Joining another hub.
-- The settings that decide what the hub trusts and where it listens: `role`,
-  `nodeGrants`, `linkPort`, `guiPort`, `linkHost`, and `linkAddress`.
+- The settings that decide what a machine trusts and where it listens: `role`,
+  `nodeGrants`, `linkPort`, `guiPort`, `linkHost`, and `linkAddress`. The hub
+  also refuses a forwarded settings change whose body isn't a JSON object, since
+  it can't check it.
+
+The hub checks a forwarded call against the route that it reaches on the node,
+after it resolves dot segments, escapes, and further machine prefixes the way the
+node does. The forwarded call also keeps the app's `x-aio-link-caller` header, and
+the node keeps it in place of the hub's, so the node applies the same limits to
+its own routes. A node that predates this header still gets the hub's check.
 
 On a remote hub, the app treats the hub's machine as it treats any other machine:
 terminals open in tabs and **Browse** lists the hub's directories.

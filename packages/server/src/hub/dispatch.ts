@@ -11,6 +11,7 @@ import { injectWebSocket } from "./inject.js";
 import type { LinkRequest, LinkResponse, LinkStream } from "./link.js";
 import { LinkError, errorResponse, type LinkServer } from "./peer.js";
 import {
+  GUI_CALLER_PREFIX,
   LINK_CALLER_HEADER,
   LINK_INTERNAL_PREFIX,
   closeReason,
@@ -36,7 +37,28 @@ const DROPPED_HEADERS = new Set([
   "sec-websocket-protocol",
 ]);
 
-/** The headers to pass on, with the server's own token and the link's caller. */
+/**
+ * The caller header to inject: the link's caller, or the GUI app that a call
+ * from the other end started with.
+ *
+ * A hub that forwards a GUI app's call keeps the app's caller header on it, so
+ * the machine that serves the call applies its own GUI app limits as well. A
+ * GUI caller only narrows what a call can do, so the value is kept from any
+ * link peer, which the link has already authenticated. A dispatcher that
+ * serves a GUI app always sets its own value, so an app can't claim another
+ * app's ID.
+ */
+function callerOf(headers: Record<string, string>, caller: string): string {
+  if (caller.startsWith(GUI_CALLER_PREFIX)) return caller;
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === LINK_CALLER_HEADER && value.startsWith(GUI_CALLER_PREFIX)) {
+      return value;
+    }
+  }
+  return caller;
+}
+
+/** The headers to pass on, with the server's own token and the call's caller. */
 function forwardHeaders(
   headers: Record<string, string>,
   token: string,
@@ -47,7 +69,7 @@ function forwardHeaders(
     if (!DROPPED_HEADERS.has(name.toLowerCase())) out[name.toLowerCase()] = value;
   }
   out.authorization = `Bearer ${token}`;
-  out[LINK_CALLER_HEADER] = caller;
+  out[LINK_CALLER_HEADER] = callerOf(headers, caller);
   return out;
 }
 

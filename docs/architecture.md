@@ -62,7 +62,10 @@ usage scheduler, and terminals.
   `/api/v1/boxes`, with the same token check. On a hub, any other name is a
   connected node: the hub forwards the call over that node's link as
   `/api/v1/REST`, keeps the query, drops the hop-by-hop headers and the
-  client's credentials, and adds `x-aio-forwarded-by`. On a plain node, the
+  client's credentials, and adds `x-aio-forwarded-by`. A call from a GUI app
+  on another PC meets the GUI app limits of the route it reaches on the node
+  before it leaves, and keeps its `x-aio-link-caller` header so the node
+  applies them as well. On a plain node, the
   call goes to the hub unchanged, and the hub routes it on, for the routes
   that [Multi-host](multi-host.md#what-crosses-the-link) lists. WebSocket routes
   work the same way: the server relays frames, binary flags, and close codes

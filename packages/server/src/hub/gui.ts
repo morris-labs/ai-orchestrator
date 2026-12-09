@@ -10,8 +10,9 @@
 //
 // An accepted call goes into the API in-process, as a call over a link does, so
 // it gets the same routes and the machine proxy to the nodes. The caller header
-// marks it, and `api/server.ts` refuses it the routes that manage enrollment or
-// hand out a credential. The API's token and session cookie never reach the app.
+// marks it, and `api/gui-limits.ts` refuses it the routes that manage enrollment
+// or hand out a credential, on the hub and on a node the machine proxy forwards
+// it to. The API's token and session cookie never reach the app.
 import { X509Certificate, randomBytes } from "node:crypto";
 import https from "node:https";
 import type http from "node:http";

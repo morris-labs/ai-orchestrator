@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Security: a GUI app on another PC can no longer get around its limits through
+  the machine proxy. Before, a call such as
+  `PATCH /api/v1/machines/NODE/proxy/settings` reached the node as a call from
+  the hub, so the app could change a node's `role`, `nodeGrants`, link or GUI
+  listener settings, or reach the node's enrollment and revocation routes. The
+  hub now checks a GUI app's forwarded call, HTTP or WebSocket, against the route
+  it reaches on the node, after it resolves dot segments, escapes, and nested
+  machine prefixes, and refuses a settings body it can't read. The forwarded call
+  also keeps the app's caller header, and a node keeps it in place of the hub's,
+  so the node applies the same limits. A node that predates this fix still gets
+  the hub's check, and a fixed node applies its limits to a call from a hub that
+  predates it.
+
 ## [3.28.1] - 2026-12-09
 
 ### Fixed

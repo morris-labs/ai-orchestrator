@@ -130,9 +130,11 @@ function call(
   options: { method?: string; body?: string } = {},
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
+    // The path goes as an option, so dot segments and escapes reach the hub raw.
     const req = https.request(
-      `${hubUrl}${urlPath}`,
+      hubUrl,
       {
+        path: urlPath,
         method: options.method ?? "GET",
         rejectUnauthorized: false,
         agent: false,
@@ -463,6 +465,107 @@ describe("GUI to hub to node to box", () => {
       headers: { authorization: `Bearer ${proxy.token}` },
     });
     expect(res.status).toBe(502);
+  });
+});
+
+/** A hub, a node joined to it, and a GUI app enrolled with the hub. */
+async function guiFleet() {
+  const hub = await startServer("hub");
+  const node = await startServer("node");
+  const nodeCode = (await hub.api("POST", "/api/v1/machines/enrollment-codes")).json;
+  const joined = await node.api("POST", "/api/v1/node/join", {
+    hubUrl: nodeCode.hubUrl,
+    code: nodeCode.code,
+    name: "node-one",
+  });
+  const machineId = joined.json.machineId as string;
+  await waitFor(() => node.app.multiHost.status().link === "connected", 5000);
+  const { code, enrollment } = await enrolled(hub);
+  const identity = identityOf(enrollment);
+  const via = (rest: string) => `/api/v1/machines/${machineId}/proxy/${rest}`;
+  const gui = (method: string, url: string, body?: unknown) =>
+    call(code.hubUrl, url, identity, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  return { hub, node, machineId, via, gui };
+}
+
+const GRANT = { m1: { opRefs: ["op://Vault/Item/field"] } };
+
+describe("GUI app limits on a proxied call", () => {
+  it("refuses a node's trust settings, whatever form the path takes", async () => {
+    const { node, machineId, via, gui } = await guiFleet();
+    const refused: [string, unknown][] = [
+      ["role", "node"],
+      ["nodeGrants", GRANT],
+      ["linkPort", null],
+      ["guiPort", null],
+      ["linkHost", null],
+      ["linkAddress", null],
+    ];
+    const paths = [
+      via("settings"),
+      via("boxes/../settings"),
+      via("boxes/%2e%2e/settings"),
+      via("boxes/%2E%2E/settings"),
+      via("./settings"),
+      via("%73ettings"),
+      // A path that the node routes again, to itself.
+      via("machines/local/proxy/settings"),
+      via(`machines/${machineId}/proxy/settings`),
+    ];
+    for (const url of paths) {
+      for (const [name, value] of refused) {
+        const res = await gui("PATCH", url, { [name]: value });
+        expect(res.status, `${name} at ${url}: ${res.text.slice(0, 200)}`).toBe(403);
+        expect(res.text).toContain(`Change ${name} on the hub. A GUI app on another PC can't.`);
+      }
+    }
+    expect((await node.api("GET", "/api/v1/settings")).json.nodeGrants).toBeUndefined();
+  });
+
+  it("refuses a node's enrollment routes, whatever form the path takes", async () => {
+    const { node, machineId, via, gui } = await guiFleet();
+    for (const [method, rest] of [
+      ["POST", "machines/enrollment-codes"],
+      ["DELETE", "machines/m1"],
+      ["GET", "gui-clients"],
+      ["POST", "gui-clients/enrollment-codes"],
+      ["DELETE", "gui-clients/g1"],
+      ["POST", "node/join"],
+      ["POST", "auth/session"],
+    ] as const) {
+      for (const url of [
+        via(rest),
+        via(`boxes/../${rest}`),
+        via(`boxes/%2e%2e/${rest}`),
+        via(`%${rest.charCodeAt(0).toString(16)}${rest.slice(1)}`),
+        via(`machines/local/proxy/${rest}`),
+        via(`machines/${machineId}/proxy/${rest}`),
+      ]) {
+        const res = await gui(method, url);
+        expect(res.status, `${method} ${url}: ${res.text}`).toBe(403);
+      }
+    }
+    expect((await node.api("GET", "/api/v1/gui-clients")).json.clients ?? []).toHaveLength(0);
+  });
+
+  it("passes a GUI app's other calls, and every call with the token", async () => {
+    const { hub, node, via, gui } = await guiFleet();
+    expect((await gui("GET", via("settings"))).status).toBe(200);
+    expect((await gui("GET", via("boxes"))).status).toBe(200);
+    const dir = path.join(node.home, "work");
+    fs.mkdirSync(dir);
+    const allowed = await gui("PATCH", via("settings"), { defaultTargetDir: dir });
+    expect(allowed.status, allowed.text).toBe(200);
+    expect((await node.api("GET", "/api/v1/settings")).json.defaultTargetDir).toBe(dir);
+
+    const grant = await hub.api("PATCH", via("settings"), { nodeGrants: GRANT });
+    expect(grant.status).toBe(200);
+    expect((await node.api("GET", "/api/v1/settings")).json.nodeGrants).toMatchObject(GRANT);
+    const codes = await hub.api("POST", via("gui-clients/enrollment-codes"));
+    expect(JSON.stringify(codes.json)).not.toContain("A GUI app on another PC can't");
   });
 });
 
