@@ -6,6 +6,22 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A review call that runs as the review user runs at the account's effort
+  and on its model, as the same call does as the container user. The review
+  user's `settings.json` held only `skipDangerousModePermissionPrompt`, so
+  a call without its own `--effort` ran at Claude Code's default effort
+  instead of the account's `effortLevel`, read about half the input, and
+  missed findings. The engine carries an allowlist of model settings from
+  the account's `settings.json`: `effortLevel`, `maxEffortLevel`,
+  `alwaysThinkingEnabled`, `model`, `autoCompactWindow`, and the same keys
+  in `modelSettings`. Codex calls as the review user had the same gap, and
+  carry `model`, `model_reasoning_effort`, and `model_verbosity` from the
+  account's `config.toml`. Each value is checked, nothing that runs code or
+  holds a secret crosses, and a missing or malformed file carries nothing.
+  A call's own model and effort still win.
+
 ## [3.27.1] - 2026-12-09
 
 ### Fixed

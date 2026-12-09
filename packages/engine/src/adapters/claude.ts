@@ -26,6 +26,7 @@ import { parseStructured, parseStructuredText } from "./output.js";
 import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
 import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
 import { refuseScratchOnVolume } from "./isolation.js";
+import { carriedClaudeSettings } from "./account-settings.js";
 import type { ReviewPaths } from "../review-run/paths.js";
 import { credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
@@ -253,8 +254,9 @@ export interface ClaudeAdapterOptions extends CliAdapterOptions {
 }
 
 /**
- * The `settings.json` that the launcher writes in the review user's folder
- * of each account. Claude Code 2.1.316 asks to accept the bypass
+ * The settings that the launcher writes in the review user's
+ * `settings.json` for each account, over the model settings carried from
+ * the account's own file. Claude Code 2.1.316 asks to accept the bypass
  * permissions mode once per folder unless this setting is on.
  */
 export const CLAUDE_REVIEW_SETTINGS = { skipDangerousModePermissionPrompt: true };
@@ -696,13 +698,27 @@ export class ClaudeAdapter extends CliAdapter {
       account,
       env: allowed,
       secrets,
-      vendorFiles: { "settings.json": `${JSON.stringify(CLAUDE_REVIEW_SETTINGS, null, 2)}\n` },
+      vendorFiles: { "settings.json": this.reviewSettings(req) },
       input: req.prompt,
       nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
       ...(req.signal ? { signal: req.signal } : {}),
       onLine,
     });
+  }
+
+  /**
+   * The review user's `settings.json` for one call: the model settings in
+   * the account's own `settings.json` (see `carriedClaudeSettings`), so the
+   * call runs at the effort and model it would run at as the container
+   * user, then `CLAUDE_REVIEW_SETTINGS`, which win. The account's file is
+   * the one a call as the container user reads: the call's
+   * `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+   */
+  private reviewSettings(req: CliRequest<unknown>): string {
+    const dir = this.configDir(req) ?? join(homedir(), ".claude");
+    const settings = { ...carriedClaudeSettings(dir), ...CLAUDE_REVIEW_SETTINGS };
+    return `${JSON.stringify(settings, null, 2)}\n`;
   }
 
   /** Builds the result or the error from a finished stream. Exposed for fixture tests. */

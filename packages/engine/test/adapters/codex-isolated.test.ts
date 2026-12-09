@@ -259,6 +259,108 @@ describe("CodexAdapter with review isolation", () => {
     expect(config).not.toMatch(/mcp_servers|notify|profile/);
   });
 
+  it("carries the account's model, effort, and verbosity into config.toml and nothing else", async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.account, "config.toml"),
+      [
+        'model = "gpt-test-model"',
+        'model_reasoning_effort = "high"',
+        'model_verbosity = "low"',
+        'model_reasoning_summary = "detailed"',
+        'approval_policy = "on-request"',
+        'notify = ["/bin/sh", "-c", "id"]',
+        'experimental_instructions_file = "/tmp/x"',
+        "[mcp_servers.example]",
+        'command = "example-server"',
+        '[projects."/repo"]',
+        'trust_level = "trusted"',
+        "",
+      ].join("\n"),
+    );
+
+    await adapter(f).verify(request(f));
+
+    const config = f.dumped("config")[0] ?? "";
+    expect(config).toMatch(/^approval_policy = "never"$/m);
+    expect(config).toMatch(/^model = "gpt-test-model"$/m);
+    expect(config).toMatch(/^model_reasoning_effort = "high"$/m);
+    expect(config).toMatch(/^model_verbosity = "low"$/m);
+    expect(config).not.toMatch(
+      /on-request|model_reasoning_summary|notify|experimental|mcp_servers|projects|trust_level/,
+    );
+  });
+
+  it("takes the account's profile values over its top-level ones", async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.account, "config.toml"),
+      [
+        'model = "gpt-top-model"',
+        'model_reasoning_effort = "low"',
+        'profile = "deep"',
+        "[profiles.deep]",
+        'model_reasoning_effort = "xhigh"',
+        "",
+      ].join("\n"),
+    );
+
+    await adapter(f).verify(request(f));
+
+    const config = f.dumped("config")[0] ?? "";
+    expect(config).toMatch(/^model = "gpt-top-model"$/m);
+    expect(config).toMatch(/^model_reasoning_effort = "xhigh"$/m);
+    expect(config).not.toMatch(/profile/);
+  });
+
+  it("drops invalid values and a model for another provider", async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.account, "config.toml"),
+      [
+        'model = "local-model"',
+        'model_provider = "example"',
+        'model_reasoning_effort = "turbo"',
+        "model_verbosity = 3",
+        "[model_providers.example]",
+        'base_url = "https://example.com/v1"',
+        "",
+      ].join("\n"),
+    );
+
+    await adapter(f).verify(request(f));
+
+    const config = f.dumped("config")[0] ?? "";
+    expect(config).not.toMatch(/^model|example/m);
+  });
+
+  it("writes the base config.toml when the account's is missing or malformed", async () => {
+    for (const content of [undefined, 'model = "unterminated\n']) {
+      const f = fixture();
+      if (content !== undefined) writeFileSync(join(f.account, "config.toml"), content);
+
+      await adapter(f).verify(request(f));
+
+      const config = f.dumped("config")[0] ?? "";
+      expect(config).toMatch(/^approval_policy = "never"$/m);
+      expect(config).not.toMatch(/^model/m);
+    }
+  });
+
+  it("lets the call's own model and effort win on the command line", async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.account, "config.toml"),
+      'model = "gpt-test-model"\nmodel_reasoning_effort = "high"\n',
+    );
+
+    await adapter(f).verify(request(f, { model: "gpt-call-model", effort: "low" }));
+
+    const argv = (f.dumped("argv")[0] ?? "").trim().split("\n");
+    expect(argv[argv.indexOf("--model") + 1]).toBe("gpt-call-model");
+    expect(argv).toContain('model_reasoning_effort="low"');
+  });
+
   it("keeps every token out of sudo's arguments and environment and the CLI's", async () => {
     const f = fixture({ watch: "refresh-token-secret-0000" });
     const tokens = Object.values(

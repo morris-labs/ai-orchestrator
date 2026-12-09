@@ -27,6 +27,7 @@ import {
 import { NULL_FOR_ABSENT, parseStructuredText, toStrictJsonSchema } from "./output.js";
 import { runProcess, type ProcessResult } from "./process.js";
 import { CALL_MARGIN_MS, codexAuthForCall } from "./codex-auth.js";
+import { carriedCodexConfig } from "./account-settings.js";
 import {
   planIsolation,
   refuseScratchOnVolume,
@@ -86,8 +87,10 @@ export interface CodexIsolationOptions extends ReviewIsolationOptions {
 
 /**
  * The `config.toml` of the review user's `CODEX_HOME`: no MCP servers, no
- * `notify` hooks, and no profiles from the account. The engine passes the
- * model settings of each call on the command line. Under the uid boundary
+ * `notify` hooks, and no profiles from the account. Each call adds the
+ * model settings of the account's own `config.toml` (see
+ * `carriedCodexConfig`), and a call's own model and effort go on the
+ * command line, which wins. Under the uid boundary
  * the container is the sandbox, as for the engine's user, since Codex's own
  * sandbox can't start in it, and `codex exec` never waits for an approval.
  * The sign-in is the launcher's `auth.json`, never a keyring.
@@ -402,7 +405,7 @@ export class CodexAdapter extends CliAdapter {
       env: this.isolatedEnv(),
       secrets: { codexAuth: signIn.auth },
       files: { "schema.json": strict },
-      vendorFiles: { "config.toml": ISOLATED_CODEX_CONFIG },
+      vendorFiles: { "config.toml": ISOLATED_CODEX_CONFIG + carriedCodexConfig(this.homeFor(req)) },
       input: prompt,
       timeoutMs: req.timeoutMs,
       ...(req.signal ? { signal: req.signal } : {}),

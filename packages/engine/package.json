@@ -36,6 +36,7 @@
   "dependencies": {
     "@aio/contracts": "workspace:*",
     "fastify": "^5.6.0",
+    "smol-toml": "^1.9.1",
     "ws": "^8.18.3",
     "yaml": "^2.8.1",
     "zod": "^3.25.76",

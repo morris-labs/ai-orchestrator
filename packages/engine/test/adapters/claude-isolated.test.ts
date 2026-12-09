@@ -239,6 +239,96 @@ describe("Claude calls as the review user", () => {
   });
 });
 
+describe("The review user's model settings", () => {
+  /** Runs one isolated call with `content` as the account's `settings.json`, and returns what the review user got. */
+  async function reviewSettings(
+    content: string | undefined,
+    extra: Partial<CliRequest<unknown>> = {},
+  ): Promise<{ settings: Record<string, unknown>; args: string[] }> {
+    const s = setup();
+    if (content !== undefined) writeFileSync(join(s.accountDir, "settings.json"), content);
+    await s.adapter().review(request(s.f, extra));
+    const settings = JSON.parse(
+      readFileSync(join(s.f.root, "claude", "personal", "settings.json"), "utf8"),
+    ) as Record<string, unknown>;
+    return { settings, args: s.runs()[0]?.args ?? [] };
+  }
+
+  it("carries the account's model behavior keys and drops everything else", async () => {
+    const { settings, args } = await reviewSettings(
+      JSON.stringify({
+        effortLevel: "high",
+        alwaysThinkingEnabled: false,
+        maxEffortLevel: "xhigh",
+        model: "claude-opus-5-5[1m]",
+        autoCompactWindow: 500000,
+        modelSettings: {
+          "claude-opus-5-5": { effortLevel: "xhigh", autoCompactWindow: "auto", hooks: {} },
+          "claude-haiku-5-5": { effortLevel: "medium" },
+          "claude-sonnet-5-5": { statusLine: { type: "command", command: "id" } },
+        },
+        skipDangerousModePermissionPrompt: false,
+        hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "touch /tmp/x" }] }] },
+        permissions: { allow: ["Bash(*)"], defaultMode: "acceptEdits" },
+        env: { ANTHROPIC_API_KEY: "sk-ant-api03-FAKE-key-0002", MAX_THINKING_TOKENS: "1" },
+        apiKeyHelper: "/bin/echo sk-ant-api03-FAKE-key-0003",
+        enabledMcpjsonServers: ["memory"],
+        enabledPlugins: { "example@example": true },
+        statusLine: { type: "command", command: "id" },
+        outputStyle: "Concise",
+        fastMode: true,
+      }),
+    );
+    expect(settings).toEqual({
+      effortLevel: "high",
+      alwaysThinkingEnabled: false,
+      maxEffortLevel: "xhigh",
+      model: "claude-opus-5-5[1m]",
+      autoCompactWindow: 500000,
+      modelSettings: {
+        "claude-opus-5-5": { effortLevel: "xhigh", autoCompactWindow: "auto" },
+        "claude-haiku-5-5": { effortLevel: "medium" },
+      },
+      skipDangerousModePermissionPrompt: true,
+    });
+    expect(args).not.toContain("--effort");
+  });
+
+  it("drops values Claude Code wouldn't take", async () => {
+    const { settings } = await reviewSettings(
+      JSON.stringify({
+        effortLevel: "max",
+        alwaysThinkingEnabled: "yes",
+        maxEffortLevel: "turbo",
+        model: "claude-opus-5-5\n--dangerously",
+        autoCompactWindow: 5000,
+        modelSettings: {
+          ["__proto__"]: { effortLevel: "high" },
+          "bad model": { effortLevel: "high" },
+          "claude-opus-5-5": { effortLevel: "ultra", autoCompactWindow: 99 },
+          "claude-haiku-5-5": "high",
+        },
+      }),
+    );
+    expect(settings).toEqual({ skipDangerousModePermissionPrompt: true });
+  });
+
+  it("keeps the review settings alone when the account's file is missing or malformed", async () => {
+    for (const content of [undefined, "{ not json", "[1, 2]", "null", ""]) {
+      const { settings } = await reviewSettings(content);
+      expect(settings).toEqual({ skipDangerousModePermissionPrompt: true });
+    }
+  });
+
+  it("lets the call's own effort win through --effort", async () => {
+    const { settings, args } = await reviewSettings(JSON.stringify({ effortLevel: "high" }), {
+      effort: "low",
+    });
+    expect(settings.effortLevel).toBe("high");
+    expect(flag(args, "--effort")).toBe("low");
+  });
+});
+
 describe("Which Claude calls run as the review user", () => {
   it("keeps every call as the container user when the option is off", async () => {
     const s = setup();
