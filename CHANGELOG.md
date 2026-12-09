@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.27.1] - 2026-12-09
+
 ### Fixed
 
 - A finding that a reviewer or sweep reports at `nit` severity below the
