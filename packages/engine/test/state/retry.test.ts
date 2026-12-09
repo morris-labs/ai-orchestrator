@@ -300,12 +300,14 @@ describe("a floor on confirmed findings", () => {
     return { ...made, seen };
   }
 
-  it("keeps a confirmed finding below the floor from the fixer and the sweep", async () => {
+  it("keeps a confirmed finding below the floor from the fixer, but not a P3 product bug from the sweep", async () => {
     const { run, seen } = await withConfirmed();
     await run.retry({ verifyFloor: "P2" });
     const done = await run.settled();
     expect(new Set(seen.fix)).toEqual(new Set(["F-0001", "F-0002", "F-0003"]));
-    expect(new Set(seen.sweep)).toEqual(new Set(["F-0001", "F-0002", "F-0003"]));
+    // The yield rules take a product bug at P3 or above as a pattern,
+    // whatever the floor; the nit stays out.
+    expect(new Set(seen.sweep)).toEqual(new Set(["F-0001", "F-0002", "F-0003", "F-0004"]));
     const p3 = run.findings.find((f) => f.id === "F-0004");
     expect(p3?.verdict).toBe("confirmed");
     expect(p3?.fixHeldReason).toBe("below_verify_floor");

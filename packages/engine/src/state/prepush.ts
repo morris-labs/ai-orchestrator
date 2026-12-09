@@ -383,6 +383,24 @@ async function checkVerifyProjection(ctx: RunContext): Promise<void> {
   if (decision) throw decision;
 }
 
+/**
+ * Runs the sweep stage and returns the sweep's output. Triage runs first, so
+ * a P3 product bug that it confirms this round is a pattern the sweep
+ * searches for. The sweep's findings then go to disprovers, and a second
+ * triage pass reads the ones below the floor. Each step saves its output and
+ * replays it, so a stage resumed after a crash repeats and skips no call.
+ */
+export async function stageSweep(ctx: RunContext): Promise<MergeOutput | null> {
+  const groups = (await ctx.store.loadGroups(ctx.round)) ?? [];
+  await triageBelowFloor(ctx, "triage");
+  const sweep = await runSweep(ctx, groups);
+  if (sweep && sweep.created.length > 0) {
+    await verifyPending(ctx, ctx.store.roundFile(ctx.round, "sweep-verify"));
+    await triageBelowFloor(ctx, "triage-sweep");
+  }
+  return sweep;
+}
+
 /** Drives the pre-push stages until the run finishes, waits, or fails. */
 export async function drivePrePush(ctx: RunContext): Promise<void> {
   for (;;) {
@@ -440,12 +458,7 @@ export async function drivePrePush(ctx: RunContext): Promise<void> {
         await ctx.setStage("sweep");
         break;
       case "sweep": {
-        const groups = (await ctx.store.loadGroups(ctx.round)) ?? [];
-        const sweep = await runSweep(ctx, groups);
-        if (sweep && sweep.created.length > 0) {
-          await verifyPending(ctx, ctx.store.roundFile(ctx.round, "sweep-verify"));
-        }
-        await triageBelowFloor(ctx);
+        const sweep = await stageSweep(ctx);
         const decision = openOscillations(ctx, sweep);
         if (ctx.state.request.readOnly || fixTargets(ctx).length === 0) {
           if (await closeRound(ctx, decision)) return;

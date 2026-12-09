@@ -2608,6 +2608,22 @@ const TRIAGE_NIT_REASON =
 const TRIAGE_NIT_KEPT_REASON = "A triage call confirmed it as a real nit.";
 
 /**
+ * A triage call of the sweep stage. `triage` reads the findings below the
+ * floor before the sweep, so a P3 product bug it confirms can seed the
+ * sweep; `triage-sweep` reads the ones the sweep created. The pass names the
+ * plan file, the call keys, and the disprover stage file. Both keys start
+ * with `triage-`, so the coverage statement counts both as triage calls.
+ */
+export type TriagePass = "triage" | "triage-sweep";
+
+/** True for a finding that a triage call confirmed as a nit (`confirmAsNit()`). */
+function triageConfirmedNit(f: Pick<Finding, "floorBypassReason">): boolean {
+  return (
+    f.floorBypassReason === TRIAGE_NIT_REASON || f.floorBypassReason === TRIAGE_NIT_KEPT_REASON
+  );
+}
+
+/**
  * Confirms a finding at `nit` severity after a triage call read its code.
  * `not_worth_fixing`: the call declined it as `not_worth_fixing`, which
  * concedes that the failure occurs, so it is a confirmation with a severity
@@ -2663,8 +2679,16 @@ async function confirmAsNit(
  * run does this too: its reviewers report every severity. A failed call
  * leaves the labels and the run as they were. Returns the number of P3
  * findings selected.
+ *
+ * The sweep stage calls it twice in one round (`TriagePass`). Each pass
+ * reads only the findings that no triage call read yet (`triaged`), and
+ * saves its own plan, call keys, disprover stage file, and notice, so the
+ * second pass never reuses the first pass's plan or counts its findings.
  */
-export async function triageBelowFloor(ctx: RunContext): Promise<number> {
+export async function triageBelowFloor(
+  ctx: RunContext,
+  pass: TriagePass = "triage",
+): Promise<number> {
   const request = ctx.state.request;
   if (!isLeanThorough(request)) {
     if (runDepth(request) !== "standard") return 0;
@@ -2673,7 +2697,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   const triaged = new Set(ctx.eng.triaged);
   // A cluster member follows its representative's triage, so the call reads
   // only representatives.
-  const unasked = belowFloorPending(ctx).filter(
+  const candidates = belowFloorPending(ctx).filter(
     (f) =>
       (f.severity === "P3" || f.severity === "nit") &&
       !isExternal(f) &&
@@ -2681,15 +2705,26 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
       !triaged.has(f.id) &&
       (f.duplicateOf === undefined || !ctx.findingById(f.duplicateOf)),
   );
-  if (unasked.length === 0) return 0;
+  if (candidates.length === 0) return 0;
   // Saved before any call, so a resumed stage keeps the same call keys.
-  const file = ctx.store.roundFile(ctx.round, "triage");
+  const file = ctx.store.roundFile(ctx.round, pass);
   // `nits` keeps the findings reported as nits, since triage can lower a P3
   // finding to nit before the notice counts them.
   const plan = (await ctx.store.readJson<{ batches: string[][]; nits?: string[] }>(file)) ?? {
     batches: [],
   };
   const planned = new Set(plan.batches.flat());
+  // The first pass leaves this round's sweep findings to the second pass,
+  // even when a stage resumed after a crash in the second pass finds them
+  // unasked. It keeps those that its saved plan holds: an older engine
+  // triaged once, after the sweep, under the first pass's name.
+  const unasked =
+    pass === "triage"
+      ? candidates.filter(
+          (f) => planned.has(f.id) || !(f.origin === "sweep" && f.round === ctx.round),
+        )
+      : candidates;
+  if (unasked.length === 0) return 0;
   const fresh = unasked.filter((f) => !planned.has(f.id));
   if (fresh.length > 0) {
     plan.batches.push(
@@ -2908,7 +2943,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
       return f && open.has(id) ? [f] : [];
     });
     if (findings.length === 0) continue;
-    const key = `triage-${batchKey(ids)}`;
+    const key = `${pass}-${batchKey(ids)}`;
     let out: AgentOutcome<VerifyBatchOutput>;
     try {
       out = await ask(key, findings);
@@ -2964,15 +2999,13 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   await syncFloorLabels(ctx);
   if (routed.length > 0) {
     // A disprover checks each decline that doesn't hold, as it checks a finding above the floor.
-    await verifyPending(ctx, ctx.store.roundFile(ctx.round, "triage-verify"));
+    await verifyPending(ctx, ctx.store.roundFile(ctx.round, `${pass}-verify`));
   }
+  // The plan holds only this pass's batches, so the notice counts only them.
   const ids = plan.batches.flat();
   const read = ctx.findings.filter((f) => ids.includes(f.id));
   const selected = read.filter((f) => f.floorBypassReason === TRIAGE_REASON).length;
-  const asNits = read.filter(
-    (f) =>
-      f.floorBypassReason === TRIAGE_NIT_REASON || f.floorBypassReason === TRIAGE_NIT_KEPT_REASON,
-  ).length;
+  const asNits = read.filter(triageConfirmedNit).length;
   const reportedNits = ids.filter((id) => nitIds.has(id)).length;
   const p3Count = ids.length - reportedNits;
   const kinds = [
@@ -2983,7 +3016,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     .join(" and ");
   await addNotice(
     ctx,
-    `A triage call read ${kinds} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}${asNits > 0 ? `; it confirmed ${asNits} as ${asNits === 1 ? "a nit" : "nits"}` : ""}.`,
+    `A triage call read ${kinds}${pass === "triage-sweep" ? " from the sweep" : ""} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}${asNits > 0 ? `; it confirmed ${asNits} as ${asNits === 1 ? "a nit" : "nits"}` : ""}.`,
   );
   if (leftOut.length > 0) {
     const named = leftOut.map((f) => f.id).join(", ");
@@ -3020,20 +3053,29 @@ export async function runSweep(
   const confirmed = ctx.findings.filter(
     (f) =>
       f.verdict === "confirmed" &&
-      !belowVerifyFloor(f, ctx.state.request.verifyFloor) &&
       f.history.some((h) => h.verdict === "confirmed" && h.round === ctx.round),
   );
   // The sweep spends a whole-diff call on each pattern's other instances, so
-  // it takes only the patterns worth that: product bugs at P3 or above.
+  // under the yield rules it takes only the patterns worth that: product bugs
+  // at P3 or above, whatever the verification floor. A P3 finding that triage
+  // or a disprover confirmed this round counts, and a nit never does. With
+  // the rule off, it takes every finding at or above the floor, which
+  // includes a P3 finding that triage sent to the fixer. A nit that triage
+  // confirmed passes the floor only to drop its label, so it stays out, as it
+  // did when triage ran after the sweep.
   const patterns = yieldRules(ctx.state.request).sweep
     ? confirmed.filter(isSweepPattern)
-    : confirmed;
+    : confirmed.filter(
+        (f) => !belowVerifyFloor(f, ctx.state.request.verifyFloor) && !triageConfirmedNit(f),
+      );
   if (patterns.length === 0) {
     const n = confirmed.length;
     const reason =
       n === 0
         ? "This round confirmed no finding, so the sweep had no pattern."
-        : `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "not" : "none"} a product bug at P3 or above, so the sweep had no pattern (yield rules).`;
+        : yieldRules(ctx.state.request).sweep
+          ? `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "not" : "none"} a product bug at P3 or above, so the sweep had no pattern (yield rules).`
+          : `This round confirmed ${n} ${n === 1 ? "finding" : "findings"}, ${n === 1 ? "below" : "all below"} the verification floor, so the sweep had no pattern.`;
     await ctx.store.writeJson(file, { skipped: true, reason });
     return null;
   }

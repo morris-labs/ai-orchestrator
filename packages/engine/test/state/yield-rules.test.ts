@@ -224,6 +224,14 @@ describe("the sweep", () => {
     expect(prompts[0]).not.toContain(gap.title);
   });
 
+  it("takes a confirmed P3 product bug below the verification floor as a pattern", async () => {
+    const { prompts, ctx } = await sweep([p3], { verifyFloor: "P2" });
+    expect(ctx.findings[0]).toMatchObject({ severity: "P3", verdict: "confirmed" });
+    expect(ctx.findings[0]?.floorBypassReason).toBeUndefined();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(p3.title);
+  });
+
   it("is skipped, with the reason saved, when no product bug at P3 or above was confirmed", async () => {
     const { prompts, out, saved } = await sweep([nit, gap]);
     expect(prompts).toHaveLength(0);

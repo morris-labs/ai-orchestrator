@@ -6,6 +6,18 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A P3 product bug that triage confirms seeds the pattern sweep, as the
+  `sweep` yield rule says. The sweep stage ran triage after the sweep, and
+  the sweep dropped confirmed findings below the verification floor, so at
+  the default P2 floor a real flaw rated P3 never became a pattern, and the
+  sweep missed its other instances. Triage now runs before the sweep, the
+  sweep takes every product bug at P3 or above that the round confirmed,
+  and a second triage call reads the sweep's own findings below the floor.
+  Each triage pass saves its own plan, calls, and notice, so a resumed
+  stage repeats and skips no call. A nit never becomes a pattern.
+
 ## [3.27.2] - 2026-12-09
 
 ### Fixed
