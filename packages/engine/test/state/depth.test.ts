@@ -29,6 +29,7 @@ import {
   finderPrompt,
   fixerPrompt,
 } from "../../src/prompts/templates.js";
+import { stageSweep } from "../../src/state/prepush.js";
 import { planReviews } from "../../src/state/profiles.js";
 import {
   fixTargets,
@@ -36,6 +37,7 @@ import {
   triageBelowFloor,
   verifyPending,
   runFind,
+  runSweep,
 } from "../../src/state/steps.js";
 import { RunStore } from "../../src/run/store.js";
 import { makeRun, nextRunId } from "./harness.js";
@@ -1245,5 +1247,203 @@ describe("P3 triage", () => {
     const parts = splitByTokens([1, 2, 3], () => 600, 1100);
     expect(parts).toEqual([[1], [2], [3]]);
     expect(splitByTokens([1, 2, 3], () => 1, 10_000)).toEqual([[1, 2, 3]]);
+  });
+});
+
+describe("the sweep stage", () => {
+  /** The finding ids a triage prompt lists. */
+  const listed = (prompt: string) =>
+    [...prompt.matchAll(/^- (F-\d+) /gm)].map((m) => m[1] as string);
+
+  /**
+   * A `standard` run at the P2 floor whose triage call selects every finding
+   * it reads, and whose sweeper reports `found(n)` on its `n`th call.
+   */
+  async function sweepStageRun(
+    findings: (runId: string) => Finding[],
+    found: (n: number) => unknown[] = () => [],
+  ) {
+    const triaged: string[][] = [];
+    const sweeps: string[] = [];
+    const made = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            const read = listed(prompt);
+            triaged.push(read);
+            return { verdicts: read.map((id) => ({ ...verdict(id), verdict: "confirmed" })) };
+          },
+        }),
+        codex: adapter("codex", {
+          sweep: ({ prompt }) => {
+            sweeps.push(prompt);
+            return { findings: found(sweeps.length) };
+          },
+        }),
+      },
+      findings,
+    );
+    made.ctx.state.roles.disprover = "copilot";
+    made.ctx.state.roles.reviewer = ["codex"];
+    // The seeded findings take the first ids, as if the engine had made them.
+    made.ctx.eng.counters.finding = made.ctx.findings.length;
+    return { ...made, triaged, sweeps };
+  }
+
+  it("takes a P3 product bug that triage confirms in this round as a pattern", async () => {
+    const title = "The selected mark vanishes in high contrast mode";
+    const { ctx, sweeps } = await sweepStageRun((runId) => [
+      finding(1, runId, { severity: "P3", title }),
+    ]);
+    await stageSweep(ctx);
+    expect(ctx.findings[0]).toMatchObject({ verdict: "confirmed", severity: "P3" });
+    expect(sweeps).toHaveLength(1);
+    expect(sweeps[0]).toContain(title);
+  });
+
+  it("never takes a nit that triage confirms as a pattern", async () => {
+    const p3 = "The selected mark vanishes in high contrast mode";
+    const nit = "The label has a stray space";
+    const { ctx, sweeps } = await sweepStageRun((runId) => [
+      finding(1, runId, { severity: "P3", title: p3 }),
+      finding(2, runId, { severity: "nit", title: nit }),
+    ]);
+    await stageSweep(ctx);
+    expect(ctx.findings[1]).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(sweeps).toHaveLength(1);
+    expect(sweeps[0]).toContain(p3);
+    expect(sweeps[0]).not.toContain(nit);
+  });
+
+  it("skips the sweep when triage confirms only a nit", async () => {
+    const { ctx, sweeps } = await sweepStageRun((runId) => [
+      finding(1, runId, { severity: "nit", title: "The label has a stray space" }),
+    ]);
+    expect(await stageSweep(ctx)).toBeNull();
+    expect(ctx.findings[0]).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(sweeps).toHaveLength(0);
+  });
+
+  it("keeps a nit that triage confirms out of the patterns when the request turns the yield rule off", async () => {
+    const p3 = "The selected mark vanishes in high contrast mode";
+    const nit = "The label has a stray space";
+    const { ctx, sweeps } = await sweepStageRun((runId) => [
+      finding(1, runId, { severity: "P3", title: p3 }),
+      finding(2, runId, { severity: "nit", title: nit }),
+    ]);
+    ctx.state.request.yieldRules = { sweep: false };
+    await stageSweep(ctx);
+    expect(ctx.findings[1]).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(sweeps).toHaveLength(1);
+    expect(sweeps[0]).toContain(p3);
+    expect(sweeps[0]).not.toContain(nit);
+  });
+
+  /** A P3 instance of the pattern in another file, as the sweeper reports it. */
+  const instance = {
+    severity: "P3",
+    title: "The selected mark vanishes in high contrast mode in the cart",
+    file: "shop/cart.py",
+    lines: [1, 2],
+    failure_case: "High contrast mode > no selected mark",
+    category: "correctness",
+    introduced: true,
+  };
+
+  /** A run with one P3 pattern, whose sweeper finds one more P3 instance. */
+  const withInstance = () =>
+    sweepStageRun(
+      (runId) => [
+        finding(1, runId, {
+          severity: "P3",
+          title: "The selected mark vanishes in high contrast mode",
+        }),
+      ],
+      () => [instance],
+    );
+
+  it("triages the P3 findings that the sweep creates in a second call", async () => {
+    const { ctx, sweeps, triaged } = await withInstance();
+    const sweep = await stageSweep(ctx);
+    expect(sweeps).toHaveLength(1);
+    expect(sweep?.created).toHaveLength(1);
+    const created = ctx.findingById(sweep?.created[0] as string) as Finding;
+    expect(created).toMatchObject({ severity: "P3", verdict: "confirmed" });
+    expect(triaged).toEqual([["F-0001"], [created.id]]);
+    expect(fixTargets(ctx).map((f) => f.id)).toEqual(["F-0001", created.id]);
+    const notices = (ctx.state.notices ?? []).filter((n) => n.startsWith("A triage call read"));
+    expect(notices).toEqual([
+      "A triage call read 1 P3 finding below the verification floor and sent 1 to the fixer.",
+      "A triage call read 1 P3 finding from the sweep below the verification floor and sent 1 to the fixer.",
+    ]);
+  });
+
+  it("repeats no call when it resumes after a crash in the second triage pass", async () => {
+    const { ctx, sweeps, triaged } = await withInstance();
+    const sweep = await stageSweep(ctx);
+    const notices = [...(ctx.state.notices ?? [])];
+    // A crash before the engine state saved: the second pass's finding
+    // reverts, and the saved calls stay.
+    ctx.eng.triaged = ["F-0001"];
+    const created = ctx.findingById(sweep?.created[0] as string) as Finding;
+    created.verdict = "pending";
+    delete created.floorBypassReason;
+    expect(await stageSweep(ctx)).toEqual(sweep);
+    expect(sweeps).toHaveLength(1);
+    expect(triaged).toHaveLength(2);
+    expect(created.verdict).toBe("confirmed");
+    expect(ctx.state.notices).toEqual(notices);
+  });
+
+  it("runs the sweep and the second pass when it resumes after the first triage pass", async () => {
+    const { ctx, sweeps, triaged } = await withInstance();
+    // The first pass finished before a crash.
+    await triageBelowFloor(ctx, "triage");
+    expect(triaged).toHaveLength(1);
+    const sweep = await stageSweep(ctx);
+    expect(sweeps).toHaveLength(1);
+    expect(triaged).toEqual([["F-0001"], [sweep?.created[0]]]);
+    expect(ctx.findingById(sweep?.created[0] as string)?.verdict).toBe("confirmed");
+  });
+
+  it("replays a sweep stage that an older engine saved with triage after the sweep", async () => {
+    const { ctx, sweeps, triaged } = await withInstance();
+    // The older order: the sweep, its verification, and then one triage call.
+    expect(await runSweep(ctx, [])).toBeNull();
+    await verifyPending(ctx, ctx.store.roundFile(1, "sweep-verify"));
+    await triageBelowFloor(ctx);
+    const notices = [...(ctx.state.notices ?? [])];
+    expect(await stageSweep(ctx)).toBeNull();
+    expect(sweeps).toHaveLength(0);
+    expect(triaged).toEqual([["F-0001"]]);
+    expect(ctx.state.notices).toEqual(notices);
+  });
+
+  it("replays the triage call of a sweep finding that an older engine made before a crash", async () => {
+    const { ctx, sweeps, triaged } = await sweepStageRun(
+      (runId) => [finding(1, runId, { title: "The selected mark vanishes in high contrast mode" })],
+      () => [instance],
+    );
+    const pattern = ctx.findings[0] as Finding;
+    await ctx.setVerdict(pattern, "confirmed", { kind: "agent", vendor: "copilot" }, "Seen.");
+    // The older order: the sweep and its verification, then one triage call
+    // under the first pass's name, whose plan holds the sweep's finding.
+    const sweep = await runSweep(ctx, []);
+    const created = ctx.findingById(sweep?.created[0] as string) as Finding;
+    await verifyPending(ctx, ctx.store.roundFile(1, "sweep-verify"));
+    await ctx.store.writeJson(ctx.store.roundFile(1, "triage"), {
+      batches: [[created.id]],
+      nits: [],
+    });
+    await triageBelowFloor(ctx, "triage");
+    expect(triaged).toEqual([[created.id]]);
+    // A crash before the engine state saved: the finding reverts, the call stays.
+    ctx.eng.triaged = [];
+    created.verdict = "pending";
+    delete created.floorBypassReason;
+    expect(await stageSweep(ctx)).toEqual(sweep);
+    expect(sweeps).toHaveLength(1);
+    expect(triaged).toEqual([[created.id]]);
+    expect(created.verdict).toBe("confirmed");
   });
 });

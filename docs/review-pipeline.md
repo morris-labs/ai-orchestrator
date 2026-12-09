@@ -1143,6 +1143,16 @@ and the `standard` depth change some of them, as the depth table shows.
      intent above the change's own tests and comments. A conflict between
      them becomes an intent question for a person. For more information,
      see [Intent](#intent).
+1. **Sweep**: turns each product bug at P3 or above that the round
+   confirmed into a pattern, and searches the whole diff for other
+   instances. See [Yield rules](#yield-rules). In a run that triages P3
+   findings, the stage works in this order:
+   1. A triage call reads the unchecked P3 findings and nits below the
+      verification floor, so a P3 product bug that it selects is a pattern.
+      See [P3 triage](#p3-triage).
+   1. The sweep searches for the patterns.
+   1. Disprovers check the sweep's findings at or above the floor.
+   1. A second triage call reads the sweep's findings below the floor.
 1. **Fix**: Claude fixes the confirmed findings on the tip branch and commits
    each batch.
 1. **Gate**: reruns tests, type checks, and lint in your checkout, where the
@@ -1157,8 +1167,6 @@ and the `standard` depth change some of them, as the depth table shows.
    build output to `.gitignore`, or the next run refuses the dirty tree.
 1. **Confirm**: a reviewer from a vendor other than the fixer checks the fix
    diff for incomplete fixes and regressions.
-1. **Sweep**: turns each confirmed product bug at P3 or above into a pattern and
-   searches the whole diff for other instances. See [Yield rules](#yield-rules).
 
 ### Cluster step
 
@@ -1413,9 +1421,14 @@ rule is on unless the run turns it off:
   a pass that adds no finding above `nit` under the `checklist` template, or
   no P1 or P2 finding under `current`, and after `--continuation-cap` passes,
   3 by default at `thorough`.
-- **`sweep`**: the sweep takes only confirmed product bugs at P3 or above as
-  patterns. Test gaps, maintainability and docs findings, and nits stay out. With none, the sweep makes no call, and the round's `sweep.json`
-  file records `skipped` with the reason.
+- **`sweep`**: the sweep takes only the product bugs at P3 or above that the
+  round confirmed as patterns, whatever the verification floor. A P3 finding
+  that triage selected, or that a disprover lowered to P3, counts. Test
+  gaps, maintainability and docs findings, and nits stay out. With none,
+  the sweep makes no call, and the round's `sweep.json` file records
+  `skipped` with the reason. With the rule off, the sweep takes every
+  finding the round confirmed at or above the floor, and a P3 finding that
+  triage selected, but not a nit that triage confirmed.
 - **`batchVerify`**: at the `thorough` depth, a group's P3 and nit clusters
   share batched disprover calls, and P1 and P2 clusters keep a call each. A
   batch reads the shared code once, so it writes the prompt cache once
@@ -1869,8 +1882,10 @@ Findings below the floor behave as follows:
 - Every finish with such findings, for any stop reason, adds a notice with their
   count to the run.
 
-A confirmed finding below the floor also stays away from the fixer and the sweep,
-even when a disprover confirmed it before a retry set the floor. It stays
+A confirmed finding below the floor also stays away from the fixer, even when
+a disprover confirmed it before a retry set the floor. Under the `sweep`
+[yield rule](#yield-rules), a confirmed P3 product bug still becomes a sweep
+pattern; with the rule off, the floor keeps it from the sweep too. It stays
 `confirmed` and listed, with a label that says the floor kept it from the fixer
 (`fixHeldReason: below_verify_floor`), and it makes the run stop with
 `clean_above_floor` instead of `clean`. A fix that already exists still goes to
@@ -1880,8 +1895,11 @@ floor, so it gets no label. To send held findings to the fixer again, retry with
 
 ### P3 triage
 
-After verification, a `standard` run that fixes makes read-only triage calls
-with the unchecked P3 findings and `nit` findings below the floor. A read-only `standard` run
+In the sweep stage, before the sweep, a `standard` run that fixes makes
+read-only triage calls with the unchecked P3 findings and `nit` findings
+below the floor. A P3 product bug that triage selects is then a pattern
+for the sweep. After disprovers check the sweep's findings, a second
+triage call reads the sweep's findings below the floor. A read-only `standard` run
 does the same under the `checklist` [finder template](#finder-templates),
 whose reviewers report P3 findings, and so does every `thorough` run of the
 `lean` shape: a selected finding becomes `confirmed`
@@ -1932,9 +1950,13 @@ fixed. Triage works as follows:
   under the `current` finder template.
 - A refused call uses the fallback in [Retry a failed run](#retry-a-failed-run).
   Any other failure leaves the labels as they were, and the run goes on.
-- A resumed stage reuses the saved call. A notice gives the number of P3
-  findings and nits read and the number sent to the fixer, or in a read-only
-  run, selected as real, and the number it confirmed as nits.
+- Each of the two triage passes saves its own plan and calls, and the first
+  pass leaves the round's sweep findings to the second. A resumed stage
+  reuses the saved calls, so it repeats and skips no triage call.
+- Each pass adds a notice with the number of P3 findings and nits it read and
+  the number sent to the fixer, or in a read-only run, selected as real, and
+  the number it confirmed as nits. The second pass's notice says that the
+  findings came from the sweep.
 
 To send P3 findings to a disprover each instead, pass `--verify-floor P3`.
 
