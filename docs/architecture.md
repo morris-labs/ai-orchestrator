@@ -767,7 +767,13 @@ engine gives every adapter its `reviewIsolation` option, and the
   no `notify` hooks, no profiles, `approval_policy = "never"`, the
   container as the sandbox (`danger-full-access`, as for the engine's user,
   since Codex's own sandbox can't start in the container), and file-based
-  sign-in storage.
+  sign-in storage. The file also carries the account's `model`,
+  `model_reasoning_effort`, and `model_verbosity` from its own
+  `config.toml`, with the active profile's values over the top-level ones,
+  so a reviewer runs as it would as the engine's user. The engine checks
+  each value, drops `model` when the account uses a provider other than
+  OpenAI's, and carries nothing from a missing or malformed file. A call's
+  own model and effort still win on the command line.
 - **Sign-in.** The engine reads the account's `auth.json` as its own user
   and hands it over in the request line; the launcher writes the copy with
   an empty refresh token and removes it when the account's last call ends
@@ -835,9 +841,24 @@ chose the container user, every Claude call runs as the container user.
   included, across the host, so the cap covers every concurrent review
   call of every project container. One Claude call runs about 35 threads
   plus its tool processes, 60 to 100 tasks at its peak, so 4096 fits about
-  40 concurrent calls. The launcher writes a
-  `settings.json` file in the review user's folder of the account that
-  turns on `skipDangerousModePermissionPrompt`.
+  40 concurrent calls.
+- **Settings.** The launcher writes a `settings.json` file in the review
+  user's folder of the account that turns on
+  `skipDangerousModePermissionPrompt`. The file also carries the model
+  settings of the account's own `settings.json`, the file a call as the
+  container user reads, so a reviewer runs at the same effort and on the
+  same model whichever user it runs as (`account-settings.ts`). The allowlist is
+  `effortLevel` (`low`, `medium`, `high`, or `xhigh`; Claude Code keeps no
+  `max` there), `maxEffortLevel`, `alwaysThinkingEnabled`, `model`,
+  `autoCompactWindow`, and the `effortLevel`, `maxEffortLevel`, and
+  `autoCompactWindow` keys of each `modelSettings` entry. The engine checks
+  each value and drops one that fails; a missing, unreadable, or malformed
+  file carries nothing. Nothing that runs code, reaches a server, or
+  carries a secret crosses: no hooks, permissions, `env`, `apiKeyHelper`,
+  MCP servers, plugins, or status line. `outputStyle` stays behind, since
+  its custom styles are files the review user can't read, and so do
+  `fastMode`, `fallbackModel`, and `advisorModel`. A call's own model and
+  effort still win, through `--model` and `--effort`.
 - **Account.** The call runs on the account whose folder the adapter chose,
   as `claude/ACCOUNT_NAME`, with
   `CLAUDE_CONFIG_DIR=/var/lib/aio-review/claude/ACCOUNT_NAME`. A call whose
