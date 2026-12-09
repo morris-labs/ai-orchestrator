@@ -293,12 +293,35 @@ class MaintainerRootTest(unittest.TestCase):
 class CheckoutUpgradeTest(unittest.TestCase):
     def test_update_cli_records_the_request_before_the_install(self):
         lines = self.upgrade('--update-cli', unit_log='echo "unit $*" >> "$CALLS"')
-        self.assertEqual(lines[:3], ['build', 'unit --request-cli-update', 'unit --remove-only'])
-        self.assertRegex(lines[3], r'^apt install --reinstall /.+/ai-orchestrator_1.0.0_amd64.deb$')
+        self.assertEqual(lines[:4], ['-v', 'build', 'unit --request-cli-update', 'unit --remove-only'])
+        self.assertRegex(lines[4], r'^apt install --reinstall /.+/ai-orchestrator_1.0.0_amd64.deb$')
 
     def test_without_update_cli_records_no_request(self):
         lines = self.upgrade(unit_log='echo "unit $*" >> "$CALLS"')
         self.assertNotIn('unit --request-cli-update', lines)
+
+    def test_stops_before_the_build_when_sudo_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            scripts = tmp / 'scripts'
+            scripts.mkdir()
+            shutil.copy2(ROOT / 'scripts/upgrade.sh', scripts / 'upgrade.sh')
+            shutil.copytree(ROOT / 'scripts/lib', scripts / 'lib')
+            log = tmp / 'calls'
+            log.touch()
+            programs = {
+                scripts / 'build-deb.sh': 'echo build >> "$CALLS"',
+                scripts / 'install-server-unit.sh': 'echo migrate >> "$CALLS"',
+                tmp / 'sudo': 'echo "$*" >> "$CALLS"; exit 1',
+                tmp / 'dpkg-query': "printf 'install ok installed'",
+            }
+            for path, body in programs.items():
+                path.write_text('#!/bin/sh\n' + body + '\n')
+                path.chmod(0o755)
+            env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(log))
+            result = subprocess.run([str(scripts / 'upgrade.sh')], env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(log.read_text().splitlines(), ['-v'])
 
     def test_rejects_unknown_options(self):
         with self.assertRaises(AssertionError):
@@ -350,6 +373,7 @@ class CheckoutUpgradeTest(unittest.TestCase):
             result = subprocess.run([str(scripts / 'upgrade.sh')], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = log.read_text().splitlines()
-            self.assertEqual(lines[:2], ['build', 'migrate'])
-            self.assertRegex(lines[2], r'^apt install --reinstall /.+/ai-orchestrator_1.0.0_amd64.deb$')
-            self.assertEqual(len(lines), 3)
+            # sudo -v asks for the password before the build starts.
+            self.assertEqual(lines[:3], ['-v', 'build', 'migrate'])
+            self.assertRegex(lines[3], r'^apt install --reinstall /.+/ai-orchestrator_1.0.0_amd64.deb$')
+            self.assertEqual(len(lines), 4)

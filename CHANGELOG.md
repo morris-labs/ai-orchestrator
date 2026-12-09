@@ -6,6 +6,12 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/upgrade.sh` asks for the sudo password before the build and keeps
+  it fresh until the install, so an unattended build no longer ends at a timed
+  out password prompt.
+
 ## [3.28.0] - 2026-12-09
 
 ### Changed
