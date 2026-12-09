@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.28.2] - 2026-12-09
+
 ### Fixed
 
 - Security: a GUI app on another PC can no longer get around its limits through
