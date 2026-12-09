@@ -292,7 +292,9 @@ Remote machines must be upgraded separately.
 
 From a checkout, run `scripts/upgrade.sh`. It builds the workspace and the
 `.deb`, migrates the former checkout service to the installed command, and
-installs the package with `sudo apt install --reinstall`. It builds the revision you checked out;
+installs the package with `sudo apt install --reinstall`. It asks for your sudo
+password at the start and keeps it fresh during the build, so you can leave the
+build unattended. It builds the revision you checked out;
 it never runs `git pull`. The server runs from the installed package.
 
 To update the agent CLIs to their latest versions during the upgrade, add
