@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.28.1] - 2026-12-09
+
 ### Fixed
 
 - `scripts/upgrade.sh` asks for the sudo password before the build and keeps
