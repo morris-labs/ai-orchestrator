@@ -2600,22 +2600,39 @@ const TRIAGE_NIT_REASON =
   "A triage call confirmed it as real but not worth fixing, so it lowered it to nit.";
 
 /**
- * Confirms a finding that a triage call declined as `not_worth_fixing`, at
- * `nit` severity. Such a decline concedes, on a reading of the code, that the
- * failure occurs, so it is a confirmation with a severity judgment, not a
- * disproof: whether a real flaw is worth fixing is the owner's call. Like a
- * selected finding, it records `floorBypassReason`. As a nit, it never goes
- * to the fixer. The history entry records the severity change, and the
- * evidence says why, followed by the call's own evidence.
+ * The recorded reason a finding reported as a nit, which triage confirmed,
+ * passes the verification floor. Like `TRIAGE_NIT_REASON`, it differs from
+ * `TRIAGE_REASON`, so the nit doesn't count as selected for the fixer and its
+ * cluster members don't follow it there.
+ */
+const TRIAGE_NIT_KEPT_REASON = "A triage call confirmed it as a real nit.";
+
+/**
+ * Confirms a finding at `nit` severity after a triage call read its code.
+ * `not_worth_fixing`: the call declined it as `not_worth_fixing`, which
+ * concedes that the failure occurs, so it is a confirmation with a severity
+ * judgment, not a disproof: whether a real flaw is worth fixing is the
+ * owner's call. `selected`: the call selected a finding reported as a nit.
+ * Like a selected finding, it records `floorBypassReason`, but with a
+ * different reason, so it doesn't count as sent to the fixer. As a nit, it
+ * never goes to the fixer. A finding lowered from a higher severity records
+ * the severity change in its history entry; a finding that was already a nit
+ * records none. The evidence says why, followed by the call's own evidence.
  */
 async function confirmAsNit(
   ctx: RunContext,
   finding: Finding,
   actor: Actor,
   evidence: string,
+  how: "not_worth_fixing" | "selected",
 ): Promise<void> {
   const from = finding.severity;
-  const reason = `A triage call lowered it from ${from} to nit: it conceded that the failure occurs, but judged that it costs too little to fix, so the engine confirms it as a nit.`;
+  const reason =
+    how === "selected"
+      ? "A triage call selected it as real. As a nit, it is confirmed as a nit and doesn't go to the fixer."
+      : from === "nit"
+        ? "A triage call confirmed it as a nit: it conceded that the failure occurs, but judged that it costs too little to fix."
+        : `A triage call lowered it from ${from} to nit: it conceded that the failure occurs, but judged that it costs too little to fix, so the engine confirms it as a nit.`;
   delete finding.triageDecline;
   await ctx.setVerdict(
     finding,
@@ -2624,7 +2641,7 @@ async function confirmAsNit(
     `${reason} ${evidence}`.trim(),
     {
       severity: "nit",
-      floorBypassReason: TRIAGE_NIT_REASON,
+      floorBypassReason: from === "nit" ? TRIAGE_NIT_KEPT_REASON : TRIAGE_NIT_REASON,
       verification: "code-reading",
       introduced: finding.introduced,
     },
@@ -2633,17 +2650,19 @@ async function confirmAsNit(
 }
 
 /**
- * Asks one read-only call which unchecked P3 findings below the floor are real
- * and worth fixing. Those become confirmed and go to the fixer. A decline that
- * holds stays pending, labeled `triage_declined` with its basis; one that
- * wouldn't hold as a disproof goes to a disprover in the same stage. A real
- * failure that the call judges not worth fixing becomes a confirmed nit
+ * Asks one read-only call which unchecked P3 findings and nits below the
+ * floor are real, and which P3 findings are worth fixing. A selected P3
+ * finding becomes confirmed and goes to the fixer; a selected nit becomes a
+ * confirmed nit (`confirmAsNit()`), which never goes to the fixer. A decline
+ * that holds stays pending, labeled `triage_declined` with its basis; one
+ * that wouldn't hold as a disproof goes to a disprover in the same stage. A
+ * real failure that the call judges not worth fixing becomes a confirmed nit
  * (`confirmAsNit()`). The rest stay pending and labeled. `standard` runs do
  * this when they fix, and read-only `standard` runs under the checklist
  * finder template, whose reviewers report P3 findings. Every `lean` thorough
- * run does this too: its reviewers report
- * every severity. A failed call leaves the labels and the run as they were.
- * Returns the number selected.
+ * run does this too: its reviewers report every severity. A failed call
+ * leaves the labels and the run as they were. Returns the number of P3
+ * findings selected.
  */
 export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   const request = ctx.state.request;
@@ -2656,7 +2675,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   // only representatives.
   const unasked = belowFloorPending(ctx).filter(
     (f) =>
-      f.severity === "P3" &&
+      (f.severity === "P3" || f.severity === "nit") &&
       !isExternal(f) &&
       !waitsForPerson(f) &&
       !triaged.has(f.id) &&
@@ -2665,7 +2684,11 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
   if (unasked.length === 0) return 0;
   // Saved before any call, so a resumed stage keeps the same call keys.
   const file = ctx.store.roundFile(ctx.round, "triage");
-  const plan = (await ctx.store.readJson<{ batches: string[][] }>(file)) ?? { batches: [] };
+  // `nits` keeps the findings reported as nits, since triage can lower a P3
+  // finding to nit before the notice counts them.
+  const plan = (await ctx.store.readJson<{ batches: string[][]; nits?: string[] }>(file)) ?? {
+    batches: [],
+  };
   const planned = new Set(plan.batches.flat());
   const fresh = unasked.filter((f) => !planned.has(f.id));
   if (fresh.length > 0) {
@@ -2674,8 +2697,13 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
         part.map((f) => f.id),
       ),
     );
+    plan.nits = [
+      ...(plan.nits ?? []),
+      ...fresh.filter((f) => f.severity === "nit").map((f) => f.id),
+    ];
     await ctx.store.writeJson(file, plan);
   }
+  const nitIds = new Set(plan.nits ?? []);
   const repoPath = await readOnlyRepo(ctx);
   const open = new Set(unasked.map((f) => f.id));
   const range = await ctx.range(repoPath);
@@ -2785,6 +2813,11 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
       answered.add(finding.id);
       if (answer.verdict === "confirmed") {
         if (answer.evidence.trim() === "") continue;
+        if (finding.severity === "nit") {
+          // A nit never goes to the fixer, so selecting one confirms it as a nit.
+          await confirmAsNit(ctx, finding, actor, answer.evidence.trim(), "selected");
+          continue;
+        }
         finding.floorBypassReason = TRIAGE_REASON;
         await ctx.setVerdict(finding, "confirmed", actor, answer.evidence, {
           verification: "code-reading",
@@ -2808,7 +2841,7 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
         // A decline with no evidence, or one that admits it didn't check,
         // leaves the finding labeled as unread, as before.
         if (disproofProblem(declined, [])) continue;
-        await confirmAsNit(ctx, finding, actor, declined.evidence.trim());
+        await confirmAsNit(ctx, finding, actor, declined.evidence.trim(), "not_worth_fixing");
         continue;
       }
       const decision = own
@@ -2934,12 +2967,23 @@ export async function triageBelowFloor(ctx: RunContext): Promise<number> {
     await verifyPending(ctx, ctx.store.roundFile(ctx.round, "triage-verify"));
   }
   const ids = plan.batches.flat();
-  const selected = ctx.findings.filter(
-    (f) => ids.includes(f.id) && f.floorBypassReason === TRIAGE_REASON,
+  const read = ctx.findings.filter((f) => ids.includes(f.id));
+  const selected = read.filter((f) => f.floorBypassReason === TRIAGE_REASON).length;
+  const asNits = read.filter(
+    (f) =>
+      f.floorBypassReason === TRIAGE_NIT_REASON || f.floorBypassReason === TRIAGE_NIT_KEPT_REASON,
   ).length;
+  const reportedNits = ids.filter((id) => nitIds.has(id)).length;
+  const p3Count = ids.length - reportedNits;
+  const kinds = [
+    p3Count > 0 ? `${p3Count} P3 ${p3Count === 1 ? "finding" : "findings"}` : "",
+    reportedNits > 0 ? `${reportedNits} ${reportedNits === 1 ? "nit" : "nits"}` : "",
+  ]
+    .filter((k) => k !== "")
+    .join(" and ");
   await addNotice(
     ctx,
-    `A triage call read ${ids.length} P3 ${ids.length === 1 ? "finding" : "findings"} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}.`,
+    `A triage call read ${kinds} below the verification floor and ${request.readOnly ? `selected ${selected} as real` : `sent ${selected} to the fixer`}${asNits > 0 ? `; it confirmed ${asNits} as ${asNits === 1 ? "a nit" : "nits"}` : ""}.`,
   );
   if (leftOut.length > 0) {
     const named = leftOut.map((f) => f.id).join(", ");

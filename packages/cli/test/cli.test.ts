@@ -1281,6 +1281,32 @@ describe("review", () => {
     expect(out).toContain("not sent to the fixer: below floor");
   });
 
+  it("doesn't say triage sent a nit to the fixer", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/findings`, {
+      body: {
+        findings: [
+          {
+            ...finding,
+            id: "F-0001",
+            verdict: "confirmed",
+            severity: "nit",
+            floorBypassReason: "A triage call confirmed it as a real nit.",
+          },
+          {
+            ...finding,
+            id: "F-0002",
+            verdict: "confirmed",
+            severity: "P3",
+            floorBypassReason: "A triage call selected it as real and worth fixing.",
+          },
+        ],
+      },
+    });
+    await cli(["review", "findings", RUN]);
+    expect(out).toMatch(/F-0002.*triage: sent to the fixer/);
+    expect(out).not.toMatch(/F-0001.*sent to the fixer/);
+  });
+
   it("labels an intent question and a disputed severity", async () => {
     const lowered = {
       time: "2026-12-05T09:00:00.000Z",

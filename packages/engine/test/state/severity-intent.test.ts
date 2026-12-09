@@ -7,6 +7,7 @@ import type { GitHubClient, PrInfo } from "../../src/postpush/github.js";
 import { resolveRunIntent } from "../../src/state/intent.js";
 import { finish, openFindings } from "../../src/state/prepush.js";
 import {
+  fixTargets,
   syncFloorLabels,
   triageBelowFloor,
   verifyCandidates,
@@ -604,5 +605,129 @@ describe("intent in the P3 triage", () => {
       2,
     );
     expect(ctx.findings[1]?.intentQuestion).toMatch(/Is this behavior intended\?/);
+  });
+});
+
+describe("nits in the triage", () => {
+  function below(n: number, runId: string, severity: "P3" | "nit"): Finding {
+    return { ...finding(n, runId, null), severity, title: `A small flaw, case ${n}` };
+  }
+
+  async function triageWith(
+    verdicts: (prompt: string) => unknown[],
+    make: (runId: string) => Finding[],
+  ) {
+    const prompts: string[] = [];
+    const adapters: EngineDeps["adapters"] = {
+      copilot: adapter("copilot", {
+        verifyBatch: ({ prompt }) => {
+          prompts.push(prompt);
+          return { verdicts: verdicts(prompt) };
+        },
+      }),
+      codex: adapter("codex", {}),
+    };
+    const made = await makeRun({ adapters, request: { depth: "standard" } });
+    const { ctx } = made;
+    ctx.state.round = 1;
+    ctx.state.roles.disprover = "copilot";
+    ctx.findings = make(ctx.state.id);
+    await ctx.store.saveGroups([], 1);
+    await syncFloorLabels(ctx);
+    const selected = await triageBelowFloor(ctx);
+    return { ctx, prompts, selected };
+  }
+
+  const pick = (id: string, extra: Record<string, unknown> = {}) =>
+    answer(id, {
+      evidence: "src/label.ts:4 pads the label with two spaces; the layout still fits.",
+      ...extra,
+    });
+
+  it("reads a nit below the floor in the same call as the P3 findings", async () => {
+    const { ctx, prompts } = await triageWith(
+      () => [pick("F-0001", { verdict: "disproved" }), pick("F-0002", { verdict: "disproved" })],
+      (id) => [below(1, id, "P3"), below(2, id, "nit")],
+    );
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(/^- F-0001 \[P3\] /m);
+    expect(prompts[0]).toMatch(/^- F-0002 \[nit\] /m);
+    expect(prompts[0]).toMatch(/selected nit stays a nit/);
+    expect(ctx.state.notices?.join(" ")).toContain("read 1 P3 finding and 1 nit below");
+  });
+
+  it("confirms a selected nit as a nit, and sends neither it nor its cluster members to the fixer", async () => {
+    const { ctx, prompts, selected } = await triageWith(
+      () => [pick("F-0001")],
+      (id) => [below(1, id, "nit"), { ...below(2, id, "P3"), duplicateOf: "F-0001" }],
+    );
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("F-0002");
+    expect(selected).toBe(0);
+    const [nit, member] = ctx.findings;
+    expect(nit).toMatchObject({
+      verdict: "confirmed",
+      severity: "nit",
+      verification: "code-reading",
+      evidenceKind: "reading",
+    });
+    expect(nit?.unverifiedReason).toBeUndefined();
+    expect(nit?.floorBypassReason).toMatch(/confirmed it as a real nit/);
+    const last = nit?.history.at(-1);
+    expect(last).toMatchObject({
+      verdict: "confirmed",
+      actor: { kind: "agent", vendor: "copilot", role: "disprover" },
+    });
+    expect(last?.severityChange).toBeUndefined();
+    expect(last?.evidence).toMatch(/^A triage call selected it as real\. As a nit, /);
+    expect(last?.evidence).toContain("src/label.ts:4");
+    expect(member).toMatchObject({ verdict: "pending", unverifiedReason: "below_verify_floor" });
+    expect(fixTargets(ctx)).toEqual([]);
+    const notices = ctx.state.notices?.join(" ") ?? "";
+    expect(notices).toContain("read 1 nit below the verification floor and sent 0 to the fixer");
+    expect(notices).toContain("confirmed 1 as a nit");
+  });
+
+  it("confirms a not_worth_fixing nit with no severity change", async () => {
+    const { ctx } = await triageWith(
+      () => [pick("F-0001", { verdict: "disproved", disproofBasis: "not_worth_fixing" })],
+      (id) => [below(1, id, "nit")],
+    );
+    const f = ctx.findings[0];
+    expect(f).toMatchObject({ verdict: "confirmed", severity: "nit" });
+    expect(f?.triageDecline).toBeUndefined();
+    expect(f?.unverifiedReason).toBeUndefined();
+    expect(f?.floorBypassReason).toMatch(/confirmed it as a real nit/);
+    const last = f?.history.at(-1);
+    expect(last?.severityChange).toBeUndefined();
+    expect(last?.evidence).toMatch(/^A triage call confirmed it as a nit: .*costs too little/);
+    expect(last?.evidence).not.toMatch(/lowered/);
+    expect(fixTargets(ctx)).toEqual([]);
+  });
+
+  it("holds a cannot_happen decline on a nit as on a P3", async () => {
+    const evidence = "src/a.ts:9 clamps the count to 100, so the overflow can't occur.";
+    const { ctx } = await triageWith(
+      () => [pick("F-0001", { verdict: "disproved", disproofBasis: "cannot_happen", evidence })],
+      (id) => [below(1, id, "nit")],
+    );
+    expect(ctx.findings[0]).toMatchObject({
+      verdict: "pending",
+      severity: "nit",
+      unverifiedReason: "triage_declined",
+      triageDecline: { basis: "cannot_happen", evidence },
+    });
+  });
+
+  it("leaves a nit that no answer covers pending and labeled", async () => {
+    const { ctx, prompts } = await triageWith(
+      () => [],
+      (id) => [below(1, id, "nit")],
+    );
+    expect(prompts).toHaveLength(3);
+    expect(ctx.findings[0]).toMatchObject({
+      verdict: "pending",
+      unverifiedReason: "below_verify_floor",
+    });
   });
 });

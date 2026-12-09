@@ -51,7 +51,7 @@ export function splitByTokens<T>(
 }
 
 /**
- * The most findings one P3 triage call reads. A triage call must read each
+ * The most findings one triage call reads. A triage call must read each
  * finding's code before it answers, and one call with 22 findings read the
  * code of 9 and answered for 5. Eight keeps each call to what one call reads
  * in a pass, and costs a few more medium-tier calls.

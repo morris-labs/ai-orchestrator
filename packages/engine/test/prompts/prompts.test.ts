@@ -520,6 +520,21 @@ describe("the cannot_happen basis in disprover and triage prompts", () => {
       /concedes that the failure occurs, so the engine confirms the finding as a nit/,
     );
   });
+
+  it("marks each finding's severity, and tells a triage call with nits that a selected nit isn't fixed", () => {
+    const p3 = { ...finding, severity: "P3" as const };
+    const nit = { ...finding, id: "F-0002", severity: "nit" as const };
+    const only = triagePrompt({ range, findings: [p3] });
+    expect(only).toMatch(/^These P3 findings in /);
+    expect(only).toMatch(new RegExp(`^- ${p3.id} \\[P3\\] `, "m"));
+    expect(only).not.toMatch(/`\[nit\]`/);
+    const mixed = triagePrompt({ range, findings: [p3, nit] });
+    expect(mixed).toMatch(/^These P3 findings and nits in /);
+    expect(mixed).toMatch(/^- F-0002 \[nit\] /m);
+    expect(mixed).toMatch(/never sends a nit to the fixer/);
+    expect(mixed).toMatch(/selected nit stays a nit/);
+    expect(triagePrompt({ range, findings: [nit] })).toMatch(/^These nits in /);
+  });
 });
 
 describe("captured values and comment claims in finder and disprover prompts", () => {

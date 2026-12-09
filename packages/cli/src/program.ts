@@ -630,7 +630,8 @@ function findingRows(findings: Finding[]) {
               ? `${f.verdict} (not verified: below floor)`
               : f.fixHeldReason
                 ? `${f.verdict} (not sent to the fixer: below floor)`
-                : f.floorBypassReason
+                : // A nit never goes to the fixer, even when triage confirmed it.
+                  f.floorBypassReason && f.severity !== "nit"
                   ? `${f.verdict} (triage: sent to the fixer)`
                   : disputedVerdict(f),
       ((kind) => (kind ? evidenceKindText(kind) : null))(evidenceKindOf(f)),

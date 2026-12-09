@@ -6,6 +6,28 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A finding that a reviewer or sweep reports at `nit` severity below the
+  verification floor is no longer left unchecked. Disprovers take only
+  findings at or above the floor, and the P3 triage read only P3 findings,
+  so the same flaw was checked when reported as P2 and never read when
+  reported as a nit. The triage call reads unchecked nits below the floor
+  with the P3 findings, in the same calls and under the same rules for when
+  triage runs. A selected nit becomes a confirmed nit by code reading, with
+  no severity change; it never goes to the fixer, the notice doesn't count it
+  as sent there, and its cluster members don't follow it. A
+  `not_worth_fixing` answer confirms a nit the same way, and a
+  `cannot_happen` or `by_design` decline holds as it does for a P3 finding.
+  A nit that no answer covers, or that a failed call read, stays pending and
+  labeled. Each line of the triage prompt gives the finding's severity, and a
+  prompt with a nit says that a selected nit stays a nit and isn't fixed.
+  The notice counts P3 findings and nits read, and the findings confirmed as
+  nits.
+- `aio review findings` no longer labels a confirmed nit that passed the
+  verification floor `triage: sent to the fixer`, since a nit never goes to
+  the fixer.
+
 ## [3.27.0] - 2026-12-08
 
 ### Changed
