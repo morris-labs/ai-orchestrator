@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.27.2] - 2026-12-09
+
 ### Fixed
 
 - A review call that runs as the review user runs at the account's effort
