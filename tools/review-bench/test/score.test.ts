@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkKey, formatReport, scoreRun, type AnswerKey } from "../src/index.js";
+import { callKind, checkKey, formatReport, scoreRun, type AnswerKey } from "../src/index.js";
 import { makeRun } from "./fixture.js";
 
 const key: AnswerKey = {
@@ -268,6 +268,28 @@ describe("scoreRun", () => {
     });
     expect(cost.wallMinutes).toBe(20);
     expect(cost.agentMinutes).toBe(4);
+  });
+
+  it("counts each batch of the pattern sweep as a sweep call, and no verify call of the sweep's findings", async () => {
+    const tokens = { fresh: 0, cacheWrite: 0, cacheRead: 0, out: 100 };
+    const call = (k: string) => ({
+      key: k,
+      role: "sweeper" as const,
+      time: "2026-01-01T10:00:00.000Z",
+      elapsedMs: 60_000,
+      tokens,
+    });
+    const dir = makeRun({
+      findings: [],
+      calls: [call("sweep"), call("sweep-1"), call("sweep-2"), call("cluster-sweep-verify-1")],
+    });
+    const { cost } = await scoreRun(dir, key);
+    expect(cost.byKind).toEqual({
+      sweep: { calls: 3, weightedTokens: 1500 },
+      cluster: { calls: 1, weightedTokens: 500 },
+    });
+    expect(callKind("sweep-12")).toBe("sweep");
+    expect(callKind("sweep-verify-batch-0123abcd")).toBe("other");
   });
 
   describe("wall minutes", () => {

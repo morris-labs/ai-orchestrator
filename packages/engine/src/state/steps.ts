@@ -164,6 +164,14 @@ const BATCH_TIMEOUT_FACTOR = 4;
  * window, the smallest that a sweeper model has.
  */
 export const SWEEP_PROMPT_TOKEN_LIMIT = 96_000;
+/**
+ * The most patterns in one sweeper call. Given many patterns at once, a
+ * sweeper searches for one or two and skips the rest, so the sweep splits
+ * them into batches of this size at most, one call each.
+ */
+export const SWEEP_BATCH_SIZE = 4;
+/** The order of sweep patterns in their batches: most severe first. */
+const SWEEP_SEVERITY_RANK: Record<Finding["severity"], number> = { P1: 0, P2: 1, P3: 2, nit: 3 };
 
 /**
  * The most tokens, by `strictTokenCount`, of a flow reviewer's prompt with
@@ -3040,7 +3048,13 @@ export function chooseSweeper(reviewers: readonly Vendor[]): Vendor {
   return reviewers.find((v) => v !== "claude") ?? reviewers[0] ?? "codex";
 }
 
-/** The pattern sweep: confirmed findings of this round become patterns. Returns created finding ids. */
+/**
+ * The pattern sweep: confirmed findings of this round become patterns, and
+ * a sweeper call for each batch of at most `SWEEP_BATCH_SIZE` patterns
+ * searches the whole change for their other instances. Every batch's
+ * findings merge at once. Returns the merge, or `null` when the sweep had
+ * no pattern.
+ */
 export async function runSweep(
   ctx: RunContext,
   groups: readonly FileGroup[],
@@ -3055,7 +3069,7 @@ export async function runSweep(
       f.verdict === "confirmed" &&
       f.history.some((h) => h.verdict === "confirmed" && h.round === ctx.round),
   );
-  // The sweep spends a whole-diff call on each pattern's other instances, so
+  // The sweep spends whole-diff calls on each pattern's other instances, so
   // under the yield rules it takes only the patterns worth that: product bugs
   // at P3 or above, whatever the verification floor. A P3 finding that triage
   // or a disprover confirmed this round counts, and a nit never does. With
@@ -3082,6 +3096,7 @@ export async function runSweep(
   const vendor = chooseSweeper(ctx.state.roles.reviewer);
   const reviewRange = await ctx.ensureReviewRange();
   const diffBase = reviewRange.changeBase;
+  const changedFiles = [...new Set(groups.flatMap((g) => g.files))];
   // The whole project doesn't fit a prompt, so a sweep of it reads the checkout.
   // Otherwise, excluded files stay out of the diff the sweep reads.
   const diff = reviewRange.wholeProject
@@ -3089,71 +3104,134 @@ export async function runSweep(
     : await ctx.git.diffForPrompt(
         diffBase,
         await diffTip(ctx),
-        hasExclusions(ctx.state.request, ctx.policy)
-          ? [...new Set(groups.flatMap((g) => g.files))]
-          : [],
+        hasExclusions(ctx.state.request, ctx.policy) ? changedFiles : [],
       );
   const repoPath = await readOnlyRepo(ctx);
   const promptInput = {
     standard: runDepth(ctx.state.request) === "standard",
     range: { ...reviewRange.promptRange, repoPath },
-    patterns,
     policySection: policyPromptSection(ctx.policy),
     intent: ctx.state.request.intent,
   };
-  // A large diff can push the prompt past a model's context limit, so the
-  // sweeper reads it from a file instead. The check measures the whole
-  // prompt, since the patterns and the policy take room too.
-  const inlinePrompt = sweepPrompt({ ...promptInput, diff });
-  const inline = sweepPromptFits(inlinePrompt);
+  // One batch keeps the key `sweep`, and more take `sweep-1`, `sweep-2`, and
+  // so on. An engine before the batches sent every pattern in one call under
+  // `sweep`, so a stage it started replays that call as its one batch.
+  const batches = (await ctx.savedCall("sweep")) ? [patterns] : sweepBatches(patterns);
+  const keyOf = (i: number) => (batches.length === 1 ? "sweep" : `sweep-${i + 1}`);
   const diffFile = ctx.store.path(`rounds/${ctx.round}/sweep.diff`);
-  if (!inline) {
-    await mkdir(dirname(diffFile), { recursive: true });
-    await writeFile(diffFile, diff);
-  }
-  // Without the diff, the patterns and the policy can still fill the
-  // window, so the fallback prompt is measured too and cut to fit.
-  const fallback = inline
-    ? null
-    : fitSweepFallback({
-        ...promptInput,
-        diff: "",
-        changedFiles: [...new Set(groups.flatMap((g) => g.files))],
-        diffFile,
-      });
-  if (!inline && !fallback) {
+  const leftOut: Finding[] = [];
+  const calls = batches.flatMap((batch, i) => {
+    // A large diff can push the prompt past a model's context limit, so the
+    // sweeper reads it from a file instead. The check measures the whole
+    // prompt, since the patterns and the policy take room too.
+    const inlinePrompt = sweepPrompt({ ...promptInput, patterns: batch, diff });
+    if (sweepPromptFits(inlinePrompt)) {
+      return [{ key: keyOf(i), batch, prompt: inlinePrompt, inline: true }];
+    }
+    // Without the diff, the patterns and the policy can still fill the
+    // window, so the fallback prompt is measured too and cut to fit.
+    const fallback = fitSweepFallback({
+      ...promptInput,
+      patterns: batch,
+      diff: "",
+      changedFiles,
+      diffFile,
+    });
+    leftOut.push(...batch.slice(fallback?.patterns ?? 0));
+    if (!fallback) return [];
+    const searched = batch.slice(0, fallback.patterns);
+    return [{ key: keyOf(i), batch: searched, prompt: fallback.prompt, inline: false }];
+  });
+  if (calls.length === 0) {
     await ctx.store.writeJson(file, {
       skipped: true,
       reason: "Not even one pattern fits a sweeper's context window.",
     });
     return null;
   }
-  const prompt = fallback ? fallback.prompt : inlinePrompt;
+  if (calls.some((c) => !c.inline)) {
+    await mkdir(dirname(diffFile), { recursive: true });
+    await writeFile(diffFile, diff);
+  }
   const sweepTier = callTier(ctx, "sweeper", groups);
-  const out = await ctx.callAgent<SweepOutput>({
-    key: "sweep",
-    role: "sweeper",
-    vendor,
-    method: "sweep",
-    // The diff file sits outside the checkout, and a CLI reads only the
-    // folders it's given.
-    request: {
-      prompt,
-      repoPath,
-      toolPolicy: "read-only",
-      ...(inline ? {} : { extraDirs: [dirname(diffFile)] }),
+  const failed: Finding[] = [];
+  let firstError: unknown = null;
+  // The batches run side by side, at most the run's concurrency at once, as
+  // the cluster calls do. A batch whose call fails, after the fallback to
+  // another vendor, leaves its patterns unsearched, and the other batches'
+  // findings stand. A budget stop still stops the stage.
+  const outs = await mapLimit(
+    calls,
+    ctx.state.request.concurrency ?? VERIFY_CONCURRENCY,
+    async (call): Promise<AgentOutcome<SweepOutput> | null> => {
+      try {
+        return await ctx.callAgent<SweepOutput>({
+          key: call.key,
+          role: "sweeper",
+          vendor,
+          method: "sweep",
+          // The diff file sits outside the checkout, and a CLI reads only the
+          // folders it's given.
+          request: {
+            prompt: call.prompt,
+            repoPath,
+            toolPolicy: "read-only",
+            ...(call.inline ? {} : { extraDirs: [dirname(diffFile)] }),
+          },
+          groupId: null,
+          estimateTokens: estimateTokens(call.prompt) + 3000,
+          allowFallback: true,
+          ...(sweepTier ? { tier: sweepTier } : {}),
+        });
+      } catch (error) {
+        if (
+          !(error instanceof AgentFailed) &&
+          !(error instanceof RoleDenied) &&
+          !(error instanceof SafetyRefused)
+        ) {
+          throw error;
+        }
+        ctx.deps.log?.warn("A sweep call failed; its patterns stay unsearched", {
+          runId: ctx.state.id,
+          key: call.key,
+          error: (error as Error).message.slice(0, 500),
+        });
+        failed.push(...call.batch);
+        firstError ??= error;
+        return null;
+      }
     },
-    groupId: null,
-    estimateTokens: estimateTokens(prompt) + 3000,
-    allowFallback: true,
-    ...(sweepTier ? { tier: sweepTier } : {}),
-  });
-  const raw = out.output.findings.map((finding) => ({
-    finding,
-    vendor: out.vendor,
-    model: out.model,
-    groupId: null,
-  }));
+  );
+  const answered = outs.filter((o): o is AgentOutcome<SweepOutput> => o !== null);
+  // With no batch answered, the stage fails, as the sweep's single call did
+  // before the batches, and a resumed stage makes the calls again.
+  if (answered.length === 0) throw firstError;
+  if (leftOut.length > 0) {
+    await addNotice(
+      ctx,
+      `The sweep left out ${patternList(leftOut)}, since ${leftOut.length === 1 ? "it doesn't" : "they don't"} fit a sweeper's context window.`,
+    );
+  }
+  if (failed.length > 0) {
+    await addNotice(
+      ctx,
+      `A sweep call failed, so the sweep didn't search for ${patternList(failed)}. The other sweep calls' findings stand.`,
+    );
+  }
+  const raw = answered.flatMap((out) =>
+    out.output.findings.map((finding) => ({
+      finding,
+      vendor: out.vendor,
+      model: out.model,
+      groupId: null,
+    })),
+  );
+  const raisedByVendor: Partial<Record<Vendor, number>> = {};
+  for (const out of answered) {
+    raisedByVendor[out.vendor] = (raisedByVendor[out.vendor] ?? 0) + out.output.findings.length;
+  }
+  // One merge of every batch's findings, so an instance that two batches
+  // report becomes one finding.
   const result = await mergeInto(ctx, () => toCandidates(ctx, raw, "sweep", groups), "sweep");
   const output: MergeOutput = {
     round: ctx.round,
@@ -3162,17 +3240,49 @@ export async function runSweep(
     known: result.known,
     oscillations: result.oscillations,
     overlapRate: result.overlapRate,
-    raisedByVendor: { [out.vendor]: raw.length },
+    raisedByVendor,
   };
   await ctx.store.writeJson(file, output);
+  const vendors = [...new Set(answered.map((o) => o.vendor))];
   await ctx.handoff(
-    { stage: "sweep", vendor: out.vendor, role: "sweeper" },
+    { stage: "sweep", vendor: vendors.length === 1 ? vendors[0] : null, role: "sweeper" },
     { stage: "verify", role: "disprover" },
     "findings",
     result.created.length,
     file,
   );
   return output;
+}
+
+/** Names patterns in a notice: `the pattern F-0001`, or `2 patterns: F-0001, F-0002`. */
+function patternList(patterns: readonly Pick<Finding, "id">[]): string {
+  const ids = patterns.map((f) => f.id).join(", ");
+  return patterns.length === 1 ? `the pattern ${ids}` : `${patterns.length} patterns: ${ids}`;
+}
+
+/**
+ * Splits sweep patterns into batches of at most `SWEEP_BATCH_SIZE`, one
+ * sweeper call each. The patterns go in order of severity, then finding id,
+ * and the batches differ in size by one at most: 9 patterns make batches of
+ * 3, 3, and 3, not 4, 4, and 1.
+ */
+export function sweepBatches<T extends Pick<Finding, "id" | "severity">>(
+  patterns: readonly T[],
+): T[][] {
+  const ordered = [...patterns].sort(
+    (a, b) =>
+      SWEEP_SEVERITY_RANK[a.severity] - SWEEP_SEVERITY_RANK[b.severity] || a.id.localeCompare(b.id),
+  );
+  const count = Math.ceil(ordered.length / SWEEP_BATCH_SIZE);
+  const batches: T[][] = [];
+  let start = 0;
+  for (let i = 0; i < count; i += 1) {
+    // The first `ordered.length % count` batches take one pattern more.
+    const size = Math.floor(ordered.length / count) + (i < ordered.length % count ? 1 : 0);
+    batches.push(ordered.slice(start, start + size));
+    start += size;
+  }
+  return batches;
 }
 
 // ---------------------------------------------------------------------------

@@ -159,7 +159,9 @@ describe("pre-push end to end", () => {
     const rounds = await run.rounds();
     expect(rounds.map((r) => r.round)).toEqual([1, 2, 3, 4]);
     expect(rounds[0]?.perVendor.copilot?.raised).toBe(3);
-    expect(rounds[0]?.perVendor.codex?.raised).toBe(5);
+    // The round's 6 patterns make 2 sweep batches, and the scenario's
+    // sweeper reports its instance in both, so Codex raised it twice.
+    expect(rounds[0]?.perVendor.codex?.raised).toBe(6);
     expect(rounds[0]?.fixed).toBe(6);
     expect(rounds[1]?.fixed).toBe(1);
     expect(rounds[0]?.overlapRate).toBeCloseTo(1 / 6);
