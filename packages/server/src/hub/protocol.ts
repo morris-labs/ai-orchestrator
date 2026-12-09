@@ -91,7 +91,9 @@ export const LINK_PATHS = {
  * The header that a link's dispatcher sets on every call it injects into the
  * API, naming the other end. The dispatcher overwrites any value that the
  * other end sends, so a route can refuse link callers whatever form the path
- * took on its way to the route.
+ * took on its way to the route. The one exception is a GUI app's value from a
+ * link peer, which the dispatcher keeps, because it only narrows what the call
+ * can do.
  */
 export const LINK_CALLER_HEADER = "x-aio-link-caller";
 

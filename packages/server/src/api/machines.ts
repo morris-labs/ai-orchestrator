@@ -8,7 +8,10 @@
 // - On a hub (role `hub` or `both`), the call goes over the named node's
 //   link as `/api/v1/<rest>`, with the query kept, the hop-by-hop and auth
 //   headers removed, and `x-aio-forwarded-by` added. The link is the trust
-//   boundary: the node serves the call as a trusted internal caller.
+//   boundary: the node serves the call as a trusted internal caller. A call
+//   from a GUI app on another PC is the exception: the route checks it against
+//   the GUI app limits first, and the node keeps its caller header and applies
+//   them again (see `gui-limits.ts`).
 // - On a plain node (role `node`), the call goes to the hub's link
 //   unchanged, and the hub routes it on.
 import {
@@ -24,6 +27,7 @@ import type WebSocket from "ws";
 import type { LinkRegistry, LinkRequest, LinkStream, NodeLink } from "../hub/link.js";
 import { closeReason } from "../hub/protocol.js";
 import { ApiError, isApiErrorCode } from "./errors.js";
+import { createProxiedCallGuard, isGuiCaller } from "./gui-limits.js";
 
 /** What this server is in a fleet. */
 export type ServerRole = "hub" | "node" | "both";
@@ -524,11 +528,22 @@ async function openRelay(deps: Deps, request: FastifyRequest): Promise<void> {
  * the client sent it, under the API's usual body size limit.
  */
 export async function registerMachineProxy(app: FastifyInstance, deps: Deps): Promise<void> {
+  const guard = await createProxiedCallGuard();
+  app.addHook("onClose", async () => guard.close());
   await app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer" }, (_request, body, done) =>
       done(null, body),
     );
+    // A GUI app's call meets the limits of the route it reaches on the other
+    // machine before it leaves, an upgrade included, so a machine that doesn't
+    // apply them to a forwarded call can't be reached either.
+    scope.addHook("preHandler", async (request) => {
+      if (!isGuiCaller(request.headers)) return;
+      const body = Buffer.isBuffer(request.body) ? request.body : undefined;
+      const refusal = await guard.check(request.method, request.raw.url ?? request.url, body);
+      if (refusal) throw refusal;
+    });
     scope.route({
       method: "GET",
       url: MACHINE_PROXY_PATH,

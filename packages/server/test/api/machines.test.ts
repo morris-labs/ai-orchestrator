@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -566,6 +567,167 @@ describe("node to hub to node", () => {
 function terminalPath(): string {
   return `terminals?kind=session&boxId=${box.id}`;
 }
+
+describe("GUI app limits on a call the hub proxies to an older node", () => {
+  const GUI = { "x-aio-link-caller": "gui:g1" };
+  const REFUSED_ROUTE = "Manage enrollment on the hub. A GUI app on another PC can't.";
+
+  /**
+   * One raw HTTP call to the hub. The path goes as it is, so dot segments and
+   * escapes reach the server unresolved, as `fetch` wouldn't send them.
+   */
+  function raw(
+    method: string,
+    urlPath: string,
+    headers: Record<string, string>,
+    body?: string,
+  ): Promise<{ status: number; text: string }> {
+    const { port } = new URL(fleet.hubUrl);
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          method,
+          path: urlPath,
+          headers: {
+            ...AUTH,
+            ...headers,
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString() }),
+          );
+        },
+      );
+      req.on("upgrade", (res, socket) => {
+        socket.destroy();
+        resolve({ status: res.statusCode ?? 0, text: "" });
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+
+  const via = (rest: string) => `/api/v1/machines/node-a/proxy/${rest}`;
+  /** The same target in the forms that reach it on the node. */
+  const forms = (rest: string, first: string) => [
+    via(rest),
+    via(`boxes/../${rest}`),
+    via(`boxes/%2e%2e/${rest}`),
+    via(`boxes/%2E%2E/${rest}`),
+    via(`./${rest}`),
+    via(`%${first.charCodeAt(0).toString(16)}${rest.slice(1)}`),
+    via(`machines/local/proxy/${rest}`),
+    via(`machines/node-a/proxy/${rest}`),
+    via(`machines/node-b/proxy/${rest}`),
+  ];
+
+  beforeEach(() => {
+    // An older node's dispatcher replaces the caller header with the hub's ID.
+    fleet.linkA.callerOverride = "hub-pc";
+  });
+
+  it("refuses the node's trust settings in every path form, without forwarding", async () => {
+    const refused: [string, unknown][] = [
+      ["role", "node"],
+      ["nodeGrants", { m1: { opRefs: ["op://Vault/Item/field"] } }],
+      ["linkPort", null],
+      ["guiPort", null],
+      ["linkHost", null],
+      ["linkAddress", null],
+    ];
+    for (const url of forms("settings", "s")) {
+      for (const [name, value] of refused) {
+        const res = await raw("PATCH", url, GUI, JSON.stringify({ [name]: value }));
+        expect(res.status, `${name} at ${url}: ${res.text.slice(0, 200)}`).toBe(403);
+        expect(res.text).toContain(`Change ${name} on the hub. A GUI app on another PC can't.`);
+      }
+    }
+    expect(fleet.linkA.requests).toHaveLength(0);
+  });
+
+  it("refuses a settings body it can't check", async () => {
+    for (const body of ["{", "[]", "null", '"role"', "1"]) {
+      const res = await raw("PATCH", via("settings"), GUI, body);
+      expect(res.status, body).toBe(403);
+      expect(res.text).toContain("A GUI app on another PC can't");
+    }
+    expect(fleet.linkA.requests).toHaveLength(0);
+  });
+
+  it("refuses the node's enrollment routes in every path form, without forwarding", async () => {
+    for (const [method, rest] of [
+      ["POST", "machines/enrollment-codes"],
+      ["DELETE", "machines/m1"],
+      ["GET", "gui-clients"],
+      ["HEAD", "gui-clients"],
+      ["POST", "gui-clients/enrollment-codes"],
+      ["DELETE", "gui-clients/g2"],
+    ] as const) {
+      for (const url of forms(rest, rest)) {
+        const res = await raw(method, url, GUI);
+        expect(res.status, `${method} ${url}: ${res.text.slice(0, 200)}`).toBe(403);
+        if (method !== "HEAD") expect(res.text).toContain(REFUSED_ROUTE);
+      }
+    }
+    expect(fleet.linkA.requests).toHaveLength(0);
+  });
+
+  it("refuses an upgrade to a refused route, without opening a stream", async () => {
+    const res = await raw("GET", via("gui-clients"), {
+      ...GUI,
+      connection: "Upgrade",
+      upgrade: "websocket",
+      "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+      "sec-websocket-version": "13",
+    });
+    expect(res.status).toBe(403);
+    expect(fleet.linkA.streams).toHaveLength(0);
+  });
+
+  it("forwards the GUI app's other calls unchanged", async () => {
+    const read = await raw("GET", via("settings"), GUI);
+    expect(read.status).toBe(200);
+    const write = await raw(
+      "PATCH",
+      via("settings"),
+      GUI,
+      JSON.stringify({ notifications: { boxEnded: false } }),
+    );
+    expect(write.status, write.text).toBe(200);
+    expect(fleet.nodeA.deps.core.settings.get().notifications.boxEnded).toBe(false);
+    const list = await raw("GET", via("machines"), GUI);
+    expect(list.status).not.toBe(403);
+    expect(fleet.linkA.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/settings",
+      "PATCH /api/v1/settings",
+      "GET /api/v1/machines",
+    ]);
+  });
+
+  it("forwards every call from a caller with the token unchanged", async () => {
+    const grant = JSON.stringify({ nodeGrants: null });
+    const calls: [string, string, string | undefined][] = [
+      ["PATCH", via("settings"), grant],
+      ["PATCH", via("boxes/%2e%2e/settings"), grant],
+      ["POST", via("machines/enrollment-codes"), undefined],
+      ["DELETE", via("machines/m1"), undefined],
+      ["GET", via("gui-clients"), undefined],
+      ["POST", via("gui-clients/enrollment-codes"), undefined],
+      ["DELETE", via("gui-clients/g2"), undefined],
+    ];
+    for (const [method, url, body] of calls) {
+      const res = await raw(method, url, {}, body);
+      expect(res.text, `${method} ${url}`).not.toContain("A GUI app on another PC can't");
+    }
+    expect(fleet.linkA.requests).toHaveLength(calls.length);
+  });
+});
 
 describe("relay backpressure", () => {
   /** A link stream double that the test drives from the node's side. */

@@ -411,6 +411,31 @@ describe("the link dispatcher", () => {
     expect(res.headers["x-kept"]).toBe("yes");
     expect(res.headers["set-cookie"]).toBeUndefined();
   });
+
+  it("keeps a GUI app's caller from the other end, and only that", async () => {
+    const api = Fastify();
+    api.get("/caller", async (request) => ({ caller: request.headers["x-aio-link-caller"] }));
+    const callerSeen = async (caller: string, claimed?: string) => {
+      const dispatcher = createDispatcher({
+        api: () => api,
+        token: "synthetic-token",
+        caller,
+        internal: new Map(),
+      });
+      const headers: Record<string, string> = claimed ? { "x-aio-link-caller": claimed } : {};
+      const res = await dispatcher.request({ method: "GET", path: "/caller", headers });
+      return (JSON.parse(res.body.toString()) as { caller: string }).caller;
+    };
+    // A hub's link to a node: the GUI app's caller passes, any other value doesn't.
+    expect(await callerSeen("hub-pc", "gui:g1")).toBe("gui:g1");
+    expect(await callerSeen("hub-pc", "m2")).toBe("hub-pc");
+    expect(await callerSeen("hub-pc", "")).toBe("hub-pc");
+    expect(await callerSeen("hub-pc")).toBe("hub-pc");
+    // The GUI listener: an app can't claim another app's ID.
+    expect(await callerSeen("gui:g1", "gui:g2")).toBe("gui:g1");
+    expect(await callerSeen("gui:g1", "hub-pc")).toBe("gui:g1");
+    await api.close();
+  });
 });
 
 /** A sync entry for `text`, with its hash. */
