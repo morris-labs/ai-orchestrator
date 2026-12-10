@@ -54,7 +54,7 @@ describe("the build review run's settings", () => {
     // With no milestone flows, the run derives flows from shared state as
     // any run does; the cart writes none.
     expect(run?.request.deriveFlows).toBeUndefined();
-    expect(prompts.some((p) => p.includes("flow"))).toBe(false);
+    expect(prompts.some((p) => p.includes("## Flow"))).toBe(false);
   });
 
   it("gives a large build's run the thorough depth, large-tier models, and a flow reviewer per milestone", async () => {

@@ -6,6 +6,15 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `standard` depth uses the `checklist` finder template by default, as
+  `thorough` does. Under the `current` template's P1 and P2 cutoff,
+  reviewers marked every hunk sound and missed real P2 bugs, so standard
+  reviews often ended in about a minute with no findings. A standard run
+  takes longer and costs more, about two to three times the tokens. Pass
+  `--finder-template current` to keep the older prompt.
+
 ## [3.28.2] - 2026-12-09
 
 ### Fixed

@@ -182,7 +182,7 @@ export const DEPTH_DEFAULTS: Record<
     finderTemplate?: FinderTemplate;
   }
 > = {
-  standard: { roundCap: 2, continuationCap: 0, verifyFloor: "P2" },
+  standard: { roundCap: 2, continuationCap: 0, verifyFloor: "P2", finderTemplate: "checklist" },
   thorough: { roundCap: 25, continuationCap: 3, verifyFloor: "P2", finderTemplate: "checklist" },
 };
 
