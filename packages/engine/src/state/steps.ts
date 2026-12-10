@@ -12,6 +12,7 @@ import {
   resolveReviewEffort,
   runDepth,
   isLeanThorough,
+  finderPasses,
   finderTemplate,
   takesRequirementsInventory,
   taskLabel,
@@ -56,7 +57,13 @@ import {
   type GroupLedger,
 } from "../ledger/ledger.js";
 import { enclosingSymbol, fingerprint } from "../merge/fingerprint.js";
-import { findingsLog, mergeCandidates, type Candidate, type MergeResult } from "../merge/merge.js";
+import {
+  findingsLog,
+  mergeCandidates,
+  sameCandidateIssue,
+  type Candidate,
+  type MergeResult,
+} from "../merge/merge.js";
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
 import { checklistAreas } from "../prompts/checklist.js";
 import {
@@ -597,6 +604,8 @@ export interface ReviewTaskResult {
   question?: YieldKind[];
   /** True when a flow's diff didn't fit the prompt, so the reviewer read it with Git. */
   diffOmitted?: boolean;
+  /** 2 for a file group reviewer's second finder pass (`finderPasses`). Absent for the first. */
+  pass?: 2;
 }
 
 export interface FindOutput {
@@ -736,15 +745,21 @@ async function runReviewTask(
   // A low-yield group's reviewer answers focused questions (yield rules).
   const question = focusedKinds(ctx, group, flow);
   // The checklist template applies to file group and flow reviewers at
-  // either depth; a focused-question group keeps its own prompt.
-  const checklist = !question && finderTemplate(ctx.state.request) === "checklist";
+  // either depth; a focused-question group keeps its own prompt. A second
+  // finder pass takes the other template, so it reads the group another way.
+  const template = finderTemplate(ctx.state.request);
+  const passTemplate =
+    task.pass === 2 ? (template === "checklist" ? "current" : "checklist") : template;
+  const checklist = !question && passTemplate === "checklist";
   const areas = checklist ? checklistAreas(flow !== undefined) : undefined;
   const promptInput = {
     range: { ...reviewRange.promptRange, repoPath },
     round: ctx.round,
     groupId: task.groupId,
     files,
-    hunks,
+    // A second finder pass lists the hunks in reverse order. Its ledger
+    // keeps the group's order.
+    hunks: task.pass === 2 ? [...hunks].reverse() : hunks,
     diff,
     focusAreas: task.focusAreas,
     findingsLog: findingsLog(ctx.findings),
@@ -926,7 +941,27 @@ async function runReviewTask(
     ...(continuation ? { continuation } : {}),
     ...(question ? { question } : {}),
     ...(diffOmitted ? { diffOmitted } : {}),
+    ...(task.pass ? { pass: task.pass } : {}),
   };
+}
+
+/**
+ * The second, independent finder pass of each file group reviewer, after
+ * its first, when the run asks for two (`finderPasses`). A whole-diff or
+ * flow reviewer, and a low-yield group's focused-question reviewer, makes
+ * one pass. The pass's key extends the first pass's, which keeps its own.
+ */
+function withSecondPasses(
+  ctx: RunContext,
+  tasks: readonly ReviewTask[],
+  groups: readonly FileGroup[],
+): ReviewTask[] {
+  if (finderPasses(ctx.state.request) !== 2) return [...tasks];
+  return tasks.flatMap((t) => {
+    const group = t.groupId && !t.flow ? groups.find((g) => g.id === t.groupId) : undefined;
+    if (!group || focusedKinds(ctx, group)) return [t];
+    return [t, { ...t, key: `${t.key}-pass2`, pass: 2 as const }];
+  });
 }
 
 /** The find stage: every reviewer task of the round, in parallel. */
@@ -939,12 +974,16 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
       ? [...(ctx.state.request.flowReviews ?? []), ...(ctx.state.derivedFlows?.flows ?? [])]
       : [];
   const tasks = [
-    ...planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
-      depth: runDepth(ctx.state.request),
-      named: ctx.eng.manualRoles.reviewer,
-      groupsOnly: reviewsWholeProject(ctx),
-      oneReviewer: (g) => focusedKinds(ctx, g) !== null,
-    }),
+    ...withSecondPasses(
+      ctx,
+      planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
+        depth: runDepth(ctx.state.request),
+        named: ctx.eng.manualRoles.reviewer,
+        groupsOnly: reviewsWholeProject(ctx),
+        oneReviewer: (g) => focusedKinds(ctx, g) !== null,
+      }),
+      groups,
+    ),
     ...planFlowReviews(ctx.state.roles.reviewer, groups, flows),
   ];
   const effort = ctx.state.request.reviewerEffort;
@@ -962,7 +1001,7 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
         key: `find-${t.key}`,
         role: "reviewer" as const,
         groupId: t.groupId,
-        label: taskLabel("reviewer", `find-${t.key}`, t.groupId),
+        label: `${taskLabel("reviewer", `find-${t.key}`, t.groupId)}${t.pass === 2 ? " (second pass)" : ""}`,
         vendor: t.vendor,
         effort: resolveReviewEffort(effort, t.vendor, model).effort,
       };
@@ -1160,7 +1199,28 @@ export async function runMerge(
   );
   const raisedByVendor: Partial<Record<Vendor, number>> = {};
   for (const r of raw) raisedByVendor[r.vendor] = (raisedByVendor[r.vendor] ?? 0) + 1;
-  const result = await mergeInto(ctx, () => toCandidates(ctx, raw, "reviewer", groups), "merge");
+  let candidates: readonly Candidate[] | (() => Promise<readonly Candidate[]>) = () =>
+    toCandidates(ctx, raw, "reviewer", groups);
+  if (find.tasks.some((t) => t.pass === 2)) {
+    // A second finder pass's report of an issue that its own first pass
+    // raised is no new issue for the vendor. The merge folds it in, and
+    // since both reports carry one reviewer label, the overlap rate doesn't
+    // count it either.
+    const list = await toCandidates(ctx, raw, "reviewer", groups);
+    const taskOf = find.tasks.flatMap((t) => t.findings.map(() => t));
+    list.forEach((c, i) => {
+      const task = taskOf[i];
+      if (task?.pass !== 2) return;
+      const first = task.key.replace(/-pass2$/, "");
+      const repeat = list.some((o, j) => {
+        const other = taskOf[j];
+        return other?.key === first && other.vendor === task.vendor && sameCandidateIssue(o, c);
+      });
+      if (repeat) raisedByVendor[task.vendor] = (raisedByVendor[task.vendor] ?? 1) - 1;
+    });
+    candidates = list;
+  }
+  const result = await mergeInto(ctx, candidates, "merge");
   const output: MergeOutput = {
     round: ctx.round,
     created: result.created,

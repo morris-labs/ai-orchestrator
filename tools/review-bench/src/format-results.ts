@@ -22,7 +22,17 @@ export function settingsText(s: RecordSettings): string {
   if (s.depth === null) return "unknown";
   const depth = s.thoroughShape ? `${s.depth}-${s.thoroughShape}` : s.depth;
   const inventory = s.requirementsInventory ? "inventory" : null;
-  return [depth, s.finderTemplate, inventory, s.profile, s.modelTier, s.verifyFloor, s.vendor]
+  const passes = s.finderPasses === 2 ? "2-pass" : null;
+  return [
+    depth,
+    s.finderTemplate,
+    passes,
+    inventory,
+    s.profile,
+    s.modelTier,
+    s.verifyFloor,
+    s.vendor,
+  ]
     .filter((v): v is string => v !== null)
     .join(" ");
 }

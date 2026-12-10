@@ -90,6 +90,12 @@ const ENGINE_OPTIONS: Readonly<Record<string, string>> = {
   "--vendor": "singleVendor",
   "--finder-template": "finderTemplate",
   "--thorough-shape": "thoroughShape",
+  "--finder-passes": "finderPasses",
+};
+
+/** The engine options whose value is a number in the run request. */
+const NUMBER_OPTIONS: Readonly<Record<string, readonly number[]>> = {
+  finderPasses: [1, 2],
 };
 
 /** The repeatable `aio review start` option that names a run's account of one vendor. */
@@ -113,14 +119,14 @@ export interface EngineStartOptions extends StartOptions {
  * the case's exact range, and the budget), the run ID, and the statement of
  * intent. `extra` takes only `--depth`, `--tier`, `--verify-floor`,
  * `--vendor`, `--finder-template`, `--thorough-shape`,
- * `--requirements-inventory`, and the
+ * `--finder-passes` (1 or 2), `--requirements-inventory`, and the
  * repeatable `--account VENDOR=NAME`. Throws
  * when the budget names no limit or `extra` holds another option. The engine
  * checks the rest of the request.
  */
 export function planEngineStart(o: EngineStartOptions): Record<string, unknown> {
   planStart({ ...o, extra: [] });
-  const options: Record<string, string> = {};
+  const options: Record<string, string | number> = {};
   const flags: Record<string, true> = {};
   const accountValues: string[] = [];
   const extra = [...(o.extra ?? [])];
@@ -147,8 +153,13 @@ export function planEngineStart(o: EngineStartOptions): Record<string, unknown> 
     if (value === undefined || value === "" || value.startsWith("--")) {
       throw new Error(`${flag} needs a value.`);
     }
+    const numbers = NUMBER_OPTIONS[field];
     if (field === ACCOUNT_OPTION) accountValues.push(value);
-    else options[field] = value;
+    else if (numbers) {
+      const n = Number(value);
+      if (!numbers.includes(n)) throw new Error(`${flag} takes ${numbers.join(" or ")}.`);
+      options[field] = n;
+    } else options[field] = value;
   }
   // Checked as `aio review start --account` checks it: one account per vendor.
   const accounts = runAccountsFromFlags(accountValues);

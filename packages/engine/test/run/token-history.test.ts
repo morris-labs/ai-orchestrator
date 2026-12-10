@@ -109,6 +109,23 @@ describe("loadTokenHistory", () => {
     });
   });
 
+  it("keeps one pass of a run with two finder passes in its review sample", async () => {
+    const root = tempDir("aio-token-history-");
+    writeRun(root, "01A", "finished", { request: { finderPasses: 2 } });
+    writeRun(root, "01B", "finished", { request: { finderPasses: 1 } });
+    const calls = join(root, ".aio", "runs", "01A", "rounds", "1", "calls");
+    const second = JSON.stringify({
+      vendor: "claude",
+      tokens: { in: 1000, out: 1 },
+      tier: { tier: "large", reason: "test" },
+    });
+    writeFileSync(join(calls, "find-G01-claude-pass2.json"), second);
+    writeFileSync(join(calls, "find-G01-claude-pass2-more1.json"), second);
+    const [two, one] = await loadTokenHistory(root);
+    expect(two?.runId).toBe("01A");
+    expect(two?.review).toEqual(one?.review);
+  });
+
   it("stores each finished run's sample and reads it back", async () => {
     const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");

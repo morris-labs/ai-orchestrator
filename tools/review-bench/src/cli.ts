@@ -102,7 +102,7 @@ export const USAGE = `Usage:
       name the merge base; --allow-non-ancestor-base goes on with a warning.
   review-bench run ... --engine
       [-- --depth D --tier T --verify-floor S --vendor V --finder-template F
-          --thorough-shape lean|full]
+          --thorough-shape lean|full --finder-passes 1|2]
       [--engine-url URL] [--engine-token-file FILE]
       Inside a box: starts the run on the box's engine, without aio or the server.
       --engine-url and --engine-token-file name another engine, such as a

@@ -328,6 +328,35 @@ describe("main", () => {
     });
   });
 
+  describe("the finder passes", () => {
+    const base = (dir: string) => [
+      "run",
+      "--case-dir",
+      dir,
+      "--project",
+      "p",
+      "--budget-tokens",
+      "1000",
+      "--dry-run",
+      "--engine",
+    ];
+
+    it("go into the engine's run request after -- as a number, so a run can compare one and two", async () => {
+      const two = io();
+      expect(await main([...base(sampleCase()), "--", "--finder-passes", "2"], two)).toBe(0);
+      expect(JSON.parse(two.out)).toMatchObject({ finderPasses: 2 });
+      const none = io();
+      expect(await main(base(sampleCase()), none)).toBe(0);
+      expect(JSON.parse(none.out)).not.toHaveProperty("finderPasses");
+    });
+
+    it("take only 1 or 2", async () => {
+      const bad = io();
+      expect(await main([...base(sampleCase()), "--", "--finder-passes", "3"], bad)).toBe(2);
+      expect(bad.err).toMatch(/--finder-passes takes 1 or 2/);
+    });
+  });
+
   describe("the requirements inventory", () => {
     const base = (dir: string) => [
       "run",

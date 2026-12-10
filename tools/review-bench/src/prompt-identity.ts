@@ -48,6 +48,8 @@ export const NO_SHARED_LINES = "no-shared-lines";
  */
 export function promptKind(key: string): string {
   if (/^find-.*-ledger\d+$/.test(key)) return "ledger follow-up";
+  // A second finder pass uses the other finder template.
+  if (/^find-.*-pass2$/.test(key)) return "find (second pass)";
   if (/^verify-.*-script$/.test(key)) return "verify script follow-up";
   if (/^verify-.*-missing$/.test(key)) return "verify follow-up";
   if (/^triage-.*-missing$/.test(key)) return "triage follow-up";

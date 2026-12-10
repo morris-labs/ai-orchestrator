@@ -53,6 +53,7 @@ async function create(
       projectId: "sample",
       repoPath: repo,
       depth: "thorough",
+      finderPasses: 1,
       base: "origin/main",
       readOnly: true,
       ...request,

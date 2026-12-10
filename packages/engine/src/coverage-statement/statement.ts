@@ -6,6 +6,7 @@ import {
   isLeanThorough,
   thoroughShape,
   evidenceKindOf,
+  finderPasses,
   finderTemplate,
   REVIEW_AREAS,
   runDepth,
@@ -766,6 +767,7 @@ export function buildCoverageStatement(records: CoverageRecords): CoverageStatem
       rounds: state.round,
       yieldRulesOff: YIELD_RULE_NAMES.filter((name) => !rules[name]),
       finderTemplate: finderTemplate(state.request),
+      ...(finderPasses(state.request) === 2 ? { finderPasses: 2 as const } : {}),
       ...(state.request.accounts ? { accounts: state.request.accounts } : {}),
       ...(records.requirements && records.requirements.failed === undefined
         ? {

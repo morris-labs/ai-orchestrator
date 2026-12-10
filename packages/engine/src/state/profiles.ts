@@ -90,6 +90,11 @@ export interface ReviewTask {
    * it covers. Absent for a file group or whole-diff reviewer.
    */
   flow?: { review: FlowReview; changed: readonly string[] };
+  /**
+   * 2 for the second, independent finder pass of a file group reviewer
+   * (`finderPasses`). Absent for the first pass.
+   */
+  pass?: 2;
 }
 
 /**

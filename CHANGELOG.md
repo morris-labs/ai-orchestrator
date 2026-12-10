@@ -6,6 +6,24 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- The run request's `finderPasses` option, `1` or `2`, sets the finder
+  passes per file group reviewer. The coverage statement, the token
+  estimate, and the review-bench result record show which ran.
+  `tools/review-bench` takes `--finder-passes 2` after `--` in an
+  `--engine` run.
+
+### Changed
+
+- The `thorough` depth gives each file group reviewer two finder passes by
+  default: a second, independent pass under the other finder template, with
+  the hunks listed in reverse order. On the review benchmark, finders raised
+  77% of the known bugs with two passes and 59% with one. The finder stage
+  costs about twice the tokens, about half again for a whole run. Set the
+  run request's `finderPasses` option, or pass `--finder-passes 1`, to keep
+  one pass. The `standard` depth keeps one pass.
+
 ## [3.28.3] - 2026-12-10
 
 ### Changed
