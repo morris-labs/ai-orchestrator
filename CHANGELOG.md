@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.28.3] - 2026-12-10
+
 ### Changed
 
 - The `standard` depth uses the `checklist` finder template by default, as
