@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.30.0] - 2026-12-10
+
 ### Changed
 
 - The `checklist` finder template asks three more questions: in `exposure`,

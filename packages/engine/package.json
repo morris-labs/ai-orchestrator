@@ -1,6 +1,6 @@
 {
   "name": "@aio/engine",
-  "version": "3.29.0",
+  "version": "3.30.0",
   "description": "The AI Orchestrator engine: the review pipeline service inside each project container.",
   "private": true,
   "type": "module",
