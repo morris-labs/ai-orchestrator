@@ -303,9 +303,10 @@ describe("--machine", () => {
     });
     expect(await cli([...args, "--finder-template", "checklist"])).toBe(0);
     expect(server.requests.at(-1)?.body).toMatchObject({ finderTemplate: "checklist" });
-    // The default needs no capability, and the request leaves the field out.
+    // The depth's default needs no capability: the request carries it, and an
+    // older server drops the field and uses its own default.
     expect(await cli(args)).toBe(0);
-    expect(server.requests.at(-1)?.body).not.toHaveProperty("finderTemplate");
+    expect(server.requests.at(-1)?.body).toMatchObject({ finderTemplate: "checklist" });
     // A named current template overrides the thorough depth's checklist default.
     expect(await cli([...args, "--depth", "thorough", "--finder-template", "current"])).toBe(0);
     expect(server.requests.at(-1)?.body).toMatchObject({
