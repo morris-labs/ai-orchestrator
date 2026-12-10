@@ -36,6 +36,7 @@ The following table compares the depths. The `thorough` column describes the
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
 | Reviewer asks for | Every flaw with a failure case, under the `checklist` [finder template](#finder-templates) | The same as `standard` |
+| Finder passes | One per file group | Two per file group; see [Second finder pass](#second-finder-pass) |
 | Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
 | Disprover | One call per batch | One call per P1 or P2 cluster |
@@ -69,7 +70,7 @@ effort, preview the run in the Review app or run `aio review status RUN_ID`
 after the engine plans the reviews. Replace `RUN_ID` with the review run ID.
 
 Settings you name win over the depth: `--round-cap`, `--continuation-cap`,
-`--verify-floor`, `--tier`, `--role`, `--finder-template`, and `groupSizeLimit`
+`--verify-floor`, `--tier`, `--role`, `--finder-template`, `--finder-passes`, and `groupSizeLimit`
 in the policy file. A fixed tier, such as `--tier large`, applies to every role
 at either depth. To check every severity, pass `--verify-floor all`, which the
 request stores as the `nit` floor. A post-push request keeps the cap of 25 unless you
@@ -191,11 +192,17 @@ To compare templates with the benchmark, run `tools/review-bench` with
 `--finder-template`, described in `tools/review-bench/README.md`. Saved runs
 move to state version 9; an older run loads with the current template.
 
-### Second finder pass (experimental)
+### Second finder pass
 
-The run request's `finderPasses` field takes `1` or `2`, and the default is
-`1`. The option is experimental and off by default, for an A/B benchmark. With
-`2`, each file group reviewer makes a second, independent call under the
+The run request's `finderPasses` field takes `1` or `2`. The `thorough` depth
+defaults to `2`, and the `standard` depth and the `full` thorough shape to
+`1`. A run saved before 3.29.0 has no field and resumes with one pass. On the
+review benchmark, finders raised 77% of the known bugs with two passes and
+59% with one, for about twice the finder tokens. To set the passes, pass
+`--finder-passes 1` or `--finder-passes 2` to `aio review start`. A server
+that predates the option lacks the `runs.finder-passes.v1` capability and
+reviews with one pass, so `aio review start` refuses `--finder-passes 2` for
+it. With `2`, each file group reviewer makes a second, independent call under the
 other finder template, `checklist` for a `current` run and `current` for a
 `checklist` run, and the prompt lists the group's hunks in reverse order. A
 whole-diff or flow reviewer, and a group that gets a focused question, makes
@@ -208,8 +215,9 @@ reviewers' findings, so a bug that both passes report becomes one finding.
 The round summary counts it once for the vendor, and it adds nothing to the
 overlap rate. The coverage statement counts a hunk as having findings when
 either pass flagged it, and names the option in its settings. The token
-estimate counts the review tokens of both passes, and a finished two-pass run
-doesn't feed the token history. To start a benchmark run with two passes, add
+estimate counts the review tokens of both passes. A finished two-pass run
+feeds the token history with its first pass's review tokens, because the
+estimate multiplies one pass by the passes. To start a benchmark run with two passes, add
 `--finder-passes 2` after `--` in an `--engine` run of `tools/review-bench`.
 
 ### Groups at the standard depth

@@ -798,6 +798,7 @@ function resolveRequest<
     crossVendor: boolean;
     copilotReview?: boolean | undefined;
     thoroughShape?: ThoroughShape | undefined;
+    finderPasses?: number | undefined;
     finderTemplate?: FinderTemplate | undefined;
   },
 >(r: T): T & { roundCap: number; continuationCap: number } {

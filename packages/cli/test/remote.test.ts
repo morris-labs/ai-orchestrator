@@ -315,6 +315,23 @@ describe("--machine", () => {
     });
   });
 
+  it("sends two finder passes to a server that forwards them, and refuses an older one", async () => {
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];
+    expect(await cli([...args, "--finder-passes", "2"])).toBe(2);
+    expect(err).toContain("too old to set --finder-passes");
+    expect(calls()).toEqual([]);
+    expect(await cli([...args, "--finder-passes", "3"])).toBe(2);
+    // One pass is what an older server reviews with, so it needs no capability.
+    expect(await cli([...args, "--depth", "thorough", "--finder-passes", "1"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ depth: "thorough", finderPasses: 1 });
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.finder-passes.v1"] }] },
+    });
+    expect(await cli([...args, "--finder-passes", "2"])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ finderPasses: 2 });
+  });
+
   it("sends the requirements inventory option to a server that forwards it, and refuses an older one", async () => {
     server.on("POST /api/v1/runs", { status: 201, body: runState });
     const args = ["review", "start", "--project", PROJECT_ID, "--repo", "/srv/site"];

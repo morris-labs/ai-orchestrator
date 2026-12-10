@@ -1,5 +1,5 @@
-// The experimental run option that gives each file group a second,
-// independent finder pass.
+// The run option that gives each file group a second, independent finder
+// pass, on by default at the thorough depth.
 import { describe, expect, it } from "vitest";
 import {
   EngineRunCreateSchema,
@@ -13,10 +13,16 @@ const create = (extra: Record<string, unknown> = {}) =>
   EngineRunCreateSchema.parse({ runId: RUN, projectId: "p", repoPath: "/repo", ...extra });
 
 describe("the finderPasses option", () => {
-  it("is one pass for a request that doesn't name it", () => {
+  it("is one pass at the standard depth and two at the thorough depth", () => {
     expect(create().finderPasses).toBeUndefined();
     expect(finderPasses(create())).toBe(1);
-    expect(finderPasses(create({ depth: "thorough" }))).toBe(1);
+    expect(create({ depth: "thorough" }).finderPasses).toBe(2);
+    expect(finderPasses(create({ depth: "thorough", finderPasses: 1 }))).toBe(1);
+  });
+
+  it("is one pass for the full thorough shape and a saved request without the field", () => {
+    expect(finderPasses(create({ depth: "thorough", thoroughShape: "full" }))).toBe(1);
+    expect(finderPasses({})).toBe(1);
   });
 
   it("takes 1 or 2, and survives a second parse", () => {

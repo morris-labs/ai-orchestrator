@@ -87,7 +87,8 @@ async function find(
   const requests: AdapterRequest[] = [];
   const made = await makeRun({
     adapters: { claude: reviewer(passes, prompts, models, requests, options.ledgers) },
-    request: { thoroughShape: "lean", modelTier: "auto", ...request },
+    // One finder pass, so the call counts below follow the first pass alone.
+    request: { thoroughShape: "lean", modelTier: "auto", finderPasses: 1, ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;

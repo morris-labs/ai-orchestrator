@@ -1,4 +1,4 @@
-// The experimental second finder pass (`finderPasses: 2`): a second,
+// The second finder pass (`finderPasses: 2`): a second,
 // independent reviewer call per file group under the other finder template,
 // with its own keys, continuations, and ledger, whose findings go through the
 // same merge as every other reviewer's.
@@ -99,7 +99,13 @@ async function setup(request: Record<string, unknown>, answer: Answer = twoRepor
   const calls: Call[] = [];
   const made = await makeRun({
     adapters: { claude: reviewer(calls, answer) },
-    request: { depth: "standard", modelTier: "large", continuationCap: 0, ...request },
+    request: {
+      depth: "standard",
+      modelTier: "large",
+      continuationCap: 0,
+      finderTemplate: "current",
+      ...request,
+    },
   });
   const { ctx } = made;
   ctx.state.round = 1;
