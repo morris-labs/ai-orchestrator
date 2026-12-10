@@ -6,6 +6,16 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `checklist` finder template asks three more questions: in `exposure`,
+  whether a secret reaches a command line or child process argument that
+  other local users can read; in `build`, whether each file that the build
+  copies, packages, or installs gets explicit modes rather than the builder's
+  umask; and in `input`, whether the code tells an absent optional field from
+  zero or empty. On the review benchmark, finders raised two known bugs of
+  these kinds that no earlier version found.
+
 ## [3.29.0] - 2026-12-10
 
 ### Added

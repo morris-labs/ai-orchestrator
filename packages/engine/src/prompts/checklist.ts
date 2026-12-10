@@ -46,11 +46,11 @@ export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; 
   input: {
     appliesTo:
       "values from outside: requests, files, the environment, other services, stored data that another user wrote",
-    asks: "Follow each value to where it's used. Can it reach a query, a shell, a file path, markup, a template, a deserializer, a URL fetch, or a pattern without the escaping or check that the sink needs? Is it validated on the trusted side, against what the intent allows, with a size limit? Is the value that gets used the value that was validated, not one that was cut, trimmed, coerced, or defaulted on the way?",
+    asks: "Follow each value to where it's used. Can it reach a query, a shell, a file path, markup, a template, a deserializer, a URL fetch, or a pattern without the escaping or check that the sink needs? Is it validated on the trusted side, against what the intent allows, with a size limit? Is the value that gets used the value that was validated, not one that was cut, trimmed, coerced, or defaulted on the way? When a field that another service, a file, or an older record sends is optional, does the code tell an absent field from zero or empty, or does a default stand in for a value that a later step trusts?",
   },
   exposure: {
     appliesTo: "secrets, personal data, responses, logs, files, network settings",
-    asks: "Is a key, token, or password in code, config, an image, a log, an error, or a URL? Does a response, export, or error return more than its caller may see? Are the defaults safe: file modes, bind addresses, debug routes, cross-origin rules, certificate checks, and the source of random values used for security? Can a caller read a file outside the folder that the feature serves?",
+    asks: "Is a key, token, or password in code, config, an image, a log, an error, a URL, or a command line or child process argument that other local users can read? Does a response, export, or error return more than its caller may see? Are the defaults safe: file modes, bind addresses, debug routes, cross-origin rules, certificate checks, and the source of random values used for security? Can a caller read a file outside the folder that the feature serves?",
   },
   resources: {
     appliesTo:
@@ -68,7 +68,7 @@ export const REVIEW_CHECKLIST: Readonly<Record<ReviewArea, { appliesTo: string; 
   },
   build: {
     appliesTo: "manifests, lockfiles, scripts, CI, container files, migrations, config",
-    asks: "By reading only: does each documented or scripted command name files, scripts, and tools that exist on a clean checkout, in an order that works? Is each dependency declared, pinned, and from the expected source? Is each setting read under the name that sets it, with a safe default?",
+    asks: "By reading only: does each documented or scripted command name files, scripts, and tools that exist on a clean checkout, in an order that works? Is each dependency declared, pinned, and from the expected source? Is each setting read under the name that sets it, with a safe default? Does each file that the build copies, packages, or installs get explicit modes, or does it keep whatever the builder's umask gave it?",
   },
   intent: {
     appliesTo: "code that implements something the sources of intent describe",
