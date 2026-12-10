@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-10
+
 ### Added
 
 - The run request's `finderPasses` option, `1` or `2`, sets the finder
