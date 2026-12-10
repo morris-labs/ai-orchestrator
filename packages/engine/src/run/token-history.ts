@@ -64,6 +64,7 @@ interface StoredState {
     reviewerEffort?: string;
     readOnly?: boolean;
     thoroughShape?: string;
+    finderPasses?: number;
   };
 }
 
@@ -117,6 +118,10 @@ async function measure(runId: string, dir: string): Promise<RunTokenSample | nul
       const tokens = Math.max(0, (call.tokens.in ?? 0) + (call.tokens.out ?? 0));
       if (call.vendor) addKinds(kinds, call.vendor, call.tokens);
       const group = /^find-(G\d+)/.exec(name)?.[1];
+      // A second finder pass's calls cost what the first pass's do, and the
+      // estimate multiplies one pass's review tokens by the passes, so the
+      // sample keeps one pass per group.
+      if (group && /-pass2(?:-|\.json$)/.test(name)) continue;
       if (group && call.vendor) {
         const tier = call.tier?.tier ?? null;
         const key = `${call.vendor}/${tier}`;

@@ -24,6 +24,7 @@ import {
   RUN_INTENT_CAPABILITY,
   RUN_FINDER_TEMPLATE_CAPABILITY,
   RUN_REQUIREMENTS_INVENTORY_CAPABILITY,
+  RUN_FINDER_PASSES_CAPABILITY,
   RUN_ACCOUNTS_CAPABILITY,
   runAccountsFromFlags,
   type RunAccounts,
@@ -1585,8 +1586,14 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
     .addOption(
       new Option(
         "--finder-template <template>",
-        "Give file group and flow reviewers this prompt: current, which reports only P1 and P2 findings at the standard depth, or checklist, which asks the questions of a checklist of review areas, reports every flaw with a failure case, and lists the areas examined in each hunk. Default: current with --depth standard, and checklist with --depth thorough.",
+        "Give file group and flow reviewers this prompt: current, which reports only P1 and P2 findings at the standard depth, or checklist, which asks the questions of a checklist of review areas, reports every flaw with a failure case, and lists the areas examined in each hunk. Default: checklist.",
       ).choices(FinderTemplateSchema.options),
+    )
+    .addOption(
+      new Option(
+        "--finder-passes <passes>",
+        "Give each file group reviewer this many independent finder passes, 1 or 2. The second pass uses the other finder template and lists the hunks in reverse order. Default: 1 with --depth standard, and 2 with --depth thorough.",
+      ).choices(["1", "2"]),
     )
     .option(
       "--requirements-inventory",
@@ -1717,6 +1724,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       if (inventory) {
         needs.push(["--requirements-inventory", RUN_REQUIREMENTS_INVENTORY_CAPABILITY]);
       }
+      // An older server reviews with one pass, so only two passes need a
+      // server that forwards the field.
+      const passes = o.finderPasses === undefined ? undefined : Number(o.finderPasses);
+      if (passes === 2) needs.push(["--finder-passes", RUN_FINDER_PASSES_CAPABILITY]);
       if (accounts) needs.push(["--account", RUN_ACCOUNTS_CAPABILITY]);
       let capabilities: string[] | undefined;
       for (const [flag, capability] of needs) {
@@ -1772,6 +1783,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           ...(yieldRules ? { yieldRules } : {}),
           ...(template ? { finderTemplate: template } : {}),
           ...(inventory ? { requirementsInventory: true } : {}),
+          ...(passes !== undefined ? { finderPasses: passes } : {}),
           ...(accounts ? { accounts } : {}),
         },
       });

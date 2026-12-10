@@ -144,6 +144,14 @@ export function returnsAfterFix(
   );
 }
 
+/**
+ * Two candidates of one merge describe the same issue (`sameIssue`). Their
+ * lines count in the same code version, because one stage raised both.
+ */
+export function sameCandidateIssue(a: Candidate, b: Candidate): boolean {
+  return sameIssue(toComparable(a, "stage"), toComparable(b, "stage"));
+}
+
 function toComparable(c: Candidate, linesAt: string | undefined): Comparable {
   return {
     fingerprint: c.fingerprint,

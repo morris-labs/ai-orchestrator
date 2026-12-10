@@ -180,10 +180,17 @@ export const DEPTH_DEFAULTS: Record<
     continuationCap: number;
     verifyFloor?: Severity;
     finderTemplate?: FinderTemplate;
+    finderPasses?: 1 | 2;
   }
 > = {
   standard: { roundCap: 2, continuationCap: 0, verifyFloor: "P2", finderTemplate: "checklist" },
-  thorough: { roundCap: 25, continuationCap: 3, verifyFloor: "P2", finderTemplate: "checklist" },
+  thorough: {
+    roundCap: 25,
+    continuationCap: 3,
+    verifyFloor: "P2",
+    finderTemplate: "checklist",
+    finderPasses: 2,
+  },
 };
 
 /** What the `full` thorough shape gives a request that leaves a setting out. */
@@ -215,6 +222,11 @@ export function thoroughShape(request: {
 }): ThoroughShape | null {
   if (runDepth(request) !== "thorough") return null;
   return request.thoroughShape ?? "lean";
+}
+
+/** The finder passes per file group reviewer (`finderPasses`). Absent means 1. */
+export function finderPasses(request: { finderPasses?: number | undefined }): 1 | 2 {
+  return request.finderPasses === 2 ? 2 : 1;
 }
 
 /** True for a `thorough` run of the `lean` shape. */
@@ -475,6 +487,13 @@ export const RUN_INTENT_CAPABILITY = "runs.intent.v1";
  */
 export const RUN_REQUIREMENTS_INVENTORY_CAPABILITY = "runs.requirements-inventory.v1";
 
+/**
+ * The link capability of a server that forwards a run request's
+ * `finderPasses`. An older server drops the field and reviews with one pass,
+ * so a client sends two passes only to a server that lists this.
+ */
+export const RUN_FINDER_PASSES_CAPABILITY = "runs.finder-passes.v1";
+
 /** True when a run takes the requirements inventory (`requirementsInventory`). Off by default. */
 export function takesRequirementsInventory(request: {
   requirementsInventory?: boolean | undefined;
@@ -690,6 +709,14 @@ export const ResolvedRunRequestSchema = z.object({
    */
   requirementsInventory: z.boolean().optional(),
   /**
+   * How many independent finder passes each file group reviewer makes, 1 or
+   * 2. With 2, each file group reviewer gets a second call under the other
+   * finder template, with the hunks listed in reverse order. The `thorough`
+   * depth defaults to 2 and `standard` to 1. Absent in a stored request
+   * means 1. Read it through `finderPasses()`.
+   */
+  finderPasses: z.number().int().min(1).max(2).optional(),
+  /**
    * The account each vendor's calls use, by account id (`VENDOR/NAME`), such
    * as `{ claude: "claude/work" }` (`RunAccountsSchema`). A vendor left out
    * uses its default account, read at each call as before. Read it through
@@ -779,6 +806,7 @@ function resolveRequest<
   const postPush = r.pipeline === "post-push";
   const verifyFloor = r.verifyFloor ?? defaults.verifyFloor;
   const template = r.finderTemplate ?? defaults.finderTemplate;
+  const passes = r.finderPasses ?? defaults.finderPasses;
   const single = r.singleVendor;
   return {
     ...r,
@@ -794,6 +822,7 @@ function resolveRequest<
     continuationCap: r.continuationCap ?? defaults.continuationCap,
     ...(verifyFloor ? { verifyFloor } : {}),
     ...(template ? { finderTemplate: template } : {}),
+    ...(passes ? { finderPasses: passes } : {}),
   };
 }
 
@@ -1403,6 +1432,8 @@ export interface RunTokenEstimateInput {
   readOnly?: boolean;
   /** The reviewers in turn, as the groups take them. */
   reviewers?: readonly Vendor[];
+  /** The finder passes per group (`RunRequest.finderPasses`). Absent means 1. */
+  finderPasses?: number | undefined;
   /**
    * The vendor that verifies each reviewer's findings. A reviewer left out
    * verifies its own findings.
@@ -1563,6 +1594,9 @@ export function estimateRunTokens(input: RunTokenEstimateInput): RunTokenEstimat
   const effort = input.effort ?? "default";
   const reviewers = input.reviewers?.length ? input.reviewers : (["claude"] as const);
   const readOnly = input.readOnly ?? false;
+  // Each finder pass reviews the group again; findings, not passes, drive
+  // the later stages, so only review tokens scale with the passes.
+  const passes = finderPasses(input);
   const shape = thoroughShape(input);
   const fallback = TOKEN_ESTIMATE[shape === "full" ? "fullThorough" : input.depth];
 
@@ -1768,7 +1802,7 @@ export function estimateRunTokens(input: RunTokenEstimateInput): RunTokenEstimat
     const vendor = reviewers[index % reviewers.length] as Vendor;
     const rate = reviewRate(vendor, group.tier);
     if (!rate) {
-      const reviewed = olderReviewPerGroup + group.changedLines * fallback.perLine;
+      const reviewed = (olderReviewPerGroup + group.changedLines * fallback.perLine) * passes;
       const tokens = reviewed + olderVerification + olderFixing;
       // The older rate includes verification and fixing, so those parts go to
       // the vendors that run them.
@@ -1785,7 +1819,7 @@ export function estimateRunTokens(input: RunTokenEstimateInput): RunTokenEstimat
       };
       return;
     }
-    const tokens = rate.base + rate.perLine * group.changedLines;
+    const tokens = (rate.base + rate.perLine * group.changedLines) * passes;
     addVendor(vendor, tokens, tokens * rate.low, tokens * rate.high);
     stagedReview.set(vendor, (stagedReview.get(vendor) ?? 0) + tokens);
     stagedGroups.set(vendor, (stagedGroups.get(vendor) ?? 0) + 1);

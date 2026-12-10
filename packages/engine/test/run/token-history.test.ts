@@ -109,6 +109,14 @@ describe("loadTokenHistory", () => {
     });
   });
 
+  it("skips a run with two finder passes, whose groups each took two reviews", async () => {
+    const root = tempDir("aio-token-history-");
+    writeRun(root, "01A", "finished", { request: { finderPasses: 2 } });
+    writeRun(root, "01B", "finished", { request: { finderPasses: 1 } });
+    const samples = await loadTokenHistory(root);
+    expect(samples.map((s) => s.runId)).toEqual(["01B"]);
+  });
+
   it("stores each finished run's sample and reads it back", async () => {
     const root = tempDir("aio-token-history-");
     writeRun(root, "01A", "finished");

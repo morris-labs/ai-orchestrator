@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildRecord, promptIdentity, scoreRun, type AnswerKey } from "../src/index.js";
+import {
+  buildRecord,
+  promptIdentity,
+  scoreRun,
+  settingsText,
+  type AnswerKey,
+} from "../src/index.js";
 import { makeRun } from "./fixture.js";
 
 const finder = (repo: string, diff: string) =>
@@ -98,6 +104,18 @@ describe("promptIdentity", () => {
     expect(kinds["verify follow-up"]?.prompts).toBe(1);
     expect(kinds.triage?.prompts).toBe(2);
     expect(kinds["triage follow-up"]?.prompts).toBe(1);
+  });
+
+  it("gives a second finder pass's prompts their own kind, since they use the other template", () => {
+    const dir = runWith("/w", {
+      "find-G01-claude": finder("/w", "+const x = 1;"),
+      "find-G01-claude-pass2": "## Checklist\nReview this group again.",
+      "find-G01-claude-pass2-ledger1": "Your ledger has no verdict for these hunks.",
+    });
+    const kinds = promptIdentity(dir).kinds;
+    expect(kinds["find (group)"]?.prompts).toBe(1);
+    expect(kinds["find (second pass)"]?.prompts).toBe(1);
+    expect(kinds["ledger follow-up"]?.prompts).toBe(1);
   });
 
   it("marks a kind whose prompts share no line, rather than hashing empty text", () => {
@@ -216,6 +234,7 @@ describe("buildRecord", () => {
         depth: "thorough",
         thoroughShape: "lean",
         finderTemplate: "checklist",
+        finderPasses: 1,
         requirementsInventory: true,
         accounts: { claude: "claude/work" },
         vendor: "claude",
@@ -279,6 +298,16 @@ describe("buildRecord", () => {
       budget: null,
       vendor: null,
     });
+  });
+
+  it("records two finder passes, so results show which arm ran", async () => {
+    const dir = makeRun({
+      findings: [],
+      state: { id: "01TWO", status: "finished", request: { repoPath: "/w", finderPasses: 2 } },
+    });
+    const record = buildRecord(dir, await scoreRun(dir, key));
+    expect(record.settings.finderPasses).toBe(2);
+    expect(settingsText(record.settings)).toBe("thorough-full current 2-pass");
   });
 
   it("names the run by its folder when the run has no state file", async () => {

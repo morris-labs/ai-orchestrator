@@ -264,6 +264,11 @@ export const CoverageStatementSchema = z.object({
     /** The reviewers' finder template. Absent in statements from engines that predate it. */
     finderTemplate: FinderTemplateSchema.optional(),
     /**
+     * 2 when each file group reviewer made a second, independent finder pass
+     * (`RunRequest.finderPasses`). Absent for one pass.
+     */
+    finderPasses: z.literal(2).optional(),
+    /**
      * The requirements inventory, when the run took one: the requirements
      * that reviewers got, and those dropped because the quote isn't in the
      * statement of intent.
@@ -439,6 +444,7 @@ export function coverageLines(s: CoverageStatement): string[] {
         : "no statement of intent",
       ...(set.yieldRulesOff.length > 0 ? [`yield rules off: ${set.yieldRulesOff.join(", ")}`] : []),
       ...(set.finderTemplate === "checklist" ? ["checklist finder template"] : []),
+      ...(set.finderPasses === 2 ? ["two finder passes"] : []),
       ...(set.requirements
         ? [
             `requirements inventory: ${count(set.requirements.listed, "requirement")}${

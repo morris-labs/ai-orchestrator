@@ -391,6 +391,7 @@ export class EngineRunManager implements RunManager {
           effort: request.reviewerEffort,
           readOnly: request.readOnly,
           reviewers: roles.reviewer,
+          finderPasses: request.finderPasses,
           verifiers,
           fixer: roles.fixer,
           // Without the cross-vendor rule, the fixer confirms its own fixes.

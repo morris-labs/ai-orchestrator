@@ -625,6 +625,54 @@ describe("the run's accounts in the coverage statement", () => {
   });
 });
 
+describe("two finder passes in the coverage statement", () => {
+  const twoPasses = () =>
+    records({
+      state: runState({}, { finderPasses: 2 }),
+      rounds: [
+        {
+          round: 1,
+          groups: [G01],
+          find: {
+            round: 1,
+            tasks: [
+              task("G01-claude", "G01", [
+                ["G01-H01", "src/a.ts", "sound"],
+                ["G01-H02", "src/b.ts", "missing"],
+              ]),
+              task(
+                "G01-claude-pass2",
+                "G01",
+                [
+                  ["G01-H01", "src/a.ts", "findings"],
+                  ["G01-H02", "src/b.ts", "sound"],
+                ],
+                { pass: 2 },
+              ),
+            ],
+          },
+          calls: [
+            { key: "find-G01-claude", tier: "large", model: "claude-opus" },
+            { key: "find-G01-claude-pass2", tier: "large", model: "claude-opus" },
+          ],
+        },
+      ],
+    });
+
+  it("counts a hunk that either pass flagged as having findings, and one either pass examined as examined", () => {
+    const s = CoverageStatementSchema.parse(buildCoverageStatement(twoPasses()));
+    expect(s.rounds[0]?.hunks).toEqual({ total: 2, sound: 1, findings: 1, missing: 0 });
+    expect(s.rounds[0]?.reviewed).toEqual([{ kind: "full", groups: 1, files: 2, lines: 120 }]);
+  });
+
+  it("records two passes in the settings, and nothing for one", () => {
+    const s = CoverageStatementSchema.parse(buildCoverageStatement(twoPasses()));
+    expect(s.settings.finderPasses).toBe(2);
+    expect(coverageLines(s).join("\n")).toContain("two finder passes");
+    expect(buildCoverageStatement(records()).settings.finderPasses).toBeUndefined();
+  });
+});
+
 describe("the requirements inventory in the coverage statement", () => {
   it("counts the requirements that reviewers got and those dropped", () => {
     const s = buildCoverageStatement(

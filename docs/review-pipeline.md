@@ -191,6 +191,27 @@ To compare templates with the benchmark, run `tools/review-bench` with
 `--finder-template`, described in `tools/review-bench/README.md`. Saved runs
 move to state version 9; an older run loads with the current template.
 
+### Second finder pass (experimental)
+
+The run request's `finderPasses` field takes `1` or `2`, and the default is
+`1`. The option is experimental and off by default, for an A/B benchmark. With
+`2`, each file group reviewer makes a second, independent call under the
+other finder template, `checklist` for a `current` run and `current` for a
+`checklist` run, and the prompt lists the group's hunks in reverse order. A
+whole-diff or flow reviewer, and a group that gets a focused question, makes
+one pass. The second pass has its own call key, the first pass's key with
+`-pass2` added, its own ledger follow-ups and continuations, and its own
+ledger. The first pass keeps its key, so a resumed run replays its saved calls
+and repeats none. Both passes run in parallel within the run's concurrency
+limit. The findings of both passes go through the same merge as other
+reviewers' findings, so a bug that both passes report becomes one finding.
+The round summary counts it once for the vendor, and it adds nothing to the
+overlap rate. The coverage statement counts a hunk as having findings when
+either pass flagged it, and names the option in its settings. The token
+estimate counts the review tokens of both passes, and a finished two-pass run
+doesn't feed the token history. To start a benchmark run with two passes, add
+`--finder-passes 2` after `--` in an `--engine` run of `tools/review-bench`.
+
 ### Groups at the standard depth
 
 The engine first groups each file with its tests and matched docs, then joins
