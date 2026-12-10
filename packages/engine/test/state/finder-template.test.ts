@@ -120,8 +120,14 @@ describe("the find stage under the checklist template", () => {
     ]);
   });
 
-  it("keeps the current prompt and no areas for a run that names no template", async () => {
-    const { prompts, out } = await find({});
+  it("uses the checklist prompt for a standard run that names no template", async () => {
+    const { prompts } = await find({});
+    expect(prompts[0]).toContain("## Checklist");
+    expect(prompts[0]).not.toContain("P1 or P2");
+  });
+
+  it("keeps the current prompt and no areas for a run that names the current template", async () => {
+    const { prompts, out } = await find({ finderTemplate: "current" });
     expect(prompts[0]).not.toContain("## Checklist");
     expect(prompts[0]).toContain("P1 or P2");
     expect(out.tasks[0]?.ledger.entries[0]?.areas).toBeUndefined();

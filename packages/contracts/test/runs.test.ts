@@ -55,6 +55,7 @@ describe("runs", () => {
       continuationCap: 0,
       depth: "standard",
       verifyFloor: "P2",
+      finderTemplate: "checklist",
       copilotReview: false,
     });
     expect(ResolvedRunRequestSchema.parse(parsed)).toEqual(parsed);

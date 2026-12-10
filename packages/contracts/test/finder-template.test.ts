@@ -16,10 +16,18 @@ const create = (extra: Record<string, unknown> = {}) =>
   EngineRunCreateSchema.parse({ runId: RUN, projectId: "p", repoPath: "/repo", ...extra });
 
 describe("the finder template", () => {
-  it("is current for a request that names none", () => {
+  it("is checklist for a standard request that names none", () => {
     const r = create();
-    expect(r.finderTemplate).toBeUndefined();
-    expect(finderTemplate(r)).toBe("current");
+    expect(r.finderTemplate).toBe("checklist");
+    expect(finderTemplate(r)).toBe("checklist");
+  });
+
+  it("keeps the current template a request names", () => {
+    expect(finderTemplate(create({ finderTemplate: "current" }))).toBe("current");
+  });
+
+  it("is current for a saved request without the field", () => {
+    expect(finderTemplate({})).toBe("current");
   });
 
   it("keeps the checklist template a request names", () => {

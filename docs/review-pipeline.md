@@ -35,7 +35,7 @@ The following table compares the depths. The `thorough` column describes the
 
 | Setting | `standard` (default) | `thorough` |
 |---|---|---|
-| Reviewer asks for | Findings that the [severity table](#severity) ranks P1 or P2 | Every flaw with a failure case, under the `checklist` [finder template](#finder-templates) |
+| Reviewer asks for | Every flaw with a failure case, under the `checklist` [finder template](#finder-templates) | The same as `standard` |
 | Reviewer passes | One per group, with no follow-up or continuation | Two on major groups, with ledger follow-ups; continuations while the last pass added a finding above `nit`, after a first-pass product bug, at most 3; one focused pass on a group of only tests, config, or docs |
 | Group size limit | 1500 changed lines, with groups joined by feature | The same as `standard` |
 | Disprover | One call per batch | One call per P1 or P2 cluster |
@@ -109,10 +109,14 @@ prompt files, and the coverage statement and token history read only the
 ### Finder templates
 
 A run's finder template sets the prompt that file group and flow reviewers
-get. You pick it when a run starts. The default at the `standard` depth is
-`current`, the prompt that [Reviewers at the standard depth](#reviewers-at-the-standard-depth)
-describes. The default at `thorough` is `checklist`, which beat `current` in
-an A/B run on the benchmark case. The `checklist` template has the following
+get. You pick it when a run starts. The default at both depths is
+`checklist`. It beat `current` in an A/B run on the benchmark case at
+`thorough`. At `standard`, the `current` prompt that
+[Reviewers at the standard depth](#reviewers-at-the-standard-depth)
+describes asks for P1 and P2 findings only. Under that cutoff, reviewers
+marked every hunk sound and missed both P2 bugs of a benchmark case, with
+Sonnet and with Opus; the `checklist` template found them. Pass
+`--finder-template current` to get the older prompt. The `checklist` template has the following
 parts:
 
 - **A checklist of 12 review areas.** Each area names the kind of code it
