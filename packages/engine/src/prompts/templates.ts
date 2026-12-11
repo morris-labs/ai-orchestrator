@@ -976,6 +976,13 @@ export interface SweepPromptInput {
   standard?: boolean;
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
+  /**
+   * The folder whose part of the change this call searches, when the sweep
+   * splits a diff too large for one prompt. Absent: the whole change.
+   */
+  area?: string;
+  /** Other reports of a pattern's flaw, by pattern id: known instances not to report again. */
+  known?: ReadonlyMap<string, readonly Finding[]>;
 }
 
 /**
@@ -994,16 +1001,25 @@ function changedFileList(files: readonly string[]): string {
 
 /** The pattern sweep: other instances of each confirmed pattern across the whole diff. */
 export function sweepPrompt(input: SweepPromptInput): string {
+  const where = (f: Pick<Finding, "file" | "lines">) =>
+    `${f.file ?? "no file"}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}`;
   const patterns = input.patterns
-    .map(
-      (f) =>
-        `- ${f.id} ${f.title} (${f.file ?? "no file"}${f.lines ? `:${f.lines[0]}-${f.lines[1]}` : ""}): ${f.failureCase}`,
-    )
+    .map((f) => {
+      const also = input.known?.get(f.id) ?? [];
+      const known = also.length > 0 ? ` Also reported at: ${also.map(where).join(", ")}.` : "";
+      return `- ${f.id} ${f.title} (${where(f)}): ${f.failureCase}${known}`;
+    })
     .join("\n");
+  const scope = input.area
+    ? `the part of the change from ${input.range.baseSha} to ${input.range.tipSha} under \`${input.area}/\` in ${input.range.repoPath}`
+    : `the whole change from ${input.range.baseSha} to ${input.range.tipSha} in ${input.range.repoPath}`;
   return join([
     input.range.wholeProject
       ? `Each confirmed finding below is a pattern. Search the project at ${input.range.tipSha} in ${input.range.repoPath} for other instances of each pattern: the same mistake in another function, file, or call site.`
-      : `Each confirmed finding below is a pattern. Search the whole change from ${input.range.baseSha} to ${input.range.tipSha} in ${input.range.repoPath} for other instances of each pattern: the same mistake in another function, file, or call site.`,
+      : `Each confirmed finding below is a pattern. Search ${scope} for other instances of each pattern: the same mistake in another function, file, or call site.`,
+    input.area
+      ? `The diff holds only the changes under \`${input.area}/\`; other calls search the rest of the change.`
+      : "",
     "You are read-only. Report every other instance you find, with its own location and failure case. Don't report the instances listed here again.",
     READ_ONLY_TOOLS_RULE,
     terseSeverityGuide(["P1", "P2", "P3"]),

@@ -5,9 +5,13 @@ import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
 import { RunController } from "../../src/state/controller.js";
 import {
+  filesInArea,
   mergeInto,
   runSweep,
+  sweepAreas,
+  sweepBatchKey,
   sweepBatches,
+  sweepPatternSet,
   toCandidates,
   type MergeOutput,
 } from "../../src/state/steps.js";
@@ -129,6 +133,117 @@ describe("sweepBatches", () => {
   });
 });
 
+describe("sweepPatternSet", () => {
+  it("searches for a cluster member under its representative, as a known instance", () => {
+    const rep = { id: "F-0001" };
+    const member = { id: "F-0002", duplicateOf: "F-0001" };
+    const orphan = { id: "F-0003", duplicateOf: "F-0009" };
+    const { patterns, known } = sweepPatternSet([rep, member, orphan]);
+    // A member whose representative isn't a pattern stays a pattern itself.
+    expect(patterns.map((f) => f.id)).toEqual(["F-0001", "F-0003"]);
+    expect(known.get("F-0001")).toEqual([member]);
+    expect(known.has("F-0009")).toBe(false);
+  });
+});
+
+describe("sweepAreas", () => {
+  const pattern = (id: string, file: string | null) => ({ id, file });
+  /** An area fits when it lies within one of `fitting`. */
+  const fitsWithin =
+    (...fitting: string[]) =>
+    (area: string) =>
+      Promise.resolve(fitting.some((f) => area === f || area.startsWith(`${f}/`)));
+  const ids = (areas: Map<string, Array<{ id: string }>>) =>
+    Object.fromEntries([...areas].map(([a, list]) => [a, list.map((p) => p.id)]));
+
+  it("gives each pattern the largest folder around its file that fits", async () => {
+    const areas = await sweepAreas(
+      [
+        pattern("F-0001", "pkg/engine/src/build/steps/a.ts"),
+        pattern("F-0002", "pkg/engine/src/build/b.ts"),
+        pattern("F-0003", "pkg/server/src/usage/c.ts"),
+      ],
+      fitsWithin("pkg/engine/src/build", "pkg/server/src"),
+    );
+    expect(ids(areas)).toEqual({
+      "pkg/engine/src/build": ["F-0001", "F-0002"],
+      "pkg/server/src": ["F-0003"],
+    });
+  });
+
+  it("keeps a pattern's own folder when even that doesn't fit, and the root for no file", async () => {
+    const areas = await sweepAreas(
+      [pattern("F-0001", "big/huge/a.ts"), pattern("F-0002", null)],
+      fitsWithin("other"),
+    );
+    expect(ids(areas)).toEqual({ "": ["F-0002"], "big/huge": ["F-0001"] });
+  });
+
+  it("joins an area to an outer area that another pattern chose, when the outer one fits", async () => {
+    const areas = await sweepAreas(
+      [pattern("F-0001", "lib/a.ts"), pattern("F-0002", "lib/deep/b.ts")],
+      (area) => Promise.resolve(area === "lib" || area === "lib/deep"),
+    );
+    expect(ids(areas)).toEqual({ lib: ["F-0001", "F-0002"] });
+  });
+
+  it("keeps an area apart from an outer area that doesn't fit", async () => {
+    // big/huge doesn't fit, but its child does, so the child's calls still read their diff inline.
+    const areas = await sweepAreas(
+      [pattern("F-0001", "big/huge/a.ts"), pattern("F-0002", "big/huge/small/b.ts")],
+      fitsWithin("big/huge/small"),
+    );
+    expect(ids(areas)).toEqual({ "big/huge": ["F-0001"], "big/huge/small": ["F-0002"] });
+  });
+
+  it("asks once per folder", async () => {
+    const asked: string[] = [];
+    await sweepAreas([pattern("F-0001", "a/b/c.ts"), pattern("F-0002", "a/b/d.ts")], (area) => {
+      asked.push(area);
+      return Promise.resolve(area !== "a");
+    });
+    expect(asked.sort()).toEqual(["a", "a/b"]);
+  });
+});
+
+describe("filesInArea and sweepBatchKey", () => {
+  it("lists the files under an area, and every file for the root", () => {
+    const files = ["src/a.ts", "src/lib/b.ts", "srcx/c.ts", "d.ts"];
+    expect(filesInArea(files, "src")).toEqual(["src/a.ts", "src/lib/b.ts"]);
+    expect(filesInArea(files, "")).toEqual(files);
+  });
+
+  it("keys a batch by its area and patterns", () => {
+    const key = sweepBatchKey("src", [{ id: "F-0001" }, { id: "F-0002" }]);
+    expect(key).toMatch(/^sweep-[0-9a-f]{8}$/);
+    expect(sweepBatchKey("src", [{ id: "F-0001" }, { id: "F-0002" }])).toBe(key);
+    expect(sweepBatchKey("lib", [{ id: "F-0001" }, { id: "F-0002" }])).not.toBe(key);
+    expect(sweepBatchKey("src", [{ id: "F-0001" }, { id: "F-0003" }])).not.toBe(key);
+  });
+});
+
+describe("the sweep's patterns and findings", () => {
+  it("searches for a cluster member once, under its representative", async () => {
+    const { ctx, prompts } = await sweepRun(3);
+    const [rep, member] = ctx.findings;
+    member!.duplicateOf = rep!.id;
+    await runSweep(ctx, []);
+    expect(prompts.flatMap(patternIds).sort()).toEqual(["F-0001", "F-0003"]);
+    expect(prompts.join("\n")).toContain("Also reported at: shop/module2.py:11-12.");
+  });
+
+  it("leaves out a nit the sweeper reports", async () => {
+    const { ctx } = await sweepRun(2, () => [
+      instance("Refund total skips the fee", 40),
+      { ...instance("Variable name is unclear", 80), severity: "nit" },
+    ]);
+    const out = (await runSweep(ctx, [])) as MergeOutput;
+    const titles = ctx.findings.filter((f) => f.origin === "sweep").map((f) => f.title);
+    expect(titles).toEqual(["Refund total skips the fee"]);
+    expect(out.created).toHaveLength(1);
+  });
+});
+
 describe("the sweep in batches", () => {
   it("sends 9 patterns in 3 calls of 3, in id order", async () => {
     const { ctx, prompts, sweepKeys } = await sweepRun(9);
@@ -138,7 +253,11 @@ describe("the sweep in batches", () => {
       ["F-0004", "F-0005", "F-0006"],
       ["F-0007", "F-0008", "F-0009"],
     ]);
-    expect(sweepKeys().sort()).toEqual(["sweep-1", "sweep-2", "sweep-3"]);
+    // Each batch's key comes from its patterns, so a resumed stage replays
+    // a saved answer only for the same batch.
+    const keys = sweepKeys();
+    expect(new Set(keys).size).toBe(3);
+    for (const key of keys) expect(key).toMatch(/^sweep-[0-9a-f]{8}$/);
   });
 
   it("sends 4 patterns in one call under the key `sweep`", async () => {

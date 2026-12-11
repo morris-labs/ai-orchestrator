@@ -289,6 +289,7 @@ describe("scoreRun", () => {
       cluster: { calls: 1, weightedTokens: 500 },
     });
     expect(callKind("sweep-12")).toBe("sweep");
+    expect(callKind("sweep-0a1b2c3d")).toBe("sweep");
     expect(callKind("sweep-verify-batch-0123abcd")).toBe("other");
   });
 

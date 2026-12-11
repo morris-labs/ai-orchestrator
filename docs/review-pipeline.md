@@ -600,7 +600,10 @@ that a usage limit moves from another vendor. A resumed run keeps its
 accounts, and a continued session stays in the account folder that holds
 it. Usage samples carry the account's id, such as `claude/work`, and the
 server checks each lease against that account's ceiling, not the ceilings
-of the vendor's other accounts. The run view and the coverage statement
+of the vendor's other accounts. An engine sends each reading as the CLI
+reports it, so the server sees usage climb during a long call, and drops a
+reading that repeats the last one for its window. The server records each
+sample with its own configured ceiling, which the usage chart shows. The run view and the coverage statement
 name the accounts a run asked for.
 
 Before the run starts, the server checks each account it names:
@@ -1178,15 +1181,28 @@ and the `standard` depth change some of them, as the depth table shows.
      see [Intent](#intent).
 1. **Sweep**: turns each product bug at P3 or above that the round
    confirmed into a pattern, and searches the whole diff for other
-   instances. See [Yield rules](#yield-rules). A sweeper given many
-   patterns at once searches for only a few, so the sweep splits the
-   patterns into batches of at most four, most severe first and then by
-   finding ID, with sizes that differ by one at most: 9 patterns make 3
-   batches of 3. Each batch gets its own sweeper call, and the calls run
-   side by side, up to the run's concurrency. One batch's call has the key
-   `sweep`; with more, the keys are `sweep-1`, `sweep-2`, and so on. The
-   findings of every batch merge together, so an instance that two batches
-   report becomes one finding. When a batch's call fails, the other
+   instances. See [Yield rules](#yield-rules). A cluster member that
+   reports the same flaw as its representative isn't a pattern of its
+   own: the sweep searches for the representative once and lists the
+   member's location as an instance it already knows. When the diff is
+   too large for one prompt, the sweep works area by area: each pattern
+   takes the largest folder around its file whose part of the diff fits in
+   the prompt, and an area inside another pattern's area joins it. Each
+   call then reads its area's diff inline instead of paging through the
+   whole diff from a file, which costs far fewer tokens on a large range;
+   an instance in another area is outside that call's search. When even a
+   pattern's own folder doesn't fit, its call reads that folder's diff from
+   a file. A sweeper given many patterns at once searches for only a few,
+   so the sweep splits each area's patterns into batches of at most four,
+   most severe first and then by finding ID, with sizes that differ by one
+   at most: 9 patterns make 3 batches of 3. Each batch gets its own sweeper
+   call, and the calls run side by side, up to the run's concurrency. One
+   batch's call has the key `sweep`; with more, each key is `sweep-`
+   followed by a hash of the batch's area and patterns, so a resumed stage
+   replays a saved answer only for the same batch. The findings of every
+   batch merge together, so an instance that two batches report becomes
+   one finding. The sweep leaves out the nits that sweepers report. When a
+   batch's call fails, the other
    batches' findings stand, and a notice names the patterns that the sweep
    didn't search for. When every call fails, the stage fails, and a resumed
    stage makes the calls again. In a run that triages P3 findings, the
