@@ -6,6 +6,33 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- When a change's diff is too large for one sweep prompt, the pattern
+  sweep works area by area. Each pattern takes the largest folder around
+  its file whose part of the diff fits in the prompt, and its calls read
+  that diff inline instead of paging through the whole diff from a file.
+  Instances in other folders still count: a call greps for them and reads
+  the whole diff only where grep points. In a replay of a 128-commit
+  review, a sweep call used 33% to 46% fewer input tokens and found as many
+  instances.
+- The sweep searches for a cluster member's flaw once, under its
+  representative, and lists the member's location as a known instance.
+- The sweep leaves out the nits that sweepers report, so no disprover or
+  triage call spends tokens on them.
+- Sweep batch call keys are `sweep-` and a hash of the batch's area and
+  patterns, so a resumed stage replays a saved answer only for the same
+  batch.
+- An engine sends usage readings while a call runs instead of when it ends,
+  and drops a reading that repeats the last one for its window.
+
+### Fixed
+
+- Usage samples showed the engine's built-in default ceiling, such as 60%
+  for Claude, instead of the ceiling the server enforces. The server now
+  records each sample with its own configured ceiling, which the usage
+  chart shows.
+
 ## [3.30.0] - 2026-12-10
 
 ### Changed

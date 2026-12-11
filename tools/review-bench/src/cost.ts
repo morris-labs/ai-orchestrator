@@ -70,7 +70,8 @@ export function callKind(key: string): string {
   if (key.startsWith("cluster-")) return "cluster";
   if (key.startsWith("verify-")) return "verify";
   if (key.startsWith("triage-")) return "triage";
-  if (/^sweep(-\d+)?$/.test(key)) return "sweep";
+  // Older engines numbered sweep batches; newer ones key them by a hash.
+  if (/^sweep(-\d+|-[0-9a-f]{8})?$/.test(key)) return "sweep";
   if (key === "requirements") return "requirements";
   return "other";
 }

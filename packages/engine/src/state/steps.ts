@@ -177,6 +177,15 @@ export const SWEEP_PROMPT_TOKEN_LIMIT = 96_000;
  * them into batches of this size at most, one call each.
  */
 export const SWEEP_BATCH_SIZE = 4;
+/**
+ * The most tokens, by `strictTokenCount`, of the diff in one area's sweep
+ * call. The rest of `SWEEP_PROMPT_TOKEN_LIMIT` holds the patterns, the
+ * policy, and the rules. A change whose diff doesn't fit one prompt is swept
+ * area by area: each pattern takes the largest folder around its file whose
+ * diff fits, so a sweeper reads that part inline instead of paging through
+ * the whole diff from a file.
+ */
+export const SWEEP_AREA_DIFF_TOKEN_LIMIT = 64_000;
 /** The order of sweep patterns in their batches: most severe first. */
 const SWEEP_SEVERITY_RANK: Record<Finding["severity"], number> = { P1: 0, P2: 1, P3: 2, nit: 3 };
 
@@ -3111,9 +3120,10 @@ export function chooseSweeper(reviewers: readonly Vendor[]): Vendor {
 /**
  * The pattern sweep: confirmed findings of this round become patterns, and
  * a sweeper call for each batch of at most `SWEEP_BATCH_SIZE` patterns
- * searches the whole change for their other instances. Every batch's
- * findings merge at once. Returns the merge, or `null` when the sweep had
- * no pattern.
+ * searches the change for their other instances. A diff too large for one
+ * prompt is searched area by area (`sweepAreas`), each call with its area's
+ * part of the diff. Every batch's findings merge at once, without nits.
+ * Returns the merge, or `null` when the sweep had no pattern.
  */
 export async function runSweep(
   ctx: RunContext,
@@ -3153,9 +3163,13 @@ export async function runSweep(
     await ctx.store.writeJson(file, { skipped: true, reason });
     return null;
   }
+  // A cluster member reports its representative's flaw, so it is searched
+  // for once, under the representative, and its location is a known instance.
+  const { patterns: searched, known } = sweepPatternSet(patterns);
   const vendor = chooseSweeper(ctx.state.roles.reviewer);
   const reviewRange = await ctx.ensureReviewRange();
   const diffBase = reviewRange.changeBase;
+  const tip = await diffTip(ctx);
   const changedFiles = [...new Set(groups.flatMap((g) => g.files))];
   // The whole project doesn't fit a prompt, so a sweep of it reads the checkout.
   // Otherwise, excluded files stay out of the diff the sweep reads.
@@ -3163,7 +3177,7 @@ export async function runSweep(
     ? ""
     : await ctx.git.diffForPrompt(
         diffBase,
-        await diffTip(ctx),
+        tip,
         hasExclusions(ctx.state.request, ctx.policy) ? changedFiles : [],
       );
   const repoPath = await readOnlyRepo(ctx);
@@ -3172,36 +3186,93 @@ export async function runSweep(
     range: { ...reviewRange.promptRange, repoPath },
     policySection: policyPromptSection(ctx.policy),
     intent: ctx.state.request.intent,
+    known,
   };
-  // One batch keeps the key `sweep`, and more take `sweep-1`, `sweep-2`, and
-  // so on. An engine before the batches sent every pattern in one call under
+  // An engine before the batches sent every pattern in one call under
   // `sweep`, so a stage it started replays that call as its one batch.
-  const batches = (await ctx.savedCall("sweep")) ? [patterns] : sweepBatches(patterns);
-  const keyOf = (i: number) => (batches.length === 1 ? "sweep" : `sweep-${i + 1}`);
-  const diffFile = ctx.store.path(`rounds/${ctx.round}/sweep.diff`);
+  const legacy = await ctx.savedCall("sweep");
+  const wholeFits =
+    reviewRange.wholeProject ||
+    sweepPromptFits(sweepPrompt({ ...promptInput, patterns: searched.slice(0, 1), diff }));
+  // A diff too large for one prompt is swept area by area, each call with
+  // its area's part of the diff inline.
+  const areaDiffs = new Map<string, string>();
+  const areaDiff = async (area: string): Promise<string> => {
+    let text = areaDiffs.get(area);
+    if (text === undefined) {
+      const files = filesInArea(changedFiles, area);
+      text =
+        area === ""
+          ? diff
+          : files.length > 0
+            ? await ctx.git.diffForPrompt(diffBase, tip, files)
+            : "";
+      areaDiffs.set(area, text);
+    }
+    return text;
+  };
+  const areas =
+    legacy || wholeFits
+      ? new Map([["", [...searched]]])
+      : await sweepAreas(
+          searched,
+          async (area) => strictTokenCount(await areaDiff(area)) <= SWEEP_AREA_DIFF_TOKEN_LIMIT,
+        );
+  const planned = [...areas].flatMap(([area, list]) =>
+    (legacy ? [list] : sweepBatches(list)).map((batch) => ({ area, batch })),
+  );
+  // One call keeps the key `sweep`. More take a key from their area and
+  // patterns, so a resumed stage replays a saved answer only for the same
+  // batch, even when the patterns changed.
+  const keyOf = (area: string, batch: readonly Finding[]) =>
+    planned.length === 1 ? "sweep" : sweepBatchKey(area, batch);
   const leftOut: Finding[] = [];
-  const calls = batches.flatMap((batch, i) => {
+  const diffFiles = new Map<string, string>();
+  // Area calls read instances outside their area from the whole diff.
+  const wholeDiffPath = ctx.store.path(`rounds/${ctx.round}/sweep.diff`);
+  const split = !(legacy || wholeFits);
+  if (split) diffFiles.set(wholeDiffPath, diff);
+  const calls: Array<{ key: string; batch: Finding[]; prompt: string; diffFile?: string }> = [];
+  for (const { area, batch } of planned) {
+    const key = keyOf(area, batch);
+    const areaText = area === "" ? diff : await areaDiff(area);
+    const scope = area === "" ? {} : { area, wholeDiffFile: wholeDiffPath };
     // A large diff can push the prompt past a model's context limit, so the
     // sweeper reads it from a file instead. The check measures the whole
     // prompt, since the patterns and the policy take room too.
-    const inlinePrompt = sweepPrompt({ ...promptInput, patterns: batch, diff });
+    const inlinePrompt = sweepPrompt({ ...promptInput, ...scope, patterns: batch, diff: areaText });
     if (sweepPromptFits(inlinePrompt)) {
-      return [{ key: keyOf(i), batch, prompt: inlinePrompt, inline: true }];
+      calls.push({
+        key,
+        batch,
+        prompt: inlinePrompt,
+        ...(split ? { diffFile: wholeDiffPath } : {}),
+      });
+      continue;
     }
     // Without the diff, the patterns and the policy can still fill the
     // window, so the fallback prompt is measured too and cut to fit.
+    const diffPath = ctx.store.path(
+      area === "" ? `rounds/${ctx.round}/sweep.diff` : `rounds/${ctx.round}/${key}.diff`,
+    );
     const fallback = fitSweepFallback({
       ...promptInput,
+      ...scope,
       patterns: batch,
       diff: "",
-      changedFiles,
-      diffFile,
+      changedFiles: area === "" ? changedFiles : filesInArea(changedFiles, area),
+      diffFile: diffPath,
     });
     leftOut.push(...batch.slice(fallback?.patterns ?? 0));
-    if (!fallback) return [];
-    const searched = batch.slice(0, fallback.patterns);
-    return [{ key: keyOf(i), batch: searched, prompt: fallback.prompt, inline: false }];
-  });
+    if (!fallback) continue;
+    diffFiles.set(diffPath, areaText);
+    calls.push({
+      key,
+      batch: batch.slice(0, fallback.patterns),
+      prompt: fallback.prompt,
+      diffFile: diffPath,
+    });
+  }
   if (calls.length === 0) {
     await ctx.store.writeJson(file, {
       skipped: true,
@@ -3209,9 +3280,9 @@ export async function runSweep(
     });
     return null;
   }
-  if (calls.some((c) => !c.inline)) {
-    await mkdir(dirname(diffFile), { recursive: true });
-    await writeFile(diffFile, diff);
+  for (const [path, text] of diffFiles) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
   }
   const sweepTier = callTier(ctx, "sweeper", groups);
   const failed: Finding[] = [];
@@ -3236,7 +3307,7 @@ export async function runSweep(
             prompt: call.prompt,
             repoPath,
             toolPolicy: "read-only",
-            ...(call.inline ? {} : { extraDirs: [dirname(diffFile)] }),
+            ...(call.diffFile ? { extraDirs: [dirname(call.diffFile)] } : {}),
           },
           groupId: null,
           estimateTokens: estimateTokens(call.prompt) + 3000,
@@ -3291,8 +3362,14 @@ export async function runSweep(
     raisedByVendor[out.vendor] = (raisedByVendor[out.vendor] ?? 0) + out.output.findings.length;
   }
   // One merge of every batch's findings, so an instance that two batches
-  // report becomes one finding.
-  const result = await mergeInto(ctx, () => toCandidates(ctx, raw, "sweep", groups), "sweep");
+  // report becomes one finding. A nit is left out: the sweep looks for more
+  // instances of bugs worth fixing, and verifying nits costs more than they save.
+  const result = await mergeInto(
+    ctx,
+    async () =>
+      (await toCandidates(ctx, raw, "sweep", groups)).filter((c) => c.raw.severity !== "nit"),
+    "sweep",
+  );
   const output: MergeOutput = {
     round: ctx.round,
     created: result.created,
@@ -3318,6 +3395,93 @@ export async function runSweep(
 function patternList(patterns: readonly Pick<Finding, "id">[]): string {
   const ids = patterns.map((f) => f.id).join(", ");
   return patterns.length === 1 ? `the pattern ${ids}` : `${patterns.length} patterns: ${ids}`;
+}
+
+/**
+ * The patterns a sweep searches for: every pattern except a cluster member
+ * whose representative is a pattern too. Each such member's location goes
+ * under its representative in `known`, so the sweeper doesn't report it
+ * again.
+ */
+export function sweepPatternSet<T extends Pick<Finding, "id" | "duplicateOf">>(
+  patterns: readonly T[],
+): { patterns: T[]; known: Map<string, T[]> } {
+  const ids = new Set(patterns.map((f) => f.id));
+  const known = new Map<string, T[]>();
+  const kept: T[] = [];
+  for (const f of patterns) {
+    if (f.duplicateOf !== undefined && ids.has(f.duplicateOf)) {
+      known.set(f.duplicateOf, [...(known.get(f.duplicateOf) ?? []), f]);
+    } else {
+      kept.push(f);
+    }
+  }
+  return { patterns: kept, known };
+}
+
+/** The changed files in folder `area`; every changed file when `area` is the root (`""`). */
+export function filesInArea(files: readonly string[], area: string): string[] {
+  return area === "" ? [...files] : files.filter((f) => f.startsWith(`${area}/`));
+}
+
+/** The parent folder of `path`, with `""` for the root. */
+function parentFolder(path: string): string {
+  const parent = dirname(path);
+  return parent === "." || parent === "/" ? "" : parent;
+}
+
+/**
+ * Splits sweep patterns by area: each pattern takes the largest folder
+ * around its file for which `fits` holds, or its file's own folder when even
+ * that doesn't fit. A pattern with no file takes the root (`""`). An area
+ * inside another chosen area that fits joins it, so its patterns search the
+ * wider area; an area inside one that doesn't fit stays apart, so its calls
+ * still read their diff inline. `fits` answers for one folder; the root
+ * never fits, since a sweep that fits whole doesn't split.
+ */
+export async function sweepAreas<T extends Pick<Finding, "id" | "file">>(
+  patterns: readonly T[],
+  fits: (area: string) => Promise<boolean>,
+): Promise<Map<string, T[]>> {
+  const answers = new Map<string, Promise<boolean>>();
+  const check = (area: string): Promise<boolean> => {
+    if (area === "") return Promise.resolve(false);
+    let answer = answers.get(area);
+    if (!answer) {
+      answer = fits(area);
+      answers.set(area, answer);
+    }
+    return answer;
+  };
+  const chosen = new Map<string, T[]>();
+  const fitting = new Set<string>();
+  for (const f of patterns) {
+    let area = f.file ? parentFolder(f.file) : "";
+    if (area !== "" && (await check(area))) {
+      for (let parent = parentFolder(area); await check(parent); parent = parentFolder(area)) {
+        area = parent;
+      }
+      fitting.add(area);
+    }
+    chosen.set(area, [...(chosen.get(area) ?? []), f]);
+  }
+  // Shallowest first, so a nested area finds the outermost area around it.
+  const order = [...chosen.keys()].sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const merged = new Map<string, T[]>();
+  for (const area of order) {
+    const outer = [...merged.keys()].find((o) => fitting.has(o) && area.startsWith(`${o}/`));
+    const target = outer ?? area;
+    merged.set(target, [...(merged.get(target) ?? []), ...(chosen.get(area) ?? [])]);
+  }
+  return merged;
+}
+
+/** The call key of a sweep batch: its area and pattern ids, hashed. */
+export function sweepBatchKey(area: string, batch: readonly Pick<Finding, "id">[]): string {
+  const digest = createHash("sha256")
+    .update(`${area}\n${batch.map((f) => f.id).join(",")}`)
+    .digest("hex");
+  return `sweep-${digest.slice(0, 8)}`;
 }
 
 /**

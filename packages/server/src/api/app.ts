@@ -54,7 +54,7 @@ import { currentPlatform, serviceManagerOf, type HostPlatform } from "../platfor
 import { installServerService, serverServiceInstalled } from "../service/index.js";
 import { installService, serviceInstalled } from "../systemd/service.js";
 import { DockerExecBackend, type ExecBackend } from "../terminals/exec.js";
-import { UsageService } from "../usage/usage-service.js";
+import { UsageService, withServerCeiling } from "../usage/usage-service.js";
 import { UsageStore } from "../usage/usage-store.js";
 import { UsageWatcher } from "../usage/watcher.js";
 import { PmDelivery } from "../events/pm-delivery.js";
@@ -361,7 +361,7 @@ export async function startApp(options: AppOptions): Promise<App> {
     engines: withDevEngines(core.engines, devEngines),
     db: core.db,
     expectedVersion: options.expectedEngineVersion,
-    relay: (event) => hub.relay(event),
+    relay: (event) => hub.relay(withServerCeiling(event, settings())),
     decideLease: (engineKey, projectId, request) => scheduler.decide(engineKey, projectId, request),
     onRuns: (list) => list.forEach((run) => runMirror.upsert(run)),
     onFindings: (runId, findings) => runMirror.replaceFindings(runId, findings),

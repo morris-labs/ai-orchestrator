@@ -194,7 +194,12 @@ export class BridgedAdapter implements VendorAdapter {
       );
     }
     const seen: UsageSample[] = [];
-    const cli = { ...toCliRequest(method, request), onUsage: (s: UsageSample) => seen.push(s) };
+    const onUsage = (sample: UsageSample) => {
+      seen.push(sample);
+      const { ceiling: _ceiling, ...raw } = sample;
+      request.onUsage?.(raw);
+    };
+    const cli = { ...toCliRequest(method, request), onUsage };
     try {
       const result =
         method === "continueReview"

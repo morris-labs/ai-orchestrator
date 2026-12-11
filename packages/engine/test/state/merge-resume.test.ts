@@ -178,7 +178,11 @@ describe("runSweep", () => {
     expect(await runSweep(ctx, [])).toBeNull();
   });
 
-  it("hands a large diff to the sweeper in a file that holds the measured diff", async () => {
+  /**
+   * Runs a read-only review whose feature branch adds a 40,000-line file at
+   * `bigPath`, and records each sweep call's prompt and extra folders.
+   */
+  async function largeDiffRun(bigPath: string) {
     const prompts: string[] = [];
     const extraDirs: (string[] | undefined)[] = [];
     const repo = buildSampleRepo();
@@ -194,7 +198,7 @@ describe("runSweep", () => {
     commit("upstream.txt", "upstream only\n");
     git("switch", "-q", "feature");
     const big = Array.from({ length: 40_000 }, (_, i) => `line ${i} of a large change`).join("\n");
-    commit("big.txt", `${big}\n`);
+    commit(bigPath, `${big}\n`);
     const tip = git("rev-parse", "HEAD");
     const scenario = new Scenario();
     const adapters = scenario.adapters();
@@ -213,14 +217,46 @@ describe("runSweep", () => {
     });
     await run.start();
     expect(await run.settled()).toMatchObject({ status: "finished" });
+    return { prompts, extraDirs, run, repo, branchPoint, tip };
+  }
+
+  it("sweeps a diff too large for one prompt by area, with the area's diff inline", async () => {
+    const { prompts, extraDirs, run, branchPoint, tip, repo } = await largeDiffRun("big.txt");
+    expect(prompts.length).toBeGreaterThan(0);
+    const whole = join(run.runDir, "rounds/1/sweep.diff");
+    for (const [i, prompt] of prompts.entries()) {
+      // Every pattern is in shop/, whose part of the diff fits a prompt.
+      expect(prompt).toContain("under `shop/`");
+      expect(prompt).toContain("```diff");
+      expect(prompt).not.toContain("line 0 of a large change");
+      // Instances outside the area still count: the call may read the whole diff.
+      expect(prompt).toContain("Grep the checkout");
+      expect(prompt).toContain(whole);
+      expect(extraDirs[i]).toEqual([dirname(whole)]);
+    }
+    expect(readFileSync(whole, "utf8")).toBe(
+      await new Git(new ExecaRunner(), repo).diffForPrompt(branchPoint, tip),
+    );
+  });
+
+  it("hands an area's diff to the sweeper in a file when even the area doesn't fit", async () => {
+    const { prompts, extraDirs, run, repo, branchPoint, tip } = await largeDiffRun("shop/big.txt");
     const prompt = prompts[0]!;
-    const path = join(run.runDir, "rounds/1/sweep.diff");
+    // One call's file is `sweep.diff`; with several, each batch's key names it.
+    const name = /Read it from the file `[^`]*rounds\/1\/(sweep(?:-[0-9a-f]{8})?\.diff)`/.exec(
+      prompt,
+    )?.[1];
+    expect(name).toBeDefined();
+    const path = join(run.runDir, "rounds/1", name!);
     expect(prompt).toContain(path);
+    expect(prompt).toContain("under `shop/`");
     expect(prompt).not.toContain("git -C");
     // The run store is outside the checkout, so the sweeper must be allowed to read it.
     expect(extraDirs[0]).toEqual([dirname(path)]);
     const written = readFileSync(path, "utf8");
-    expect(written).toBe(await new Git(new ExecaRunner(), repo).diffForPrompt(branchPoint, tip));
+    expect(written).toContain("line 0 of a large change");
     expect(written).not.toContain("upstream only");
+    const whole = await new Git(new ExecaRunner(), repo).diffForPrompt(branchPoint, tip);
+    expect(whole).toContain(written.split("\n")[0]);
   });
 });

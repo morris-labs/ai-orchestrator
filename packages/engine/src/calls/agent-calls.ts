@@ -133,6 +133,18 @@ function tokensOfError(error: unknown): LeaseActual["tokens"] {
  * instance per caller: it holds the caller's abort signal, pause gate, and
  * calls in progress.
  */
+/** A usage reading's identity: where it was taken and what it read. */
+function usageSignature(sample: RawUsageSample): string {
+  return JSON.stringify([
+    sample.vendor,
+    sample.account,
+    sample.window,
+    sample.utilization,
+    sample.spendUsd,
+    sample.resetAt,
+  ]);
+}
+
 export class AgentCalls {
   readonly clock: Clock;
   private abort = new AbortController();
@@ -154,6 +166,8 @@ export class AgentCalls {
   private reportedHeld = false;
   /** Checks that read-only calls leave their worktree as they found it, one guard per worktree. */
   private readonly treeGuards = new Map<string, TreeGuard>();
+  /** The last usage reading emitted, per `vendor|account|window`, to drop repeats. */
+  private readonly lastUsage = new Map<string, string>();
 
   constructor(
     private readonly host: AgentCallHost,
@@ -830,8 +844,28 @@ export class AgentCalls {
         // The adapter's result when the CLI finished, though a check after it,
         // such as the read-only guard's, can still fail the call.
         let produced: AdapterResult<T> | undefined;
+        // Readings go out as the CLI reports them, one at a time and in order,
+        // so the scheduler sees usage climb during a long call, not after it.
+        // The result repeats those readings, so the end of the call emits only
+        // the ones the CLI didn't report while it ran.
+        let live: Promise<void> = Promise.resolve();
+        const seenLive = new Set<string>();
+        const onUsage = (sample: RawUsageSample) => {
+          seenLive.add(usageSignature(sample));
+          live = live.then(() => this.emitUsage(sample, agentId)).catch(() => undefined);
+        };
+        const unseen = (samples: readonly RawUsageSample[]) =>
+          samples.filter((sample) => !seenLive.has(usageSignature(sample)));
         const invoke = async (): Promise<AdapterResult<T>> => {
-          produced = await this.invoke<T>(adapter, spec, timeoutMs, requestModel, effort, capped);
+          produced = await this.invoke<T>(
+            adapter,
+            spec,
+            timeoutMs,
+            requestModel,
+            effort,
+            capped,
+            onUsage,
+          );
           return produced;
         };
         try {
@@ -856,10 +890,8 @@ export class AgentCalls {
           const samples: RawUsageSample[] = finished
             ? finished.usage
             : usageOfError(error).map(({ ceiling: _ignored, ...sample }) => sample);
-          for (const sample of samples) {
-            const ceiling = (this.deps.ceilings ?? DEFAULT_CEILINGS)[sample.vendor];
-            await host.emit({ type: "usage.sample", ...sample, ceiling, agentId });
-          }
+          await live;
+          for (const sample of unseen(samples)) await this.emitUsage(sample, agentId);
           const outcome = stopped
             ? "cancelled"
             : limit
@@ -962,10 +994,8 @@ export class AgentCalls {
           costEstimate: actual.costEstimate,
         });
         await settleLease(actual);
-        for (const sample of result.usage) {
-          const ceiling = (this.deps.ceilings ?? DEFAULT_CEILINGS)[sample.vendor];
-          await host.emit({ type: "usage.sample", ...sample, ceiling, agentId });
-        }
+        await live;
+        for (const sample of unseen(result.usage)) await this.emitUsage(sample, agentId);
         if (blocked) {
           const message = blockedModelMessage(vendor, result.model);
           const undone = headBefore ? await this.undoCommits(headBefore) : "";
@@ -1099,6 +1129,20 @@ export class AgentCalls {
     }
   }
 
+  /**
+   * Emits a usage reading, unless it repeats the last one emitted for its
+   * vendor, account, and window. A CLI reports the same reading many times in
+   * one call, and concurrent calls report the same window.
+   */
+  private async emitUsage(sample: RawUsageSample, agentId: string): Promise<void> {
+    const key = `${sample.vendor}|${sample.account}|${sample.window}`;
+    const value = usageSignature(sample);
+    if (this.lastUsage.get(key) === value) return;
+    this.lastUsage.set(key, value);
+    const ceiling = (this.deps.ceilings ?? DEFAULT_CEILINGS)[sample.vendor];
+    await this.host.emit({ type: "usage.sample", ...sample, ceiling, agentId });
+  }
+
   private async invoke<T>(
     adapter: VendorAdapter,
     spec: AgentCallSpec,
@@ -1106,6 +1150,7 @@ export class AgentCalls {
     model: string | undefined,
     effort: Effort | undefined,
     capped: CallCap | null = null,
+    onUsage?: (sample: RawUsageSample) => void,
   ): Promise<AdapterResult<T>> {
     const controller = new AbortController();
     let rejectAborted: (error: Error) => void = () => undefined;
@@ -1169,6 +1214,7 @@ export class AgentCalls {
       timeoutMs,
       model,
       signal: controller.signal,
+      ...(onUsage ? { onUsage } : {}),
     };
     if (this.host.cache.prompt) {
       await this.host.cache.prompt(spec.key, request.prompt).catch((error: unknown) => {

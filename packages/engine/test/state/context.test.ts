@@ -477,6 +477,64 @@ describe("usage from failed calls", () => {
   });
 });
 
+describe("usage readings during a call", () => {
+  const reading = (utilization: number) => ({
+    vendor: "codex" as const,
+    account: "codex/work",
+    window: "5h" as const,
+    utilization,
+    spendUsd: null,
+    resetAt: null,
+    sampleSource: "codex_session" as const,
+  });
+
+  it("emits readings as they arrive, once each, and only new ones at the end", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let seenMidCall: number[] = [];
+    const { ctx, events } = await makeRun({ adapters: {} });
+    const adapter = {
+      ...answering("codex"),
+      review: async (r: AdapterRequest) => {
+        r.onUsage?.(reading(0.3));
+        r.onUsage?.(reading(0.3));
+        r.onUsage?.(reading(0.4));
+        await held;
+        return {
+          ...(await answering("codex").review(r)),
+          usage: [reading(0.3), reading(0.3), reading(0.4), reading(0.5)],
+        };
+      },
+    } as unknown as VendorAdapter;
+    ctx.deps.adapters.codex = adapter;
+    const call = ctx.callAgent(review(ctx.state.request.repoPath));
+    await vi.waitFor(() => {
+      seenMidCall = events.ofType("usage.sample").map((e) => e.utilization);
+      expect(seenMidCall).toEqual([0.3, 0.4]);
+    });
+    release();
+    await call;
+    expect(events.ofType("usage.sample").map((e) => e.utilization)).toEqual([0.3, 0.4, 0.5]);
+  });
+
+  it("drops a reading that repeats the last one from another call", async () => {
+    const { ctx, events } = await makeRun({ adapters: {} });
+    const adapter = {
+      ...answering("codex"),
+      review: async (r: AdapterRequest) => ({
+        ...(await answering("codex").review(r)),
+        usage: [reading(0.6)],
+      }),
+    } as unknown as VendorAdapter;
+    ctx.deps.adapters.codex = adapter;
+    await ctx.callAgent({ ...review(ctx.state.request.repoPath), key: "first" });
+    await ctx.callAgent({ ...review(ctx.state.request.repoPath), key: "second" });
+    expect(events.ofType("usage.sample").map((e) => e.utilization)).toEqual([0.6]);
+  });
+});
+
 describe("assigning a role during a round", () => {
   it("moves a call that hasn't started, and collapses queued duplicates", async () => {
     const { ctx } = await makeRun({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeCeilings } from "../../src/scheduler/scheduler.js";
-import { UsageService } from "../../src/usage/usage-service.js";
+import { UsageService, withServerCeiling } from "../../src/usage/usage-service.js";
 import { MIN, T0, iso, setup } from "./helpers.js";
 
 describe("account labels", () => {
@@ -20,6 +20,30 @@ describe("account labels", () => {
       "me@example.com",
     ]);
     expect(t.store.accounts("codex")).toEqual(["codex-default"]);
+  });
+});
+
+describe("the server's ceiling on relayed samples", () => {
+  it("replaces the engine's default ceiling with the configured one", () => {
+    const t = setup();
+    const event = t.sample("claude", {
+      ceiling: { kind: "utilization", window: "5h", max: 0.6 },
+    });
+    const settings = {
+      ceilings: {
+        ...t.settings.value.ceilings,
+        claude: { kind: "utilization", window: "5h", max: 0.95 },
+      },
+    } as const;
+    expect(withServerCeiling(event, settings)).toMatchObject({
+      ceiling: { kind: "utilization", window: "5h", max: 0.95 },
+    });
+  });
+
+  it("passes other events through unchanged", () => {
+    const t = setup();
+    const event = { ...t.sample("claude"), type: "lease.settled" } as never;
+    expect(withServerCeiling(event, t.settings.value)).toBe(event);
   });
 });
 
