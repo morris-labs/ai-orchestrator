@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.0] - 2026-12-11
+
 ### Changed
 
 - When a change's diff is too large for one sweep prompt, the pattern
