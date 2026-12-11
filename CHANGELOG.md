@@ -10,11 +10,12 @@ section's heading must have the form `## [X.Y.Z]`.
 
 - When a change's diff is too large for one sweep prompt, the pattern
   sweep works area by area. Each pattern takes the largest folder around
-  its file whose part of the diff fits in the prompt, so most sweeper calls
-  read a small diff inline instead of paging through the whole diff from a
-  file. On a 128-commit review, 43 of 69 sweep calls would read their area
-  inline, and the largest diff a call pages through drops from 1.3M tokens
-  to 323K. An instance in another area is outside that call's search.
+  its file whose part of the diff fits in the prompt, and its calls read
+  that diff inline instead of paging through the whole diff from a file.
+  Instances in other folders still count: a call greps for them and reads
+  the whole diff only where grep points. In a replay of a 128-commit
+  review, a sweep call used 33% to 46% fewer input tokens and found as many
+  instances.
 - The sweep searches for a cluster member's flaw once, under its
   representative, and lists the member's location as a known instance.
 - The sweep leaves out the nits that sweepers report, so no disprover or

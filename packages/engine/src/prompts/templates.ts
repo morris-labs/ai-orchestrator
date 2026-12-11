@@ -977,10 +977,12 @@ export interface SweepPromptInput {
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
   /**
-   * The folder whose part of the change this call searches, when the sweep
-   * splits a diff too large for one prompt. Absent: the whole change.
+   * The folder whose part of the change this call reads first, when the
+   * sweep splits a diff too large for one prompt. Absent: the whole change.
    */
   area?: string;
+  /** With `area`: the file that holds the whole change's diff, for instances outside the area. */
+  wholeDiffFile?: string;
   /** Other reports of a pattern's flaw, by pattern id: known instances not to report again. */
   known?: ReadonlyMap<string, readonly Finding[]>;
 }
@@ -1010,16 +1012,19 @@ export function sweepPrompt(input: SweepPromptInput): string {
       return `- ${f.id} ${f.title} (${where(f)}): ${f.failureCase}${known}`;
     })
     .join("\n");
-  const scope = input.area
-    ? `the part of the change from ${input.range.baseSha} to ${input.range.tipSha} under \`${input.area}/\` in ${input.range.repoPath}`
-    : `the whole change from ${input.range.baseSha} to ${input.range.tipSha} in ${input.range.repoPath}`;
+  const scope = `the whole change from ${input.range.baseSha} to ${input.range.tipSha} in ${input.range.repoPath}`;
+  // Instances of a pattern often sit in other folders, so an area call still
+  // searches the whole change, reading only what Grep points to.
+  const areaRule = !input.area
+    ? ""
+    : input.wholeDiffFile
+      ? `The diff holds only the changes under \`${input.area}/\`, where the patterns are. The same mistake elsewhere in the change counts too: Grep the checkout for it outside that folder, and read the whole change's diff in \`${input.wholeDiffFile}\` only for the files Grep points to.`
+      : `The diff holds only the changes under \`${input.area}/\`, where the patterns are. The same mistake elsewhere in the change counts too: Grep the checkout for it outside that folder.`;
   return join([
     input.range.wholeProject
       ? `Each confirmed finding below is a pattern. Search the project at ${input.range.tipSha} in ${input.range.repoPath} for other instances of each pattern: the same mistake in another function, file, or call site.`
       : `Each confirmed finding below is a pattern. Search ${scope} for other instances of each pattern: the same mistake in another function, file, or call site.`,
-    input.area
-      ? `The diff holds only the changes under \`${input.area}/\`; other calls search the rest of the change.`
-      : "",
+    areaRule,
     "You are read-only. Report every other instance you find, with its own location and failure case. Don't report the instances listed here again.",
     READ_ONLY_TOOLS_RULE,
     terseSeverityGuide(["P1", "P2", "P3"]),

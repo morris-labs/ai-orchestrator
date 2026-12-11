@@ -1187,12 +1187,14 @@ and the `standard` depth change some of them, as the depth table shows.
    member's location as an instance it already knows. When the diff is
    too large for one prompt, the sweep works area by area: each pattern
    takes the largest folder around its file whose part of the diff fits in
-   the prompt, and an area inside another pattern's area joins it. Each
-   call then reads its area's diff inline instead of paging through the
-   whole diff from a file, which costs far fewer tokens on a large range;
-   an instance in another area is outside that call's search. When even a
-   pattern's own folder doesn't fit, its call reads that folder's diff from
-   a file. A sweeper given many patterns at once searches for only a few,
+   the prompt, and an area inside another pattern's area joins it when that
+   outer area fits too. Each call reads its area's diff inline instead of
+   paging through the whole diff from a file. Instances outside the area
+   still count: the call greps the checkout for them and reads the whole
+   diff, from a file, only for the files that grep points to. On one large
+   review, this cut a sweep call's input tokens by about a third without
+   losing instances in other folders. When even a pattern's own folder
+   doesn't fit, its call reads that folder's diff from a file. A sweeper given many patterns at once searches for only a few,
    so the sweep splits each area's patterns into batches of at most four,
    most severe first and then by finding ID, with sizes that differ by one
    at most: 9 patterns make 3 batches of 3. Each batch gets its own sweeper

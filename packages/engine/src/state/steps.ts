@@ -3228,17 +3228,26 @@ export async function runSweep(
     planned.length === 1 ? "sweep" : sweepBatchKey(area, batch);
   const leftOut: Finding[] = [];
   const diffFiles = new Map<string, string>();
+  // Area calls read instances outside their area from the whole diff.
+  const wholeDiffPath = ctx.store.path(`rounds/${ctx.round}/sweep.diff`);
+  const split = !(legacy || wholeFits);
+  if (split) diffFiles.set(wholeDiffPath, diff);
   const calls: Array<{ key: string; batch: Finding[]; prompt: string; diffFile?: string }> = [];
   for (const { area, batch } of planned) {
     const key = keyOf(area, batch);
     const areaText = area === "" ? diff : await areaDiff(area);
-    const scope = area === "" ? {} : { area };
+    const scope = area === "" ? {} : { area, wholeDiffFile: wholeDiffPath };
     // A large diff can push the prompt past a model's context limit, so the
     // sweeper reads it from a file instead. The check measures the whole
     // prompt, since the patterns and the policy take room too.
     const inlinePrompt = sweepPrompt({ ...promptInput, ...scope, patterns: batch, diff: areaText });
     if (sweepPromptFits(inlinePrompt)) {
-      calls.push({ key, batch, prompt: inlinePrompt });
+      calls.push({
+        key,
+        batch,
+        prompt: inlinePrompt,
+        ...(split ? { diffFile: wholeDiffPath } : {}),
+      });
       continue;
     }
     // Without the diff, the patterns and the policy can still fill the
