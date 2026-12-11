@@ -109,6 +109,12 @@ export interface AdapterRequest {
   /** Aborted when the run is cancelled. The adapter must stop the CLI. */
   signal?: AbortSignal;
   /**
+   * Called for each usage reading as it arrives, before the call ends, so the
+   * server sees usage climb while long calls run. The result's `usage` still
+   * holds every reading.
+   */
+  onUsage?: (sample: RawUsageSample) => void;
+  /**
    * The answer's shape, for a caller whose answer isn't the method's own,
    * such as a build role's report. Absent, the method's schema applies.
    */

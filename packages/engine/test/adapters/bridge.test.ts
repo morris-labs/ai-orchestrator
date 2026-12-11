@@ -133,6 +133,31 @@ describe("BridgedAdapter", () => {
     expect(mock.calls[1]?.request.sessionId).toBe("thread-1");
   });
 
+  it("passes each usage reading on as it arrives, without the CLI's ceiling", async () => {
+    const reading = {
+      vendor: "codex" as const,
+      account: "codex/work",
+      window: "5h" as const,
+      utilization: 0.4,
+      spendUsd: null,
+      ceiling: { kind: "utilization" as const, window: "5h" as const, max: 0.7 },
+      resetAt: null,
+      sampleSource: "codex_session" as const,
+    };
+    const mock = new MockAdapter({
+      vendor: "codex",
+      responses: [{ method: "review", output: { findings: [] }, usage: [reading] }],
+    });
+    const seen: unknown[] = [];
+    const out = await new BridgedAdapter(mock).review({
+      ...base,
+      onUsage: (s) => seen.push(s),
+    });
+    const { ceiling: _ceiling, ...raw } = reading;
+    expect(seen).toEqual([raw]);
+    expect(out.usage).toEqual([raw]);
+  });
+
   it("retries only retryable adapter errors and reads limits from the CLI adapter", () => {
     const bridged = new BridgedAdapter(new MockAdapter({ vendor: "claude", responses: [] }));
     expect(bridged.isRetryable(new AdapterError("claude", "output", "bad json"))).toBe(true);

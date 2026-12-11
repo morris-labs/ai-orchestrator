@@ -70,6 +70,21 @@ export function accountLabel(
   return settings.accountDefaults[vendor] ?? label;
 }
 
+/**
+ * An engine event with the server's ceiling in place of the engine's own. An
+ * engine stamps each `usage.sample` with its built-in default ceiling, since
+ * it doesn't know the server's settings; the stored sample, the usage chart,
+ * and the alerts must show the ceiling that the scheduler enforces. Every
+ * other event passes through unchanged.
+ */
+export function withServerCeiling(
+  event: AioEvent,
+  settings: Pick<GlobalSettings, "ceilings">,
+): AioEvent {
+  if (event.type !== "usage.sample") return event;
+  return { ...event, ceiling: settings.ceilings[event.vendor] };
+}
+
 export interface OverState {
   over: boolean;
   resetAt: string | null;
