@@ -750,6 +750,26 @@ describe("post-push loop", () => {
     expect(await run.settled()).toMatchObject({ stopReason: "pr_clean" });
     expect(gh.created.map((c) => c.title)).toEqual(["Review fixes for feature"]);
   });
+
+  it("redacts secrets in the pull request's title and body", async () => {
+    const repo = buildSampleRepo();
+    const gh = new FakeGitHub(join(dirname(repo), "origin.git"));
+    gh.checks = [];
+    const run = await RunController.create(
+      { runId: nextRunId(), projectId: "sample", repoPath: repo, depth: "thorough" },
+      { projectRoot: repo },
+      deps(new Scenario(), gh),
+    );
+    await run.start();
+    expect((await run.settled()).stopReason).toBe("clean");
+    // Synthetic, and built at run time so that no secret scanner flags it.
+    const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
+    await run.push({ title: `Rotate ${token}`, body: `The old value was ${token}.` });
+    expect(await run.settled()).toMatchObject({ stopReason: "pr_clean" });
+    expect(gh.created.map((c) => [c.title, c.body])).toEqual([
+      ["Rotate [redacted GitHub token]", "The old value was [redacted GitHub token]."],
+    ]);
+  });
 });
 
 describe("post-push pull request choice", () => {
