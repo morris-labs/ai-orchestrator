@@ -25,17 +25,22 @@ const { O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY } = constant
 
 /**
  * Creates `path` with `content` and exactly `mode`. Fails with `EEXIST` when
- * anything, a link included, already has the name.
+ * anything, a link included, already has the name. When a later step fails,
+ * such as a write on a full disk, it removes the file it created, so no
+ * part of `content`, which can be a sign-in, stays behind.
  */
 export function writeNewFile(path: string, content: string | Buffer, mode: number): void {
   const fd = openSync(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+  let written = false;
   try {
     fchmodSync(fd, mode);
     const data = typeof content === "string" ? Buffer.from(content) : content;
     let off = 0;
     while (off < data.length) off += writeSync(fd, data, off, data.length - off);
+    written = true;
   } finally {
     closeSync(fd);
+    if (!written) rmSync(path, { force: true });
   }
 }
 
