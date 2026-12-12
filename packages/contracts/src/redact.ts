@@ -11,7 +11,10 @@ interface SecretPattern {
   replace: string | ((match: string, ...groups: string[]) => string);
 }
 
-/** A line break in text, or one written as the escape `\n` or `\r`, as in JSON or a log. */
+/** A line break, or one written as the escape `\n` or `\r`, as in JSON or a log. */
+const LINE_BREAK = String.raw`(?:[\r\n]|\\[nr])`;
+
+/** White space, or an escaped line break. */
 const BREAK = String.raw`(?:\s|\\[nr])`;
 
 /** Shortest quoted value that the assignment rule treats as a secret. */
@@ -22,8 +25,10 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
     // A PEM or PGP private key: the whole block, or, when the text cuts it
     // off before its END line, the header lines (such as `Proc-Type` and
     // `DEK-Info` in an encrypted key) and the base64 lines that follow.
+    // Each header line starts after a line break and each base64 run after
+    // a break, so no stretch of text can match more than one way.
     pattern: new RegExp(
-      String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|(?:${BREAK}+[A-Za-z][A-Za-z-]*:[^\r\n\\]*)*(?:${BREAK}*[A-Za-z0-9+/=]{16,})+)`,
+      String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|(?:${LINE_BREAK}+[A-Za-z][A-Za-z-]*:[^\r\n\\]*)*${BREAK}*[A-Za-z0-9+/=]{16,}(?:${BREAK}+[A-Za-z0-9+/=]{16,})*)`,
       "g",
     ),
     replace: "[redacted private key]",
@@ -54,9 +59,11 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
     // it is a secret, such as `DB_PASSWORD = "VALUE"`, `api_key: 'VALUE'`,
     // `token := "VALUE"`, `"secret" => "VALUE"`, `password: str = "VALUE"`,
     // or `\"password\": \"VALUE\"` in escaped JSON. The value can hold
-    // spaces, the other quote, and escaped characters.
+    // spaces, the other quote, and escaped characters. A value that the
+    // escapes would leave unclosed, such as `"C:\keys\"`, ends at the first
+    // closing quote instead.
     pattern:
-      /(\b[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\\?["']?\s*(?::=|=>|:\s*[A-Za-z_][\w.<>[\]|]*\s*=|[:=])\s*)(\\?)(["'])((?:(?!\2\3)(?:\\.|[^\\\r\n]))+)\2\3/gi,
+      /(\b[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\\?["']?\s*(?::=|=>|:\s*[A-Za-z_][\w.<>[\]|]*\s*=|[:=])\s*)(\\?)(["'])((?:(?!\2\3)(?:\\.|[^\\\r\n]))+|(?:(?!\2\3)[^\r\n])+)\2\3/gi,
     replace: (match: string, before: string, escape: string, quote: string, value: string) =>
       value.length < MIN_QUOTED_SECRET
         ? match

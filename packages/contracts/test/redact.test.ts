@@ -96,6 +96,7 @@ describe("redactSecretText", () => {
     ["a space", 'password = "correct horse battery"', 'password = "[redacted]"'],
     ["the other quote", `secret: "it's-a-secret-value"`, 'secret: "[redacted]"'],
     ["an escaped quote", 'token = "abc\\"defghij"', 'token = "[redacted]"'],
+    ["a trailing backslash", 'password = "C:\\keys\\"', 'password = "[redacted]"'],
   ])("drops an assigned value that holds %s", (_name, text, expected) => {
     expect(redactSecretText(text)).toBe(expected);
   });
@@ -111,6 +112,18 @@ describe("redactSecretText", () => {
     ],
   ])("drops a value assigned with %s", (_name, text, expected) => {
     expect(redactSecretText(text)).toBe(expected);
+  });
+
+  it.each([
+    ["header-like text", `-----BEGIN PRIVATE KEY-----\n${"a: ".repeat(5000)}!`],
+    ["short base64 runs", `-----BEGIN PRIVATE KEY-----\n${"AAAAAAAAAAAAAAA ".repeat(5000)}!`],
+    ["long base64 runs", `-----BEGIN PRIVATE KEY-----\n${"A".repeat(20000)}!`],
+    ["an unclosed assignment", `password = "${"\\a".repeat(5000)}`],
+    ["a URL with many colons", `redis://:${":@".repeat(5000)}`],
+  ])("finishes quickly on %s", (_name, text) => {
+    const start = performance.now();
+    redactSecretText(text);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 
   it("leaves ordinary review text alone", () => {
