@@ -66,24 +66,30 @@ const KEY_WORD = /[^\s\\]+/y;
 /** A real line break, or one written as the escape `\n` or `\r`. */
 const LINE_BREAK = /[\r\n]|\\[nr]/;
 const HEADER_NAME = /^[A-Za-z][A-Za-z-]*:/;
-const BASE64_RUN = /^[A-Za-z0-9+/=]{16,}$/;
-/** Real keys have a few short headers, such as `Proc-Type`, `DEK-Info`, and `Version`. */
+/** A base64 run at the start of a word, which can end in a quote or other punctuation. */
+const BASE64_RUN = /^[A-Za-z0-9+/=]{16,}/;
+/** Real keys have a few headers, such as `Proc-Type`, `DEK-Info`, and `Version`. */
 const MAX_KEY_HEADERS = 8;
-const MAX_HEADER_WORDS = 8;
+/** The longest header, name and value, that the scan reads before it gives up. */
+const MAX_HEADER_CHARS = 1024;
 
 /**
  * Where a private key that the text cuts off before its END line stops:
  * after the header lines, such as `Proc-Type: 4,ENCRYPTED`, and the base64
  * runs that follow `from`, on separate lines or flattened onto one, with
- * real or escaped line breaks. Returns `null` when no base64 run follows,
- * since the BEGIN line and headers alone hold no secret. Reads each word
- * once, so it takes time in proportion to the key.
+ * real or escaped line breaks. A header's value runs to the end of its line
+ * or to the first base64 run. The key ends at the first word that isn't
+ * base64, or inside a word whose base64 is followed by punctuation, such as
+ * a closing quote. Returns `null` when no base64 run follows, since the
+ * BEGIN line and headers alone hold no secret. The header limits bound the
+ * work for a BEGIN line with no key after it.
  */
 function cutOffKeyEnd(text: string, from: number): number | null {
   let pos = from;
   let end: number | null = null;
   let headers = 0;
-  let headerWords = -1;
+  /** Where the header being read starts, or `-1` outside a header. */
+  let headerStart = -1;
   for (;;) {
     KEY_SEPARATOR.lastIndex = pos;
     const separator = KEY_SEPARATOR.exec(text)?.[0] ?? "";
@@ -91,17 +97,17 @@ function cutOffKeyEnd(text: string, from: number): number | null {
     KEY_WORD.lastIndex = at;
     const word = KEY_WORD.exec(text)?.[0];
     if (word === undefined) break;
-    // A header's value runs to the end of its line, or, when the key is
-    // flattened onto one line, to the next header or the base64.
-    if (LINE_BREAK.test(separator)) headerWords = -1;
-    if (BASE64_RUN.test(word)) {
-      end = at + word.length;
-      headerWords = -1;
+    if (LINE_BREAK.test(separator)) headerStart = -1;
+    const run = BASE64_RUN.exec(word)?.[0];
+    if (run !== undefined) {
+      end = at + run.length;
+      if (run.length < word.length) break;
+      headerStart = -1;
     } else if (end === null && headers < MAX_KEY_HEADERS && HEADER_NAME.test(word)) {
       headers++;
-      headerWords = 0;
-    } else if (headerWords >= 0 && headerWords < MAX_HEADER_WORDS) {
-      headerWords++;
+      headerStart = at;
+    } else if (headerStart >= 0 && at + word.length - headerStart <= MAX_HEADER_CHARS) {
+      // Another word of the header's value.
     } else {
       break;
     }

@@ -122,6 +122,19 @@ describe("redactSecretText", () => {
     expect(redactSecretText(text)).toBe(expected);
   });
 
+  it.each(['"', "`", ",", ".", "}"])("ends a cut-off key at a trailing %s", (mark) => {
+    expect(redactSecretText(`key: "-----BEGIN PRIVATE KEY-----\\n${pemBody}${mark} next`)).toBe(
+      `key: "[redacted private key]${mark} next`,
+    );
+  });
+
+  it("reads a cut-off key's long header value", () => {
+    const header = `Comment: ${"a long note ".repeat(20)}`;
+    expect(redactSecretText(`-----BEGIN PGP PRIVATE KEY BLOCK-----\n${header}\n\n${pemBody}`)).toBe(
+      "[redacted private key]",
+    );
+  });
+
   it("keeps the text after a cut-off key and a BEGIN line with no key", () => {
     expect(redactSecretText(`-----BEGIN PRIVATE KEY-----\n${pemBody} ends here.`)).toBe(
       "[redacted private key] ends here.",

@@ -6,6 +6,31 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Security
+
+- A Claude call that runs as the container user no longer gets every
+  account's `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN_NAME`) in
+  its environment. No child process takes these names. A call as the
+  review user reads only its own account's token, and only when the
+  account's sign-in can't serve the call.
+- The post-push loop redacts secrets in the pull request title and body it
+  opens, which a model can write.
+- The redactor recognizes more forms: URL passwords with no user or with a
+  raw `@` or `/`, PGP private key blocks, cut-off keys with escaped line
+  breaks or encryption headers, on separate lines or flattened onto one,
+  and assigned values that hold spaces, the other quote, escaped quotes, or
+  a trailing backslash, or that follow `:=`, `=>`, or a type annotation.
+- The redactor's private key search takes time in proportion to the text,
+  so a crafted finding can't stall it.
+- A failed write of a review call's `auth.json` file, such as on a full
+  disk, no longer leaves a partial copy of the sign-in in a temporary file.
+
+### Fixed
+
+- The redactor no longer takes a URL port followed by a path that holds an
+  `@`, such as `https://registry.example.com:443/@scope/name`, for a
+  password.
+
 ## [3.31.0] - 2026-12-11
 
 ### Changed
