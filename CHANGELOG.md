@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.1] - 2026-12-12
+
 ### Fixed
 
 - The redactor no longer takes a URL port followed by a path that holds an
