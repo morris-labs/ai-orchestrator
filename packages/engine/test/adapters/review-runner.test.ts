@@ -83,7 +83,7 @@ function fixture(opts: FixtureOptions = {}): Fixture {
           setpriv: "/usr/bin/setpriv",
         },
       },
-      caller: { uid: 1000, user: "prime", home: "/home/prime" },
+      caller: { uid: 1000, user: "dev", home: "/home/dev" },
       graceMs: opts.graceMs ?? 300,
       killAllLog,
       sudoLog,

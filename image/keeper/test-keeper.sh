@@ -178,7 +178,7 @@ check "start-session starts no session in a missing work directory" [ ! -s "$FAK
 # 10. start-session.sh revokes a tmux server-access grant to the review
 # user before it starts a session, and refuses when the grant stays.
 new_case access
-printf 'prime (W)\n' > "$FAKE_ACCESS"
+printf 'dev (W)\n' > "$FAKE_ACCESS"
 "$HERE/start-session.sh" aio-agent-a /tmp "true" 2>/dev/null
 status=$?
 check "start-session starts a session when no grant names the review user" [ "$status" -eq 0 ]
@@ -189,7 +189,7 @@ printf 'aio-review (R)\nprime (W)\n' > "$FAKE_ACCESS"
 status=$?
 check "start-session starts a session after it revokes the review user's grant" [ "$status" -eq 0 ]
 check "start-session revokes the review user's grant" lacks "^aio-review " "$FAKE_ACCESS"
-check "start-session keeps the other grants" grep -qx "prime (W)" "$FAKE_ACCESS"
+check "start-session keeps the other grants" grep -qx "dev (W)" "$FAKE_ACCESS"
 check "start-session reports the revoked grant" grep -q "aio-review" "$CASE/stderr"
 printf 'aio-review (W)\n' > "$FAKE_ACCESS"
 : > "$FAKE_LOG"

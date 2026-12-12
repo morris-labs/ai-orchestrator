@@ -17,7 +17,7 @@ const paths: ReviewPaths = {
     setpriv: "/usr/bin/setpriv",
   },
 };
-const caller = { uid: 1000, user: "prime", home: "/home/prime" };
+const caller = { uid: 1000, user: "dev", home: "/home/dev" };
 
 const BASE = {
   HOME: "/var/lib/aio-review/home",
@@ -26,10 +26,10 @@ const BASE = {
   SHELL: "/bin/bash",
   LANG: "C.UTF-8",
   PATH:
-    "/home/prime/.nvm/current/bin:/home/prime/.sdkman/candidates/gradle/current/bin:" +
+    "/home/dev/.nvm/current/bin:/home/dev/.sdkman/candidates/gradle/current/bin:" +
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-  NVM_DIR: "/home/prime/.nvm",
-  SDKMAN_DIR: "/home/prime/.sdkman",
+  NVM_DIR: "/home/dev/.nvm",
+  SDKMAN_DIR: "/home/dev/.sdkman",
   GIT_CONFIG_GLOBAL: "/etc/aio-review/gitconfig",
   GIT_TERMINAL_PROMPT: "0",
   PLAYWRIGHT_BROWSERS_PATH: "/opt/ms-playwright",
@@ -116,7 +116,7 @@ describe("buildCallEnv", () => {
   it("never lets a request variable replace one the launcher sets", () => {
     // The request checks refuse these names; the builder holds the line too.
     const env = buildCallEnv(
-      request({ env: { HOME: "/home/prime", PATH: "/evil", LD_PRELOAD: "/x.so" } }),
+      request({ env: { HOME: "/home/dev", PATH: "/evil", LD_PRELOAD: "/x.so" } }),
       paths,
       caller,
     );

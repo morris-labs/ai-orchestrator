@@ -6,12 +6,12 @@ import { verifyCaller, type IdentitySources } from "../../src/review-run/identit
 
 const PASSWD = [
   "root:x:0:0:root:/root:/bin/bash",
-  "prime:x:1000:1000::/home/prime:/bin/bash",
+  "dev:x:1000:1000::/home/dev:/bin/bash",
   "guest:x:1001:1001::/home/guest:/bin/bash",
   "aio-review:x:64900:64900:AI Orchestrator review user:/var/lib/aio-review/home:/usr/sbin/nologin",
 ].join("\n");
 
-const GROUP = ["root:x:0:", "prime:x:1000:", "aio-trusted:x:999:prime", "aio-review:x:64900:"].join(
+const GROUP = ["root:x:0:", "dev:x:1000:", "aio-trusted:x:999:dev", "aio-review:x:64900:"].join(
   "\n",
 );
 
@@ -24,7 +24,7 @@ function sources(extra: Partial<IdentitySources> = {}): IdentitySources {
   return {
     uid: 64900,
     euid: 64900,
-    env: { SUDO_UID: "1000", SUDO_USER: "prime" },
+    env: { SUDO_UID: "1000", SUDO_USER: "dev" },
     passwd: PASSWD,
     group: GROUP,
     parentStatus: status(1000, 0),
@@ -34,7 +34,7 @@ function sources(extra: Partial<IdentitySources> = {}): IdentitySources {
 
 describe("verifyCaller", () => {
   it("returns the container user that sudo ran the launcher for", () => {
-    expect(verifyCaller(sources())).toEqual({ uid: 1000, user: "prime", home: "/home/prime" });
+    expect(verifyCaller(sources())).toEqual({ uid: 1000, user: "dev", home: "/home/dev" });
   });
 
   it("refuses to run as any user but the review user", () => {
@@ -44,7 +44,7 @@ describe("verifyCaller", () => {
 
   it("refuses a run without sudo's variables", () => {
     expect(() => verifyCaller(sources({ env: {} }))).toThrow(/sudo/);
-    expect(() => verifyCaller(sources({ env: { SUDO_UID: "1x", SUDO_USER: "prime" } }))).toThrow(
+    expect(() => verifyCaller(sources({ env: { SUDO_UID: "1x", SUDO_USER: "dev" } }))).toThrow(
       /SUDO_UID/,
     );
   });
@@ -53,7 +53,7 @@ describe("verifyCaller", () => {
     expect(() => verifyCaller(sources({ env: { SUDO_UID: "1001", SUDO_USER: "guest" } }))).toThrow(
       /aio-trusted/,
     );
-    expect(() => verifyCaller(sources({ env: { SUDO_UID: "1001", SUDO_USER: "prime" } }))).toThrow(
+    expect(() => verifyCaller(sources({ env: { SUDO_UID: "1001", SUDO_USER: "dev" } }))).toThrow(
       /uid/,
     );
   });

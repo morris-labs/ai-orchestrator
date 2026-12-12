@@ -4,12 +4,12 @@ Run from the repository root:
 
     python3 -m unittest discover -s packaging/test -v
 
-The image runs review agents as a second user, `aio-review`, which `prime`
-reaches through one passwordless sudo rule for one root-owned launcher. These
-tests cover the build script's review uid and gid options, the Dockerfile's
-review layer, the sudo rule, the git configuration, the launcher, and the
-packaging of the files the layer copies. The image build itself runs the
-check script in `image/review/`, which needs root.
+The image runs review agents as a second user, `aio-review`, which the
+container user reaches through one passwordless sudo rule for one root-owned
+launcher. These tests cover the build script's review uid and gid options,
+the Dockerfile's review layer, the sudo rule, the git configuration, the
+launcher, and the packaging of the files the layer copies. The image build
+itself runs the check script in `image/review/`, which needs root.
 """
 
 import os
@@ -214,9 +214,9 @@ class SudoRuleTest(unittest.TestCase):
         self.assertEqual(rule_lines(render_sudoers("USER_NAME")), SUDOERS_LINES)
 
     def test_only_passwordless_rule_targets_the_review_user_and_one_program(self):
-        rules = [line for line in rule_lines(render_sudoers("prime")) if "NOPASSWD" in line]
+        rules = [line for line in rule_lines(render_sudoers("dev")) if "NOPASSWD" in line]
         self.assertEqual(len(rules), 1)
-        target, command = re.fullmatch(r"prime ALL=\(([^)]*)\) NOPASSWD: (.*)", rules[0]).groups()
+        target, command = re.fullmatch(r"dev ALL=\(([^)]*)\) NOPASSWD: (.*)", rules[0]).groups()
         self.assertEqual(target, "aio-review:aio-review")
         self.assertEqual(command, "/usr/local/libexec/aio-review-run")
 
@@ -235,7 +235,7 @@ class SudoRuleTest(unittest.TestCase):
             self.skipTest("visudo is missing")
         with tempfile.TemporaryDirectory() as tmp:
             rule = pathlib.Path(tmp) / "aio-review"
-            rule.write_text(render_sudoers("prime"))
+            rule.write_text(render_sudoers("dev"))
             rule.chmod(0o440)
             result = subprocess.run([visudo, "-cf", str(rule)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

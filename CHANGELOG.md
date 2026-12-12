@@ -287,7 +287,7 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
-- The image build no longer fails its review user check with "prime can't
+- The image build no longer fails its review user check with "USER_NAME can't
   run /usr/bin/su". The check used `/usr/bin/test`, which in Ubuntu 26.04 is
   the uutils version that ignores supplementary groups, and the container
   user reaches the setuid programs only through the `aio-trusted` group. The
