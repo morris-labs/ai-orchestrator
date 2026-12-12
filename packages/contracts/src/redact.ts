@@ -80,8 +80,9 @@ const MAX_HEADER_CHARS = 1024;
  * real or escaped line breaks. A header's value runs to the end of its line
  * or to the first whole base64 word. The key ends at the first word that
  * isn't base64, or inside a word whose base64 is followed by punctuation,
- * such as a closing quote. Returns `null` when no base64 run follows, since the
- * BEGIN line and headers alone hold no secret. The header limits bound the
+ * such as a closing quote. With no other body, a header word that starts
+ * with base64 counts as one. Returns `null` when no base64 run follows,
+ * since the BEGIN line and headers alone hold no secret. The header limits bound the
  * work for a BEGIN line with no key after it.
  */
 function cutOffKeyEnd(text: string, from: number): number | null {
@@ -90,6 +91,8 @@ function cutOffKeyEnd(text: string, from: number): number | null {
   let headers = 0;
   /** Where the header being read starts, or `-1` outside a header. */
   let headerStart = -1;
+  /** The end of the base64 in the last header word that started with some. */
+  let lastInValue: number | null = null;
   for (;;) {
     KEY_SEPARATOR.lastIndex = pos;
     const separator = KEY_SEPARATOR.exec(text)?.[0] ?? "";
@@ -103,6 +106,9 @@ function cutOffKeyEnd(text: string, from: number): number | null {
     // one that ends in punctuation, such as `0123456789ABCDEF0123,`, is
     // part of the value.
     const inValue = headerStart >= 0 && run !== undefined && run.length < word.length;
+    // Such a word can also be a flattened key's only body word, ending in a
+    // quote, so the scan redacts through it when it finds no other body.
+    if (inValue) lastInValue = at + run.length;
     if (run !== undefined && !inValue) {
       end = at + run.length;
       if (run.length < word.length) break;
@@ -117,7 +123,7 @@ function cutOffKeyEnd(text: string, from: number): number | null {
     }
     pos = at + word.length;
   }
-  return end;
+  return end ?? lastInValue;
 }
 
 /**

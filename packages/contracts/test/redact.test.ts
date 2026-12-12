@@ -142,6 +142,14 @@ describe("redactSecretText", () => {
     ).toBe("[redacted private key]");
   });
 
+  it("redacts a flattened key whose only body word ends in a quote", () => {
+    expect(
+      redactSecretText(
+        `"-----BEGIN RSA PRIVATE KEY----- Proc-Type: 4,ENCRYPTED DEK-Info: AES-128-CBC,0123 ${pemBody}" next`,
+      ),
+    ).toBe('"[redacted private key]" next');
+  });
+
   it("keeps the text after a cut-off key and a BEGIN line with no key", () => {
     expect(redactSecretText(`-----BEGIN PRIVATE KEY-----\n${pemBody} ends here.`)).toBe(
       "[redacted private key] ends here.",
