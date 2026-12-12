@@ -78,9 +78,9 @@ const MAX_HEADER_CHARS = 1024;
  * after the header lines, such as `Proc-Type: 4,ENCRYPTED`, and the base64
  * runs that follow `from`, on separate lines or flattened onto one, with
  * real or escaped line breaks. A header's value runs to the end of its line
- * or to the first base64 run. The key ends at the first word that isn't
- * base64, or inside a word whose base64 is followed by punctuation, such as
- * a closing quote. Returns `null` when no base64 run follows, since the
+ * or to the first whole base64 word. The key ends at the first word that
+ * isn't base64, or inside a word whose base64 is followed by punctuation,
+ * such as a closing quote. Returns `null` when no base64 run follows, since the
  * BEGIN line and headers alone hold no secret. The header limits bound the
  * work for a BEGIN line with no key after it.
  */
@@ -99,7 +99,11 @@ function cutOffKeyEnd(text: string, from: number): number | null {
     if (word === undefined) break;
     if (LINE_BREAK.test(separator)) headerStart = -1;
     const run = BASE64_RUN.exec(word)?.[0];
-    if (run !== undefined) {
+    // In a header's value, only a whole base64 word starts the key's body;
+    // one that ends in punctuation, such as `0123456789ABCDEF0123,`, is
+    // part of the value.
+    const inValue = headerStart >= 0 && run !== undefined && run.length < word.length;
+    if (run !== undefined && !inValue) {
       end = at + run.length;
       if (run.length < word.length) break;
       headerStart = -1;

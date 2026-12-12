@@ -135,6 +135,13 @@ describe("redactSecretText", () => {
     );
   });
 
+  it("reads a header word that starts with base64 and ends in punctuation", () => {
+    const header = "Comment: abcdefghijklmnopqrstuvwx, kept with the key";
+    expect(
+      redactSecretText(`-----BEGIN PGP PRIVATE KEY BLOCK----- ${header} ${pemBody} ${pemBody}`),
+    ).toBe("[redacted private key]");
+  });
+
   it("keeps the text after a cut-off key and a BEGIN line with no key", () => {
     expect(redactSecretText(`-----BEGIN PRIVATE KEY-----\n${pemBody} ends here.`)).toBe(
       "[redacted private key] ends here.",
