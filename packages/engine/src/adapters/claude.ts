@@ -28,7 +28,7 @@ import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-
 import { refuseScratchOnVolume } from "./isolation.js";
 import { carriedClaudeSettings } from "./account-settings.js";
 import type { ReviewPaths } from "../review-run/paths.js";
-import { credentialsFor } from "../process/credentials.js";
+import { credentialNamed, credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
 import { isAllowedEnvName, type CallSecrets } from "../review-run/request.js";
 import { runProcess, type ProcessResult } from "./process.js";
@@ -675,13 +675,12 @@ export class ClaudeAdapter extends CliAdapter {
           `The Claude account claude/${account} has no folder in this container.`,
         );
       }
-      const setupToken = credentials[setupTokenName(account)];
       secrets = {
         oauthToken: await this.tokens.accessToken({
           dir,
           account,
           callMs: req.timeoutMs,
-          ...(setupToken ? { setupToken } : {}),
+          setupToken: () => credentialNamed(setupTokenName(account), this.command),
         }),
       };
     }

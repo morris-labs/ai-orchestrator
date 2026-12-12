@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { runProcess } from "../../src/adapters/process.js";
-import { credentialsFor, setCredentialSource } from "../../src/process/credentials.js";
-import { wantsCredential } from "../../src/process/env.js";
+import {
+  credentialNamed,
+  credentialsFor,
+  setCredentialSource,
+} from "../../src/process/credentials.js";
+import { childEnv, isWithheld, wantsCredential } from "../../src/process/env.js";
 import { BrokerClient } from "../../src/secrets/broker-client.js";
 import { startFakeBroker, type FakeBroker } from "../secrets/fake-broker.js";
 
@@ -36,6 +40,73 @@ describe("wantsCredential", () => {
     expect(wantsCredential("GH_TOKEN", "vendor:copilot")).toBe(true);
     expect(wantsCredential("DATABASE_URL", "github")).toBe(false);
     expect(wantsCredential("GH_TOKEN", "untrusted")).toBe(false);
+  });
+
+  it("keeps every account's setup token from every child", () => {
+    expect(wantsCredential("CLAUDE_CODE_OAUTH_TOKEN", "vendor:claude")).toBe(true);
+    expect(wantsCredential("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "vendor:claude")).toBe(false);
+    expect(isWithheld("CLAUDE_CODE_OAUTH_TOKEN_WORK", "vendor:claude")).toBe(true);
+    expect(isWithheld("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "vendor:claude")).toBe(false);
+    const env = childEnv("vendor:claude", {}, { CLAUDE_CODE_OAUTH_TOKEN_WORK: "SYNTHETIC_setup" });
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN_WORK).toBeUndefined();
+  });
+});
+
+describe("credentialNamed", () => {
+  const sources = (values: Record<string, string>, reads: string[][]) => ({
+    names: async () => Object.keys(values),
+    read: async (names: readonly string[]) => {
+      reads.push([...names]);
+      return Object.fromEntries(names.map((n) => [n, values[n] ?? ""]));
+    },
+  });
+
+  it("reads only the one name, and none that the broker doesn't list", async () => {
+    const reads: string[][] = [];
+    setCredentialSource(
+      sources(
+        {
+          CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "SYNTHETIC_personal",
+          CLAUDE_CODE_OAUTH_TOKEN_WORK: "SYNTHETIC_work",
+        },
+        reads,
+      ),
+    );
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBe(
+      "SYNTHETIC_personal",
+    );
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_OTHER", "claude")).toBeUndefined();
+    expect(reads).toEqual([["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"]]);
+  });
+
+  it("leaves setup tokens out of a Claude child's credentials", async () => {
+    const reads: string[][] = [];
+    setCredentialSource(
+      sources(
+        { ANTHROPIC_API_KEY: "SYNTHETIC_key", CLAUDE_CODE_OAUTH_TOKEN_WORK: "SYNTHETIC_work" },
+        reads,
+      ),
+    );
+    expect(await credentialsFor("vendor:claude", "claude")).toEqual({
+      ANTHROPIC_API_KEY: "SYNTHETIC_key",
+    });
+    expect(reads).toEqual([["ANTHROPIC_API_KEY"]]);
+  });
+
+  it("returns nothing without a broker or when the broker fails", async () => {
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBeUndefined();
+    const warnings: string[] = [];
+    setCredentialSource(
+      {
+        names: async () => {
+          throw new Error("socket closed");
+        },
+        read: async () => ({}),
+      },
+      (m) => warnings.push(m),
+    );
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBeUndefined();
+    expect(warnings).toHaveLength(1);
   });
 });
 

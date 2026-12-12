@@ -118,7 +118,7 @@ describe("claudeInputState", () => {
   });
 
   it("refuses a screen without an input box, such as a shell or a session still starting", () => {
-    expect(claudeInputState("prime@box:~/shop$ \n")).toMatchObject({ state: "unknown" });
+    expect(claudeInputState("dev@box:~/shop$ \n")).toMatchObject({ state: "unknown" });
     expect(claudeInputState("")).toMatchObject({ state: "unknown" });
   });
 

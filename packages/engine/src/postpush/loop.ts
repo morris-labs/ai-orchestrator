@@ -202,12 +202,16 @@ async function stagePush(ctx: RunContext, requestReview = true): Promise<PrInfo>
   if (push.exitCode !== 0)
     throw blocked(`git push was rejected; the loop never force-pushes:\n${push.stderr.trim()}`);
   if (!pr) {
+    // A model can write the title and body, as the build's scribe does, so
+    // they get the same guard as the loop's replies.
     pr = await gh.createPr(repo, {
       base: base ?? defaultBranch,
       head: branch,
       // A blank title gets the default, since gh refuses an empty one.
-      title: ctx.eng.push?.title?.trim() || `Review fixes for ${branch}`,
-      body: ctx.eng.push?.body ?? `Opened by AI Orchestrator run ${ctx.state.id}.`,
+      title: redactSecretText(ctx.eng.push?.title?.trim() || `Review fixes for ${branch}`),
+      body: redactSecretText(
+        ctx.eng.push?.body ?? `Opened by AI Orchestrator run ${ctx.state.id}.`,
+      ),
       draft: ctx.eng.push?.draft ?? false,
     });
   }

@@ -46,6 +46,21 @@ export type EnvProfile = `vendor:${Vendor}` | "github" | "untrusted";
 /** Variables the engine owns. No child ever sees them. */
 const ENGINE_PREFIX = /^AIO_/;
 
+/**
+ * The per-account `claude setup-token` tokens that the secrets broker serves
+ * as `CLAUDE_CODE_OAUTH_TOKEN_NAME` (see `src/adapters/claude-token.ts`).
+ * No child takes one: the Claude CLI never reads these names, and each holds
+ * a different account's long-lived sign-in. The engine reads only the
+ * calling account's token, with `credentialNamed()`, and hands it to the
+ * review launcher.
+ */
+const SETUP_TOKEN = /^CLAUDE_CODE_OAUTH_TOKEN_(?!FILE_DESCRIPTOR$)./;
+
+/** True when `name` is an account's `claude setup-token` token in the broker. */
+export function isSetupTokenName(name: string): boolean {
+  return SETUP_TOKEN.test(name);
+}
+
 /** Names that look like a credential of any kind. */
 const SECRET_NAME =
   /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|AUTH|COOKIE|SESSION_?KEY)(_|$)/i;
@@ -103,13 +118,13 @@ export function looksLikeCredential(name: string): boolean {
  * GitHub tokens for `git` and `gh`. Always false for `untrusted`.
  */
 export function wantsCredential(name: string, profile: EnvProfile): boolean {
-  if (ENGINE_PREFIX.test(name)) return false;
+  if (ENGINE_PREFIX.test(name) || SETUP_TOKEN.test(name)) return false;
   return kept(profile).some((re) => re.test(name));
 }
 
 /** True when `name` is a variable the profile must not pass on. */
 export function isWithheld(name: string, profile: EnvProfile): boolean {
-  if (ENGINE_PREFIX.test(name)) return true;
+  if (ENGINE_PREFIX.test(name) || SETUP_TOKEN.test(name)) return true;
   if (kept(profile).some((re) => re.test(name))) return false;
   // The SSH agent's socket isn't a secret, but it lets a process sign in
   // with the agent's keys, so only `git` and `gh` get it, for an SSH remote.

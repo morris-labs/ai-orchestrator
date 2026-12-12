@@ -91,7 +91,7 @@ function layout(graceMs = 300, realPrlimit = false): Layout {
           setpriv: "/usr/bin/setpriv",
         },
       },
-      caller: { uid: 1000, user: "prime", home: "/home/prime" },
+      caller: { uid: 1000, user: "dev", home: "/home/dev" },
       graceMs,
       killAllLog,
     }),
@@ -923,7 +923,7 @@ describe("the production entry point", () => {
 
   it("refuses to run as a user that isn't the review user, whatever its environment says", async () => {
     const child = spawn(process.execPath, [MAIN, "probe"], {
-      env: { ...process.env, SUDO_UID: "1000", SUDO_USER: "prime" },
+      env: { ...process.env, SUDO_UID: "1000", SUDO_USER: "dev" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";

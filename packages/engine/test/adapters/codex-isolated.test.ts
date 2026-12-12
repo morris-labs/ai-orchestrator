@@ -136,7 +136,7 @@ function fixture(opts: { expMs?: number; watch?: string } = {}): Fixture {
     config,
     JSON.stringify({
       paths,
-      caller: { uid: 1000, user: "prime", home: "/home/prime" },
+      caller: { uid: 1000, user: "dev", home: "/home/dev" },
       graceMs: 300,
       killAllLog: join(base, "kill-all.log"),
       sudoLog,

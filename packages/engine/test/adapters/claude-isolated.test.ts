@@ -82,8 +82,8 @@ function setup(
   const log = join(f.base, "claude.log");
   // The review user's program and the container user's CLI are separate fakes.
   writeFileSync(join(f.base, "fake-cli"), fakeClaude(log, "review"), { mode: 0o755 });
-  const prime = join(f.base, "prime-claude");
-  writeFileSync(prime, fakeClaude(log, "prime"), { mode: 0o755 });
+  const dev = join(f.base, "dev-claude");
+  writeFileSync(dev, fakeClaude(log, "dev"), { mode: 0o755 });
   const accountDir = join(f.base, "accounts", "claude", "personal");
   mkdirSync(accountDir, { recursive: true });
   const writeCredentials = (accessToken: string, expiresAt: number) =>
@@ -109,7 +109,7 @@ function setup(
     runs: () => parseLog(log),
     adapter: (o = {}) =>
       new ClaudeAdapter({
-        command: prime,
+        command: dev,
         accountDir,
         reviewIsolation: true,
         reviewRunner: runner,
@@ -215,6 +215,21 @@ describe("Claude calls as the review user", () => {
     expect(s.runs()[0]?.token).toBe(REFRESHED);
   });
 
+  it("doesn't ask the broker for a setup token while the sign-in lasts", async () => {
+    const s = setup();
+    const reads: string[][] = [];
+    setCredentialSource({
+      names: async () => ["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"],
+      read: async (names) => {
+        reads.push([...names]);
+        return { CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001" };
+      },
+    });
+    await s.adapter().review(request(s.f));
+    expect(s.runs()[0]?.token).toBe(ACCESS);
+    expect(reads).toEqual([]);
+  });
+
   it("passes a broker API key instead of the token, with --bare", async () => {
     const s = setup();
     setCredentialSource({
@@ -230,12 +245,22 @@ describe("Claude calls as the review user", () => {
 
   it("uses the account's setup token from the broker when the sign-in has expired", async () => {
     const s = setup({ expiresAt: NOW - 60_000 });
+    const tokens: Record<string, string> = {
+      CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001",
+      CLAUDE_CODE_OAUTH_TOKEN_WORK: "sk-ant-oat01-FAKE-setup-0002",
+    };
+    const reads: string[][] = [];
     setCredentialSource({
-      names: async () => ["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"],
-      read: async () => ({ CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001" }),
+      names: async () => Object.keys(tokens),
+      read: async (names) => {
+        reads.push([...names]);
+        return Object.fromEntries(names.map((n) => [n, tokens[n] ?? ""]));
+      },
     });
     await s.adapter().review(request(s.f));
     expect(s.runs()[0]?.token).toBe("sk-ant-oat01-FAKE-setup-0001");
+    // The engine reads only the calling account's token.
+    expect(reads.flat()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"]);
   });
 });
 
@@ -333,7 +358,7 @@ describe("Which Claude calls run as the review user", () => {
   it("keeps every call as the container user when the option is off", async () => {
     const s = setup();
     await s.adapter({ reviewIsolation: undefined }).review(request(s.f));
-    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev"]);
     expect(s.f.invocations()).toEqual([]);
   });
 
@@ -346,7 +371,7 @@ describe("Which Claude calls run as the review user", () => {
         team: { server: "aio_team", url: "http://127.0.0.1:1/mcp", token: "t", tools: ["x"] },
       }),
     );
-    expect(s.runs().map((r) => r.who)).toEqual(["prime", "prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev", "dev"]);
     expect(s.f.invocations()).toEqual([]);
   });
 
@@ -354,7 +379,7 @@ describe("Which Claude calls run as the review user", () => {
     const s = setup();
     await s.adapter().review(request(s.f, { tools: "confined", hiddenDirs: ["/repo"] }));
     const [run] = s.runs();
-    expect(run?.who).toBe("prime");
+    expect(run?.who).toBe("dev");
     expect(flag(run?.args ?? [], "--permission-mode")).toBe("dontAsk");
   });
 
@@ -363,7 +388,7 @@ describe("Which Claude calls run as the review user", () => {
     await s
       .adapter({ reviewRunner: s.f.runner({ launcher: join(s.f.base, "none") }) })
       .review(request(s.f));
-    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev"]);
   });
 
   it("refuses the call instead of running it as the container user when sudo refuses", async () => {
@@ -393,7 +418,7 @@ describe("Which Claude calls run as the review user", () => {
   it("follows the run's isolation: a container-user run's calls stay the container user", async () => {
     const s = setup();
     await s.adapter().review(request(s.f, { isolation: "container-user" }));
-    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev"]);
     expect(s.f.invocations()).toEqual([]);
   });
 
@@ -428,7 +453,7 @@ describe("Which Claude calls run as the review user", () => {
       .verify(request(s.f, { sessionId: first.sessionId as string, scratchDir }))
       .catch((e: unknown) => e);
     expect((error as AdapterError).message).toContain("review volume");
-    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev"]);
   });
 
   it("reports a launcher refusal of the call as unavailable", async () => {
@@ -458,7 +483,7 @@ describe("Resuming Claude sessions", () => {
     const adapter = s.adapter();
     const first = await adapter.fix(request(s.f, { tools: "write" }));
     await adapter.continueReview({ ...request(s.f), sessionId: first.sessionId as string });
-    expect(s.runs().map((r) => r.who)).toEqual(["prime", "prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev", "dev"]);
   });
 
   it("keeps a review user's session on its account, whatever the request names", async () => {
@@ -512,7 +537,7 @@ describe("Resuming Claude sessions", () => {
       sessionId: "S-own",
       sessionFolder: s.accountDir,
     });
-    expect(s.runs().map((r) => r.who)).toEqual(["prime"]);
+    expect(s.runs().map((r) => r.who)).toEqual(["dev"]);
   });
 });
 
