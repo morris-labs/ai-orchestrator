@@ -174,7 +174,7 @@ class ReviewLayerTest(unittest.TestCase):
         self.assertIn("usermod -p '!' aio-review", self.layer)
         self.assertNotRegex(self.layer, r"usermod [^\n]*-a?G [^\n]*aio-review")
 
-    def test_prime_joins_the_trusted_group(self):
+    def test_container_user_joins_the_trusted_group(self):
         self.assertIn("groupadd -r aio-trusted", self.layer)
         self.assertIn('usermod -aG aio-trusted "${USER_NAME}"', self.layer)
 

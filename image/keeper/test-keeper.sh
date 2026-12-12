@@ -184,7 +184,7 @@ status=$?
 check "start-session starts a session when no grant names the review user" [ "$status" -eq 0 ]
 check "start-session revokes nothing when no grant names the review user" \
   lacks "server-access -d" "$FAKE_LOG"
-printf 'aio-review (R)\nprime (W)\n' > "$FAKE_ACCESS"
+printf 'aio-review (R)\ndev (W)\n' > "$FAKE_ACCESS"
 "$HERE/start-session.sh" aio-agent-b /tmp "true" 2> "$CASE/stderr"
 status=$?
 check "start-session starts a session after it revokes the review user's grant" [ "$status" -eq 0 ]
