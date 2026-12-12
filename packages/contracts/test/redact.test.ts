@@ -88,6 +88,14 @@ describe("redactSecretText", () => {
       "a cut-off encrypted key with header lines",
       `-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n${pemBody}\n${pemBody}`,
     ],
+    [
+      "a cut-off encrypted key flattened onto one line",
+      `-----BEGIN RSA PRIVATE KEY----- Proc-Type: 4,ENCRYPTED DEK-Info: AES-128-CBC,0123456789ABCDEF ${pemBody} ${pemBody}`,
+    ],
+    [
+      "a cut-off PGP key with a header that holds spaces",
+      `-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Example v2 build 7\n\n${pemBody}\n${pemBody}`,
+    ],
   ])("replaces %s", (_name, value) => {
     expect(redactSecretText(`Found ${value}`)).toBe("Found [redacted private key]");
   });
@@ -114,7 +122,17 @@ describe("redactSecretText", () => {
     expect(redactSecretText(text)).toBe(expected);
   });
 
+  it("keeps the text after a cut-off key and a BEGIN line with no key", () => {
+    expect(redactSecretText(`-----BEGIN PRIVATE KEY-----\n${pemBody} ends here.`)).toBe(
+      "[redacted private key] ends here.",
+    );
+    const bare = "The parser looks for -----BEGIN PRIVATE KEY----- and stops.";
+    expect(redactSecretText(bare)).toBe(bare);
+  });
+
   it.each([
+    ["many BEGIN lines", "-----BEGIN PRIVATE KEY----- a: ".repeat(5000)],
+    ["a long run of capitals", `-----BEGIN ${"A ".repeat(10000)}`],
     ["header-like text", `-----BEGIN PRIVATE KEY-----\n${"a: ".repeat(5000)}!`],
     ["short base64 runs", `-----BEGIN PRIVATE KEY-----\n${"AAAAAAAAAAAAAAA ".repeat(5000)}!`],
     ["long base64 runs", `-----BEGIN PRIVATE KEY-----\n${"A".repeat(20000)}!`],

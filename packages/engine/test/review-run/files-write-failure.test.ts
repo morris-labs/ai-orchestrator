@@ -1,6 +1,7 @@
 // The review launcher's file helpers when a write fails part way, as on a
 // full disk: no partial copy of the content stays behind.
 import { readdirSync } from "node:fs";
+import type * as FS from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { replaceFile, writeNewFile } from "../../src/review-run/files.js";
 import { tempDir } from "../tmp.js";
@@ -8,7 +9,7 @@ import { tempDir } from "../tmp.js";
 const failing = vi.hoisted(() => ({ after: -1 }));
 
 vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
+  const fs = await importOriginal<typeof FS>();
   return {
     ...fs,
     // Writes `failing.after` bytes, then fails as a full disk does.

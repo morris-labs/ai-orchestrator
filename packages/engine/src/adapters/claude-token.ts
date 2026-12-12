@@ -182,8 +182,7 @@ export class ClaudeTokenSource {
       const refreshed = lasting(token, needed);
       if (refreshed !== null) return refreshed;
     }
-    const setup =
-      typeof req.setupToken === "function" ? await req.setupToken() : req.setupToken;
+    const setup = typeof req.setupToken === "function" ? await req.setupToken() : req.setupToken;
     if (setup) return setup;
     const left = lasting(token, MIN_LEFT_MS);
     if (left !== null) return left;

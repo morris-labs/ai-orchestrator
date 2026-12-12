@@ -11,28 +11,10 @@ interface SecretPattern {
   replace: string | ((match: string, ...groups: string[]) => string);
 }
 
-/** A line break, or one written as the escape `\n` or `\r`, as in JSON or a log. */
-const LINE_BREAK = String.raw`(?:[\r\n]|\\[nr])`;
-
-/** White space, or an escaped line break. */
-const BREAK = String.raw`(?:\s|\\[nr])`;
-
 /** Shortest quoted value that the assignment rule treats as a secret. */
 const MIN_QUOTED_SECRET = 8;
 
 const SECRET_PATTERNS: readonly SecretPattern[] = [
-  {
-    // A PEM or PGP private key: the whole block, or, when the text cuts it
-    // off before its END line, the header lines (such as `Proc-Type` and
-    // `DEK-Info` in an encrypted key) and the base64 lines that follow.
-    // Each header line starts after a line break and each base64 run after
-    // a break, so no stretch of text can match more than one way.
-    pattern: new RegExp(
-      String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|(?:${LINE_BREAK}+[A-Za-z][A-Za-z-]*:[^\r\n\\]*)*${BREAK}*[A-Za-z0-9+/=]{16,}(?:${BREAK}+[A-Za-z0-9+/=]{16,})*)`,
-      "g",
-    ),
-    replace: "[redacted private key]",
-  },
   {
     pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/g,
     replace: "[redacted GitHub token]",
@@ -71,13 +53,97 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   },
 ];
 
+// A PEM or PGP private key's BEGIN and END lines. Labels such as `RSA`,
+// `ENCRYPTED`, `OPENSSH`, and `PGP ... BLOCK` are short, so the bounds keep
+// a long run of capitals from costing more than one pass.
+const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z ]{0,20}-----/g;
+const KEY_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z ]{0,20}-----/g;
+
+/** White space or escaped line breaks between the words of a cut-off key. */
+const KEY_SEPARATOR = /(?:\s|\\[nr])+/y;
+/** One word of a cut-off key: a header name or value, or a base64 run. */
+const KEY_WORD = /[^\s\\]+/y;
+/** A real line break, or one written as the escape `\n` or `\r`. */
+const LINE_BREAK = /[\r\n]|\\[nr]/;
+const HEADER_NAME = /^[A-Za-z][A-Za-z-]*:/;
+const BASE64_RUN = /^[A-Za-z0-9+/=]{16,}$/;
+/** Real keys have a few short headers, such as `Proc-Type`, `DEK-Info`, and `Version`. */
+const MAX_KEY_HEADERS = 8;
+const MAX_HEADER_WORDS = 8;
+
+/**
+ * Where a private key that the text cuts off before its END line stops:
+ * after the header lines, such as `Proc-Type: 4,ENCRYPTED`, and the base64
+ * runs that follow `from`, on separate lines or flattened onto one, with
+ * real or escaped line breaks. Returns `null` when no base64 run follows,
+ * since the BEGIN line and headers alone hold no secret. Reads each word
+ * once, so it takes time in proportion to the key.
+ */
+function cutOffKeyEnd(text: string, from: number): number | null {
+  let pos = from;
+  let end: number | null = null;
+  let headers = 0;
+  let headerWords = -1;
+  for (;;) {
+    KEY_SEPARATOR.lastIndex = pos;
+    const separator = KEY_SEPARATOR.exec(text)?.[0] ?? "";
+    const at = pos + separator.length;
+    KEY_WORD.lastIndex = at;
+    const word = KEY_WORD.exec(text)?.[0];
+    if (word === undefined) break;
+    // A header's value runs to the end of its line, or, when the key is
+    // flattened onto one line, to the next header or the base64.
+    if (LINE_BREAK.test(separator)) headerWords = -1;
+    if (BASE64_RUN.test(word)) {
+      end = at + word.length;
+      headerWords = -1;
+    } else if (end === null && headers < MAX_KEY_HEADERS && HEADER_NAME.test(word)) {
+      headers++;
+      headerWords = 0;
+    } else if (headerWords >= 0 && headerWords < MAX_HEADER_WORDS) {
+      headerWords++;
+    } else {
+      break;
+    }
+    pos = at + word.length;
+  }
+  return end;
+}
+
+/**
+ * Replaces each private key in `text`: the whole block from BEGIN to END,
+ * or a cut-off key's headers and base64 (see `cutOffKeyEnd`). Finds each
+ * key's END line with one forward search, so many BEGIN lines without one
+ * cost one pass.
+ */
+function redactPrivateKeys(text: string): string {
+  let out = "";
+  let last = 0;
+  /** The first END line at or after the last search, `null` when there is none, or `undefined` before the first search. */
+  let nextEnd: RegExpExecArray | null | undefined;
+  KEY_BEGIN.lastIndex = 0;
+  for (let begin = KEY_BEGIN.exec(text); begin !== null; begin = KEY_BEGIN.exec(text)) {
+    const after = begin.index + begin[0].length;
+    if (nextEnd === undefined || (nextEnd !== null && nextEnd.index < after)) {
+      KEY_END.lastIndex = after;
+      nextEnd = KEY_END.exec(text);
+    }
+    const stop = nextEnd ? nextEnd.index + nextEnd[0].length : cutOffKeyEnd(text, after);
+    if (stop === null) continue;
+    out += `${text.slice(last, begin.index)}[redacted private key]`;
+    last = stop;
+    KEY_BEGIN.lastIndex = stop;
+  }
+  return out + text.slice(last);
+}
+
 /**
  * Replaces each credential in `text` that has a recognizable form with a
  * marker that names its kind, such as `[redacted GitHub token]`. Running it
  * twice gives the same text.
  */
 export function redactSecretText(text: string): string {
-  let out = text;
+  let out = redactPrivateKeys(text);
   for (const { pattern, replace } of SECRET_PATTERNS) {
     out =
       typeof replace === "string"
