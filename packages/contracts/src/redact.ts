@@ -11,10 +11,21 @@ interface SecretPattern {
   replace: string | ((match: string, ...groups: string[]) => string);
 }
 
+/** A line break in text, or one written as the escape `\n` or `\r`, as in JSON or a log. */
+const BREAK = String.raw`(?:\s|\\[nr])`;
+
+/** Shortest quoted value that the assignment rule treats as a secret. */
+const MIN_QUOTED_SECRET = 8;
+
 const SECRET_PATTERNS: readonly SecretPattern[] = [
   {
-    pattern:
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\s*[A-Za-z0-9+/=]{16,})+)/g,
+    // A PEM or PGP private key: the whole block, or, when the text cuts it
+    // off before its END line, the header lines (such as `Proc-Type` and
+    // `DEK-Info` in an encrypted key) and the base64 lines that follow.
+    pattern: new RegExp(
+      String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|(?:${BREAK}+[A-Za-z][A-Za-z-]*:[^\r\n\\]*)*(?:${BREAK}*[A-Za-z0-9+/=]{16,})+)`,
+      "g",
+    ),
     replace: "[redacted private key]",
   },
   {
@@ -31,16 +42,25 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
     replace: "[redacted JSON web token]",
   },
   {
-    // The password of a URL such as `postgres://user:PASSWORD@host`.
-    pattern: /(\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)[^@\s/]+(@)/gi,
-    replace: (_m, before: string, at: string) => `${before}[redacted]${at}`,
+    // The password of a URL such as `postgres://user:PASSWORD@host`, with or
+    // without a user. The password runs to the last `@` before a space, so
+    // one that holds a raw `@` or `/` goes whole. A port followed by a path,
+    // as in `https://host:443/@scope/name`, isn't a password.
+    pattern: /(\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:)(?!\d*[/?#])\S+(@[^\s@]*)/gi,
+    replace: (_m, before: string, after: string) => `${before}[redacted]${after}`,
   },
   {
     // A quoted value of 8 or more characters assigned to a name that says
-    // it is a secret, such as `DB_PASSWORD = "VALUE"` or `api_key: 'VALUE'`.
+    // it is a secret, such as `DB_PASSWORD = "VALUE"`, `api_key: 'VALUE'`,
+    // `token := "VALUE"`, `"secret" => "VALUE"`, `password: str = "VALUE"`,
+    // or `\"password\": \"VALUE\"` in escaped JSON. The value can hold
+    // spaces, the other quote, and escaped characters.
     pattern:
-      /(\b[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*["']?\s*[:=]\s*)(["'])([^"'\s]{8,})\2/gi,
-    replace: (_m, before: string, quote: string) => `${before}${quote}[redacted]${quote}`,
+      /(\b[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\\?["']?\s*(?::=|=>|:\s*[A-Za-z_][\w.<>[\]|]*\s*=|[:=])\s*)(\\?)(["'])((?:(?!\2\3)(?:\\.|[^\\\r\n]))+)\2\3/gi,
+    replace: (match: string, before: string, escape: string, quote: string, value: string) =>
+      value.length < MIN_QUOTED_SECRET
+        ? match
+        : `${before}${escape}${quote}[redacted]${escape}${quote}`,
   },
 ];
 
