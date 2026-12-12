@@ -6,6 +6,12 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The redactor no longer takes a URL port followed by a path that holds an
+  `@`, such as `https://registry.example.com:443/@scope/name`, for a
+  password.
+
 ### Security
 
 - A Claude call that runs as the container user no longer gets every
@@ -24,12 +30,6 @@ section's heading must have the form `## [X.Y.Z]`.
   so a crafted finding can't stall it.
 - A failed write of a review call's `auth.json` file, such as on a full
   disk, no longer leaves a partial copy of the sign-in in a temporary file.
-
-### Fixed
-
-- The redactor no longer takes a URL port followed by a path that holds an
-  `@`, such as `https://registry.example.com:443/@scope/name`, for a
-  password.
 
 ## [3.31.0] - 2026-12-11
 
@@ -312,7 +312,7 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ### Fixed
 
-- The image build no longer fails its review user check with "USER_NAME can't
+- The image build no longer fails its review user check with "prime can't
   run /usr/bin/su". The check used `/usr/bin/test`, which in Ubuntu 26.04 is
   the uutils version that ignores supplementary groups, and the container
   user reaches the setuid programs only through the `aio-trusted` group. The
