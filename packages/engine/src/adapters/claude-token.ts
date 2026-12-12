@@ -120,8 +120,12 @@ export interface AccessTokenRequest {
   account: string;
   /** The call's time limit. */
   callMs: number;
-  /** The account's `claude setup-token` token from the broker, if any. */
-  setupToken?: string;
+  /**
+   * The account's `claude setup-token` token from the broker, if any, or a
+   * function that reads it, so the broker is asked only when the sign-in
+   * can't serve the call.
+   */
+  setupToken?: string | (() => Promise<string | undefined>);
 }
 
 /** Gives each isolated Claude call an access token, refreshing accounts as needed. */
@@ -178,7 +182,9 @@ export class ClaudeTokenSource {
       const refreshed = lasting(token, needed);
       if (refreshed !== null) return refreshed;
     }
-    if (req.setupToken) return req.setupToken;
+    const setup =
+      typeof req.setupToken === "function" ? await req.setupToken() : req.setupToken;
+    if (setup) return setup;
     const left = lasting(token, MIN_LEFT_MS);
     if (left !== null) return left;
     throw new AdapterError(

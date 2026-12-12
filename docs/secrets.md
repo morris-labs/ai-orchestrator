@@ -311,8 +311,10 @@ account folder. As a fallback, for example when a refresh fails, you can
 list a long-lived token from `claude setup-token` for each account as
 `CLAUDE_CODE_OAUTH_TOKEN_NAME`, where `NAME` is the account name in
 capitals with each character other than a letter or a digit as `_`, such
-as `CLAUDE_CODE_OAUTH_TOKEN_PERSONAL` for `claude/personal`. The review
-user holds that token for the length of each call. See
+as `CLAUDE_CODE_OAUTH_TOKEN_PERSONAL` for `claude/personal`. The engine
+reads only the calling account's token, and only when the sign-in can't
+serve the call. The review user holds that token for the length of the
+call. No child process gets any account's setup token in its environment. See
 [Claude calls as the review user](architecture.md#claude-calls-as-the-review-user).
 
 ### What the broker doesn't protect

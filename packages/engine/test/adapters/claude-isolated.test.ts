@@ -215,6 +215,21 @@ describe("Claude calls as the review user", () => {
     expect(s.runs()[0]?.token).toBe(REFRESHED);
   });
 
+  it("doesn't ask the broker for a setup token while the sign-in lasts", async () => {
+    const s = setup();
+    const reads: string[][] = [];
+    setCredentialSource({
+      names: async () => ["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"],
+      read: async (names) => {
+        reads.push([...names]);
+        return { CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001" };
+      },
+    });
+    await s.adapter().review(request(s.f));
+    expect(s.runs()[0]?.token).toBe(ACCESS);
+    expect(reads).toEqual([]);
+  });
+
   it("passes a broker API key instead of the token, with --bare", async () => {
     const s = setup();
     setCredentialSource({
@@ -230,12 +245,22 @@ describe("Claude calls as the review user", () => {
 
   it("uses the account's setup token from the broker when the sign-in has expired", async () => {
     const s = setup({ expiresAt: NOW - 60_000 });
+    const tokens: Record<string, string> = {
+      CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001",
+      CLAUDE_CODE_OAUTH_TOKEN_WORK: "sk-ant-oat01-FAKE-setup-0002",
+    };
+    const reads: string[][] = [];
     setCredentialSource({
-      names: async () => ["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"],
-      read: async () => ({ CLAUDE_CODE_OAUTH_TOKEN_PERSONAL: "sk-ant-oat01-FAKE-setup-0001" }),
+      names: async () => Object.keys(tokens),
+      read: async (names) => {
+        reads.push([...names]);
+        return Object.fromEntries(names.map((n) => [n, tokens[n] ?? ""]));
+      },
     });
     await s.adapter().review(request(s.f));
     expect(s.runs()[0]?.token).toBe("sk-ant-oat01-FAKE-setup-0001");
+    // The engine reads only the calling account's token.
+    expect(reads.flat()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN_PERSONAL"]);
   });
 });
 

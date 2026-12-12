@@ -32,6 +32,17 @@ export function setCredentialSource(
   lastWarning = null;
 }
 
+/** Reports a broker failure once until a read succeeds again. */
+function warnOnce(err: unknown, fields: Record<string, unknown>): void {
+  const message = (err as Error).message;
+  if (message === lastWarning) return;
+  lastWarning = message;
+  warn("The secrets broker didn't give a child its credentials; it starts without them", {
+    ...fields,
+    reason: message,
+  });
+}
+
 /**
  * The credentials the profile's child takes, from the broker. Never rejects:
  * returns `{}` without a broker, for the `untrusted` profile, and when the
@@ -48,14 +59,26 @@ export async function credentialsFor(
     lastWarning = null;
     return values;
   } catch (err) {
-    const message = (err as Error).message;
-    if (message !== lastWarning) {
-      lastWarning = message;
-      warn("The secrets broker didn't give a child its credentials; it starts without them", {
-        profile,
-        reason: message,
-      });
-    }
+    warnOnce(err, { profile });
     return {};
+  }
+}
+
+/**
+ * The value of one credential that no profile takes, such as an account's
+ * `claude setup-token` token, for the engine to use itself. Returns
+ * `undefined` without a broker, when the broker doesn't list `name`, and
+ * when the broker fails, which it reports as `credentialsFor()` does.
+ */
+export async function credentialNamed(name: string, caller: string): Promise<string | undefined> {
+  if (!source) return undefined;
+  try {
+    if (!(await source.names()).includes(name)) return undefined;
+    const value = (await source.read([name], `engine: ${caller}`))[name];
+    lastWarning = null;
+    return value;
+  } catch (err) {
+    warnOnce(err, { name });
+    return undefined;
   }
 }
