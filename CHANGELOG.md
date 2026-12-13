@@ -6,6 +6,15 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A build's pause, resume, cancel, delete, and resolve requests run one at
+  a time. A delete that comes in while a cancelled build resumes no longer
+  removes the worktree under it, and a resolve during a cancel no longer
+  starts a new drive on the cancelled build.
+- A planning request that comes in while a status request looks the build
+  up no longer reports that the build runs already.
+
 ## [3.31.5] - 2026-12-13
 
 ### Fixed

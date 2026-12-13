@@ -104,6 +104,12 @@ export class BuildController {
   private cancelling = false;
   /** The closing record under way after a cancel. */
   private closing: Promise<void> | null = null;
+  /**
+   * The tail of the owner's requests that change the build's status: pause,
+   * resume, cancel, delete, and resolve run one at a time, so a cancel, a
+   * delete, and a resume never act on each other's half-done work.
+   */
+  private ownerChain: Promise<unknown> = Promise.resolve();
 
   /** The steps this build runs, in order: the pipeline's, less the ones its flow skips. */
   private readonly steps: readonly BuildStep[];
@@ -346,7 +352,14 @@ export class BuildController {
    * so a resolution doesn't resume it until the resume.
    */
   async pause(reason: BuildPauseReason = "owner"): Promise<BuildState> {
-    return this.hold(reason);
+    return this.inOwnerOrder(() => this.hold(reason));
+  }
+
+  /** Runs `work` after every earlier owner request that changes the build's status. */
+  private inOwnerOrder<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.ownerChain.then(work, work);
+    this.ownerChain = next.catch(() => undefined);
+    return next;
   }
 
   /** Pauses the build for `reason`, as `pause` describes. */
@@ -370,9 +383,21 @@ export class BuildController {
 
   /**
    * Resumes a paused build, or a cancelled one, and its review run. With
-   * `reason` `box`, resumes only a build that a box stop paused.
+   * `reason` `box`, resumes only a build that a box stop paused. `guard`,
+   * when given, wraps the resume of a cancelled build, such as to check
+   * that its box is free first, in its turn among the owner's requests.
    */
-  async resume(reason: BuildPauseReason = "owner"): Promise<BuildState> {
+  resume(
+    reason: BuildPauseReason = "owner",
+    guard?: (resume: () => Promise<BuildState>) => Promise<BuildState>,
+  ): Promise<BuildState> {
+    return this.inOwnerOrder(() => {
+      const resume = () => this.runResume(reason);
+      return guard && this.state.status === "cancelled" ? guard(resume) : resume();
+    });
+  }
+
+  private async runResume(reason: BuildPauseReason = "owner"): Promise<BuildState> {
     this.requireLive("resume");
     const { status } = this.state;
     if (status === "cancelled" && reason === "owner") return this.resumeCancelled();
@@ -418,7 +443,11 @@ export class BuildController {
    * its review run, and keeps the branch and the worktree. The Scribe then
    * writes the closing record; `closingRecord` names it once it's written.
    */
-  async cancel(): Promise<BuildState> {
+  cancel(): Promise<BuildState> {
+    return this.inOwnerOrder(() => this.runCancel());
+  }
+
+  private async runCancel(): Promise<BuildState> {
     this.requireLive("cancel");
     const { status, step } = this.state;
     if (status === "finished" || status === "cancelled") {
@@ -469,7 +498,11 @@ export class BuildController {
    * its build branch. The build directory, with the plan, the state, and the
    * closing record, stays.
    */
-  async delete(): Promise<BuildState> {
+  delete(): Promise<BuildState> {
+    return this.inOwnerOrder(() => this.runDelete());
+  }
+
+  private async runDelete(): Promise<BuildState> {
     this.requireLive("delete");
     if (!DELETABLE.includes(this.state.status) || this.running) {
       throw new EngineError(
@@ -532,7 +565,11 @@ export class BuildController {
    * task is open, and nobody paused the build. Throws `EngineError` for a
    * request that doesn't fit the escalation.
    */
-  async resolve(request: EscalationResolve): Promise<BuildState> {
+  resolve(request: EscalationResolve): Promise<BuildState> {
+    return this.inOwnerOrder(() => this.runResolve(request));
+  }
+
+  private async runResolve(request: EscalationResolve): Promise<BuildState> {
     if (this.stopping) {
       throw new EngineError("invalid_state", `Build ${this.slug} stops with the engine.`);
     }

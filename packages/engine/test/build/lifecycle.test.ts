@@ -455,6 +455,26 @@ describe("cancel, resume, and delete", () => {
   });
 });
 
+describe("owner requests at the same moment", () => {
+  it("refuses a delete that comes in while a cancelled build's resume runs", async () => {
+    const world = await buildWorld();
+    world.script({ claude: [SLOW_DEVELOPER], codex: [CLOSING] });
+    const started = await startIn(world, "cart-total", "box-a");
+    await agentStarted(world);
+    await world.manager.cancel("cart-total");
+    await world.waitFor("cart-total", (s) => s.closingRecord !== undefined);
+
+    world.script({ claude: [SLOW_DEVELOPER], codex: [CLOSING] });
+    const resume = world.manager.resume("cart-total");
+    const remove = world.manager.delete("cart-total");
+
+    expect((await resume).status).toBe("running");
+    await expect(remove).rejects.toMatchObject({ code: "invalid_state" });
+    expect(existsSync(started.worktree)).toBe(true);
+    await world.manager.cancel("cart-total");
+  });
+});
+
 describe("a build's review run", () => {
   /** A review that takes a while, then finds nothing. */
   const SLOW_REVIEW: MockResponse[] = [

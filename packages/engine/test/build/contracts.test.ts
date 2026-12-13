@@ -429,7 +429,7 @@ describe("a Contracts step that breaks an existing test it can't change", () => 
 
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
-    expect(String(refused.reason)).toMatch(/being resolved already/);
+    expect(String(refused.reason)).toMatch(/resolved already/);
     const state = await world.settle("discount");
     expect(state).toMatchObject({ status: "finished", contracts: { attempts: 2 } });
   });
