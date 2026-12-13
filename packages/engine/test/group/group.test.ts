@@ -55,6 +55,15 @@ describe("classify", () => {
     expect(importsFile(py, "shop/pricing.py")).toBe(true);
     expect(importsFile(py, "shop/reports.py")).toBe(false);
   });
+
+  it("reads a parenthesized Python import over several lines", () => {
+    const py = importedModules(
+      "tests/test_x.py",
+      "from shop import (\n    inventory,  # stock\n    pricing,\n)\n",
+    );
+    expect(importsFile(py, "shop/inventory.py")).toBe(true);
+    expect(importsFile(py, "shop/pricing.py")).toBe(true);
+  });
 });
 
 describe("groupFiles", () => {

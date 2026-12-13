@@ -319,6 +319,13 @@ export const PolicyResultSchema = z.object({
    * put fails with `conflict` when the file changed since it was read.
    */
   revision: z.string().min(1).optional(),
+  /**
+   * The repository of the query, when the file is a repository's policy. A
+   * server before 3.31.10 ignores the query's `repo` and leaves this out, so
+   * a client that asked for a repository's file and gets no `repo` back has
+   * the project's file.
+   */
+  repo: z.string().min(1).optional(),
 });
 
 /** A put of the policy file's text as written, comments included. */

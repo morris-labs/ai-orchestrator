@@ -26,14 +26,16 @@ function sent(body: unknown): unknown {
   return parse((body as { text: string }).text);
 }
 
-function handlers(text?: string) {
+/** The fake server's handlers; `echoRepo: false` acts as a server before 3.31.10. */
+function handlers(text?: string, { echoRepo = true } = {}) {
   return {
     "projects.list": () => ({ projects: [project] }),
-    "projects.policy.get": () => ({
+    "projects.policy.get": (c: { query?: { repo?: string } }) => ({
       path: "/home/user/src/example-app/.aio/policy.yaml",
       exists: true,
       policy: stored,
       ...(text !== undefined ? { text, revision: "sha256:one" } : {}),
+      ...(echoRepo && c.query?.repo ? { repo: c.query.repo } : {}),
     }),
     "projects.policy.put": (c: { body: unknown }) => {
       const t = (c.body as { text: string }).text;
@@ -69,6 +71,18 @@ describe("Policy", () => {
       repo,
       baseRevision: "sha256:one",
     });
+  });
+
+  it("refuses a repository's policy on a server that returns the project's file", async () => {
+    const repo = "/home/user/src/example-app/repos/lib";
+    const { server } = renderWithStore(
+      <Policy projectId={PROJECT} repo={repo} />,
+      handlers("version: 1\n", { echoRepo: false }),
+    );
+    expect(await screen.findByText(/older than 3\.31\.10/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(server.callsTo("projects.policy.put")).toHaveLength(0);
   });
 
   it("loads the policy into the form and saves edits", async () => {

@@ -6,6 +6,42 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Flow detection keeps an `export const` line that calls `.from(`, names a
+  schema-qualified table such as `"public"."users"` by its own name, reads
+  Python's parenthesized imports over several lines, and follows path
+  aliases such as `@/stores/filter` to a changed state module.
+- The run preview shows a lean thorough run's reviewers at the large tier,
+  as the run calls them.
+- A later round's higher report of a confirmed finding no longer undoes the
+  severity that a disprover changed.
+- Answering an intent question no longer restarts the fix stage of a run
+  that stopped after a stage at your request.
+- Under review isolation, the engine can read the disprover's scripts back
+  into the run record (mode 755, not 700).
+- A disproof by design with a checked citation stands when its executed
+  check shows the behavior, which it concedes.
+- Resuming a run that an engine before 3.20 started removes the checkouts
+  that engine left in the shared temporary folder.
+- Moving a project's last box drops other boxes' drive grants for the
+  deleted project, and an Edit Box save that sends back such a grant
+  succeeds and drops it.
+- The broker passes a review run's `dirty_tree` refusal on as `dirty_tree`
+  (409), not as an internal error.
+- The Builds table keeps its header in view as it scrolls.
+- The Boxes app keeps **Resolve** off for "Resume and waive findings" until
+  you name the findings, so an empty field no longer waives every unfixed
+  finding.
+- The Review app refuses to edit a repository's policy on a server that
+  returns the project's file, which a server before 3.31.10 does, so a save
+  can't overwrite the project's policy. The server names the repository in
+  the result.
+- The Review app lists the same folder again when you ask again, such as
+  after a clone into it.
+- `aio review findings` and `aio review status` work for a run whose
+  container is stopped, without the coverage and rounds.
+
 ## [3.31.9] - 2026-12-13
 
 ### Fixed

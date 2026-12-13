@@ -49,11 +49,13 @@ export function importedModules(path: string, content: string): string[] {
   for (const m of content.matchAll(jsRe)) {
     out.add(withoutExtension(posix.normalize(posix.join(dir, m[1] as string))));
   }
-  const pyFrom = /^\s*from\s+(\.*)([\w.]*)\s+import\s+([\w, ]+)/gm;
+  // The names come after `import`, or between parentheses over several lines.
+  const pyFrom = /^\s*from\s+(\.*)([\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w, ]+))/gm;
   for (const m of content.matchAll(pyFrom)) {
     const dots = (m[1] as string).length;
     const mod = (m[2] as string).replace(/\./g, "/");
-    const names = (m[3] as string)
+    const names = (m[3] ?? m[4] ?? "")
+      .replace(/#[^\n]*/g, "")
       .split(",")
       .map((n) => n.trim())
       .filter(Boolean);
@@ -90,7 +92,7 @@ export function importsFile(imports: readonly string[], target: string): boolean
  */
 export class ImportIndex {
   private readonly exact = new Map<string, string[]>();
-  private readonly python = new Map<string, string[]>();
+  private readonly bySuffix = new Map<string, string[]>();
 
   constructor(targets: readonly string[]) {
     const add = (map: Map<string, string[]>, key: string, target: string) => {
@@ -102,8 +104,17 @@ export class ImportIndex {
       const bare = withoutExtension(target);
       add(this.exact, bare, target);
       const parts = bare.split("/");
-      for (let i = 0; i < parts.length; i++) add(this.python, parts.slice(i).join("/"), target);
+      for (let i = 0; i < parts.length; i++) add(this.bySuffix, parts.slice(i).join("/"), target);
     }
+  }
+
+  /**
+   * The targets whose path, without extension, ends with `path`: the path
+   * after an alias such as `@/` in `@/stores/filter`.
+   */
+  endingWith(path: string): string[] {
+    const bare = withoutExtension(path.replace(/^\/+|\/+$/g, ""));
+    return bare === "" ? [] : [...(this.bySuffix.get(bare) ?? [])];
   }
 
   /** The targets that `imports`, from `importedModules`, refer to. */
@@ -113,7 +124,7 @@ export class ImportIndex {
       const found = imp.startsWith("py:")
         ? imp === "py:"
           ? undefined
-          : this.python.get(imp.slice(3))
+          : this.bySuffix.get(imp.slice(3))
         : this.exact.get(imp);
       for (const target of found ?? []) out.add(target);
     }

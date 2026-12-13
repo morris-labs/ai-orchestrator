@@ -1407,7 +1407,9 @@ files don't count. The engine finds the following kinds of state:
 - **Collections**: MongoDB `collection("NAME")` calls.
 - **State modules**: a changed file whose path names state, such as a store,
   slice, context, session, or repository module. A file that imports a
-  setter from it, such as `setFilter` or `reset_mode`, writes it.
+  setter from it, such as `setFilter` or `reset_mode`, writes it. The import
+  can use a relative path, a path alias such as `@/stores/filter` or
+  `~/stores/filter`, or Python's parenthesized form over several lines.
 
 Each entity that two or more changed files write gets one flow. The flow
 holds the entity's writers, the changed file that defines it, such as the
@@ -1671,7 +1673,8 @@ Replace the following:
 question, the answer, and the note become the finding's evidence, and the
 history entry keeps the answer as `intentAnswer`. In a run that fixes, a
 confirmed finding goes to the fixer like any other: a finished pre-push run
-goes back to its fix stage. In the Review app, the Findings screen shows the
+goes back to its fix stage. A run that stopped after a stage at your request
+(`stopped_after_stage`) stays stopped. In the Review app, the Findings screen shows the
 question with **Intended** and **Not intended** buttons and a note field. In
 the server API, send `POST /api/v1/runs/RUN_ID/findings/FINDING_ID/intent-answer`
 with a body of `answer` (`intended` or `not_intended`) and an optional
@@ -1887,7 +1890,9 @@ and its result decides as follows:
 - A disproof whose check runs clean rests on `executed` evidence.
 - A disproof whose check reproduces the flaw, or the confirmation of a
   behavior finding whose check runs clean, contradicts the disprover. The
-  finding stays pending, and the evidence says why.
+  finding stays pending, and the evidence says why. A disproof by design
+  whose citation passes the check is the exception: it concedes that the
+  behavior occurs, so its check reproducing the behavior agrees with it.
 - A check that fails or doesn't run leaves the verdict on reading.
 
 ### Disproofs by design

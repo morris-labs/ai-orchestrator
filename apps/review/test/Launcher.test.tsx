@@ -762,6 +762,31 @@ describe("Launcher folder browsing", () => {
     expect(server.callsTo("runs.create")).toHaveLength(0);
   });
 
+  it("lists the same folder again when asked again, as after a clone into it", async () => {
+    const { server } = renderWithStore(
+      <Launcher prefill={{ project: PROJECT, box: null }} />,
+      folderHandlers(),
+    );
+    await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(ROOT));
+    const folderCalls = () =>
+      server.callsTo("projects.repos.list").filter((c) => c.query.folder !== undefined);
+    fireEvent.change(screen.getByLabelText(/^Folder/), { target: { value: "repos/WideTrial" } });
+    fireEvent.click(screen.getByRole("button", { name: "List repositories" }));
+    await waitFor(() => expect(folderCalls()).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Repositories in repos/WideTrial and their worktrees."),
+      ).toBeVisible(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "List repositories" }));
+    await waitFor(() => expect(folderCalls()).toHaveLength(2));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Repositories in repos/WideTrial and their worktrees."),
+      ).toBeVisible(),
+    );
+  });
+
   it("shows the engine's refusal of a folder outside the project root", async () => {
     renderWithStore(<Launcher prefill={{ project: PROJECT, box: null }} />, {
       ...folderHandlers(),

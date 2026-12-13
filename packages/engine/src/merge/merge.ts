@@ -195,8 +195,14 @@ export function mergeCandidates(
       ) {
         open.alsoReportedBy.push(candidate.reportedBy);
       }
-      // The more severe report decides, and its fields come with its label.
-      if (moreSevere(open.severity, candidate.raw.severity) !== open.severity) {
+      // The more severe report decides, and its fields come with its label,
+      // unless a disprover already changed the finding's severity: a
+      // reviewer's label is unverified and doesn't undo a verified change.
+      const verifiedSeverity = open.history.some((e) => e.severityChange !== undefined);
+      if (
+        !verifiedSeverity &&
+        moreSevere(open.severity, candidate.raw.severity) !== open.severity
+      ) {
         open.severity = candidate.raw.severity;
         if (candidate.raw.severity_fields) open.severityFields = candidate.raw.severity_fields;
         else delete open.severityFields;

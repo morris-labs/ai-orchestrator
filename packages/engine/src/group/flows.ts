@@ -50,7 +50,11 @@ interface Detector {
   files?: RegExp;
 }
 
-const NAME = String.raw`(?<name>[\`"[]?[A-Za-z_][\w.]*)`;
+/**
+ * A table name, bare or quoted, with its schema or database parts:
+ * `users`, `public.users`, `"public"."users"`, `[dbo].[users]`.
+ */
+const NAME = String.raw`(?<name>(?:[\`"[]?[A-Za-z_]\w*[\`"\]]?\.)*[\`"[]?[A-Za-z_]\w*)`;
 const QUOTED = String.raw`['"\`](?<name>[A-Za-z_]\w*)['"\`]`;
 const JS = /\.[cm]?[jt]sx?$/;
 
@@ -202,8 +206,14 @@ const PROSE_WORDS = new Set([
   "your",
 ]);
 
-/** Import lines, whose `from` names a module, not a table. */
-const IMPORT_LINE = /^\s*(?:(?:import|export)\b.*\bfrom\b|from\s+\S+\s+import\b).*$/gm;
+/**
+ * Import and re-export lines, whose `from` names a module, not a table: an
+ * `import` line, an `export *` or `export { ... }` line that names a module,
+ * the `} from "x"` line that ends a multi-line one, and a Python
+ * `from x import y`. An `export const` line is code and stays.
+ */
+const IMPORT_LINE =
+  /^\s*(?:import\b.*|export\s+(?:type\s+)?(?:\*|\{[^}]*\})[^\n]*?\bfrom\s*['"].*|\}\s*from\s*['"].*|from\s+\S+\s+import\b.*)$/gm;
 
 /** The entity's name as it keys the map: a table's last part, in lower case. */
 function entityName(kind: EntityKind, raw: string): string | undefined {
@@ -259,7 +269,15 @@ const MUTATOR =
 
 const JS_NAMED_IMPORT =
   /^\s*import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*(['"][^'"]+['"])/gm;
-const PY_FROM_IMPORT = /^\s*from\s+([.\w]+)\s+import\s+\(?([\w ,]+)\)?/gm;
+/** A Python `from x import a, b`, or the parenthesized form over several lines. */
+const PY_FROM_IMPORT = /^\s*from\s+([.\w]+)\s+import\s+(?:\(([^)]*)\)|([\w ,]+))/gm;
+
+/**
+ * A path alias at the start of an import specifier: `@/`, `~/`, `#/`, `#`,
+ * or `$name/`. An npm scope such as `@scope/pkg` has a name after the `@`,
+ * so it isn't one.
+ */
+const PATH_ALIAS = /^(?:[@~#]\/|#(?=\w)|\$\w+\/)/;
 
 /**
  * The state modules among `sources` that each file imports names from, with
@@ -270,7 +288,9 @@ function moduleImports(sources: readonly FlowSource[]): Map<string, Map<string, 
   const index = new ImportIndex(modules);
   const out = new Map<string, Map<string, string[]>>();
   for (const source of sources) {
-    const statements: Array<[string, string[]]> = [];
+    // Each statement as `importedModules` reads it, its names, and, for a
+    // path alias such as `@/stores/filter`, the path after the alias.
+    const statements: Array<[string, string[], string | undefined]> = [];
     for (const m of source.content.matchAll(JS_NAMED_IMPORT)) {
       const names = (m[1] as string)
         .split(",")
@@ -282,10 +302,17 @@ function moduleImports(sources: readonly FlowSource[]): Map<string, Map<string, 
             .trim(),
         )
         .filter(Boolean);
-      statements.push([`import x from ${m[2]}`, names]);
+      const specifier = (m[2] as string).slice(1, -1);
+      const alias = PATH_ALIAS.exec(specifier);
+      statements.push([
+        `import x from ${m[2]}`,
+        names,
+        alias ? specifier.slice(alias[0].length) : undefined,
+      ]);
     }
     for (const m of source.content.matchAll(PY_FROM_IMPORT)) {
-      const names = (m[2] as string)
+      const names = (m[2] ?? m[3] ?? "")
+        .replace(/#[^\n]*/g, "")
         .split(",")
         .map((n) =>
           n
@@ -294,10 +321,13 @@ function moduleImports(sources: readonly FlowSource[]): Map<string, Map<string, 
             .trim(),
         )
         .filter(Boolean);
-      statements.push([`from ${m[1]} import ${names.join(", ")}`, names]);
+      statements.push([`from ${m[1]} import ${names.join(", ")}`, names, undefined]);
     }
-    for (const [text, names] of statements) {
-      for (const target of index.targetsOf(importedModules(source.path, text))) {
+    for (const [text, names, aliased] of statements) {
+      const targets = aliased
+        ? index.endingWith(aliased)
+        : index.targetsOf(importedModules(source.path, text));
+      for (const target of targets) {
         if (target === source.path) continue;
         let byFile = out.get(target);
         if (!byFile) out.set(target, (byFile = new Map()));

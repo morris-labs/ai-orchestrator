@@ -52,6 +52,7 @@ import type { z } from "zod";
  * - `protocol`: the broker answered with something this client can't read.
  * - `run_not_found`, `conflict`, `engine_mismatch`: the server can't find
  *   or start the box's review run.
+ * - `dirty_tree`: the review run refused a tree with uncommitted changes.
  * - `image_missing`, `stale_mounts`: the server can't create or start a
  *   driven box.
  * - `validation`, `internal`: the broker refused the request or failed.
@@ -65,6 +66,7 @@ export type BrokerClientErrorCode =
   | "protocol"
   | "run_not_found"
   | "conflict"
+  | "dirty_tree"
   | "engine_mismatch"
   | "image_missing"
   | "stale_mounts"
@@ -87,6 +89,7 @@ const BROKER_CODES = new Set<BrokerClientErrorCode>([
   "secrets_unavailable",
   "run_not_found",
   "conflict",
+  "dirty_tree",
   "engine_mismatch",
   "image_missing",
   "stale_mounts",

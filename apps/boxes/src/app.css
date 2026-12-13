@@ -326,10 +326,15 @@
   flex-direction: column;
   min-height: 0;
 }
+/* The table's own wrapper scrolls, so its sticky header row stays in view. */
 .bx-builds-list {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.bx-builds-list > .ab-table-wrap {
+  flex: 1;
 }
 .bx-builds-detail {
   flex: 1;

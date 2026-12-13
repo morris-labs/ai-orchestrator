@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BROKER_ROUTES, projectContainerName, type RunState } from "@aio/contracts";
 import { createBoxReview } from "../../src/api/box-review.js";
+import { ApiError } from "../../src/api/errors.js";
 import { HOLD_EDITS_MESSAGE } from "../../src/api/handlers.js";
 import { SecretsBroker } from "../../src/secrets/broker.js";
 import { tempDir } from "../tmp.js";
@@ -208,6 +209,19 @@ describe("box review through the broker", () => {
     expect(extra.status).toBe(400);
     expect(extra.json.error.code).toBe("validation");
     expect(created(h.engine)).toHaveLength(0);
+  });
+
+  it("passes the engine's refusal of a dirty tree on as dirty_tree, not an internal error", async () => {
+    const { h, socket } = await setup();
+    h.engine.handlers["engine.runs.create"] = () => {
+      throw new ApiError("dirty_tree", "The working tree has uncommitted changes.");
+    };
+    const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, { boxId: box.id });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toEqual({
+      code: "dirty_tree",
+      message: "The working tree has uncommitted changes.",
+    });
   });
 
   it("returns the box's run with its findings", async () => {

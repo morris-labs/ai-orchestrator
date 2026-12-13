@@ -633,7 +633,8 @@ export function decideVerdict(
         `${problem} The engine doesn't accept the disproof and leaves the finding pending.`,
       );
     }
-    if (claimsByDesign(output)) {
+    const byDesign = claimsByDesign(output);
+    if (byDesign) {
       const designProblem =
         options.design?.problem ??
         (options.design ? null : "The engine couldn't check a citation for this disproof.");
@@ -665,12 +666,17 @@ export function decideVerdict(
     if (tip && runsCode) {
       parts.push(describeRun("tip", tip));
       const atTip = rerunOutcome(tip);
-      if (atTip === "reproduced") {
+      if (atTip === "reproduced" && byDesign) {
+        // A disproof that rules the behavior intended concedes that it
+        // happens, and its citation, which the engine checked, decides.
+        parts.push(
+          "The executed check shows the behavior, which the disproof's checked citation rules intended, so the disproof stands on that citation.",
+        );
+      } else if (atTip === "reproduced") {
         return unverified(
           "The disprover's executed check reproduced the flaw at the tip, which contradicts the disproof, so the engine leaves the finding pending.",
         );
-      }
-      if (atTip === "clean") evidenceKind = "executed";
+      } else if (atTip === "clean") evidenceKind = "executed";
       else
         parts.push(
           atTip === "not_run"

@@ -293,7 +293,11 @@ describe("a pull request as the source of intent", () => {
 describe("a person's answer to an intent question", () => {
   const question = "The brief counts from the last completion; the code counts from today.";
 
-  async function waiting(request: Record<string, unknown> = {}, adapters?: EngineDeps["adapters"]) {
+  async function waiting(
+    request: Record<string, unknown> = {},
+    adapters?: EngineDeps["adapters"],
+    stopReason: "clean_with_followups" | "stopped_after_stage" = "clean_with_followups",
+  ) {
     const made = await makeRun({
       request: { depth: "standard", ...request },
       ...(adapters ? { adapters } : {}),
@@ -304,7 +308,7 @@ describe("a person's answer to an intent question", () => {
     ctx.findings = [f];
     ctx.state.round = 1;
     await ctx.setStage("done");
-    await ctx.setStatus("finished", { stopReason: "clean_with_followups" });
+    await ctx.setStatus("finished", { stopReason });
     return made;
   }
 
@@ -364,6 +368,17 @@ describe("a person's answer to an intent question", () => {
     expect(fixed[0]).toEqual(["F-0001"]);
     expect(ctx.state.status).not.toBe("failed");
     expect(ctx.state.error).toBeUndefined();
+  });
+
+  it("not intended: leaves a fixing run that stopped after verify stopped", async () => {
+    const { run, ctx } = await waiting({ stopAfter: "verify" }, undefined, "stopped_after_stage");
+    const f = await run.answerIntent("F-0001", { answer: "not_intended" });
+    expect(f.verdict).toBe("confirmed");
+    expect(ctx.state).toMatchObject({
+      status: "finished",
+      stage: "done",
+      stopReason: "stopped_after_stage",
+    });
   });
 
   it("refuses a finding with no intent question, and an unknown finding", async () => {
