@@ -61,8 +61,40 @@ type WindowRule = keyof Crossing;
 interface LastAlert {
   /** The reset time of the window the alert was in. */
   resetAt: string | null;
+  /** The time of the sample that alerted. */
+  time: string;
   /** The usage the alert reported. */
   level: number;
+}
+
+/** Two reset times this close apart name the same window; some vendors round them. */
+export const SAME_RESET_MS = 5 * 60_000;
+
+/**
+ * True when two samples of one window fall in the same reset period: their
+ * reset times are within `SAME_RESET_MS`, or both are unknown and the
+ * samples are less than a window's length apart.
+ */
+function samePeriod(
+  a: Pick<TimedUsageSample, "resetAt" | "time">,
+  b: Pick<TimedUsageSample, "resetAt" | "time">,
+  window: WatchedWindow,
+): boolean {
+  if (a.resetAt === null || b.resetAt === null) {
+    return (
+      a.resetAt === b.resetAt &&
+      Math.abs(Date.parse(a.time) - Date.parse(b.time)) < WINDOW_MS[window]
+    );
+  }
+  return Math.abs(Date.parse(a.resetAt) - Date.parse(b.resetAt)) < SAME_RESET_MS;
+}
+
+/**
+ * True for a sample that measures usage: not the zero that a manual clear
+ * records, which would make the next real sample look like a jump.
+ */
+function measured(sample: TimedUsageSample): boolean {
+  return sample.sampleSource !== "manual_clear";
 }
 
 /** The length of each watched window, which bounds the samples of one reset period. */
@@ -98,7 +130,10 @@ export function crossingAt(
   rules: UsageWatchWindow,
 ): Crossing {
   const at = Date.parse(latest.time);
-  const period = history.filter((s) => s.resetAt === latest.resetAt && Date.parse(s.time) <= at);
+  const window = latest.window as WatchedWindow;
+  const period = history.filter(
+    (s) => measured(s) && samePeriod(s, latest, window) && Date.parse(s.time) <= at,
+  );
   const u = latest.utilization;
 
   let ceiling = false;
@@ -127,6 +162,8 @@ export class UsageWatcher {
   private readonly last = new Map<string, LastAlert>();
   /** The `vendor|account|window` keys whose earlier alerts are known since the server started. */
   private readonly seeded = new Set<string>();
+  /** The latest reset time seen for each `vendor|account|window`, in milliseconds. */
+  private readonly newestReset = new Map<string, number>();
   /** Builds that got their estimate alert since the server started. */
   private readonly overEstimate = new Set<string>();
 
@@ -160,6 +197,7 @@ export class UsageWatcher {
       time: event.time,
     };
     const key = `${vendor}|${account}|${window}`;
+    if (this.stale(key, latest)) return;
     if (!this.seeded.has(key)) {
       this.seeded.add(key);
       this.seed(key, latest, rules, lookback);
@@ -207,13 +245,26 @@ export class UsageWatcher {
     const at = Date.parse(latest.time);
     const earlier = this.opts.store
       .recent(latest.vendor, window, latest.account, at - WINDOW_MS[window] - lookback)
-      .filter((s) => s.resetAt === latest.resetAt && Date.parse(s.time) < at);
+      .filter((s) => samePeriod(s, latest, window) && Date.parse(s.time) < at);
     let first = 0;
     for (const [i, sample] of earlier.entries()) {
       const time = Date.parse(sample.time);
       while (Date.parse(earlier[first]?.time ?? sample.time) < time - lookback) first += 1;
       this.due(key, sample, crossingAt(sample, earlier.slice(first, i + 1), rules), rules);
     }
+  }
+
+  /**
+   * True for a sample of a reset period older than one already seen, such as
+   * a lagging engine's replay: it alerts for nothing and changes no record.
+   */
+  private stale(key: string, sample: TimedUsageSample): boolean {
+    if (sample.resetAt === null) return false;
+    const reset = Date.parse(sample.resetAt);
+    const newest = this.newestReset.get(key);
+    if (newest !== undefined && reset < newest - SAME_RESET_MS) return true;
+    if (newest === undefined || reset > newest) this.newestReset.set(key, reset);
+    return false;
   }
 
   /** Which rules alert at `sample`, and records them as the last alerts. */
@@ -232,8 +283,9 @@ export class UsageWatcher {
     for (const rule of ["ceiling", "jump"] as const) {
       if (!crossing[rule]) continue;
       const last = this.last.get(`${key}|${rule}`);
-      if (last && last.resetAt === sample.resetAt && !next[rule](last.level)) continue;
-      this.last.set(`${key}|${rule}`, { resetAt: sample.resetAt, level: u });
+      const window = sample.window as WatchedWindow;
+      if (last && samePeriod(last, sample, window) && !next[rule](last.level)) continue;
+      this.last.set(`${key}|${rule}`, { resetAt: sample.resetAt, time: sample.time, level: u });
       due[rule] = true;
     }
     return due;

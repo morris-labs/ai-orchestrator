@@ -263,7 +263,7 @@ function earlierLockCommands(
 ): Map<string, LockCommand> {
   const byCommand = new Map<string, LockCommand>();
   for (const test of lock?.tests ?? []) {
-    for (const task of earlier.filter((t) => t.tests.includes(test.file))) {
+    for (const task of earlier.filter((t) => pathMatcher(t.tests)(test.file))) {
       const cmd = listedTestCommand(test.command, commands);
       const key = commandKey(cmd);
       const entry: LockCommand = byCommand.get(key) ?? { cmd, owners: [] };

@@ -240,6 +240,35 @@ describe("per-test commands in the plan's environment", () => {
     ]);
     expect(gate.regressions).toBeUndefined();
   });
+
+  it("runs an earlier task's locked test when the task lists its tests by a glob", async () => {
+    const tree = await worktree("gate-glob");
+    const base = await tree.resolveBase(undefined);
+
+    const gate = await runTaskGate({
+      worktree: tree,
+      base,
+      writable: ["**"],
+      commands: { test: [{ command: "true" }], typecheck: [], lint: [] },
+      lock: {
+        commit: base,
+        redCheck: "x",
+        files: [],
+        tests: [{ ...LISTED, command: "false" }],
+        lockedAt: "2026-01-01T00:00:00Z",
+      },
+      earlier: [{ id: "T1", tests: ["test/**"] }],
+      shell: new ShellRunner(new ExecaRunner()),
+    });
+
+    expect(gate.commands.map((c) => [c.command, c.passed])).toEqual([
+      ["true", true],
+      ["false", false],
+    ]);
+    expect(gate.regressions).toEqual([
+      expect.objectContaining({ taskId: "T1", test: "test/env.test.mjs" }),
+    ]);
+  });
 });
 
 describe("runListedTest", () => {

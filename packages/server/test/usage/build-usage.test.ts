@@ -199,4 +199,15 @@ describe("tokens only seats", () => {
     ]);
     expect(t.store.buildUsage(OTHER_BUILD).bySeat).toEqual([]);
   });
+
+  it("keeps the larger counts when a later report from the same start counts less", () => {
+    // A transcript that went missing makes the next report count nothing.
+    const t = setup();
+    seatUsage(t, 1, { turns: 5, tokensIn: 900, tokensOut: 90, through: iso(T0 + 60_000) });
+    seatUsage(t, 2, { turns: 0, tokensIn: 0, tokensOut: 0, through: iso(T0 + 120_000) });
+
+    expect(t.store.buildUsage(BUILD).bySeat).toEqual([
+      expect.objectContaining({ seat: "project-manager", calls: 5, tokensIn: 900, tokensOut: 90 }),
+    ]);
+  });
 });

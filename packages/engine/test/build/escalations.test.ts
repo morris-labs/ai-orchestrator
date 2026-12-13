@@ -583,6 +583,13 @@ describe("resolutions", () => {
         own: ["test/cart.test.mjs"],
       }),
     ).rejects.toThrow(/test path/);
+    // A glob that covers a test path is refused the same way.
+    await expect(
+      world.manager.resolve("cart-total", { escalation: "E1", action: "retry", own: ["test/**"] }),
+    ).rejects.toThrow(/test\/\*\* is or covers a test path/);
+    await expect(
+      world.manager.resolve("cart-total", { escalation: "E1", action: "retry", own: ["**"] }),
+    ).rejects.toThrow(/covers a test path/);
   });
 
   it("refuses a request that doesn't fit the escalation, and a second resolution", async () => {

@@ -299,6 +299,10 @@ describe("a Contracts step that breaks an existing test it can't change", () => 
         own: ["test/discount.test.mjs"],
       }),
     ).rejects.toThrow(/test\/discount\.test\.mjs.*doesn't exist/);
+    // Nor a glob that can cover a new test.
+    await expect(
+      world.manager.resolve("discount", { escalation: "E1", action: "retry", own: ["test/**"] }),
+    ).rejects.toThrow(/test\/\*\* is a glob that can cover test paths/);
 
     world.script({
       claude: [

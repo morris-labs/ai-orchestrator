@@ -3,7 +3,7 @@
 // resumed session. Each agent can ask a set number of questions per task;
 // a question past the cap goes to the Project manager as an escalation.
 import { MessageSchema, type Message } from "@aio/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BUILD_PIPELINE } from "../../src/build/index.js";
 import {
   CART_DONE,
@@ -188,6 +188,54 @@ describe("questions", () => {
     expect(call!.busResults).toHaveLength(6);
     expect(call!.busResults!.every((r) => !r.isError)).toBe(true);
     expect(call!.busResults![5]!.text).toContain("as an escalation");
+  });
+
+  it("sends a step seat's question past the cap to the Project manager, and holds the build", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({
+      codex: [
+        {
+          ...TESTS_FIRST,
+          busCalls: [question("Is AC1 about whole cents?"), question("Is AC1 about a discount?")],
+        },
+      ],
+      claude: [{ match: "Task T1", output: REPORT, writeFiles: { "src/cart.mjs": CART_DONE } }],
+    });
+    await world.start("cart-step-asks", cartPlan({ questionsPerTask: 1 }));
+    const state = await world.settle("cart-step-asks");
+
+    expect(state.escalations).toEqual([
+      expect.objectContaining({
+        id: "E1",
+        kind: "question_cap",
+        level: "project_manager",
+        taskId: null,
+        status: "open",
+      }),
+    ]);
+    expect(state.escalations[0]!.summary).toContain("the tests-first step");
+    expect(state.status).toBe("waiting_escalation");
+    // The escalation holds the build before the step's call saves the
+    // rerouted question and ends, so the test waits for both.
+    await vi.waitFor(() => {
+      expect(messages(world, "cart-step-asks").map((m) => [m.id, m.routing])).toEqual([
+        ["M1", "by_type"],
+        ["M2", "escalated"],
+      ]);
+      const [call] = world.calls() as LoggedCall[];
+      expect(call?.busResults).toHaveLength(2);
+    });
+    const [call] = world.calls() as LoggedCall[];
+    expect(call!.busResults!.every((r) => !r.isError)).toBe(true);
+    expect(call!.busResults![1]!.text).toContain("as an escalation");
+
+    await world.manager.resolve("cart-step-asks", {
+      escalation: "E1",
+      action: "retry",
+      note: "AC1 is about whole cents.",
+    });
+    const after = await world.waitFor("cart-step-asks", (s) => s.step !== "tests_first");
+    expect(after.escalations.map((e) => e.status)).toEqual(["resolved"]);
   });
 
   it("takes the question cap from the build plan", async () => {
