@@ -58,9 +58,12 @@ A turn of a seat that writes files may change only what its seat may: its
 writable paths for the session's task, and never a locked test. The engine
 puts back any other file the turn changed, the way it was before the turn,
 and raises an escalation for the Project manager that names the files. The
-turn records the paths it kept with the turn, in `changed`. The task gate doesn't count those paths against the
-attempts of another seat's task, and a task that a turn's escalation paused
-doesn't start its next attempt.
+engine commits the paths the turn kept, in a commit of their own, and
+records them with the turn, in `changed`. A step whose call waited for its
+seat during the turn counts its agent's changes from after that commit, so
+it never puts the turn's changes back as its own. The task gate doesn't
+count those paths against the attempts of another seat's task, and a task
+that a turn's escalation paused doesn't start its next attempt.
 
 While the build is paused, by a person or by a box stop, a message waits
 in the queue and starts no turn, even after an engine restart. A turn that

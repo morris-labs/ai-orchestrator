@@ -423,8 +423,8 @@ export class SessionDesk {
             message,
             answer,
           });
-    // A turn that writes records what it changed, so the task gate doesn't
-    // count it against another seat's attempt.
+    // A turn that writes records and commits what it changed, so the task
+    // gate doesn't count it against another seat's attempt.
     const writes = role.permission.access === "write";
     const before = writes ? await ctx.worktree.snapshot() : null;
     const outcome = await ctx.callTurn({
@@ -459,6 +459,15 @@ export class SessionDesk {
           await ctx.worktree.restoreSnapshot(before, refused);
           changed = changed.filter((p) => !refused.includes(p));
         }
+      }
+      // The turn's own changes go in a commit of their own, so a step whose
+      // call waited for its seat meanwhile counts its agent's changes from
+      // after them, and doesn't put them back as its own.
+      if (changed.length > 0) {
+        await ctx.worktree.commitPaths(
+          changed,
+          `chore(build): record the ${entry.seat}'s turn for message ${message.id}`,
+        );
       }
       const turn = {
         key,

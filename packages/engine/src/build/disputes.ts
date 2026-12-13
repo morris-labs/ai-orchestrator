@@ -110,6 +110,11 @@ export interface DisputeRecord {
   lint?: string[];
   /** The Test engineer's answer after it fixed the lint problems. */
   lintAnswer?: { vendor: string; model: string; output: Record<string, unknown> };
+  /**
+   * For an amended contract, the commit that holds the amendment and the
+   * paths it changed, which task gates and set-asides leave be.
+   */
+  amended?: { commit: string; paths: string[] };
   /** The amendment that waits for the owner, relative to the build directory. */
   amendment?: string;
   /** The escalation that took the dispute, for `ruled` and `escalated`. */
@@ -212,6 +217,27 @@ export async function allDisputes(ctx: BuildContext): Promise<DisputeRecord[]> {
 }
 
 /** The number the next dispute of `taskId` gets. */
+/**
+ * The paths that amended contracts changed in commits after `base`, so a
+ * task's permission check and set-aside leave them be. A record saved before
+ * the engine kept the amendment's commit names only its contract file.
+ */
+export async function contractAmendmentPaths(ctx: BuildContext, base: string): Promise<string[]> {
+  const paths = new Set<string>();
+  for (const record of await allDisputes(ctx)) {
+    if (record.kind !== "contract" || record.outcome !== "amended") continue;
+    if (!record.amended) {
+      paths.add(record.test);
+      continue;
+    }
+    const { commit } = record.amended;
+    if (commit === base) continue;
+    if (!(await ctx.worktree.git.ok(["merge-base", "--is-ancestor", base, commit]))) continue;
+    for (const path of record.amended.paths) paths.add(path);
+  }
+  return [...paths].sort();
+}
+
 export async function nextDisputeId(ctx: BuildContext, taskId: string): Promise<number> {
   const mine = (await allDisputes(ctx)).filter((d) => d.taskId === taskId);
   return Math.max(0, ...mine.map((d) => d.id)) + 1;

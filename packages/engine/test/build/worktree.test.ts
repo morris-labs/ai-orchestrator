@@ -104,3 +104,38 @@ describe("BuildWorktree paths", () => {
     expect(readFileSync(join(tree.path, "app/s/page.ts"), "utf8")).toBe("two\n");
   });
 });
+
+describe("BuildWorktree commitPaths", () => {
+  it("commits only the named paths and leaves other changes, staged or not", async () => {
+    const tree = await worktree();
+    const [tracked, other] = git(tree.path, "ls-files").split("\n");
+    mkdirSync(join(tree.path, "app/[slug]"), { recursive: true });
+    writeFileSync(join(tree.path, "app/[slug]/page.ts"), "new\n");
+    writeFileSync(join(tree.path, tracked!), "changed by the turn\n");
+    writeFileSync(join(tree.path, other!), "the step's own change\n");
+    git(tree.path, "add", other!);
+    writeFileSync(join(tree.path, "notes.md"), "the step's new file\n");
+
+    const head = await tree.commitPaths([tracked!, "app/[slug]/page.ts"], "record the turn");
+
+    expect(head).toBe(await tree.head());
+    expect(git(tree.path, "log", "-1", "--format=%s")).toBe("record the turn");
+    expect(git(tree.path, "show", "--name-only", "--format=", "HEAD").split("\n").sort()).toEqual(
+      [tracked, "app/[slug]/page.ts"].sort(),
+    );
+    // The step's changes stay as they were: one staged, one untracked.
+    expect(git(tree.path, "status", "--porcelain")).toBe(`M  ${other}\n?? notes.md`);
+  });
+
+  it("commits a deletion, and returns null when no named path changed", async () => {
+    const tree = await worktree();
+    const file = git(tree.path, "ls-files").split("\n")[0]!;
+    expect(await tree.commitPaths([file], "nothing")).toBeNull();
+    git(tree.path, "rm", "-q", "--cached", "--", file);
+    execFileSync("rm", ["--", join(tree.path, file)]);
+
+    expect(await tree.commitPaths([file], "delete it")).not.toBeNull();
+    expect(git(tree.path, "ls-files", "--", file)).toBe("");
+    expect(git(tree.path, "status", "--porcelain")).toBe("");
+  });
+});

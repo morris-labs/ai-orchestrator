@@ -396,6 +396,17 @@ describe("session resume", () => {
     );
     const tester = sessionOf(registry(world, "cart-turns").sessions, "test-engineer");
     expect(tester.turns.at(-1)).toMatchObject({ messageId: "M1", changed: [note] });
+    // The turn's change is a commit of its own, so a step whose call waited
+    // for its seat meanwhile doesn't count it as its agent's and put it back.
+    const turnCommit = world.git(
+      world.root,
+      "log",
+      "--format=%H",
+      "--grep=record the test-engineer's turn for message M1",
+      "build/cart-turns",
+    );
+    expect(turnCommit).not.toBe("");
+    expect(world.git(world.root, "show", "--name-only", "--format=", turnCommit)).toBe(note);
   });
 
   it("puts back product code that a Test engineer's message turn changed, and escalates", async () => {

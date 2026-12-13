@@ -287,4 +287,106 @@ describe("a contract dispute", () => {
     expect(world.git(state.worktree, "log", "--format=%s")).not.toContain("contract dispute");
     expect(state.tasks.find((t) => t.id === "T2")).toMatchObject({ status: "done", attempts: 1 });
   });
+
+  it("keeps an amended contract that the disputing task doesn't own through its gate", async () => {
+    // The rate contract is task T2's, but the plan gives T2 only the
+    // discount file to write: the amendment is the engine's, not T2's.
+    const RATE = "src/rate.mjs";
+    const RATE_AMENDED = "export const RATE = 0.1;\n";
+    const plan = discountPlan();
+    const t2 = plan.tasks?.find((t) => t.id === "T2");
+    if (t2) t2.contracts = [DISCOUNT, RATE];
+    const world = await buildWorld();
+    world.script({
+      claude: [
+        {
+          ...CONTRACTS,
+          writeFiles: { [DISCOUNT]: DISCOUNT_STUB, [RATE]: "export const RATE = 0;\n" },
+        },
+        {
+          match: "Contract dispute 1 of task T2",
+          output: { verdict: "amend", reason: "The rate is 10 percent." },
+          writeFiles: { [RATE]: RATE_AMENDED },
+        },
+        finishing("contract dispute 1 about src/rate.mjs is amended"),
+        T1,
+        {
+          ...DISPUTING,
+          output: {
+            ...(DISPUTING.output as Record<string, unknown>),
+            contractDispute: { file: RATE, reason: REASON },
+          },
+        },
+      ],
+    });
+
+    await world.start("discount", plan);
+    const state = await world.settle("discount");
+
+    expect(state.escalations).toEqual([]);
+    expect(state.tasks.find((t) => t.id === "T2")).toMatchObject({ status: "done", attempts: 1 });
+    expect(world.git(state.worktree, "show", `HEAD:${RATE}`)).toBe(RATE_AMENDED.trim());
+    const record = JSON.parse(world.file("discount", "tasks/T2/dispute-1.json")) as {
+      amended?: { paths: string[] };
+    };
+    expect(record.amended?.paths).toEqual([RATE]);
+  });
+
+  it("keeps an amended contract when the disputing task is set aside", async () => {
+    const LABEL = "src/label.mjs";
+    const LABEL_DONE = "export function label(name) {\n  return `Item: ${name}`;\n}\n";
+    const base = discountPlan();
+    const plan: BuildPlanInput = {
+      ...base,
+      criteria: [...base.criteria, { id: "AC3", text: "An item's label starts with Item:." }],
+      tasks: [
+        ...(base.tasks ?? []),
+        {
+          id: "T3",
+          title: "Labels",
+          description: "Add label(), which prefixes the name with Item:.",
+          ownedFiles: [LABEL],
+          criteria: ["AC3"],
+          tests: ["test/label.test.mjs"],
+        },
+      ],
+    };
+    const world = await buildWorld();
+    world.script({
+      claude: [
+        CONTRACTS,
+        {
+          match: "Contract dispute 1 of task T2",
+          output: { verdict: "amend", reason: "The rate belongs in the signature." },
+          writeFiles: { [DISCOUNT]: DISCOUNT_AMENDED },
+        },
+        // After the amendment, T2 stops on a missing service, so it waits and T3 runs.
+        {
+          match: "contract dispute 1 about src/discount.mjs is amended",
+          output: {
+            summary: "Stopped: the rate service is down.",
+            criteria: [{ id: "AC2", met: false }],
+            blocked: { kind: "service", name: "rate-api", reason: "Connection refused." },
+          },
+        },
+        {
+          match: "Task T3:",
+          output: { summary: "Added the label.", criteria: [{ id: "AC3", met: true }] },
+          writeFiles: { [LABEL]: LABEL_DONE },
+        },
+        T1,
+        DISPUTING,
+      ],
+    });
+
+    await world.start("discount", plan);
+    const state = await world.settle("discount");
+
+    expect(state.tasks.map((t) => [t.id, t.status])).toEqual([
+      ["T1", "done"],
+      ["T2", "failed"],
+      ["T3", "done"],
+    ]);
+    expect(world.git(state.worktree, "show", `HEAD:${DISCOUNT}`)).toBe(DISCOUNT_AMENDED.trim());
+  });
 });

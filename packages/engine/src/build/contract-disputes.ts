@@ -391,9 +391,10 @@ export async function settleContractDispute(
     );
     return "settled";
   }
-  await ctx.worktree.commitAll(
+  const commit = await ctx.worktree.commitAll(
     `feat(build): amend ${record.test} after contract dispute ${record.id} of task ${task.id}`,
   );
+  record.amended = { commit, paths: changed };
   await settleWith(ctx, record, "amended", `The Contracts step amended the contract: ${reason}`);
   return "settled";
 }

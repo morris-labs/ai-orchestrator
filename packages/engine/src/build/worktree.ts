@@ -276,6 +276,29 @@ export class BuildWorktree {
   }
 
   /**
+   * Commits the changes to `paths` only, with `message`, and leaves every
+   * other change, staged or not, as it is. Returns the new `HEAD`, or `null`
+   * when none of `paths` changed.
+   */
+  async commitPaths(paths: readonly string[], message: string): Promise<string | null> {
+    if (paths.length === 0) return null;
+    const changed = new Set(
+      nul(await this.git.run(["status", "--porcelain=v1", "-z", "--no-renames", "--", ...paths]))
+        .filter((line) => line.length > 3)
+        .map((line) => line.slice(3)),
+    );
+    const files = paths.filter((p) => changed.has(p));
+    if (files.length === 0) return null;
+    // A new file must be in the index before `commit --only` can name it.
+    const untracked = new Set(await this.untracked());
+    const fresh = files.filter((p) => untracked.has(p));
+    if (fresh.length > 0) await this.git.run(["add", "--", ...fresh]);
+    const named = (await this.git.ok(["config", "user.email"])) ? {} : ENGINE_AUTHOR;
+    await this.git.run(["commit", "-q", "--only", "-m", message, "--", ...files], { env: named });
+    return this.head();
+  }
+
+  /**
    * Puts each of `paths` back the way it is at `sha`: a file that exists
    * there is checked out from it, and any other file is deleted. Other
    * changes stay as they are.

@@ -6,6 +6,17 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A write seat's message turn commits the changes it keeps. A step whose
+  call waited for its seat during the turn, such as a fix call, a contract
+  or test dispute, the Scribe, a UI check, a brief tests adapter round, or
+  tests first, no longer puts the turn's changes back as its own agent's.
+- A task gate no longer reverts a contract that a contract dispute amended
+  and raises `unowned_files`, when the disputing task doesn't own the
+  contract file. Setting a waiting task aside keeps amended contracts and
+  other seats' message turns too.
+
 ## [3.31.1] - 2026-12-12
 
 ### Fixed
