@@ -57,6 +57,7 @@ import { renderStatus } from "./status-file.js";
 import type { BuildStore } from "./store.js";
 import type { BuildWorktree } from "./worktree.js";
 import { WorktreeLock } from "./worktree-lock.js";
+import { untrusted } from "../prompts/templates.js";
 
 export { SEAT_ESTIMATE_TOKENS, agentRoleFor } from "./seat-call.js";
 
@@ -505,6 +506,7 @@ export class BuildContext {
       taskId: draft.taskId,
       tasks,
       ...(draft.runId ? { runId: draft.runId } : {}),
+      step: this.state.step,
       summary: draft.summary,
       file: `escalations/${id}.json`,
       status: "open",
@@ -653,6 +655,28 @@ export class BuildContext {
   }
 
   /**
+   * The notes of the `clarify` resolutions of the escalations that `step`
+   * raised, for every later seat call of the step, or `""` for none. The
+   * tasks step gives each task's Developer its task's notes itself.
+   */
+  async clarificationsText(step: BuildStep): Promise<string> {
+    if (step === "tasks") return "";
+    const notes: string[] = [];
+    for (const e of this.state.escalations) {
+      const resolution = e.resolution;
+      if (resolution?.action !== "clarify" || !resolution.note) continue;
+      // An escalation saved before the state kept its step has it in its file.
+      const raised =
+        e.step ?? (await this.store.readJson<{ step?: string }>(this.store.path(e.file)))?.step;
+      if (raised !== step) continue;
+      notes.push(
+        `Escalation ${e.id} (${e.summary}) was resolved: the ${resolution.by.replace("_", " ")} clarified:\n\n${untrusted(resolution.note)}`,
+      );
+    }
+    return notes.join("\n\n");
+  }
+
+  /**
    * Flags owner post `message` to the Project manager as a change to the
    * build plan, because `reporter` found that it contradicts `contradicts`.
    * A post flagged already stays as it is.
@@ -753,10 +777,12 @@ export class BuildContext {
         await input.started?.();
         const placement = this.seats.place(input.seat, input.placement);
         const decisions = await this.decisionsText(taskIds);
+        const clarifications = await this.clarificationsText(input.step);
         const task = {
           ...input.task,
           ...this.ownerCriteria(),
           ...(decisions !== "" ? { decisions } : {}),
+          ...(clarifications !== "" ? { clarifications } : {}),
           ...(this.team ? { teamChat: true } : {}),
         };
         const session = input.resume
@@ -824,12 +850,20 @@ export class BuildContext {
         `The ${input.seat} seat must not read the code, and the ${placement.vendor} CLI can't keep it from reading the repository. Place it on ${CONFINING_VENDORS.join(" or ")}.`,
       );
     }
+    // A clarification reaches a confined seat too: the escalation says so,
+    // and the person who wrote it knows the seat must not see the code.
+    const clarifications = await this.clarificationsText(input.step);
     return this.calls.call<Record<string, unknown>>(
       seatCallSpec(role, placement, {
         seat: input.seat,
         key: input.key,
         step: input.step,
-        task: { ...input.task, ...this.ownerCriteria(), repoPath: input.folder },
+        task: {
+          ...input.task,
+          ...this.ownerCriteria(),
+          ...(clarifications !== "" ? { clarifications } : {}),
+          repoPath: input.folder,
+        },
         repoPath: input.folder,
         scratchDir: input.folder,
         hiddenDirs: [...new Set([this.state.repoPath, this.worktree.path, this.store.path()])],

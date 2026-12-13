@@ -45,6 +45,11 @@ export interface RoleTask {
   /** The owner's decisions attached to the task, as `decisionsText()` writes them. */
   decisions?: string;
   /**
+   * The notes of the `clarify` resolutions of the escalations that the
+   * call's step raised, as `clarificationsText()` writes them.
+   */
+  clarifications?: string;
+  /**
    * The packs of the task's specialties, from `loadSpecialties()`. Every
    * agent on the task gets their text, whatever its seat or vendor.
    */
@@ -142,6 +147,7 @@ export function rolePrompt(role: RoleDefinition, task: RoleTask): string {
     section("Depends on", list((task.dependsOn ?? []).map((t) => `${t.id}: ${t.title}`))),
     section("Context pack", task.pack ?? ""),
     section("Owner decisions", task.decisions ?? ""),
+    section("Clarifications", task.clarifications ?? ""),
     section("Context", task.context ?? ""),
     section("Team chat", task.teamChat ? TEAM_CHAT_GUIDANCE : ""),
     section("Outputs", list(outputs)),

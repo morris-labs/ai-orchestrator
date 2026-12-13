@@ -6,6 +6,20 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `clarify` note on an escalation that a step raised, such as from the
+  Contracts step, tests first, the brief tests, a UI check, the review, or
+  release ready, reaches every later agent call of that step. Only the
+  tasks step and the Contracts step's own escalations passed the note on
+  before. Each escalation records the step that raised it.
+- The release ready step runs the brief tests again when the branch moved
+  since their last pass, such as after review fixes, instead of keeping
+  the old pass.
+- Tests first that opens again after an escalation gets a new coverage
+  check for the round that passes, instead of the saved answer of the
+  first check.
+
 ## [3.31.3] - 2026-12-13
 
 ### Fixed

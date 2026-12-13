@@ -1447,7 +1447,11 @@ export const RELEASE_BRIEF_TESTS = {
  */
 export async function briefTestsGate(ctx: BuildContext): Promise<boolean> {
   const record = ctx.store.path(RELEASE_BRIEF_TESTS.record);
-  if ((await ctx.store.readJson<{ passed: boolean }>(record))?.passed) return true;
+  // A pass holds only for the code it tested: a fix after it, such as from
+  // a review run that the step ran again, runs the suite again.
+  const head = await ctx.worktree.head();
+  const saved = await ctx.store.readJson<{ passed: boolean; head?: string }>(record);
+  if (saved?.passed && saved.head === head) return true;
   const result = await ctx.store.readJson<BriefTestsResult>(
     ctx.store.path(BRIEF_TEST_FILES.result),
   );
@@ -1477,7 +1481,11 @@ export async function briefTestsGate(ctx: BuildContext): Promise<boolean> {
     },
   });
   if (outcome.kind === "passed") {
-    await ctx.store.writeJson(record, { passed: true, run: runFile(outcome.run.run) });
+    await ctx.store.writeJson(record, {
+      passed: true,
+      run: runFile(outcome.run.run),
+      head: await ctx.worktree.head(),
+    });
     return true;
   }
   // A disputed adapter at release ready escalates: the step has no adapter part.

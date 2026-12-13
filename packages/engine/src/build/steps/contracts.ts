@@ -117,15 +117,6 @@ function changeable(ctx: BuildContext, task: RoleTask): (path: string) => boolea
   return (path) => writable(path) && (!isTest(path) || allowed.has(path));
 }
 
-/** The Project manager's clarifications for the step, from its resolved escalations. */
-function clarifications(ctx: BuildContext): string[] {
-  return ctx.state.escalations.flatMap((e) =>
-    e.kind === "contracts" && e.resolution?.action === "clarify" && e.resolution.note
-      ? [e.resolution.note]
-      : [],
-  );
-}
-
 function roleTask(ctx: BuildContext, context: string): RoleTask {
   const files = contractFiles(ctx.plan);
   const users = (path: string) =>
@@ -153,16 +144,8 @@ function roleTask(ctx: BuildContext, context: string): RoleTask {
   };
 }
 
-function attemptContext(
-  n: number,
-  cap: number,
-  previous: ContractsAttempt | undefined,
-  notes: readonly string[],
-): string {
+function attemptContext(n: number, cap: number, previous: ContractsAttempt | undefined): string {
   const lines = [`This is attempt ${n} of ${cap} of the Contracts step.`];
-  for (const note of notes) {
-    lines.push("", "The Project manager clarified the step:", "", untrusted(note));
-  }
   if (previous?.gate && !previous.gate.passed) {
     lines.push(
       "",
@@ -327,7 +310,7 @@ async function attempt(
     n > 1
       ? await ctx.store.readJson<ContractsAttempt>(ctx.store.path(contractsAttemptFile(n - 1)))
       : undefined;
-  const task = roleTask(ctx, attemptContext(n, cap, previous, clarifications(ctx)));
+  const task = roleTask(ctx, attemptContext(n, cap, previous));
   const waited = record;
   const outcome = await ctx.callSeat({
     seat: CONTRACTS_SEAT,

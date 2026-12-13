@@ -25,6 +25,7 @@ import {
   BuildTaskStatusSchema,
   type BuildStatus,
 } from "./build-events.js";
+import { BuildStepSchema } from "./build-events.js";
 import { RoleNameSchema } from "./build-roles.js";
 import { BuildReviewSettingsSchema } from "./build-review.js";
 import { DecisionAnswerSchema } from "./runs.js";
@@ -1142,6 +1143,12 @@ export const EscalationSchema = z.object({
   tasks: z.array(PlanIdSchema).default([]),
   /** The review run that the escalation is about, when one is. */
   runId: RunIdSchema.optional(),
+  /**
+   * The step that raised the escalation. The step's later seat calls hear a
+   * `clarify` resolution's note. Absent for an escalation saved before the
+   * state kept it; its escalation file has it.
+   */
+  step: BuildStepSchema.optional(),
   /** One line that says what happened. */
   summary: z.string().min(1),
   /** The escalation file, relative to the build directory. */

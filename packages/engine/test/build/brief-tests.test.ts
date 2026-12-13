@@ -2,7 +2,7 @@
 // a suite from the owner's criteria in a folder outside the repository, the
 // engine checks its trace and its red run, the Test engineer fills the
 // adapter, and the build passes the suite before its review.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BuildPlanInput, BuildStep } from "@aio/contracts";
@@ -164,9 +164,25 @@ describe("the brief tests step", () => {
     const state = await world.waitFor(slug, (s) => s.status === "waiting_escalation");
     expect(state.step).toBe("release_ready");
     expect(state.escalations.at(-1)?.summary).toMatch(/push answer/);
+    // The pass names the head it tested; a later fix runs the suite again.
     expect(JSON.parse(world.file(slug, "release/brief-tests.json"))).toEqual({
       passed: true,
       run: "brief-tests/runs/run-2.json",
+      head: world.git(state.worktree, "rev-parse", "HEAD"),
+    });
+
+    // A change after the pass, such as a review fix, runs the suite again.
+    writeFileSync(join(state.worktree, "NOTES.md"), "A later change.\n");
+    world.git(state.worktree, "add", "NOTES.md");
+    world.git(state.worktree, "commit", "-qm", "docs: a later change");
+    const escalation = state.escalations.at(-1)!.id;
+    await world.manager.resolve(slug, { escalation, action: "retry", by: "owner", push: false });
+    const after = await world.settle(slug);
+    expect(after.status).toBe("finished");
+    expect(JSON.parse(world.file(slug, "release/brief-tests.json"))).toEqual({
+      passed: true,
+      run: "brief-tests/runs/run-3.json",
+      head: world.git(after.worktree, "rev-parse", "HEAD"),
     });
   });
 
@@ -253,6 +269,35 @@ describe("the brief tests step", () => {
         "Owner's criterion 2 has no test.",
       ]),
     );
+  });
+
+  it("gives the Brief tester's next round the note of a clarify resolution", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    const slug = "brief-clarify";
+    const wrongLines = {
+      output: {
+        summary: "One test.",
+        setup: [],
+        adapter: ["adapter.mjs"],
+        tests: [{ ...BT01_ENTRY, briefLines: "L6" }],
+      },
+    };
+    world.script({ claude: [developer(CART_QTY), author(wrongLines)] });
+    await world.start(slug, plan());
+    const waiting = await world.waitFor(slug, (s) => s.status === "waiting_escalation");
+    const escalation = waiting.escalations.at(-1);
+    expect(escalation).toMatchObject({ kind: "brief_tests", step: "brief_tests" });
+
+    const note = "Criterion 1 is on line 5 of the brief, not line 6.";
+    world.script({ claude: [author()], codex: [adapter(world, slug)] });
+    await world.manager.resolve(slug, { escalation: escalation!.id, action: "clarify", note });
+    await world.waitFor(slug, (s) => s.step === "review");
+
+    const rounds = calls(world, "Brief tester");
+    expect(rounds.at(-1)?.prompt).toContain(note);
+    expect(rounds.slice(0, 3).every((c) => !c.prompt.includes(note))).toBe(true);
+    // The other seats of the step hear it too.
+    expect(calls(world, "Task brief-adapter").at(-1)?.prompt).toContain(note);
   });
 
   it("asks the owner about a test the Developer disputes, keeps the test, and goes on when the owner keeps it", async () => {

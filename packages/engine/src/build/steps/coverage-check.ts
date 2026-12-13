@@ -117,14 +117,19 @@ export async function runCoverageCheck(
   passed: CheckedRound,
 ): Promise<CoverageReport> {
   const path = ctx.store.path(COVERAGE_REPORT_FILE);
+  const round = `tests-first/round-${passed.round}.json`;
   let report = await ctx.store.readJson<CoverageReport>(path);
+  // A report holds only for the round it checked: tests first that opened
+  // again after an escalation passes a new round, which gets a new check.
+  if (report && report.round !== round) report = undefined;
   if (report?.checkedAt) return report as FinishedReport;
   const vendor = VendorSchema.safeParse(passed.answer?.vendor);
   const testVendor = vendor.success ? vendor.data : undefined;
   if (!report) {
     report = {
-      callKey: "coverage-check",
-      round: `tests-first/round-${passed.round}.json`,
+      // The first round keeps the key that builds before this one saved.
+      callKey: passed.round === 1 ? "coverage-check" : `coverage-check-round-${passed.round}`,
+      round,
       testVendor: testVendor ?? "unknown",
       gaps: [],
     };

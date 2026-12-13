@@ -171,8 +171,10 @@ Replace the following:
     `--order T2,T1`, and then retries. Each task must still come after the
     tasks it depends on.
   - `clarify`: adds the clarification in `--note` to the task's next
-    attempt, and then retries. Use it only for what the plan already
-    implies.
+    attempt, and then retries. An escalation without a task, such as from
+    tests first, the brief tests, or release ready, gives the note to every
+    later agent call of the step that raised it, the Brief tester included.
+    Use it only for what the plan already implies.
   - `decide`: answers the decision that the build's review run waits for,
     with `--decision resume`, `--decision resume_waive --waive F-1,F-2`, or
     `--decision cancel`, and then retries.
