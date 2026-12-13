@@ -25,7 +25,6 @@ import {
   BuildTaskStatusSchema,
   type BuildStatus,
 } from "./build-events.js";
-import { BuildStepSchema } from "./build-events.js";
 import { RoleNameSchema } from "./build-roles.js";
 import { BuildReviewSettingsSchema } from "./build-review.js";
 import { DecisionAnswerSchema } from "./runs.js";
