@@ -6,6 +6,18 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The test lock accepts a change to a locked test as formatting only when it
+  can prove it. A JavaScript or TypeScript test must parse to the same syntax
+  tree with the same comments, so a reformat can no longer move an assertion
+  into a comment, end a statement in a different place, or change the text
+  of a regular expression, a multi-line string, or JSX text. Another
+  language's test can change only in trailing whitespace, and a file that can
+  hold a multi-line string, or whose indentation or trailing spaces carry
+  meaning, takes no change. The engine image carries the TypeScript parser
+  for the check.
+
 ## [3.31.6] - 2026-12-13
 
 ### Fixed

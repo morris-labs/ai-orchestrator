@@ -618,10 +618,14 @@ before any Developer starts:
 - **Test lock:** the engine records a hash of each test file. The gate fails
   a Developer commit that changes a locked file. A Developer can add tests of
   its own. A change that only reformats a locked file, such as the project's
-  formatter makes, passes: the engine compares the two versions token by
-  token, ignoring whitespace, trailing commas, and quote style, and locks the
-  reformatted file when the gate passes. Files whose indentation carries
-  meaning, such as Python and YAML, take no such change.
+  formatter makes, passes, and the engine locks the reformatted file when the
+  gate passes. For a JavaScript or TypeScript file, both versions must parse
+  to the same syntax tree, with the same comments; layout such as
+  whitespace, semicolons, trailing commas, and quote style doesn't count. In
+  another file, only trailing whitespace can change. Files whose
+  indentation or trailing spaces carry meaning, such as Python, YAML, and
+  Markdown, and files that can hold multi-line strings take no such change.
+  The check refuses whatever it can't prove is formatting.
 
 A Developer that believes a locked test is wrong sends a test dispute with
 its reason. The dispute goes to the Test engineer, not to the Project
