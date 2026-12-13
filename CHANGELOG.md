@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.2] - 2026-12-13
+
 ### Fixed
 
 - A write seat's message turn commits the changes it keeps. A step whose
