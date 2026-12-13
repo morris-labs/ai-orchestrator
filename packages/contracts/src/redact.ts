@@ -116,8 +116,13 @@ function cutOffKeyEnd(text: string, from: number): number | null {
     } else if (end === null && headers < MAX_KEY_HEADERS && HEADER_NAME.test(word)) {
       headers++;
       headerStart = at;
-    } else if (headerStart >= 0 && at + word.length - headerStart <= MAX_HEADER_CHARS) {
-      // Another word of the header's value.
+    } else if (
+      headerStart >= 0 &&
+      !word.startsWith("-----") &&
+      at + word.length - headerStart <= MAX_HEADER_CHARS
+    ) {
+      // Another word of the header's value. An armor line, such as the next
+      // BEGIN line, is never part of one.
     } else {
       break;
     }
