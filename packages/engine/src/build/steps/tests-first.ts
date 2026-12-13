@@ -34,7 +34,13 @@ import { outsideWritable } from "../gate.js";
 import { pathMatcher } from "../paths.js";
 import { runGateCommand } from "../../gate/gate.js";
 import { runRedCheck, type ListedTest, type RedCheck } from "../red-check.js";
-import { landedWhileWaiting, seatWaits } from "../seat-wait.js";
+import {
+  landedWhileWaiting,
+  markTurn,
+  nextWaitFrom,
+  seatWaits,
+  type WaitedCall,
+} from "../seat-wait.js";
 import { stepGrants } from "../step-files.js";
 import { setupNote, testEnvironmentNote } from "../test-command.js";
 import type { RoleTask } from "../roles/index.js";
@@ -87,14 +93,8 @@ export interface RoundCheck extends RedCheck {
 }
 
 /** One round of tests first, as `tests-first/round-N.json` saves it. */
-export interface RoundRecord {
+export interface RoundRecord extends WaitedCall {
   round: number;
-  /** The worktree's `HEAD` when the round started. */
-  start: string;
-  /** The worktree's `HEAD` when the Test engineer's turn began. */
-  turn?: string;
-  /** The worktree's `HEAD` when the Test engineer's turn ended. */
-  end?: string;
   callKey: string;
   answer?: { vendor: string; model: string; output: Record<string, unknown> };
   check?: RoundCheck;
@@ -393,20 +393,29 @@ async function round(
     unique(ctx.plan.tasks.flatMap((task) => task.specialties)),
   );
   const waited = record;
-  const outcome = await ctx.callSeat({
-    seat: TEST_ENGINEER,
-    specialties,
-    key: record.callKey,
-    step: "tests_first",
-    task: roleTask(ctx, scope, context(previous)),
-    // The Test engineer writes the tests of every task in scope, so a
-    // message about any of them reaches this agent.
-    taskIds: ctx.plan.tasks.map((task) => task.id),
-    started: async () => {
-      waited.turn = await ctx.worktree.head();
+  // For a call that runs again, where the wait before its new turn starts.
+  const from = nextWaitFrom(waited, await ctx.worktree.head());
+  const outcome = await ctx
+    .callSeat({
+      seat: TEST_ENGINEER,
+      specialties,
+      key: record.callKey,
+      step: "tests_first",
+      task: roleTask(ctx, scope, context(previous)),
+      // The Test engineer writes the tests of every task in scope, so a
+      // message about any of them reaches this agent.
+      taskIds: ctx.plan.tasks.map((task) => task.id),
+      started: async () => {
+        markTurn(waited, from, await ctx.worktree.head());
+        await ctx.store.writeJson(path, waited);
+      },
+    })
+    .catch(async (error: unknown) => {
+      // The turn ended here, so later commits are other seats'.
+      waited.stopped = await ctx.worktree.head();
       await ctx.store.writeJson(path, waited);
-    },
-  });
+      throw error;
+    });
   record.answer = { vendor: outcome.vendor, model: outcome.model, output: outcome.output };
   record.end = await ctx.worktree.head();
   await ctx.store.writeJson(path, record);

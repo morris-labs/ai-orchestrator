@@ -31,7 +31,13 @@ import { escalationForCallError, type EscalationDraft } from "../escalations.js"
 import { gateFailureLine, gateReport, runTaskGate, type TaskGateResult } from "../gate.js";
 import { namedPaths, pathMatcher } from "../paths.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
-import { landedWhileWaiting, seatWaits } from "../seat-wait.js";
+import {
+  landedWhileWaiting,
+  markTurn,
+  nextWaitFrom,
+  seatWaits,
+  type WaitedCall,
+} from "../seat-wait.js";
 import { stepGrants } from "../step-files.js";
 import { setupNote } from "../test-command.js";
 import { ATTEMPT_CAP } from "./tasks.js";
@@ -44,14 +50,8 @@ export const CONTRACTS_SEAT = "developer";
 const CONTRACTS_ID = "contracts";
 
 /** One attempt of the Contracts step, as `contracts/attempt-N.json` saves it. */
-export interface ContractsAttempt {
+export interface ContractsAttempt extends WaitedCall {
   attempt: number;
-  /** The worktree's `HEAD` when the attempt started. */
-  start: string;
-  /** The worktree's `HEAD` when the Developer's turn began. */
-  turn?: string;
-  /** The worktree's `HEAD` when the Developer's turn ended. */
-  end?: string;
   callKey: string;
   answer?: { vendor: string; model: string; output: Record<string, unknown> };
   gate?: TaskGateResult;
@@ -312,19 +312,28 @@ async function attempt(
       : undefined;
   const task = roleTask(ctx, attemptContext(n, cap, previous));
   const waited = record;
-  const outcome = await ctx.callSeat({
-    seat: CONTRACTS_SEAT,
-    specialties: await ctx.specialties(unique(ctx.plan.tasks.flatMap((t) => t.specialties))),
-    key: record.callKey,
-    step: "contracts",
-    task,
-    // The contracts serve every task, so a message about any of them reaches this agent.
-    taskIds: ctx.plan.tasks.map((t) => t.id),
-    started: async () => {
-      waited.turn = await ctx.worktree.head();
+  // For a call that runs again, where the wait before its new turn starts.
+  const from = nextWaitFrom(waited, await ctx.worktree.head());
+  const outcome = await ctx
+    .callSeat({
+      seat: CONTRACTS_SEAT,
+      specialties: await ctx.specialties(unique(ctx.plan.tasks.flatMap((t) => t.specialties))),
+      key: record.callKey,
+      step: "contracts",
+      task,
+      // The contracts serve every task, so a message about any of them reaches this agent.
+      taskIds: ctx.plan.tasks.map((t) => t.id),
+      started: async () => {
+        markTurn(waited, from, await ctx.worktree.head());
+        await ctx.store.writeJson(path, waited);
+      },
+    })
+    .catch(async (error: unknown) => {
+      // The turn ended here, so later commits are other seats'.
+      waited.stopped = await ctx.worktree.head();
       await ctx.store.writeJson(path, waited);
-    },
-  });
+      throw error;
+    });
   record.answer = { vendor: outcome.vendor, model: outcome.model, output: outcome.output };
   record.end = await ctx.worktree.head();
   await ctx.store.writeJson(path, record);
@@ -356,7 +365,15 @@ export async function runContracts(ctx: BuildContext): Promise<StepOutcome> {
   ctx.state.contracts ??= { status: "running", attempts: 0 };
   const progress = ctx.state.contracts;
   if (progress.status === "done" || progress.status === "skipped") return "next";
-  if (progress.status === "failed") return "wait";
+  if (progress.status === "failed") {
+    if (ctx.state.escalations.some((e) => e.kind === "contracts" && e.status === "open")) {
+      return "wait";
+    }
+    // The engine stopped between saving the failure and raising its
+    // escalation: the last attempt's gate result fails the step again and
+    // raises it.
+    progress.status = "running";
+  }
   // Every attempt's permission check covers the changes since the step started.
   const base = async () =>
     (await ctx.store.readJson<ContractsAttempt>(ctx.store.path(contractsAttemptFile(1))))?.start ??

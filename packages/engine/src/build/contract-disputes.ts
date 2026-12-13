@@ -391,8 +391,10 @@ export async function settleContractDispute(
     );
     return "settled";
   }
-  const commit = await ctx.worktree.commitAll(
+  // An engine restart after the commit finds it instead of committing nothing.
+  const commit = await ctx.worktree.commitAllOnce(
     `feat(build): amend ${record.test} after contract dispute ${record.id} of task ${task.id}`,
+    start,
   );
   record.amended = { commit, paths: changed };
   await settleWith(ctx, record, "amended", `The Contracts step amended the contract: ${reason}`);

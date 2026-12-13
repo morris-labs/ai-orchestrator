@@ -200,6 +200,8 @@ function toApiError(error: unknown): unknown {
 export class EngineBuildManager implements BuildManager {
   private readonly controllers = new Map<string, BuildController>();
   private readonly loading = new Map<string, Promise<BuildController | null>>();
+  /** The builds whose start is under way, as opposed to a lookup in `loading`. */
+  private readonly creating = new Set<string>();
   private readonly planners = new Map<string, Promise<BuildPlanner | null>>();
   /** The planners this engine opened, whose seat calls keep the container alive. */
   private readonly openPlanners = new Set<BuildPlanner>();
@@ -321,6 +323,15 @@ export class EngineBuildManager implements BuildManager {
     return pending;
   }
 
+  /**
+   * True when build `slug` exists or its start is under way. A lookup under
+   * way, such as a status request's, counts only once it finds the build.
+   */
+  private async exists(slug: string): Promise<boolean> {
+    if (this.creating.has(slug)) return true;
+    return (await this.controller(slug)) !== null;
+  }
+
   private async require(slug: string): Promise<BuildController> {
     const build = await this.controller(slug);
     if (!build) throw new EngineError("not_found", `No build ${slug}.`);
@@ -345,7 +356,7 @@ export class EngineBuildManager implements BuildManager {
     boxId: string | null;
   }): Promise<BuildPlanner> {
     const { slug } = request;
-    if (this.loading.has(slug) || (await this.controller(slug))) {
+    if (await this.exists(slug)) {
       throw new EngineError("conflict", `Build ${slug} runs already, so its planning is over.`);
     }
     let planner = await this.planner(slug);
@@ -507,7 +518,7 @@ export class EngineBuildManager implements BuildManager {
 
   private async create(request: ReturnType<typeof BuildCreateSchema.parse>): Promise<BuildState> {
     const slug = request.slug;
-    if (this.loading.has(slug) || (await this.controller(slug))) {
+    if (await this.exists(slug)) {
       throw new EngineError("conflict", `A build named ${slug} already exists.`);
     }
     const creating = (async () => {
@@ -533,9 +544,11 @@ export class EngineBuildManager implements BuildManager {
         throw toApiError(error);
       } finally {
         this.loading.delete(slug);
+        this.creating.delete(slug);
       }
     })();
     this.loading.set(slug, creating);
+    this.creating.add(slug);
     const build = await creating;
     build.start();
     return structuredClone(build.state);
@@ -558,7 +571,7 @@ export class EngineBuildManager implements BuildManager {
 
   /** The planner of a build that is still in planning; throws otherwise. */
   private async planningOnly(slug: string): Promise<BuildPlanner> {
-    if (this.loading.has(slug) || (await this.controller(slug))) {
+    if (await this.exists(slug)) {
       throw new EngineError(
         "invalid_state",
         `Build ${slug} runs already, so its planning is over.`,
@@ -570,7 +583,7 @@ export class EngineBuildManager implements BuildManager {
   }
 
   async planning(slug: string): Promise<BuildPlanning | null> {
-    if (this.loading.has(slug) || (await this.controller(slug))) return null;
+    if (await this.exists(slug)) return null;
     const planner = await this.planner(slug);
     return planner ? structuredClone(planner.record) : null;
   }
@@ -581,14 +594,16 @@ export class EngineBuildManager implements BuildManager {
 
   async resume(slug: string, reason?: BuildPauseReason): Promise<BuildState> {
     const build = await this.require(slug);
-    if (build.state.status !== "cancelled" || build.state.boxId === null) {
-      return structuredClone(await build.resume(reason));
-    }
-    const boxId = build.state.boxId;
-    return this.inBoxOrder(async () => {
-      await this.requireFreeBox(boxId, slug);
-      return structuredClone(await build.resume(reason));
+    // A cancelled build gave up its box, so its resume checks the box is free.
+    const resumed = await build.resume(reason, (resume) => {
+      const { boxId } = build.state;
+      if (boxId === null) return resume();
+      return this.inBoxOrder(async () => {
+        await this.requireFreeBox(boxId, slug);
+        return resume();
+      });
     });
+    return structuredClone(resumed);
   }
 
   async cancel(slug: string): Promise<BuildState> {

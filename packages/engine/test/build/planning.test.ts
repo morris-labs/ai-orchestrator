@@ -560,6 +560,17 @@ describe("concurrent planning requests", () => {
     expect(record?.calls).toHaveLength(1);
   });
 
+  it("serves a seat call that comes in while a status lookup of the build runs", async () => {
+    const world = await planningWorld();
+    const [state, answer] = await Promise.all([
+      world.manager.get(SLUG),
+      world.manager.plan(seat("analyst")),
+    ]);
+
+    expect(state).toBeNull();
+    expect(answer.call).toMatchObject({ seat: "analyst", status: "done" });
+  });
+
   it("refuses a start while a seat call that came first runs", async () => {
     const world = await planningWorld();
     await plan(world);

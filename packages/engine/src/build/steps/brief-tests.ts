@@ -215,6 +215,12 @@ interface Fixes {
    * its key, or the call cache would answer it with the same dispute.
    */
   calls?: number;
+  /**
+   * True from when a fix call is counted until its answer is in. An engine
+   * restart in between makes the same call again, under the same key,
+   * instead of counting another attempt.
+   */
+  pending?: boolean;
 }
 
 interface Retry {
@@ -1055,14 +1061,22 @@ async function adapterPart(ctx: BuildContext, authored: AuthoredSuite): Promise<
 }
 
 /**
- * The first adapter round of a new run of the adapter: the round after the
- * last one when the last one finished and the adapter needs filling again.
+ * The first adapter round of the adapter's run: the round after the last
+ * one that passed, or round 1 when none passed. A run that an engine
+ * restart interrupted goes on from its own first round.
  */
 async function nextAdapterRound(ctx: BuildContext): Promise<number> {
   const last = await adapterRounds(ctx);
-  if (last === 0) return 1;
-  const record = await ctx.store.readJson<AdapterRound>(ctx.store.path(adapterRoundFile(last)));
-  return record?.check?.passed ? last + 1 : 1;
+  const passed = async (n: number) =>
+    (await ctx.store.readJson<AdapterRound>(ctx.store.path(adapterRoundFile(n))))?.check?.passed ===
+    true;
+  // The run under way, such as one that an engine restart interrupted,
+  // starts after the last round that passed: never on an earlier run's
+  // passed round, which filled the adapter of another suite.
+  for (let n = last; n >= 1; n -= 1) {
+    if (await passed(n)) return n + 1;
+  }
+  return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,13 +1223,16 @@ async function runPart(
     const run = await runSuite(ctx, authored);
     if (run.passed) return { kind: "passed", run };
     const fixes = (await ctx.store.readJson<Fixes>(fixesPath)) ?? { round: 0, attempts: 0 };
-    if (fixes.attempts >= BRIEF_TEST_FIXES) {
-      await options.exhausted(run, fixes);
-      return { kind: "wait" };
+    if (!fixes.pending) {
+      if (fixes.attempts >= BRIEF_TEST_FIXES) {
+        await options.exhausted(run, fixes);
+        return { kind: "wait" };
+      }
+      fixes.attempts += 1;
+      fixes.calls = (fixes.calls ?? fixes.attempts - 1) + 1;
+      fixes.pending = true;
+      await ctx.store.writeJson(fixesPath, fixes);
     }
-    fixes.attempts += 1;
-    fixes.calls = (fixes.calls ?? fixes.attempts - 1) + 1;
-    await ctx.store.writeJson(fixesPath, fixes);
     const key = `${options.keyPrefix}-${fixes.round}-${fixes.calls}`;
     const task = await fixTask(ctx, authored, run, fixes.attempts, BRIEF_TEST_FIXES, "brief-fix");
     const answer = await developerFix(
@@ -1226,6 +1243,8 @@ async function runPart(
       "fix: pass the brief tests",
       options.step,
     );
+    delete fixes.pending;
+    await ctx.store.writeJson(fixesPath, fixes);
     const dispute = disputeOf(answer);
     if (!dispute) continue;
     const adapterDisputed = disputesAdapter(authored, dispute.test);

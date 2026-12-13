@@ -6,6 +6,32 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A build's pause, resume, cancel, delete, and resolve requests run one at
+  a time. A delete that comes in while a cancelled build resumes no longer
+  removes the worktree under it, and a resolve during a cancel no longer
+  starts a new drive on the cancelled build.
+- A planning request that comes in while a status request looks the build
+  up no longer reports that the build runs already.
+- A build that the engine stopped part way through a step goes on safely
+  after the restart:
+  - A test or contract dispute whose amendment was committed finds that
+    commit instead of failing on an empty commit, and locks the amendment
+    once.
+  - A test dispute that stopped after the Test engineer's lint fix locks
+    the tests that the lint fix lists.
+  - An owner-accepted amendment goes on from the commit it applies on,
+    instead of committing it as task work.
+  - A Contracts or tests first call that runs again keeps the head where
+    its first turn began, so the interrupted agent's commits stay checked.
+  - A Contracts failure whose escalation the stop left unraised raises it.
+  - A brief tests fix call runs again under the same key without using up
+    another attempt, and an interrupted adapter run doesn't reuse an earlier
+    suite's passed round.
+- A review run that stopped while a disprover checked a decline that triage
+  routed to it checks the decline when it resumes.
+
 ## [3.31.5] - 2026-12-13
 
 ### Fixed

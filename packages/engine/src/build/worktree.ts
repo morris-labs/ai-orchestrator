@@ -276,6 +276,24 @@ export class BuildWorktree {
   }
 
   /**
+   * Commits every change with `message` once, across an engine restart:
+   * when nothing is left to commit and a commit after `since` has `message`
+   * as its subject already, such as one that a restart interrupted the step
+   * after, returns that commit instead of failing on an empty commit.
+   * Otherwise commits as `commitAll` does and returns the new `HEAD`.
+   */
+  async commitAllOnce(message: string, since: string): Promise<string> {
+    if (!(await this.dirty())) {
+      const log = await this.git.run(["log", "--format=%H%x00%s", `${since}..HEAD`]);
+      for (const line of log.split("\n")) {
+        const [sha, subject] = line.split("\0");
+        if (sha && subject === message) return sha;
+      }
+    }
+    return this.commitAll(message);
+  }
+
+  /**
    * Commits the changes to `paths` only, with `message`, and leaves every
    * other change, staged or not, as it is. Returns the new `HEAD`, or `null`
    * when none of `paths` changed.

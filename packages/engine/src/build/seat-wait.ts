@@ -22,6 +22,41 @@ export interface WaitedCall {
   turn?: string;
   /** The worktree's `HEAD` when the agent's turn ended. */
   end?: string;
+  /**
+   * The waits of the call's turns after an engine restart ran it again,
+   * each from the head where the step took the call up again.
+   */
+  rewaits?: SeatWait[];
+  /**
+   * The branch head when a turn of the call last stopped with an error.
+   * Commits after it are other seats', so the call's next turn waits from
+   * it. Unset after an engine restart, which leaves the turn's end unknown.
+   */
+  stopped?: string;
+}
+
+/**
+ * Where the wait before the next turn of `call` starts: where its last turn
+ * stopped with an error, or `head`, the head where the step takes the call
+ * up again.
+ */
+export function nextWaitFrom(call: WaitedCall, head: string): string {
+  return call.stopped ?? head;
+}
+
+/**
+ * Records `head`, the branch head where a turn of `call` began. The first
+ * turn sets `turn`. A later one, after an error or an engine restart ran
+ * the call again, adds a wait from `from` (see `nextWaitFrom()`) and keeps
+ * `turn`: after a restart, the commits before `from` can be the
+ * interrupted agent's own, which the step must check, not leave be.
+ */
+export function markTurn(call: WaitedCall, from: string, head: string): void {
+  if (call.turn === undefined) {
+    call.turn = head;
+    return;
+  }
+  (call.rewaits ??= []).push({ from, turn: head });
 }
 
 /**
@@ -30,9 +65,10 @@ export interface WaitedCall {
  * or a call saved before the engine recorded that, to its turn's start.
  */
 export function seatWaits(calls: readonly WaitedCall[]): SeatWait[] {
-  return calls.map((call, i) => {
+  return calls.flatMap((call, i) => {
     const from = calls[i - 1]?.end ?? call.start;
-    return call.turn === undefined ? { from } : { from, turn: call.turn };
+    const first = call.turn === undefined ? { from } : { from, turn: call.turn };
+    return [first, ...(call.rewaits ?? [])];
   });
 }
 
