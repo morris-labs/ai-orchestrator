@@ -9,7 +9,12 @@
 // failing or flaky test doesn't fail the task gate, except a test that names
 // one of the task's own tests: the task exists to make those pass.
 import type { PolicyCommand } from "@aio/contracts";
-import { isCountLine, type GateCommandKind, type GateCommandResult } from "../gate/gate.js";
+import {
+  isCountLine,
+  newDiagnostics,
+  type GateCommandKind,
+  type GateCommandResult,
+} from "../gate/gate.js";
 import type { BuildStore } from "./store.js";
 
 /**
@@ -41,6 +46,8 @@ export interface BaselineCheck {
   cwd: string | null;
   /** The lines `diagnosticLines()` read from the command's output. */
   lines: string[];
+  /** The `DIAGNOSTICS_FORMAT` of `lines`; absent from an engine before format 2. */
+  format?: number;
 }
 
 /** The build's `baseline.json` file. */
@@ -116,7 +123,15 @@ export function baselineChecks(checks: readonly GateCommandResult[]): BaselineCh
     !c.passed &&
     !c.timedOut &&
     (c.diagnostics?.length ?? 0) > 0
-      ? [{ kind: c.kind, command: c.command, cwd: c.cwd, lines: [...(c.diagnostics ?? [])] }]
+      ? [
+          {
+            kind: c.kind,
+            command: c.command,
+            cwd: c.cwd,
+            lines: [...(c.diagnostics ?? [])],
+            ...(c.diagnosticsFormat !== undefined ? { format: c.diagnosticsFormat } : {}),
+          },
+        ]
       : [],
   );
 }
@@ -131,12 +146,29 @@ export function checkFailsOnlyOnBaseline(
   baseline: TestBaseline,
 ): boolean {
   if (result.passed || result.timedOut || !result.diagnostics?.length) return false;
-  const known = baseline.checks?.find(
+  const known = baselineCheck(result, baseline);
+  return known !== undefined && newBaselineLines(result, known).length === 0;
+}
+
+/** The preflight record of the type check or lint command that gave `result`. */
+export function baselineCheck(
+  result: Pick<GateCommandResult, "kind" | "command" | "cwd">,
+  baseline: TestBaseline,
+): BaselineCheck | undefined {
+  return baseline.checks?.find(
     (c) => c.kind === result.kind && commandKey(c) === commandKey(result),
   );
-  if (!known) return false;
-  const lines = new Set(known.lines);
-  return result.diagnostics.every((line) => lines.has(line));
+}
+
+/**
+ * The diagnostic lines of `result` that its preflight record doesn't
+ * account for, each repeat counted, as `newDiagnostics()` compares them.
+ */
+export function newBaselineLines(
+  result: GateCommandResult,
+  known: BaselineCheck | undefined,
+): string[] {
+  return newDiagnostics(known?.lines ?? [], result.diagnostics ?? [], known?.format);
 }
 
 /** Reads the build's baseline; an empty one when the build has none. */

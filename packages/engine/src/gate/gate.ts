@@ -11,7 +11,6 @@ import { join } from "node:path";
 import type { PolicyCommand, PolicyFile } from "@aio/contracts";
 import type { CommandRunner } from "../core.js";
 
-/** What a gate command checks. */
 /** The kind of a gate command. Only a build's preflight runs `setup` commands. */
 export type GateCommandKind = "setup" | "test" | "typecheck" | "lint";
 
@@ -40,6 +39,12 @@ export interface GateCommandResult {
    * when the caller asked for them with `GateOptions.diagnostics`.
    */
   diagnostics?: string[];
+  /**
+   * The `DIAGNOSTICS_FORMAT` that `diagnostics` has. Absent in a result from
+   * an engine before format 2, whose lines `newDiagnostics()` compares as a
+   * set.
+   */
+  diagnosticsFormat?: number;
 }
 
 export interface GateRun {
@@ -77,8 +82,10 @@ const PASS_RE = /^(?:\S+ \S+: )?\s*(?:[✓✔√]|ok \d+\b|PASS\b)/;
 const ANSI_RE = /\u001b\[[0-9;]*[A-Za-z]/g;
 // A runner's count line, such as vitest's `Tests  2 failed | 40 passed (42)`,
 // jest's `Tests: 1 failed, 5 passed, 6 total`, or eslint's `3 problems`.
+// Prettier's `Code style issues found in 3 files` and Ruff's `2 fixable`
+// count too.
 const COUNT_WORDS =
-  "failed|failing|failures?|passed|passing|errors?|skipped|pending|todo|total|tests?|warnings?|problems?";
+  "failed|failing|failures?|passed|passing|errors?|skipped|pending|todo|total|tests?|warnings?|problems?|files?|issues?|fixable";
 const SUMMARY_RE = new RegExp(`\\b\\d+\\s+(${COUNT_WORDS})\\b`, "i");
 // A count line after `extractFailures()` replaced its numbers with `N`.
 const COUNT_LINE_RE = new RegExp(`\\bN\\s+(${COUNT_WORDS})\\b`, "i");
@@ -117,31 +124,94 @@ export function extractFailures(output: string): string[] {
 export const DIAGNOSTIC_LINE_LIMIT = 5000;
 
 /**
+ * The format of `diagnosticLines()`. Format 2 keeps a line each time it
+ * repeats, names the file on each line of ESLint's stylish output, and
+ * replaces a line number that stands alone.
+ */
+export const DIAGNOSTICS_FORMAT = 2;
+
+/** A line that names only a file, such as the heading of ESLint's stylish output. */
+const FILE_HEADING_RE = /^\S*[/\\.]\S*$/;
+/** A diagnostic under a file heading, such as `  12:5  error  Unexpected var  no-var`. */
+const UNDER_HEADING_RE = /^\s+\d+:\d+\s/;
+/** The file that format 2 puts before a line under a file heading. */
+const HEADED_RE = /^\S+ (?=L:C\b)/;
+/** A summary line without a count word: a bare count, or Pylint's score. */
+const SCORE_RE = /^N$|\brated at -?N\b/;
+
+/** One output line with colors, timings, addresses, and positions removed. */
+function normalizeDiagnostic(raw: string): string {
+  return raw
+    .replace(/\(?\b\d+(\.\d+)?\s?(ms|s|sec|seconds)\b\)?/g, "")
+    .replace(/0x[0-9a-f]+/gi, "0x")
+    .replace(/\(\d+,\d+\)/g, "(L,C)")
+    .replace(/(^|[\s:])\d+:\d+(?=$|[\s:])/g, "$1L:C")
+    .replace(/(\.[A-Za-z0-9]+):\d+(?=$|[\s:,)])/g, "$1:L")
+    .replace(/\bline \d+\b/g, "line L")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Every line of a type check or lint command's output, so a run can be
  * compared with an earlier run of the same command: colors, timings, and
- * addresses removed, line and column numbers replaced with `L:C`, and count
- * lines, such as `Found 3 errors`, left out. Unlike `extractFailures()`, it
- * keeps lines without a failure word, such as `error TS2322` or `1:1 error`.
+ * addresses removed, positions replaced with `L:C` or `L`, and summary lines,
+ * such as `Found 3 errors` or Prettier's `Code style issues found in 2
+ * files`, left out. A line under a file heading, as ESLint prints them,
+ * starts with the file. A line that repeats stays as often as it appears, so
+ * one more of the same problem counts. Unlike `extractFailures()`, it keeps
+ * lines without a failure word, such as `error TS2322` or `1:1 error`.
  */
 export function diagnosticLines(output: string): string[] {
-  const seen = new Set<string>();
+  const lines: string[] = [];
+  let heading: string | undefined;
   for (const raw of output.replace(ANSI_RE, "").split("\n")) {
-    let line = raw
-      .replace(/\(?\b\d+(\.\d+)?\s?(ms|s|sec|seconds)\b\)?/g, "")
-      .replace(/0x[0-9a-f]+/gi, "0x")
-      .replace(/\(\d+,\d+\)/g, "(L,C)")
-      .replace(/(^|[\s:])\d+:\d+(?=$|[\s:])/g, "$1L:C")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!line) continue;
-    if (SUMMARY_RE.test(line)) {
-      line = line.replace(/\d+/g, "N");
-      if (isCountLine(line)) continue;
+    if (raw.trim() === "") {
+      heading = undefined;
+      continue;
     }
-    seen.add(line);
-    if (seen.size >= DIAGNOSTIC_LINE_LIMIT) break;
+    let line = normalizeDiagnostic(raw);
+    if (FILE_HEADING_RE.test(raw)) heading = line;
+    else if (heading !== undefined && UNDER_HEADING_RE.test(raw)) line = `${heading} ${line}`;
+    if (SUMMARY_RE.test(line) || /\d/.test(line)) {
+      const counted = line.replace(/\d+/g, "N");
+      if (isCountLine(counted) || SCORE_RE.test(counted)) continue;
+      if (SUMMARY_RE.test(line)) line = counted;
+    }
+    lines.push(line);
+    if (lines.length >= DIAGNOSTIC_LINE_LIMIT) break;
   }
-  return [...seen].sort();
+  return lines.sort();
+}
+
+/** A format 2 line as an engine before format 2 wrote it, less its line numbers. */
+function legacyDiagnostic(line: string): string {
+  return normalizeDiagnostic(line.replace(HEADED_RE, ""));
+}
+
+/**
+ * The lines of `current` that `known` doesn't account for. Each known line
+ * accounts for one current line, so a problem that appears more often than
+ * it did counts. `knownFormat` is the `DIAGNOSTICS_FORMAT` of `known`; lines
+ * from an older engine compare as a set, without files or line numbers.
+ */
+export function newDiagnostics(
+  known: readonly string[],
+  current: readonly string[],
+  knownFormat: number | undefined,
+): string[] {
+  if (knownFormat !== DIAGNOSTICS_FORMAT) {
+    const seen = new Set(known.map(legacyDiagnostic));
+    return current.filter((line) => !seen.has(legacyDiagnostic(line)));
+  }
+  const left = new Map<string, number>();
+  for (const line of known) left.set(line, (left.get(line) ?? 0) + 1);
+  return current.filter((line) => {
+    const n = left.get(line) ?? 0;
+    if (n === 0) return true;
+    left.set(line, n - 1);
+    return false;
+  });
 }
 
 /** The most characters of a command's output that `GateCommandResult.output` keeps. */
@@ -199,7 +269,9 @@ export async function runGateCommand(
     failures: extractFailures(output),
     outputTail: tail(output),
     ...(options.keepOutput ? { output: keptOutput(output) } : {}),
-    ...(options.diagnostics ? { diagnostics: diagnosticLines(output) } : {}),
+    ...(options.diagnostics
+      ? { diagnostics: diagnosticLines(output), diagnosticsFormat: DIAGNOSTICS_FORMAT }
+      : {}),
   };
 }
 
@@ -274,8 +346,7 @@ function newLines(
   allowed: ReadonlySet<string> | undefined,
 ): string[] {
   if (current.kind !== "test" && before.diagnostics && current.diagnostics) {
-    const known = new Set(before.diagnostics);
-    return current.diagnostics.filter((line) => !known.has(line));
+    return newDiagnostics(before.diagnostics, current.diagnostics, before.diagnosticsFormat);
   }
   const known = new Set([...before.failures, ...(allowed ?? [])]);
   return current.failures.filter((f) => !known.has(f));

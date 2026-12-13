@@ -70,10 +70,12 @@ import { RunCancelled, describeError } from "../../calls/index.js";
 import type { GateCommandResult } from "../../gate/gate.js";
 import { untrusted } from "../../prompts/templates.js";
 import {
+  baselineCheck,
   commandKey,
   loadBaseline,
   quarantine,
   testFailures,
+  newBaselineLines,
   type BaselineTests,
   type TestBaseline,
 } from "../baseline.js";
@@ -658,18 +660,32 @@ function inheritedFailures(result: TaskGateResult, baseline: TestBaseline): Inhe
   return result.commands
     .filter((c) => !c.passed)
     .flatMap((c) => {
-      const known =
-        c.kind === "test"
-          ? baseline.knownFailing
-              .filter((e) => commandKey(e) === commandKey(c))
-              .flatMap((e) => e.failures)
-          : (baseline.checks ?? [])
-              .filter((e) => e.kind === c.kind && commandKey(e) === commandKey(c))
-              .flatMap((e) => e.lines);
-      const seen = c.kind === "test" ? testFailures(c) : (c.diagnostics ?? []);
-      const lines = seen.filter((line) => known.includes(line));
+      const lines = c.kind === "test" ? inheritedTests(c, baseline) : inheritedChecks(c, baseline);
       return lines.length > 0 ? [{ command: c.command, lines }] : [];
     });
+}
+
+/** The failure lines of test command `c` that preflight recorded. */
+function inheritedTests(c: GateCommandResult, baseline: TestBaseline): string[] {
+  const known = baseline.knownFailing
+    .filter((e) => commandKey(e) === commandKey(c))
+    .flatMap((e) => e.failures);
+  return testFailures(c).filter((line) => known.includes(line));
+}
+
+/**
+ * The diagnostic lines of type check or lint command `c` that preflight
+ * recorded, each repeat counted.
+ */
+function inheritedChecks(c: GateCommandResult, baseline: TestBaseline): string[] {
+  const fresh = newBaselineLines(c, baselineCheck(c, baseline));
+  const left = new Map<string, number>();
+  for (const line of fresh) left.set(line, (left.get(line) ?? 0) + 1);
+  return (c.diagnostics ?? []).filter((line) => {
+    const n = left.get(line) ?? 0;
+    if (n > 0) left.set(line, n - 1);
+    return n === 0;
+  });
 }
 
 /**

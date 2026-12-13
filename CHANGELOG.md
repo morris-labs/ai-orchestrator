@@ -6,6 +6,16 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The gate compares a failing type check or lint command with its baseline
+  by each problem's file, rule, and message, and counts repeats. One more of
+  a problem the baseline already had, in the same file or another, counts
+  as a regression. A problem that only moved to another line, and a summary
+  line such as Prettier's `Code style issues found in 2 files`, no longer
+  count, so fixing some of the baseline's problems isn't a regression. A
+  baseline that an older engine saved still compares by the lines it names.
+
 ## [3.31.7] - 2026-12-13
 
 ### Fixed
