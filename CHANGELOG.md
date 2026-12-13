@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.9] - 2026-12-13
+
 ### Fixed
 
 - A question past the cap from a step's agent, such as the Test engineer in
