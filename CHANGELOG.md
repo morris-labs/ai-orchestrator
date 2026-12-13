@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.7] - 2026-12-13
+
 ### Fixed
 
 - The test lock accepts a change to a locked test as formatting only when it
