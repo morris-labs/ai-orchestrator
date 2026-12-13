@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.4] - 2026-12-13
+
 ### Fixed
 
 - A `clarify` note on an escalation that a step raised, such as from the
