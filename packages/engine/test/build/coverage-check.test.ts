@@ -204,6 +204,33 @@ describe("the coverage check", () => {
     expect(() => world.file("cart-total", "test-lock.json")).toThrow();
   });
 
+  it("checks the coverage again when tests first passes a new round after a retry", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({
+      codex: [testRound("round 1 of", WEAK_TEST), testRound("coverage revision", GREEN_REVISION)],
+      claude: [AC2_GAP, DEVELOPER],
+    });
+    await world.start("cart-total", twoCriteriaPlan());
+    await world.settle("cart-total");
+
+    world.script({
+      // The retry's rounds start after round 2, the coverage revision.
+      codex: [testRound("round 3 of", REVISED_TEST)],
+      claude: [ALL_CHECKED, DEVELOPER],
+    });
+    await world.manager.resolve("cart-total", { escalation: "E1", action: "retry" });
+    const state = await world.settle("cart-total");
+
+    expect(state.tasks[0]).toMatchObject({ status: "done" });
+    const checks = world.calls().filter((c) => c.prompt.includes("Coverage check"));
+    expect(checks).toHaveLength(2);
+    const report = JSON.parse(world.file("cart-total", "coverage-check.json")) as {
+      round: string;
+      gaps: unknown[];
+    };
+    expect(report).toMatchObject({ round: "tests-first/round-3.json", gaps: [] });
+  });
+
   it("runs as a fresh agent on the same vendor with the single-vendor setting", async () => {
     const world = await buildWorld({ steps: BUILD_PIPELINE });
     world.script({
