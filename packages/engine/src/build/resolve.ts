@@ -292,13 +292,35 @@ async function writeDefectNote(
 /**
  * Resolves escalation `request.escalation` of the build, or marks it for the
  * owner. Throws `EngineError`: `not_found` for an unknown escalation,
- * `invalid_state` for one that is resolved, and `validation` for a request
- * that doesn't fit it.
+ * `invalid_state` for one that is resolved, `conflict` for one whose resolve
+ * is under way, and `validation` for a request that doesn't fit it.
  */
 export async function resolveEscalation(
   ctx: BuildContext,
   request: EscalationResolve,
 ): Promise<ResolveOutcome> {
+  // Two resolves of one escalation would both pass the open check across
+  // the awaits below, and both reopen its step.
+  const busy = resolving.get(ctx) ?? new Set<string>();
+  resolving.set(ctx, busy);
+  if (busy.has(request.escalation)) {
+    throw new EngineError(
+      "conflict",
+      `Escalation ${request.escalation} of build ${ctx.state.slug} is being resolved already.`,
+    );
+  }
+  busy.add(request.escalation);
+  try {
+    return await resolveOne(ctx, request);
+  } finally {
+    busy.delete(request.escalation);
+  }
+}
+
+/** The escalations of each build whose resolve is under way. */
+const resolving = new WeakMap<BuildContext, Set<string>>();
+
+async function resolveOne(ctx: BuildContext, request: EscalationResolve): Promise<ResolveOutcome> {
   const escalation = ctx.state.escalations.find((e) => e.id === request.escalation);
   if (!escalation) {
     throw new EngineError(

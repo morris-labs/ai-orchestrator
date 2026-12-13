@@ -545,6 +545,46 @@ describe("starting a frozen build", () => {
   });
 });
 
+describe("concurrent planning requests", () => {
+  it("opens one planner for two first seat calls, and refuses the second while the first runs", async () => {
+    const world = await planningWorld();
+    const results = await Promise.allSettled([
+      world.manager.plan(seat("analyst")),
+      world.manager.plan(seat("architect")),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: "conflict" });
+    const record = await world.manager.planning(SLUG);
+    expect(record?.calls).toHaveLength(1);
+  });
+
+  it("refuses a start while a seat call that came first runs", async () => {
+    const world = await planningWorld();
+    await plan(world);
+    await world.manager.freeze(freeze({ push: true }));
+    const call = world.manager.plan(seat("analyst"));
+    const start = world.manager.start({ projectId: PROJECT_ID, slug: SLUG });
+
+    await expect(start).rejects.toMatchObject({ code: "conflict" });
+    await call;
+    expect(await world.manager.get(SLUG)).toBeNull();
+  });
+
+  it("refuses a seat call that comes after a start", async () => {
+    const world = await planningWorld();
+    await plan(world);
+    await world.manager.freeze(freeze({ push: true }));
+    const start = world.manager.start({ projectId: PROJECT_ID, slug: SLUG });
+    const call = world.manager.plan(seat("analyst"));
+
+    await expect(call).rejects.toMatchObject({ code: "conflict" });
+    expect((await start).slug).toBe(SLUG);
+    await world.settle(SLUG);
+  });
+});
+
 describe("the planning base", () => {
   /** Adds a commit to the project's `main` after `base`, so the checkout no longer matches it. */
   function moveOn(world: BuildWorld): { base: string; head: string } {

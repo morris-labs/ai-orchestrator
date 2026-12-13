@@ -163,11 +163,14 @@ export async function sessionTranscripts(
 
 const SessionsFileSchema = z.object({ version: z.literal(1), sessions: z.array(PmSessionSchema) });
 
+/**
+ * The tail of each sessions file's reads and writes. It is per file, not per
+ * `PmSessionsFile`, since each request makes its own with `pmSessionsOf()`.
+ */
+const chains = new Map<string, Promise<unknown>>();
+
 /** The Project manager's sessions of one build, in its `pm-sessions.json` file. */
 export class PmSessionsFile {
-  /** Serializes every read and write, so two requests never race. */
-  private chain: Promise<unknown> = Promise.resolve();
-
   constructor(readonly file: string) {}
 
   /** The sessions, in the order requests first named them. */
@@ -177,7 +180,7 @@ export class PmSessionsFile {
 
   /** Adds `session` unless the file holds it already. */
   note(session: Pick<PmSession, "id" | "transcripts">, now: string): Promise<void> {
-    const run = this.chain.then(async () => {
+    const run = (chains.get(this.file) ?? Promise.resolve()).then(async () => {
       const sessions = await this.list();
       if (sessions.some((s) => s.id === session.id && s.transcripts === session.transcripts)) {
         return;
@@ -185,7 +188,11 @@ export class PmSessionsFile {
       sessions.push(PmSessionSchema.parse({ ...session, seenAt: now }));
       await writeJsonAtomic(this.file, { version: 1, sessions });
     });
-    this.chain = run.catch(() => undefined);
+    const tail = run.catch(() => undefined);
+    chains.set(this.file, tail);
+    void tail.then(() => {
+      if (chains.get(this.file) === tail) chains.delete(this.file);
+    });
     return run;
   }
 }

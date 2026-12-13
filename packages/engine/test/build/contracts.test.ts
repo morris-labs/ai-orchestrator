@@ -404,6 +404,36 @@ describe("a Contracts step that breaks an existing test it can't change", () => 
     expect(state.escalations).toHaveLength(1);
   });
 
+  it("refuses a second resolve of one escalation while the first runs", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    addRoutes(world);
+    world.script({
+      claude: [contractsAttempt(1, { [DISCOUNT]: DISCOUNT_STUB, [ROUTES]: ROUTES_AFTER })],
+    });
+    await world.start("discount", routesPlan());
+    await world.settle("discount");
+    world.script({
+      claude: [
+        {
+          ...contractsAttempt(2, { [ROUTES]: ROUTES_BEFORE }),
+          match: "attempt 2 of 5 of the Contracts step",
+        },
+      ],
+    });
+
+    const request = { escalation: "E1", action: "clarify" as const, note: "Keep the routes." };
+    const results = await Promise.allSettled([
+      world.manager.resolve("discount", request),
+      world.manager.resolve("discount", request),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(String(refused.reason)).toMatch(/being resolved already/);
+    const state = await world.settle("discount");
+    expect(state).toMatchObject({ status: "finished", contracts: { attempts: 2 } });
+  });
+
   it("escalates again without a new attempt when a build that an older engine paused resumes", async () => {
     const world = await buildWorld({ steps: STEPS });
     addRoutes(world);

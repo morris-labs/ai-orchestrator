@@ -6,6 +6,20 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Planning requests and the start of one build run one at a time, in the
+  order they came in. Two first seat calls no longer open two planners, a
+  start no longer slips in while a seat call or a meeting sets up, and a
+  seat call that comes after a start is refused. A seat call or meeting
+  claims the planner before its first wait, so a second one gets a
+  `conflict` instead of sharing a meeting ID or clearing the first one's
+  busy state.
+- A second resolve of an escalation whose resolve is under way gets a
+  `conflict`, instead of reopening its step a second time.
+- Two requests that note the Project manager's sessions at once no longer
+  lose one: the sessions file's writes queue per file.
+
 ## [3.31.4] - 2026-12-13
 
 ### Fixed
