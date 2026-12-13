@@ -6,6 +6,13 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The redactor's scan of a cut-off private key ends a header at the next
+  armor line, so text with many BEGIN lines takes one quick pass. A timing
+  test failed the v3.31.2 release build on a slow runner, so v3.31.2 has no
+  release; v3.31.3 carries its changes.
+
 ## [3.31.2] - 2026-12-13
 
 ### Fixed

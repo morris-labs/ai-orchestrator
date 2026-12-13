@@ -169,7 +169,9 @@ describe("redactSecretText", () => {
   ])("finishes quickly on %s", (_name, text) => {
     const start = performance.now();
     redactSecretText(text);
-    expect(performance.now() - start).toBeLessThan(500);
+    // Catastrophic backtracking takes minutes on these inputs; a slow
+    // runner takes well under a second.
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it("leaves ordinary review text alone", () => {
