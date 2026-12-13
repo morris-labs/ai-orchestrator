@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.6] - 2026-12-13
+
 ### Fixed
 
 - A build's pause, resume, cancel, delete, and resolve requests run one at
