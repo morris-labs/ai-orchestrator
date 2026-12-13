@@ -26,6 +26,7 @@ import { otherTasks } from "../other-tasks.js";
 import { SeatCallSkipped, type BuildContext } from "../context.js";
 import { diagnose, diagnosisText, readDiagnosis, type DiagnosisRecord } from "../debugger.js";
 import {
+  contractAmendmentPaths,
   disputeContext,
   disputeFile,
   disputeOf,
@@ -374,6 +375,7 @@ async function attempt(
       ...amended,
       ...(await othersTurnPaths(ctx, task, base)),
       ...(await othersFinishedWork(ctx, task.id, base)),
+      ...(await contractAmendmentPaths(ctx, base)),
     ],
     commands: ctx.plan.commands,
     lock,
@@ -716,13 +718,17 @@ async function setAsideWaiting(ctx: BuildContext): Promise<void> {
     // A task without changes gets an entry too: its base moves past the
     // tasks that run meanwhile, so its permission check leaves their work alone.
     const file = `tasks/${progress.id}/set-aside-${progress.attempts}.patch`;
-    // Other tasks' finished work stays too: a stale base would revert it.
+    // Other tasks' finished work, other seats' message turns, and amended
+    // contracts stay too: a stale base would revert them.
     const finished = await othersFinishedWork(ctx, progress.id, progress.base);
+    const task = ctx.plan.tasks.find((t) => t.id === progress.id);
+    const turns = task ? await othersTurnPaths(ctx, task, progress.base) : [];
+    const contracts = await contractAmendmentPaths(ctx, progress.base);
     await ctx.worktree.setAside(
       progress.base,
       ctx.store.path(file),
       `chore(build): set task ${progress.id} aside while it waits for an escalation`,
-      [...amended, ...finished],
+      [...amended, ...finished, ...turns, ...contracts],
     );
     progress.setAside = file;
     await ctx.persist();

@@ -170,7 +170,10 @@ haven't started, for their stubs, but no test path. The engine puts back
 any other change. Before the engine commits an amendment, the plan's type
 check and lint commands must pass with it, or fail only as they did at
 preflight, or only on lines that name the disputing task's own files other
-than the contract files: that task's Developer adapts its code next.
+than the contract files: that task's Developer adapts its code next. The
+dispute's file records the amendment's commit and paths, in `amended`. The
+task gate leaves those paths be, even when the disputing task doesn't own
+them, and setting a waiting task aside keeps them.
 
 To rule on a `contract_dispute` escalation, resolve with `clarify` and the
 ruling: the Contracts step's seat applies it to the contract, and the
