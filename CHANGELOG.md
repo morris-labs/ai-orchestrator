@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.3] - 2026-12-13
+
 ### Fixed
 
 - The redactor's scan of a cut-off private key ends a header at the next
