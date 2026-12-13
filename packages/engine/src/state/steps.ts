@@ -2742,6 +2742,22 @@ async function confirmAsNit(
   );
 }
 
+/** Why a disprover checks a finding that a triage call declined. */
+const TRIAGE_ROUTED_REASON =
+  "A triage call declined it as unable to happen, but its evidence says the failure can happen, so a disprover checks it.";
+
+/**
+ * Has a disprover check each decline that a triage call routed to one and
+ * that no disprover checked yet, such as after a stop during the check:
+ * the finding is triaged then, so no later triage call routes it again.
+ */
+async function verifyRouted(ctx: RunContext, pass: TriagePass): Promise<void> {
+  const waiting = ctx.findings.some(
+    (f) => f.verdict === "pending" && f.floorBypassReason === TRIAGE_ROUTED_REASON,
+  );
+  if (waiting) await verifyPending(ctx, ctx.store.roundFile(ctx.round, `${pass}-verify`));
+}
+
 /**
  * Asks one read-only call which unchecked P3 findings and nits below the
  * floor are real, and which P3 findings are worth fixing. A selected P3
@@ -2782,7 +2798,10 @@ export async function triageBelowFloor(
       !triaged.has(f.id) &&
       (f.duplicateOf === undefined || !ctx.findingById(f.duplicateOf)),
   );
-  if (candidates.length === 0) return 0;
+  if (candidates.length === 0) {
+    await verifyRouted(ctx, pass);
+    return 0;
+  }
   // Saved before any call, so a resumed stage keeps the same call keys.
   const file = ctx.store.roundFile(ctx.round, pass);
   // `nits` keeps the findings reported as nits, since triage can lower a P3
@@ -2878,7 +2897,6 @@ export async function triageBelowFloor(
     return decideVerdict(output, null, null, [], base === null, design ? { design } : {});
   };
   /** The findings this call sent to a disprover. */
-  const routed: Finding[] = [];
   /**
    * Applies an answer's selections, declines, and intent questions; returns
    * the findings it has no entry for. A finding the answer covers as a
@@ -2989,12 +3007,11 @@ export async function triageBelowFloor(
       // A decline with no evidence, or one that admits it didn't check,
       // leaves the finding labeled as unread, as before.
       if (!concedesFailure(declined)) continue;
-      const reason = `A triage call declined it as unable to happen, but its evidence says the failure can happen, so a disprover checks it.`;
+      const reason = TRIAGE_ROUTED_REASON;
       delete finding.triageDecline;
       await ctx.setVerdict(finding, "pending", actor, `${reason} ${evidence}`.trim(), {
         floorBypassReason: reason,
       });
-      routed.push(finding);
     }
     return findings.filter((f) => !answered.has(f.id));
   };
@@ -3074,10 +3091,8 @@ export async function triageBelowFloor(
   ctx.eng.triaged = [...ctx.eng.triaged, ...unasked.map((f) => f.id)];
   await followTriage(ctx);
   await syncFloorLabels(ctx);
-  if (routed.length > 0) {
-    // A disprover checks each decline that doesn't hold, as it checks a finding above the floor.
-    await verifyPending(ctx, ctx.store.roundFile(ctx.round, `${pass}-verify`));
-  }
+  // A disprover checks each decline that doesn't hold, as it checks a finding above the floor.
+  await verifyRouted(ctx, pass);
   // The plan holds only this pass's batches, so the notice counts only them.
   const ids = plan.batches.flat();
   const read = ctx.findings.filter((f) => ids.includes(f.id));

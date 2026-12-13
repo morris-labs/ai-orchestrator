@@ -577,6 +577,47 @@ describe("intent in the P3 triage", () => {
     expect(f.floorBypassReason).toMatch(/evidence says the failure can happen/);
   });
 
+  it("checks a routed decline after a stop during its disprover call", async () => {
+    let stopping = true;
+    const prompts: string[] = [];
+    const adapters: EngineDeps["adapters"] = {
+      copilot: adapter("copilot", {
+        verifyBatch: ({ prompt }) => {
+          prompts.push(prompt);
+          if (prompt.includes("These P3 findings")) {
+            return {
+              verdicts: [
+                decline({
+                  disproofBasis: "cannot_happen",
+                  evidence:
+                    "src/steps.ts:11 maps non-finite input to the first step. Infinity is not a realistic input.",
+                }),
+              ],
+            };
+          }
+          if (stopping) throw new Error("The engine stopped.");
+          return { verdicts: [answer("F-0001", {})] };
+        },
+      }),
+      codex: adapter("codex", {}),
+    };
+    const { ctx } = await makeRun({ adapters, request: { depth: "standard" } });
+    ctx.state.round = 1;
+    ctx.state.roles.disprover = "copilot";
+    ctx.findings = [p3(1, ctx.state.id)];
+    await ctx.store.saveGroups([], 1);
+    await syncFloorLabels(ctx);
+    await triageBelowFloor(ctx).catch(() => undefined);
+    expect(ctx.findings[0]?.verdict).toBe("pending");
+
+    // The resumed stage finds the decline triaged already.
+    stopping = false;
+    await triageBelowFloor(ctx);
+
+    expect(prompts.filter((p) => p.includes("These P3 findings"))).toHaveLength(1);
+    expect(ctx.findings[0]?.verdict).toBe("confirmed");
+  });
+
   it("keeps a decline that quotes the statement of intent", async () => {
     const { finding: f } = await triageWith(
       () => [

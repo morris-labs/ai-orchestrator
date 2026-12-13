@@ -317,7 +317,9 @@ async function round(
     task: roleTask(ctx, criteria, paths, await roundContext(ctx, criteria, n, last, previous)),
     taskIds: ctx.plan.tasks.map((task) => task.id),
     started: async () => {
-      waited.turn = await ctx.worktree.head();
+      // A restart that runs the call again keeps the first turn's head, so
+      // the interrupted agent's commits still count as its changes.
+      waited.turn ??= await ctx.worktree.head();
       await ctx.store.writeJson(path, waited);
     },
   });

@@ -139,3 +139,20 @@ describe("BuildWorktree commitPaths", () => {
     expect(git(tree.path, "status", "--porcelain")).toBe("");
   });
 });
+
+describe("BuildWorktree commitAllOnce", () => {
+  it("returns the commit that an interrupted step made already, and commits anew otherwise", async () => {
+    const tree = await worktree();
+    const since = await tree.head();
+    const file = git(tree.path, "ls-files").split("\n")[0]!;
+    writeFileSync(join(tree.path, file), "amended\n");
+
+    const first = await tree.commitAllOnce("amend the test", since);
+    // An engine restart runs the step again with nothing left to commit.
+    expect(await tree.commitAllOnce("amend the test", since)).toBe(first);
+    expect(git(tree.path, "rev-list", "--count", `${since}..HEAD`)).toBe("1");
+    // A commit from before `since`, or with another message, doesn't count.
+    await expect(tree.commitAllOnce("amend the test", first)).rejects.toThrow();
+    await expect(tree.commitAllOnce("another change", since)).rejects.toThrow();
+  });
+});

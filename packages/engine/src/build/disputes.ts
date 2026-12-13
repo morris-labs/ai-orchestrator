@@ -117,6 +117,11 @@ export interface DisputeRecord {
   amended?: { commit: string; paths: string[] };
   /** The amendment that waits for the owner, relative to the build directory. */
   amendment?: string;
+  /**
+   * Once the owner accepted the amendment, the commit that it applies on.
+   * Set before the engine applies it, so a restart part way goes on from it.
+   */
+  accepting?: string;
   /** The escalation that took the dispute, for `ruled` and `escalated`. */
   escalation?: string;
   /** The Project manager's `clarify` ruling, which the Test engineer applies to the test. */
@@ -542,7 +547,14 @@ async function amend(
   lock: TestLock,
   first: Record<string, unknown>,
 ): Promise<void> {
-  let tests = amendedTests(ctx, record, lock, first);
+  // The tests that the latest answer lists: after an engine restart that
+  // followed the lint fix, the lint answer's, not the first answer's.
+  const latestTests = () => {
+    const listed = record.lintAnswer?.output.tests;
+    return amendedTests(ctx, record, lock, Array.isArray(listed) ? { tests: listed } : first);
+  };
+  if (record.lintAnswer) await keepOnlyTest(ctx, record, turnStart(record) ?? lock.commit);
+  let tests = latestTests();
   let check = await checkAmendment(ctx, task, record, tests);
   if (ctx.signal.aborted) throw new RunCancelled();
   if (check.red.passed && check.lint.length > 0 && !record.lintAnswer) {
@@ -551,8 +563,7 @@ async function amend(
     record.lintAnswer = await callTestEngineer(ctx, task, record, lock, check.lint);
     await save(ctx, record);
     await keepOnlyTest(ctx, record, turnStart(record) ?? lock.commit);
-    const listed = record.lintAnswer.output.tests;
-    tests = amendedTests(ctx, record, lock, Array.isArray(listed) ? { tests: listed } : first);
+    tests = latestTests();
     check = await checkAmendment(ctx, task, record, tests);
     if (ctx.signal.aborted) throw new RunCancelled();
   }
@@ -570,8 +581,10 @@ async function amend(
     return;
   }
   const reason = text(first.reason) ?? "No reason given.";
-  const commit = await ctx.worktree.commitAll(
+  // An engine restart after the commit finds it instead of committing nothing.
+  const commit = await ctx.worktree.commitAllOnce(
     `test(build): amend ${record.test} after test dispute ${record.id} of task ${task.id}`,
+    turnStart(record) ?? lock.commit,
   );
   const [file] = await lockFiles(ctx.worktree, [record.test]);
   if (!file) throw new Error(`The amended test ${record.test} doesn't exist.`);
@@ -627,10 +640,17 @@ async function afterOwner(
   const accepted = escalation.resolution?.changes.includes("criteria") ?? false;
   const patch = record.amendment ? ctx.store.path(record.amendment) : null;
   if (!accepted || !patch || !existsSync(patch) || !record.answer) return;
-  record.start = await saveTaskWork(ctx, task, record);
-  record.turn = record.start;
-  await save(ctx, record);
-  if (!(await ctx.worktree.bringBack(patch))) {
+  // `accepting` records the commit the accepted amendment applies on, so an
+  // engine restart part way goes on from there instead of saving the
+  // amendment as task work and finding the patch no longer applies.
+  if (record.accepting === undefined) {
+    record.start = await saveTaskWork(ctx, task, record);
+    record.turn = record.start;
+    record.accepting = record.start;
+    await save(ctx, record);
+  }
+  const applied = (await ctx.worktree.changedSince(record.accepting)).includes(record.test);
+  if (!applied && !(await ctx.worktree.bringBack(patch))) {
     record.note = `The owner accepted the amendment, but it no longer applies to ${record.test}, so the test stands as it is locked.`;
     await save(ctx, record);
     return;

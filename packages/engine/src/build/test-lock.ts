@@ -199,7 +199,11 @@ export function amendLock(
       a.path.localeCompare(b.path),
     ),
     tests: [...lock.tests.filter((t) => t.file !== amendment.test), ...tests],
-    amendments: [...(lock.amendments ?? []), amendment],
+    // An engine restart can lock the same dispute's amendment again.
+    amendments: [
+      ...(lock.amendments ?? []).filter((a) => a.dispute !== amendment.dispute),
+      amendment,
+    ],
   };
 }
 

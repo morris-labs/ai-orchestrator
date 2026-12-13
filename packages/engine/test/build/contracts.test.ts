@@ -434,6 +434,29 @@ describe("a Contracts step that breaks an existing test it can't change", () => 
     expect(state).toMatchObject({ status: "finished", contracts: { attempts: 2 } });
   });
 
+  it("raises the escalation that an engine stop after the failed attempt left unraised", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    addRoutes(world);
+    world.script({
+      claude: [contractsAttempt(1, { [DISCOUNT]: DISCOUNT_STUB, [ROUTES]: ROUTES_AFTER })],
+    });
+    await world.start("discount", routesPlan());
+    await world.settle("discount");
+    // The state as the engine saved it right before it raised the escalation.
+    await world.manager.close();
+    const file = join(world.dir("discount"), "state.json");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...saved, status: "running", escalations: [] }, null, 2));
+    await world.restart();
+
+    const waiting = await world.waitFor("discount", (s) => s.status === "waiting_escalation");
+    expect(world.calls()).toHaveLength(1);
+    expect(waiting).toMatchObject({ step: "contracts", contracts: { status: "failed" } });
+    expect(waiting.escalations).toEqual([
+      expect.objectContaining({ id: "E1", kind: "contracts", status: "open" }),
+    ]);
+  });
+
   it("escalates again without a new attempt when a build that an older engine paused resumes", async () => {
     const world = await buildWorld({ steps: STEPS });
     addRoutes(world);

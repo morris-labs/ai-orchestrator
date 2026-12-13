@@ -408,6 +408,28 @@ describe("the brief tests step", () => {
     expect(JSON.parse(world.file(slug, "brief-tests/result.json")).passed).toBe(true);
   });
 
+  it("makes a fix call that stopped part way again without counting another attempt", async () => {
+    const world = await buildWorld({ steps: STEPS });
+    const slug = "brief-fix-again";
+    world.script({
+      claude: [developer(CART_DONE), author(), { match: "Task brief-fix", error: "auth" }],
+      codex: [adapter(world, slug)],
+    });
+    await world.start(slug, plan());
+    await world.waitFor(slug, (s) => s.status === "waiting_escalation");
+    const escalation = (await world.manager.get(slug))!.escalations.at(-1)!;
+    await world.restart();
+
+    world.script({ claude: [fix(CART_QTY)] });
+    await world.manager.resolve(slug, { escalation: escalation.id, action: "retry" });
+    await world.waitFor(slug, (s) => s.step === "review");
+
+    expect(JSON.parse(world.file(slug, "brief-tests/fixes.json"))).toMatchObject({
+      attempts: 1,
+      calls: 1,
+    });
+  });
+
   it("sends the adapter back to the Test engineer when the Developer disputes it, then fixes the build", async () => {
     const world = await buildWorld({ steps: STEPS });
     const slug = "brief-adapter-dispute";
