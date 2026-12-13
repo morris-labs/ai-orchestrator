@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.8] - 2026-12-13
+
 ### Fixed
 
 - The gate compares a failing type check or lint command with its baseline
