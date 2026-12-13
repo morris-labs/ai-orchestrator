@@ -54,6 +54,11 @@ function parseRows(rows: unknown[]): TimedUsageSample[] {
   return (rows as Row[]).map((r) => TimedUsageSampleSchema.parse(JSON.parse(r.json)));
 }
 
+/** An upsert's value for counter `column`: the larger of the two when both count from the same start. */
+function keepLarger(column: string): string {
+  return `CASE WHEN excluded.since = svc_build_seat_usage.since THEN MAX(excluded.${column}, svc_build_seat_usage.${column}) ELSE excluded.${column} END`;
+}
+
 export class UsageStore {
   /** `db` comes from `openDatabase()`, whose migrations create its tables. */
   constructor(private readonly db: SqlDatabase) {}
@@ -105,7 +110,9 @@ export class UsageStore {
 
   /**
    * Stores what a tokens only seat of a build spent, unless the store holds
-   * a report that the engine read later.
+   * a report that the engine read later. A report counts from `since`, so a
+   * later one for the same `since` never counts less: a transcript that
+   * went missing doesn't wipe what an earlier report read from it.
    */
   recordSeatUsage(u: {
     buildId: string;
@@ -121,8 +128,10 @@ export class UsageStore {
         `INSERT INTO svc_build_seat_usage
          (build_id, seat, turns, tokens_in, tokens_out, since, through)
          VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (build_id, seat) DO UPDATE SET turns = excluded.turns,
-           tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out,
+         ON CONFLICT (build_id, seat) DO UPDATE SET
+           turns = ${keepLarger("turns")},
+           tokens_in = ${keepLarger("tokens_in")},
+           tokens_out = ${keepLarger("tokens_out")},
            since = excluded.since, through = excluded.through
          WHERE excluded.through >= svc_build_seat_usage.through`,
       )

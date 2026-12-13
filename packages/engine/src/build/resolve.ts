@@ -27,7 +27,8 @@ import {
 import { EngineError } from "../api/core-interface.js";
 import { runningEngineVersion } from "../main/version.js";
 import type { BuildContext } from "./context.js";
-import { pathMatcher } from "./paths.js";
+import { isPathGlob, pathMatcher } from "./paths.js";
+import { globToRegExp } from "../policy/glob.js";
 import { reopenBriefTests } from "./steps/brief-tests.js";
 import { reopenContracts } from "./steps/contracts.js";
 import { RELEASE_FILES, reopenReleaseReady } from "./steps/release-ready.js";
@@ -164,6 +165,23 @@ async function recordSetup(ctx: BuildContext, command: string): Promise<void> {
   await ctx.store.savePlan(ctx.plan);
 }
 
+/** True when `own`, a path or a glob, names or matches one of `paths`. */
+function coversAny(own: string, paths: readonly string[]): boolean {
+  if (!isPathGlob(own)) return paths.includes(own);
+  const re = globToRegExp(own, { classes: false });
+  return paths.some((path) => re.test(path));
+}
+
+/**
+ * True when glob `own` can cover a path that one of the plan's test entries
+ * covers. Two globs can overlap without a common example at hand, so the
+ * check matches each against the other's text: `tests/**` covers the entry
+ * `tests/*.test.ts`, and the entry `test/**` covers `test/{a,b}.ts`.
+ */
+function overlapsTests(own: string, tests: readonly string[]): boolean {
+  return coversAny(own, tests) || pathMatcher(tests)(own);
+}
+
 /**
  * Checks the files that a resolution gives a build step without a task:
  * never a locked test. The Contracts step gets a test path only when the
@@ -175,11 +193,17 @@ async function checkStepOwn(
   escalation: Escalation,
   own: readonly string[],
 ): Promise<void> {
-  const locked = new Set((await readTestLock(ctx.store))?.files.map((f) => f.path) ?? []);
-  const isTest = pathMatcher(ctx.plan.tasks.flatMap((t) => t.tests));
+  const locked = (await readTestLock(ctx.store))?.files.map((f) => f.path) ?? [];
+  const tests = ctx.plan.tasks.flatMap((t) => t.tests);
+  const isTest = pathMatcher(tests);
   for (const path of own) {
-    if (locked.has(path)) {
-      refuse(`${path} is a locked test, which no step changes beyond its formatting.`);
+    if (coversAny(path, locked)) {
+      refuse(`${path} covers a locked test, which no step changes beyond its formatting.`);
+    }
+    if (escalation.kind === "contracts" && isPathGlob(path) && overlapsTests(path, tests)) {
+      refuse(
+        `${path} is a glob that can cover test paths, and tests first writes new tests. Name each existing test the Contracts step needs, such as a catalog test that its contract change breaks.`,
+      );
     }
     if (
       escalation.kind === "contracts" &&
@@ -221,11 +245,16 @@ async function checkOwn(
     return;
   }
   const taskId = escalation.taskId;
-  const isTest = pathMatcher(ctx.plan.tasks.flatMap((t) => t.tests));
-  const locked = new Set((await readTestLock(ctx.store))?.files.map((f) => f.path) ?? []);
+  const tests = ctx.plan.tasks.flatMap((t) => t.tests);
+  const isTest = pathMatcher(tests);
+  const locked = (await readTestLock(ctx.store))?.files.map((f) => f.path) ?? [];
   for (const path of own) {
-    if (isTest(path) || locked.has(path)) {
-      refuse(`${path} is a test path, which only the Test engineer changes.`);
+    if (
+      isTest(path) ||
+      coversAny(path, locked) ||
+      (isPathGlob(path) && overlapsTests(path, tests))
+    ) {
+      refuse(`${path} is or covers a test path, which only the Test engineer changes.`);
     }
     const owner = ctx.plan.tasks.find(
       (t) => t.id !== taskId && ctx.task(t.id).status !== "done" && pathMatcher(t.ownedFiles)(path),

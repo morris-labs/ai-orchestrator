@@ -68,8 +68,11 @@ the cap doesn't reach its addressee: the team chat saves it addressed to
 the Project manager with `escalated` routing and raises a `question_cap`
 escalation, whose details hold the question. The escalation pauses the
 task when the agent's attempt ends; for how the Project manager resolves
-it, see [Escalations](escalations.md). Only messages of type `question`
-about a task count against the cap.
+it, see [Escalations](escalations.md). A step's agent, such as the Test
+engineer in tests first, asks about its step, and the cap counts its
+questions the same way; its escalation has no task and holds the build
+until the Project manager resolves it. Only messages of type `question`
+about a task or a step count against the cap.
 
 ## How agents reach the bus
 

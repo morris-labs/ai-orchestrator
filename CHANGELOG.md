@@ -6,6 +6,28 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A question past the cap from a step's agent, such as the Test engineer in
+  tests first, goes to the Project manager as a `question_cap` escalation
+  that holds the build. It used to fail the agent's message and raise an
+  engine defect instead.
+- The usage watcher treats reset times up to 5 minutes apart as one
+  window, so a vendor's rounding no longer repeats an alert. A window with
+  no reset time alerts again once a window's length has passed. A late
+  sample from a window that already reset alerts for nothing, and the zero
+  that a manual usage clear records no longer looks like the start of a
+  jump.
+- A Project manager usage report that counts less than an earlier one from
+  the same start, such as after its transcript went missing, no longer
+  lowers the stored usage.
+- A glob in a resolution's `--own` that covers a locked test or a test
+  path is refused, as a test path is. Before, `--own 'test/**'` let a task
+  or the Contracts step change tests.
+- A task whose tests the plan lists by a glob gets its locked tests run in
+  later tasks' gates, and a review run's change to one of them is filed
+  under that task instead of under `review`.
+
 ## [3.31.8] - 2026-12-13
 
 ### Fixed

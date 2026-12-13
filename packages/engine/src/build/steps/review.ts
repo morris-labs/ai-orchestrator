@@ -27,6 +27,7 @@ import {
   type StopReason,
 } from "@aio/contracts";
 import { RunCancelled } from "../../calls/index.js";
+import { pathMatcher } from "../paths.js";
 import { EngineError } from "../../api/core-interface.js";
 import { RangeError as ReviewRangeError } from "../../range/resolve.js";
 import { commandKey, loadBaseline, type BaselineTests, type TestBaseline } from "../baseline.js";
@@ -146,7 +147,7 @@ export async function relockReviewed(ctx: BuildContext, runId: string): Promise<
   const commit = await ctx.worktree.head();
   const at = new Date(ctx.services.clock.now()).toISOString();
   for (const test of changed) {
-    const taskId = ctx.plan.tasks.find((t) => t.tests.includes(test))?.id ?? "review";
+    const taskId = ctx.plan.tasks.find((t) => pathMatcher(t.tests)(test))?.id ?? "review";
     const amendment = {
       dispute: `review/run-${runId}`,
       taskId,

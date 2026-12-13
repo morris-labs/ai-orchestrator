@@ -238,6 +238,52 @@ describe("after a restart", () => {
   });
 });
 
+describe("reset times and cleared samples", () => {
+  it("treats reset times a few minutes apart as the same window", () => {
+    const w = watch();
+    w.at(0, 0.9);
+    w.at(10, 1);
+    w.at(20, 1, { resetAt: iso(T0 + 301 * MIN) });
+
+    expect(w.alerts.filter((a) => a.rule === "ceiling")).toHaveLength(1);
+  });
+
+  it("alerts again after a window with unknown reset times has passed", () => {
+    const w = watch();
+    w.at(0, 0.9, { resetAt: null });
+    w.at(10, 1, { resetAt: null });
+    w.at(20, 1, { resetAt: null });
+    expect(w.alerts.filter((a) => a.rule === "ceiling")).toHaveLength(1);
+
+    w.at(400, 0.5, { resetAt: null });
+    w.at(410, 1, { resetAt: null });
+
+    expect(w.alerts.filter((a) => a.rule === "ceiling")).toHaveLength(2);
+  });
+
+  it("ignores a late sample from a window that already reset", () => {
+    const w = watch();
+    w.at(0, 0.5);
+    const next = iso(T0 + 600 * MIN);
+    w.at(310, 0.2, { resetAt: next });
+    // A lagging engine replays a sample of the window that ended.
+    w.at(311, 1);
+    w.at(320, 0.25, { resetAt: next });
+
+    expect(w.alerts).toEqual([]);
+  });
+
+  it("doesn't count the zero of a manual clear as the start of a jump", () => {
+    const w = watch();
+    w.at(0, 0.95);
+    w.t.clock.now = T0 + 1 * MIN;
+    expect(w.t.usage.clear("claude")).toBe(1);
+    w.at(2, 0.95);
+
+    expect(w.alerts.filter((a) => a.rule === "jump")).toEqual([]);
+  });
+});
+
 describe("build estimate alert", () => {
   it("alerts once when a build passes three times its high usage estimate", () => {
     const w = watch();
