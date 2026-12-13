@@ -312,7 +312,10 @@ describe("a contract dispute", () => {
         T1,
         {
           ...DISPUTING,
-          output: { ...DISPUTING.output, contractDispute: { file: RATE, reason: REASON } },
+          output: {
+            ...(DISPUTING.output as Record<string, unknown>),
+            contractDispute: { file: RATE, reason: REASON },
+          },
         },
       ],
     });
