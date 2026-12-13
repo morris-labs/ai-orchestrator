@@ -207,6 +207,11 @@ export class EngineBuildManager implements BuildManager {
   private readonly location: BuildLocation;
   /** Serializes the requests that check a box's builds, so two starts can't both take a box. */
   private boxChain: Promise<unknown> = Promise.resolve();
+  /**
+   * The tail of each build's planning and start requests, so a request that
+   * opens or claims a planner, and a start that checks it, run one at a time.
+   */
+  private readonly slugChains = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: BuildManagerDeps) {
     const runner = deps.runner ?? new ExecaRunner();
@@ -359,24 +364,34 @@ export class EngineBuildManager implements BuildManager {
 
   async plan(input: BuildSeatRequestInput): Promise<BuildSeatAnswer> {
     const request = BuildSeatRequestSchema.parse(input);
-    const planner = await this.openPlanner(request);
-    return planner.callSeat(request);
+    // The call claims the planner before its first await, inside the lock;
+    // it runs on after the lock, so a start sees the planner busy.
+    const { call } = await this.inSlugOrder(request.slug, async () => {
+      const planner = await this.openPlanner(request);
+      return { call: planner.callSeat(request) };
+    });
+    return call;
   }
 
   async freeze(input: BuildFreezeRequest): Promise<BuildFreezeAnswer> {
     const request = BuildFreezeRequestSchema.parse(input);
-    const planner = await this.openPlanner(request);
-    try {
-      return await planner.freeze(request);
-    } catch (error) {
-      throw toApiError(error);
-    }
+    return this.inSlugOrder(request.slug, async () => {
+      const planner = await this.openPlanner(request);
+      try {
+        return await planner.freeze(request);
+      } catch (error) {
+        throw toApiError(error);
+      }
+    });
   }
 
   async meet(input: BuildMeetingRequestInput): Promise<BuildMeetingAnswer> {
     const request = BuildMeetingRequestSchema.parse(input);
-    const planner = await this.openPlanner(request);
-    return planner.meet(request);
+    const { meeting } = await this.inSlugOrder(request.slug, async () => {
+      const planner = await this.openPlanner(request);
+      return { meeting: planner.meet(request) };
+    });
+    return meeting;
   }
 
   async meetingPost(input: BuildMeetingPostRequest): Promise<BuildMeetingAnswer> {
@@ -440,6 +455,23 @@ export class EngineBuildManager implements BuildManager {
     return { plan, taskLimit, origin: { id, createdAt, boxId } };
   }
 
+  /**
+   * Runs `work` after every earlier planning or start request of build
+   * `slug`. `work` returns what a request runs past the lock, such as a seat
+   * call that claimed the planner, wrapped so the next request doesn't wait
+   * for it.
+   */
+  private inSlugOrder<T>(slug: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.slugChains.get(slug) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    const tail = next.catch(() => undefined);
+    this.slugChains.set(slug, tail);
+    void tail.then(() => {
+      if (this.slugChains.get(slug) === tail) this.slugChains.delete(slug);
+    });
+    return next;
+  }
+
   /** Runs `work` after every earlier box check and the work that followed it. */
   private inBoxOrder<T>(work: () => Promise<T>): Promise<T> {
     const next = this.boxChain.then(work);
@@ -467,7 +499,10 @@ export class EngineBuildManager implements BuildManager {
 
   async start(input: BuildCreateInput): Promise<BuildState> {
     const request = BuildCreateSchema.parse(input);
-    return this.inBoxOrder(() => this.create(request));
+    // Lock order: the build's own chain, so a start keeps its place among
+    // the build's planning requests, then the box chain. Only a start takes
+    // both.
+    return this.inSlugOrder(request.slug, () => this.inBoxOrder(() => this.create(request)));
   }
 
   private async create(request: ReturnType<typeof BuildCreateSchema.parse>): Promise<BuildState> {

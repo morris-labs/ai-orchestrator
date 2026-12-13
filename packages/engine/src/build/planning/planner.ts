@@ -157,6 +157,12 @@ export class BuildPlanner {
   readonly calls: AgentCalls;
   /** The seat call under way, if any. Planning makes one call at a time. */
   private current: PlanningCall | null = null;
+  /**
+   * What a seat call or a meeting that is still setting up claimed, such as
+   * `a call to the analyst`, or `null`. A request claims the planner before
+   * its first await, so no other request or build start gets in meanwhile.
+   */
+  private claimed: string | null = null;
   /** The meeting under way, if any. It holds planning until it ends. */
   private meeting: Meeting | null = null;
   /** The record of each meeting, by ID, for the status file. */
@@ -341,7 +347,7 @@ export class BuildPlanner {
 
   /** True while a seat call or a meeting is under way. */
   get busy(): boolean {
-    return this.current !== null || this.meeting !== null;
+    return this.current !== null || this.meeting !== null || this.claimed !== null;
   }
 
   private now(): string {
@@ -514,6 +520,17 @@ export class BuildPlanner {
     }
   }
 
+  /**
+   * Claims the planner for `what`, such as `a call to the analyst`, until
+   * `release()`. Throws `EngineError` `conflict` while a seat call or a
+   * meeting is under way or setting up. Synchronous, so a request claims the
+   * planner before it awaits anything.
+   */
+  private claim(what: string): void {
+    this.refuseWhileBusy();
+    this.claimed = what;
+  }
+
   /** Throws `EngineError` `conflict` while a seat call or a meeting is under way. */
   private refuseWhileBusy(): void {
     if (this.meeting) {
@@ -526,6 +543,12 @@ export class BuildPlanner {
       throw new EngineError(
         "conflict",
         `Build ${this.planning.slug} is waiting for the ${this.current.seat}'s answer in ${this.current.file}. Ask again when it ends.`,
+      );
+    }
+    if (this.claimed) {
+      throw new EngineError(
+        "conflict",
+        `Build ${this.planning.slug} is starting ${this.claimed}. Ask again when it ends.`,
       );
     }
   }
@@ -586,7 +609,15 @@ export class BuildPlanner {
    * failed.
    */
   async callSeat(request: BuildSeatRequest): Promise<BuildSeatAnswer> {
-    this.refuseWhileBusy();
+    this.claim(`a call to the ${request.seat}`);
+    try {
+      return await this.runSeatCall(request);
+    } finally {
+      this.claimed = null;
+    }
+  }
+
+  private async runSeatCall(request: BuildSeatRequest): Promise<BuildSeatAnswer> {
     const role = this.seatRole(request.seat);
     await this.useBase(request.base);
     if (request.issue) {
@@ -761,7 +792,15 @@ export class BuildPlanner {
    * the structure twice, and `internal` for a call that failed.
    */
   async meet(request: BuildMeetingRequest): Promise<BuildMeetingAnswer> {
-    this.refuseWhileBusy();
+    this.claim("a meeting");
+    try {
+      return await this.runMeeting(request);
+    } finally {
+      this.claimed = null;
+    }
+  }
+
+  private async runMeeting(request: BuildMeetingRequest): Promise<BuildMeetingAnswer> {
     for (const seat of [request.proposer, ...request.members]) this.seatRole(seat);
     await this.useBase(request.base);
     const id = `meeting-${this.planning.meetings.length + 1}`;
