@@ -1222,8 +1222,10 @@ and the `standard` depth change some of them, as the depth table shows.
    to the fix stage with the failing output. A type check or lint command
    that already failed at the baseline regresses when it prints an output
    line the baseline didn't have, such as another file that Prettier
-   reports, so a fix commit that leaves a file unformatted goes back to the
-   fixer. In a build's review run, the gate runs the build plan's commands.
+   reports, or a problem more often than the baseline did, so a fix commit
+   that leaves a file unformatted goes back to the fixer. The comparison
+   ignores line numbers and summary lines, such as Prettier's count of
+   files, and reads each ESLint problem with its file. In a build's review run, the gate runs the build plan's commands.
    The gate never deletes files: untracked files that appear while
    it runs, such as build output, stay, and the engine log lists them. Add
    build output to `.gitignore`, or the next run refuses the dirty tree.

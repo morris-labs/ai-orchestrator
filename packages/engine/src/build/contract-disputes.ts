@@ -28,7 +28,7 @@ import { RunCancelled } from "../calls/index.js";
 import type { AdapterOutput } from "../core.js";
 import { runGateCommand } from "../gate/gate.js";
 import { untrusted } from "../prompts/templates.js";
-import { commandKey, loadBaseline } from "./baseline.js";
+import { baselineCheck, loadBaseline, newBaselineLines } from "./baseline.js";
 import type { BuildContext } from "./context.js";
 import {
   allDisputes,
@@ -261,12 +261,7 @@ async function checkAmendment(ctx: BuildContext, task: BuildTask): Promise<strin
         diagnostics: true,
       });
       if (result.passed) continue;
-      const known = new Set(
-        (baseline.checks ?? [])
-          .filter((c) => c.kind === kind && commandKey(c) === commandKey(result))
-          .flatMap((c) => c.lines),
-      );
-      const lines = (result.diagnostics ?? []).filter((line) => !known.has(line));
+      const lines = newBaselineLines(result, baselineCheck(result, baseline));
       const others = lines.filter((line) => {
         const named = namedPaths(line, ctx.worktree.path);
         return named.length === 0 || !named.some(theirs);

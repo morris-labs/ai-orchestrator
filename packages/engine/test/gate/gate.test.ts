@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { CommandRunner } from "../../src/core.js";
 import {
   compareGate,
+  DIAGNOSTICS_FORMAT,
   diagnosticLines,
   extractFailures,
   formatRegressions,
   keptOutput,
+  newDiagnostics,
   runGate,
   type GateRun,
 } from "../../src/gate/gate.js";
@@ -194,6 +196,143 @@ describe("gate", () => {
     expect(formatRegressions(worse)).toContain("src/records/events.ts");
   });
 
+  it("doesn't flag a lint command that fixed some of the files Prettier warned about", async () => {
+    // Prettier's summary line counts the files, which isn't a problem of its own.
+    const prettier = (files: string[]) => ({
+      exitCode: 1,
+      stdout: "Checking formatting...\n",
+      stderr: [
+        ...files.map((f) => `[warn] ${f}`),
+        `[warn] Code style issues found in ${files.length} files. Run Prettier with --write to fix.`,
+      ].join("\n"),
+      timedOut: false,
+    });
+    let files = ["src/a.ts", "src/b.ts", "src/c.ts"];
+    const shell: CommandRunner = { run: async () => prettier(files) };
+    const policy = PolicyFileSchema.parse({
+      version: 1,
+      lint: [{ command: "pnpm exec prettier --check ." }],
+    });
+    const baseline = await runGate(policy, { repoPath: "/repo", shell });
+
+    files = ["src/a.ts", "src/c.ts"];
+
+    expect(compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell }))).toEqual({
+      regressed: false,
+      regressions: [],
+    });
+  });
+
+  it("flags one more of a lint problem that the baseline had, in the same file or another", async () => {
+    const eslint = (problems: Array<[string, string]>) => {
+      const byFile = new Map<string, string[]>();
+      for (const [file, line] of problems) byFile.set(file, [...(byFile.get(file) ?? []), line]);
+      return {
+        exitCode: 1,
+        stdout: [
+          ...[...byFile].flatMap(([file, lines]) => ["", file, ...lines]),
+          "",
+          `✖ ${problems.length} problems (${problems.length} errors, 0 warnings)`,
+        ].join("\n"),
+        stderr: "",
+        timedOut: false,
+      };
+    };
+    const VAR = "  3:1  error  Unexpected var, use let or const instead  no-var";
+    let problems: Array<[string, string]> = [["/repo/src/a.ts", VAR]];
+    const shell: CommandRunner = { run: async () => eslint(problems) };
+    const policy = PolicyFileSchema.parse({ version: 1, lint: [{ command: "eslint ." }] });
+    const baseline = await runGate(policy, { repoPath: "/repo", shell });
+
+    problems = [["/repo/src/a.ts", VAR.replace("3:1", "9:1")]];
+    expect(
+      compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed,
+    ).toBe(false);
+
+    problems = [
+      ["/repo/src/a.ts", VAR],
+      ["/repo/src/a.ts", VAR.replace("3:1", "7:1")],
+    ];
+    const twice = compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell }));
+    expect(twice.regressions[0]?.newFailures).toEqual([
+      "/repo/src/a.ts L:C error Unexpected var, use let or const instead no-var",
+    ]);
+
+    problems = [
+      ["/repo/src/a.ts", VAR],
+      ["/repo/src/b.ts", VAR],
+    ];
+    const elsewhere = compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell }));
+    expect(elsewhere.regressions[0]?.newFailures).toContain(
+      "/repo/src/b.ts L:C error Unexpected var, use let or const instead no-var",
+    );
+  });
+
+  it("doesn't flag a type check problem that only moved to another line", async () => {
+    let line = 12;
+    const shell: CommandRunner = {
+      run: async () => ({
+        exitCode: 1,
+        stdout: `src/a.py:${line}: error: Name "x" is not defined  [name-defined]\nFound 1 error in 1 file (checked 4 source files)\n`,
+        stderr: "",
+        timedOut: false,
+      }),
+    };
+    const policy = PolicyFileSchema.parse({ version: 1, typecheck: [{ command: "mypy src" }] });
+    const baseline = await runGate(policy, { repoPath: "/repo", shell });
+
+    line = 13;
+
+    expect(
+      compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed,
+    ).toBe(false);
+  });
+
+  it("compares with a baseline from an older engine by the lines it names, without counting them", async () => {
+    const output = [
+      "",
+      "/repo/src/a.ts",
+      "  3:1  error  Unexpected var  no-var",
+      "  8:1  error  Unexpected var  no-var",
+      'src/b.py:14: error: Name "x" is not defined',
+    ].join("\n");
+    const baseline: GateRun = {
+      passed: false,
+      commands: [
+        {
+          kind: "lint",
+          command: "lint",
+          cwd: null,
+          exitCode: 1,
+          passed: false,
+          timedOut: false,
+          failures: [],
+          outputTail: "",
+          diagnostics: [
+            "/repo/src/a.ts",
+            "L:C error Unexpected var no-var",
+            'src/b.py:12: error: Name "x" is not defined',
+          ],
+        },
+      ],
+    };
+    let extra = "";
+    const shell: CommandRunner = {
+      run: async () => ({ exitCode: 1, stdout: output + extra, stderr: "", timedOut: false }),
+    };
+    const policy = PolicyFileSchema.parse({ version: 1, lint: [{ command: "lint" }] });
+    expect(
+      compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressed,
+    ).toBe(false);
+
+    extra = "\n  9:1  error  Unexpected console statement  no-console";
+
+    expect(
+      compareGate(baseline, await runGate(policy, { repoPath: "/repo", shell })).regressions[0]
+        ?.newFailures,
+    ).toEqual(["/repo/src/a.ts L:C error Unexpected console statement no-console"]);
+  });
+
   it("runs the policy's type check commands between its tests and lint", async () => {
     const seen: string[] = [];
     const shell: CommandRunner = {
@@ -313,6 +452,54 @@ describe("diagnosticLines", () => {
       "src/a.ts(L,C): error TS2322: Type 'number' is not assignable to type 'string'.",
     ]);
     expect(diagnosticLines(after)).toEqual(diagnosticLines(before));
+  });
+});
+
+describe("diagnosticLines summaries and repeats", () => {
+  it("leaves out summary lines and keeps each repeat of a problem", () => {
+    const output = [
+      'src/a.py:3: error: Name "x" is not defined  [name-defined]',
+      'src/a.py:9: error: Name "x" is not defined  [name-defined]',
+      "Found 2 errors in 1 file (checked 4 source files)",
+      "[*] 2 fixable with the `--fix` option.",
+      "[warn] Code style issues found in 3 files. Run Prettier with --write to fix.",
+      "Your code has been rated at 9.50/10 (previous run: 9.40/10, +0.10)",
+      "3",
+    ].join("\n");
+
+    expect(diagnosticLines(output)).toEqual([
+      'src/a.py:L: error: Name "x" is not defined [name-defined]',
+      'src/a.py:L: error: Name "x" is not defined [name-defined]',
+    ]);
+  });
+
+  it("names the file on each line under an ESLint file heading", () => {
+    const output = ["", "/repo/src/a.ts", "  3:1  error  Unexpected var  no-var", ""].join("\n");
+
+    expect(diagnosticLines(output)).toEqual([
+      "/repo/src/a.ts",
+      "/repo/src/a.ts L:C error Unexpected var no-var",
+    ]);
+  });
+});
+
+describe("newDiagnostics", () => {
+  it("counts each repeat against the known lines", () => {
+    expect(newDiagnostics(["a", "a", "b"], ["a", "b", "b"], DIAGNOSTICS_FORMAT)).toEqual(["b"]);
+  });
+
+  it("compares lines from an older engine as a set, without files or line numbers", () => {
+    expect(
+      newDiagnostics(
+        ["L:C error Unexpected var no-var", "src/a.py:12: error: x"],
+        [
+          "/repo/a.ts L:C error Unexpected var no-var",
+          "src/a.py:L: error: x",
+          "src/a.py:L: error: y",
+        ],
+        undefined,
+      ),
+    ).toEqual(["src/a.py:L: error: y"]);
   });
 });
 
