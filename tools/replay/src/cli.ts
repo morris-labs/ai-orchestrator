@@ -19,6 +19,7 @@ export const processIo: Io = {
 
 export const USAGE = `Usage:
   replay export BUILD_DIR REPO OUT_DIR [--branch BRANCH] [--allow-secret TEXT]...
+                [--alias KEY=RECORDED_KEY]...
   replay cut FIXTURE_DIR OUT_DIR (--at-escalation ID | --before-call KEY)
 
 export   Writes a replay fixture of the build in BUILD_DIR, whose branch is in
@@ -34,6 +35,10 @@ Options:
                           redacted line contains TEXT, after you checked
                           that it isn't a secret. The export prints each
                           match with its value redacted. Repeatable.
+  --alias KEY=RECORDED_KEY
+                          Answer the engine's call KEY with the recorded call
+                          RECORDED_KEY, for a call that an engine renamed
+                          after the recording. Repeatable.
   --at-escalation ID      Cut where the build raised escalation ID, such as E2.
   --before-call KEY       Cut before the call KEY, such as release-ui-check-1.
   -h, --help              Show this help.
@@ -55,6 +60,7 @@ export async function main(argv: string[], io: Io = processIo): Promise<number> 
         "at-escalation": { type: "string" },
         "before-call": { type: "string" },
         "allow-secret": { type: "string", multiple: true },
+        alias: { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -71,12 +77,22 @@ export async function main(argv: string[], io: Io = processIo): Promise<number> 
   try {
     if (command === "export" && args.length === 3) {
       const [buildDir, repo, outDir] = args as [string, string, string];
+      const aliases: Record<string, string> = {};
+      for (const entry of values.alias ?? []) {
+        const at = entry.indexOf("=");
+        if (at <= 0 || at === entry.length - 1) {
+          io.stderr(`replay: --alias takes KEY=RECORDED_KEY, not ${entry}.\n\n${USAGE}`);
+          return 2;
+        }
+        aliases[entry.slice(0, at)] = entry.slice(at + 1);
+      }
       const report = exportFixture({
         buildDir,
         repo,
         outDir,
         ...(values.branch ? { branch: values.branch } : {}),
         ...(values["allow-secret"] ? { allowSecrets: values["allow-secret"] } : {}),
+        ...(Object.keys(aliases).length > 0 ? { aliases } : {}),
       });
       io.stdout(
         [
@@ -106,7 +122,9 @@ export async function main(argv: string[], io: Io = processIo): Promise<number> 
       return 0;
     }
   } catch (error) {
-    io.stderr(`replay: ${error instanceof SecretFound ? error.message : String((error as Error).message ?? error)}\n`);
+    io.stderr(
+      `replay: ${error instanceof SecretFound ? error.message : String((error as Error).message ?? error)}\n`,
+    );
     return 1;
   }
   io.stderr(`replay: unknown command or wrong arguments: ${argv.join(" ")}\n\n${USAGE}`);

@@ -25,7 +25,11 @@ export interface CutReport {
  * the cut. Its expected state checks the escalation kinds and that the build
  * runs; a replay with `AIO_REPLAY_UPDATE` set fills in the rest.
  */
-export async function cutFixture(fixtureDir: string, at: CutPoint, outDir: string): Promise<CutReport> {
+export async function cutFixture(
+  fixtureDir: string,
+  at: CutPoint,
+  outDir: string,
+): Promise<CutReport> {
   const source = await loadFixture(resolve(fixtureDir));
   const out = resolve(outDir);
   if (existsSync(out) && readdirSync(out).length > 0) {
@@ -82,7 +86,9 @@ export async function cutFixture(fixtureDir: string, at: CutPoint, outDir: strin
   if ("bundle" in fixture.base) {
     cpSync(join(source.dir, fixture.base.bundle), join(out, fixture.base.bundle));
   } else {
-    cpSync(join(source.dir, fixture.base.files), join(out, fixture.base.files), { recursive: true });
+    cpSync(join(source.dir, fixture.base.files), join(out, fixture.base.files), {
+      recursive: true,
+    });
   }
   cpSync(join(source.dir, fixture.plan), join(out, fixture.plan));
   const write = (name: string, value: unknown) =>

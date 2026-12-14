@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "title": "Add a total to the cart",
+  "size": "small",
+  "issue": null,
+  "spec": null,
+  "usageEstimate": null,
+  "secrets": [],
+  "services": [],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "The cart reports the sum of its item prices.",
+      "verification": "test",
+      "alreadyHolds": false
+    }
+  ],
+  "architecture": null,
+  "sharedFiles": [],
+  "milestones": [],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Cart total",
+      "description": "Make total() return the sum of the item prices.",
+      "role": "developer",
+      "ownedFiles": [
+        "src/cart.mjs"
+      ],
+      "contracts": [],
+      "criteria": [
+        "AC1"
+      ],
+      "tests": [
+        "test/cart.test.mjs"
+      ],
+      "specialties": [],
+      "dependsOn": []
+    }
+  ],
+  "commands": {
+    "setup": [],
+    "test": [
+      {
+        "command": "node test/cart.test.mjs"
+      }
+    ],
+    "typecheck": [
+      {
+        "command": "node --check src/cart.mjs"
+      }
+    ],
+    "lint": [
+      {
+        "command": "node lint.mjs"
+      }
+    ]
+  },
+  "singleVendor": null,
+  "placements": {},
+  "push": false
+}

@@ -19,6 +19,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   writeFileSync,
 } from "node:fs";
@@ -172,9 +173,12 @@ function stubSpecialties(plan: unknown): string {
 /** The mock CLI scenario: one response for each call key, and a last response that holds any other call. */
 function scenarioOf(fixture: LoadedFixture): Record<string, MockResponse[]> {
   const sections: Record<string, MockResponse[]> = Object.fromEntries(VENDORS.map((v) => [v, []]));
+  const renamed = new Map(
+    Object.entries(fixture.fixture.aliases ?? {}).map(([now, recorded]) => [recorded, now]),
+  );
   for (const call of fixture.calls) {
     const response: MockResponse = {
-      key: call.key,
+      key: renamed.get(call.key) ?? call.key,
       times: 1,
       ...(typeof call.output === "string" ? { text: call.output } : { output: call.output }),
       ...(call.patches.length > 0
@@ -443,13 +447,14 @@ function actualState(world: BuildWorld, state: BuildState | null): ExpectedState
   if (!state) {
     return { status: "missing", step: null, tasks: null, escalations: [], lockedTests: null };
   }
-  let lockedTests: string[] = [];
+  let lockedTests: string[];
   try {
     const lock = JSON.parse(world.file(state.slug, "test-lock.json")) as {
       tests?: { file: string; name: string }[];
     };
     lockedTests = lockedTestNames(lock.tests ?? []);
   } catch {
+    // A build that stopped before tests first has no test lock.
     lockedTests = [];
   }
   return {
@@ -478,7 +483,9 @@ export function compareStates(expected: ExpectedState, actual: ExpectedState): s
       const want = expected.tasks[id];
       const got = actual.tasks?.[id];
       if (!want || !got) {
-        out.push(`task ${id}: expected ${want ? JSON.stringify(want) : "none"}, got ${got ? JSON.stringify(got) : "none"}`);
+        out.push(
+          `task ${id}: expected ${want ? JSON.stringify(want) : "none"}, got ${got ? JSON.stringify(got) : "none"}`,
+        );
         continue;
       }
       if (want.status !== got.status) {
@@ -512,7 +519,10 @@ export function compareStates(expected: ExpectedState, actual: ExpectedState): s
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs the fixture in `dir` through the build engine and reports how it ended. */
-export async function replayFixture(dir: string, options: ReplayOptions = {}): Promise<ReplayResult> {
+export async function replayFixture(
+  dir: string,
+  options: ReplayOptions = {},
+): Promise<ReplayResult> {
   const fixture = await loadFixture(dir);
   const { slug, end } = fixture.fixture;
   const failures: string[] = [];
@@ -522,8 +532,13 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
   // call counts after it even before the loop below reads the call.
   let phaseTail: LogTail | null = null;
   let phase: string | null = null;
+  const aliases = fixture.fixture.aliases ?? {};
+  /** The fixture's key for a call key the engine uses. */
+  const recordedKey = (key: string) => aliases[key] ?? key;
   const currentPhase = () => {
-    for (const line of phaseTail?.lines() ?? []) if (line.callKey) phase = line.callKey;
+    for (const line of phaseTail?.lines() ?? []) {
+      if (line.callKey) phase = recordedKey(line.callKey);
+    }
     return phase;
   };
   const shells: RecordedShell[] = [];
@@ -541,7 +556,13 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
     ...(fixture.fixture.gates === "recorded"
       ? {
           runner: (inner: CommandRunner) => {
-            const shell = new RecordedShell(inner, fixture.gates, callOrder, currentPhase, () => root);
+            const shell = new RecordedShell(
+              inner,
+              fixture.gates,
+              callOrder,
+              currentPhase,
+              () => root,
+            );
             shells.push(shell);
             return shell;
           },
@@ -557,8 +578,6 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
   const usedResolutions = new Set<string>();
   const catchAll = new Map(Object.entries(scenario).map(([cli, list]) => [cli, list.length - 1]));
   let ended: ReplayEnd | null = null;
-  /** The mock CLIs that hold a call the replay stopped at. */
-  const held: number[] = [];
   let state: BuildState | null = null;
 
   await world.start(slug, fixture.plan as BuildPlanInput);
@@ -570,15 +589,13 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
         ended = "patch_failed";
         break;
       }
-      const key = line.callKey ?? "(no call key)";
+      const key = recordedKey(line.callKey ?? "(no call key)");
       if (end && key === end.call) {
-        if (line.pid) held.push(line.pid);
         state = await world.manager.get(slug);
         ended = "end_call";
         break;
       }
       if (line.responseIndex === catchAll.get(line.cli) || line.responseIndex === -1) {
-        if (line.pid) held.push(line.pid);
         failures.push(
           callOrder.includes(key)
             ? `The engine made call ${key} again; the fixture holds it once.`
@@ -592,7 +609,9 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
     }
     if (ended) break;
     if (Date.now() > deadline) {
-      failures.push(`The replay took longer than ${Math.round((options.timeoutMs ?? 900_000) / 1000)} seconds.`);
+      failures.push(
+        `The replay took longer than ${Math.round((options.timeoutMs ?? 900_000) / 1000)} seconds.`,
+      );
       state = await world.manager.get(slug);
       ended = "timeout";
       break;
@@ -622,19 +641,16 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
     } as EscalationResolveInput);
     await waitForChange(world, slug, settled);
   }
-  // A running drive stops with the manager; a held call doesn't end on its own.
+  // A running drive stops with the manager; a held call doesn't end on its
+  // own, and a call can start after the loop stopped reading the log.
   await world.close();
-  for (const pid of held) {
-    try {
-      process.kill(pid);
-    } catch {
-      // It already ended.
-    }
+  for (const pid of new Set(world.calls().map((c) => c.pid))) {
+    if (pid !== undefined) stopMock(pid);
   }
   const open = (state?.escalations ?? [])
     .filter((e) => e.status === "open")
     .map((e) => {
-      let details = "";
+      let details: string;
       try {
         details = (JSON.parse(world.file(slug, e.file)) as { details?: string }).details ?? "";
       } catch {
@@ -671,13 +687,29 @@ export async function replayFixture(dir: string, options: ReplayOptions = {}): P
     calls: made,
     unusedCalls: callOrder.filter((k) => !made.includes(k) && k !== end?.call),
     resolved,
-    unusedResolutions: fixture.resolutions.filter((r) => !usedResolutions.has(r.id)).map((r) => r.id),
+    unusedResolutions: fixture.resolutions
+      .filter((r) => !usedResolutions.has(r.id))
+      .map((r) => r.id),
     gateFallbacks: shells.flatMap((s) => s.fallbacks),
     unrecordedCommands: shells.flatMap((s) => s.unrecorded),
     skippedSteps: skipped,
     open,
     passed: failures.length === 0 && mismatches.length === 0,
   };
+}
+
+/**
+ * Stops the mock CLI with process ID `pid`, if it still runs. The process
+ * must still be a mock CLI, since an ended one's ID can belong to another
+ * process by now.
+ */
+function stopMock(pid: number): void {
+  try {
+    if (!readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("mock-clis")) return;
+    process.kill(pid);
+  } catch {
+    // It already ended, or this system has no /proc.
+  }
 }
 
 /** Waits until the build's state differs from `before`, such as after a resolution. */
@@ -735,4 +767,3 @@ export function fixtureDirs(root: string): string[] {
   }
   return found.sort();
 }
-

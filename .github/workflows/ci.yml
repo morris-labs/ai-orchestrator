@@ -2,7 +2,8 @@ name: CI
 
 # Runs on every push and pull request: the workspace checks, then the
 # packaging checks (version agreement, YAML and shell lint, Dockerfile lint,
-# an nfpm dry run, and the keeper script tests). On pull requests, pushes to
+# an nfpm dry run, and the keeper script tests), and, where a fixtures
+# repository is set up, the replay of recorded builds. On pull requests, pushes to
 # main, and the release workflow's call, it also builds the container image,
 # which runs the image's build-time checks. The release workflow builds the
 # .deb only when this workflow passes.
@@ -65,6 +66,49 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  replay:
+    name: Replay recorded builds
+    # Runs the recorded builds in a private fixtures repository through the
+    # engine (see tools/replay/README.md). Fixtures hold project code, so
+    # they live outside this repository. The job runs only when the
+    # REPLAY_FIXTURES_REPO repository variable names the fixtures repository,
+    # and the REPLAY_FIXTURES_TOKEN secret can read it; otherwise it is
+    # skipped. The suite itself skips when the checkout holds no fixture.
+    if: vars.REPLAY_FIXTURES_REPO != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check out the replay fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ vars.REPLAY_FIXTURES_REPO }}
+          token: ${{ secrets.REPLAY_FIXTURES_TOKEN }}
+          path: replay-fixtures
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm through corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Replay the fixtures
+        working-directory: packages/engine
+        env:
+          AIO_REPLAY_FIXTURES: ${{ github.workspace }}/replay-fixtures
+        run: pnpm exec vitest run test/replay/fixtures.test.ts
 
   packaging:
     name: Packaging checks

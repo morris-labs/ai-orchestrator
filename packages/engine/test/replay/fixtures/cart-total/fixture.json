@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "slug": "cart-total",
+  "title": "Add a total to the cart",
+  "repoPath": "/workspace/project",
+  "base": {
+    "files": "base"
+  },
+  "plan": "plan.json",
+  "calls": "calls.json",
+  "gates": "recorded",
+  "gateResults": "gates.json",
+  "resolutions": "resolutions.json",
+  "reviews": "reviews.json",
+  "steps": [
+    "preflight",
+    "contracts",
+    "tests_first",
+    "tasks",
+    "brief_tests",
+    "review",
+    "release_ready"
+  ],
+  "expected": {
+    "status": "finished",
+    "step": "release_ready",
+    "tasks": {
+      "T1": {
+        "status": "done",
+        "attempts": 1
+      }
+    },
+    "escalations": [],
+    "lockedTests": [
+      "test/cart.test.mjs > AC1: the cart reports the sum of its item prices"
+    ]
+  },
+  "notes": [
+    "A synthetic fixture: tools/replay exported it from a harness build of the cart plan, and its base is a folder of files."
+  ]
+}

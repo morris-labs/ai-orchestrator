@@ -177,6 +177,13 @@ export interface Fixture {
    * when the call starts.
    */
   end?: { call: string };
+  /**
+   * Call keys that an engine renamed after the recording: each key the
+   * engine uses now, mapped to the fixture call that answers it, such as
+   * `{ "coverage-check-round-2": "coverage-check" }`. A person adds these
+   * after checking that the call is the same call under a new key.
+   */
+  aliases?: Record<string, string>;
   /** What the export could not reconstruct exactly, and what it changed. */
   notes: string[];
 }

@@ -52,6 +52,12 @@ export interface ExportOptions {
    * match it let through.
    */
   allowSecrets?: readonly string[];
+  /**
+   * Call keys that an engine renamed after the recording, as the fixture's
+   * `aliases` field holds them: each key the engine uses now, mapped to the
+   * recorded key that answers it.
+   */
+  aliases?: Readonly<Record<string, string>>;
 }
 
 /** What the export wrote, for the command's report. */
@@ -155,7 +161,11 @@ function callStarts(buildDir: string): Map<string, string> {
   for (const { path, data } of jsonFiles(buildDir)) {
     if (path.includes("/calls/") || !isRecord(data) || typeof data.callKey !== "string") continue;
     const start =
-      typeof data.turn === "string" ? data.turn : typeof data.start === "string" ? data.start : null;
+      typeof data.turn === "string"
+        ? data.turn
+        : typeof data.start === "string"
+          ? data.start
+          : null;
     if (start) starts.set(data.callKey, start);
   }
   return starts;
@@ -242,7 +252,9 @@ function buildCalls(
 }
 
 /** The build's review runs: the one `review/run.json` names and the ones a rerun set aside. */
-function reviewRuns(buildDir: string): { id: string; state: Record<string, unknown>; findings: unknown[] }[] {
+function reviewRuns(
+  buildDir: string,
+): { id: string; state: Record<string, unknown>; findings: unknown[] }[] {
   const reviewDir = join(buildDir, "review");
   if (!existsSync(reviewDir)) return [];
   const ids = readdirSync(reviewDir)
@@ -504,6 +516,11 @@ export function exportFixture(options: ExportOptions): ExportReport {
         ...(e.createdAt ? { createdAt: e.createdAt } : {}),
         resolution: stripper.value(resolutionRequest(e.resolution!)),
       }));
+    for (const [now, recorded] of Object.entries(options.aliases ?? {})) {
+      if (!calls.some((c) => c.key === recorded)) {
+        throw new Error(`The alias ${now}=${recorded} names no call of the build.`);
+      }
+    }
     const notIsolated = calls.filter((c) => !c.isolated).map((c) => c.key);
     if (notIsolated.length > 0) {
       notes.push(
@@ -511,7 +528,9 @@ export function exportFixture(options: ExportOptions): ExportReport {
       );
     }
     notes.push(
-      "This build was recorded before the per-call patch recorder, so each call's patch is rebuilt from the branch history and the step records' start commits.",
+      existsSync(join(buildDir, "calls", "patches"))
+        ? "The export rebuilds each call's patch from the branch history and the step records' start commits; it doesn't read the build's per-call patch records."
+        : "This build was recorded before the per-call patch recorder, so each call's patch is rebuilt from the branch history and the step records' start commits.",
     );
     const fixture: Fixture = {
       version: FIXTURE_VERSION,
@@ -526,6 +545,9 @@ export function exportFixture(options: ExportOptions): ExportReport {
       resolutions: "resolutions.json",
       reviews: "reviews.json",
       steps: stepsRun(buildDir),
+      ...(options.aliases && Object.keys(options.aliases).length > 0
+        ? { aliases: { ...options.aliases } }
+        : {}),
       expected: expectedState(buildDir, state),
       notes,
     };

@@ -53,7 +53,15 @@ export interface Commit {
 
 /** The commits after `base` up to `tip`, oldest first, along the first parent. */
 export function commitsBetween(cwd: string, base: string, tip: string): Commit[] {
-  const out = git(cwd, "log", "--first-parent", "--reverse", "-z", "--format=%H %P%n%cI%n%B", `${base}..${tip}`);
+  const out = git(
+    cwd,
+    "log",
+    "--first-parent",
+    "--reverse",
+    "-z",
+    "--format=%H %P%n%cI%n%B",
+    `${base}..${tip}`,
+  );
   return out
     .split("\0")
     .filter((entry) => entry.trim() !== "")

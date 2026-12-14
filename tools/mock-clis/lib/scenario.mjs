@@ -130,26 +130,41 @@ function commitAll(message) {
   );
 }
 
+/** Runs `git apply` with `args` on `file`; returns null on success, else Git's message. */
+function gitApply(file, args) {
+  try {
+    execFileSync("git", ["apply", "--binary", "--whitespace=nowarn", ...args, file], {
+      stdio: ["ignore", "ignore", "pipe"],
+      encoding: "utf8",
+    });
+    return null;
+  } catch (err) {
+    return String(err?.stderr ?? err?.message ?? err).trim();
+  }
+}
+
 /**
  * Applies `response.patches` in the working directory, in order: each is
  * `{ "file": PATH, "commit": MESSAGE }`, a `git diff --binary` patch that
  * `git apply` applies, and, with `commit`, a commit of every change after
  * it. A relative `file` is resolved against the scenario file's folder.
- * Throws when a patch doesn't apply.
+ *
+ * A patch whose changes the working directory already has, such as locked
+ * tests that the engine put back before the call, counts as applied. A
+ * patch that applies only in part falls back to a three-way merge. Throws
+ * when a patch doesn't apply.
  */
 function applyPatches(response) {
   const from = process.env.MOCK_CLI_SCENARIO ? dirname(process.env.MOCK_CLI_SCENARIO) : ".";
   for (const patch of response.patches ?? []) {
     const file = resolve(from, patch.file);
-    try {
-      execFileSync("git", ["apply", "--binary", "--whitespace=nowarn", file], {
-        stdio: ["ignore", "ignore", "pipe"],
-        encoding: "utf8",
-      });
-    } catch (err) {
-      const detail = String(err?.stderr ?? err?.message ?? err).trim();
-      logCall("patch", { patchError: `${patch.file}: ${detail}` });
-      throw new Error(`mock CLI: the patch ${file} doesn't apply: ${detail}`, { cause: err });
+    const failed = gitApply(file, []);
+    if (failed !== null && gitApply(file, ["--reverse", "--check"]) !== null) {
+      const merged = gitApply(file, ["--3way"]);
+      if (merged !== null) {
+        logCall("patch", { patchError: `${patch.file}: ${failed}` });
+        throw new Error(`mock CLI: the patch ${file} doesn't apply: ${failed}`);
+      }
     }
     if (patch.commit) commitAll(patch.commit);
   }

@@ -106,7 +106,9 @@ export class SecretFound extends Error {
     super(
       [
         `The fixture would hold ${matches.length} ${matches.length === 1 ? "secret" : "secrets"}, so the export wrote nothing:`,
-        ...matches.slice(0, 20).map((m) => `- ${m.source}${m.line > 0 ? `:${m.line}` : ""}: ${m.redacted}`),
+        ...matches
+          .slice(0, 20)
+          .map((m) => `- ${m.source}${m.line > 0 ? `:${m.line}` : ""}: ${m.redacted}`),
         ...(matches.length > 20 ? [`- and ${matches.length - 20} more`] : []),
       ].join("\n"),
     );

@@ -46,7 +46,8 @@ adapter the script's absolute path through its `command` option.
 |---|---|
 | `MOCK_CLI_SCENARIO` | The scenario file. Without it, every call answers `{"findings":[]}`. |
 | `MOCK_CLI_STATE` | Where use counts are kept. Default: the scenario path plus `.state.json`. Delete it to restart a scenario. |
-| `MOCK_CLI_LOG` | A file that gets one JSON line per call, with the arguments, prompt, and chosen response. |
+| `MOCK_CLI_LOG` | A file that gets one JSON line per call, with the arguments, prompt, chosen response (`responseIndex`, or `-1` for none), process ID (`pid`), and call key (`callKey`). A patch that doesn't apply adds a line with `patchError`. |
+| `AIO_CALL_KEY` | The engine's key for the call, such as `T1-attempt-1`, which the engine's vendor adapters set. A response with `key` answers only the call with that key. |
 | `CODEX_HOME` | When set, the `codex` mock writes a session rollout file under `CODEX_HOME/sessions`, as the real CLI does, with the scenario's `rateLimits` and the thread's token totals. The mock writes it before `delayMs` and before an `error`, so a call that fails or is stopped still leaves its tokens there. A resumed call reports the thread's total tokens on `turn.completed`, as Codex does. Without it, the mock writes nothing, so it never touches your real `~/.codex`. |
 
 ## Scenario file
@@ -85,6 +86,7 @@ Each response takes these fields, all optional:
 | Field | Meaning |
 |---|---|
 | `match` | A regular expression tested against the prompt. |
+| `key` | The call key that the response answers: it fits only a call whose `AIO_CALL_KEY` is this key. |
 | `times` | How many calls the response answers. Absent means every call. |
 | `output` | The JSON answer. Default `{"findings":[]}`. |
 | `text` | Raw answer text instead of `output`, such as prose around JSON. |
@@ -101,7 +103,8 @@ Each response takes these fields, all optional:
 | `sessionId` | The session or thread id to report on a fresh call. |
 | `subagents` | Codex only: `[{ "tokens": { "input": N, "output": N } }]`. For each entry, the mock writes a subagent's rollout file under `CODEX_HOME`, with `thread_source: subagent`, the call's thread in `parent_thread_id`, and these tokens as its total. |
 | `writeFiles` | `{ "relative/path": "content" }` written in the working directory, but only when the call may write: Codex with a writable sandbox, Copilot with `--allow-all-tools`, Claude outside `dontAsk` mode, or in it when an `Edit(//DIR/**)` allow rule covers the working directory, as a confined call has. |
-| `commit` | A commit message. After `writeFiles`, the mock commits every change in the working directory with it, as an agent that commits its work does. Needs `writeFiles` and the same write permission. A clean working directory gets no commit. |
+| `patches` | `[{ "file": PATH, "commit": MESSAGE }]`: patches from `git diff --binary` that the mock applies with `git apply` in the working directory, in order, after `writeFiles` and with the same write permission. A relative `file` is resolved against the scenario file's folder. With `commit`, the mock commits every change after the patch; with `null`, it leaves the changes uncommitted. A patch whose changes the working directory already has counts as applied, and one that applies only in part falls back to a three-way merge. A patch that still doesn't apply fails the call and logs `patchError`. The replay harness in `packages/engine/test/replay/` answers recorded calls this way. |
+| `commit` | A commit message. After `writeFiles` and `patches`, the mock commits every change in the working directory with it, as an agent that commits its work does. Needs `writeFiles` or `patches`, and the same write permission. A clean working directory gets no commit. |
 | `busCalls` | Claude and Codex only: `[{ "tool": "send_message", "arguments": { ... }, "server": "NAME" }]`, MCP tool calls that the mock makes before it answers. `server` is optional and defaults to the first configured server. |
 
 ## MCP tool calls

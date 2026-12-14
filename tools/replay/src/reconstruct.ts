@@ -61,6 +61,19 @@ export interface Attribution {
  */
 const ENGINE_OWN: readonly RegExp[] = [/^chore\(build\): set task \S+ aside/];
 
+/**
+ * Commits that the engine makes from a call's uncommitted changes, such as
+ * the tests first commit or a task's finish commit. A review run's fixer
+ * never makes one, so a review run's time window doesn't claim them: commit
+ * dates have whole seconds, and a fast build ends calls and starts its
+ * review within one.
+ */
+const ENGINE_MADE: readonly RegExp[] = [
+  /^(?:test|feat|chore)\(build\): /,
+  /^docs: record /,
+  /^fix: make the build work from a fresh clone/,
+];
+
 /** Commit dates have whole seconds and record times have milliseconds, so times compare within this. */
 const CLOCK_SLACK_MS = 1000;
 
@@ -133,10 +146,6 @@ export function attribute(
         time + CLOCK_SLACK_MS >= Date.parse(r.from) &&
         (r.to === null || time <= Date.parse(r.to) + CLOCK_SLACK_MS),
     );
-    if (review) {
-      result.reviews.get(review.id)!.push(commit);
-      continue;
-    }
     const parent = i;
     const ended = calls.filter(
       (call) =>
@@ -145,6 +154,11 @@ export function attribute(
     );
     const started = ended.filter((call) => spanOf(call).from === parent);
     const candidates = started.length > 0 ? started : ended;
+    const engineMade = ENGINE_MADE.some((pattern) => pattern.test(commit.message));
+    if (review && !(engineMade && candidates.length > 0)) {
+      result.reviews.get(review.id)!.push(commit);
+      continue;
+    }
     const [chosen, ...others] = candidates;
     if (!chosen) {
       result.unattributed.push(commit);

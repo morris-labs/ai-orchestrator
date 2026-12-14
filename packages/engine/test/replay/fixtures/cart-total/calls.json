@@ -1,0 +1,74 @@
+[
+  {
+    "key": "tests-first-round-1",
+    "vendor": "codex",
+    "model": "gpt-6.1-sol",
+    "at": "2026-12-14T12:04:16.585Z",
+    "output": {
+      "summary": "Wrote the tests first.",
+      "tests": [
+        {
+          "file": "test/cart.test.mjs",
+          "name": "AC1: the cart reports the sum of its item prices",
+          "criterion": "AC1",
+          "command": "node test/cart.test.mjs"
+        }
+      ]
+    },
+    "patches": [
+      {
+        "file": "patches/tests-first-round-1.1.patch",
+        "commit": null
+      }
+    ],
+    "isolated": true
+  },
+  {
+    "key": "T1-attempt-1",
+    "vendor": "claude",
+    "model": "claude-opus-5-5",
+    "at": "2026-12-14T12:04:16.778Z",
+    "output": {
+      "summary": "Added the cart total.",
+      "criteria": [
+        {
+          "id": "AC1",
+          "met": true
+        }
+      ]
+    },
+    "patches": [
+      {
+        "file": "patches/T1-attempt-1.1.patch",
+        "commit": null
+      }
+    ],
+    "isolated": true
+  },
+  {
+    "key": "release-scribe",
+    "vendor": "codex",
+    "model": "gpt-6.1-terra",
+    "at": "2026-12-14T12:04:17.287Z",
+    "output": {
+      "summary": "Recorded the cart total.",
+      "pullRequest": {
+        "title": "feat(cart): add the cart total",
+        "body": "Adds `total()` to the cart."
+      },
+      "records": [
+        {
+          "path": "CHANGELOG.md",
+          "kind": "changelog"
+        }
+      ]
+    },
+    "patches": [
+      {
+        "file": "patches/release-scribe.1.patch",
+        "commit": null
+      }
+    ],
+    "isolated": true
+  }
+]
