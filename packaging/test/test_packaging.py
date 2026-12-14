@@ -396,7 +396,8 @@ class WorkflowTest(unittest.TestCase):
     def test_ci_builds_the_image(self):
         # The image build runs the build-time checks: the review user, the
         # launcher's probe and call, and the browsers. CI builds the image on
-        # pull requests and on pushes to main, with the GitHub Actions cache.
+        # pull requests, on pushes to main, and in the release workflow's call,
+        # so a broken image blocks a release, with the GitHub Actions cache.
         doc = load_yaml(WORKFLOWS / "ci.yml")
         self.assertEqual(set(doc["jobs"]), {"workspace", "packaging", "image"})
         job = doc["jobs"]["image"]
@@ -404,6 +405,9 @@ class WorkflowTest(unittest.TestCase):
         condition = job["if"]
         self.assertIn("github.event_name == 'pull_request'", condition)
         self.assertIn("github.ref == 'refs/heads/main'", condition)
+        # In a call, github.workflow names the caller, not this workflow.
+        self.assertEqual(doc["name"], "CI")
+        self.assertIn("github.workflow != 'CI'", condition)
         self.assertLessEqual(job["timeout-minutes"], 45)
         runs = " ".join(s.get("run", "") for s in job["steps"])
         self.assertIn("pnpm install --frozen-lockfile", runs)

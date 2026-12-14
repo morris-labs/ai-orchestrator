@@ -2,10 +2,10 @@ name: CI
 
 # Runs on every push and pull request: the workspace checks, then the
 # packaging checks (version agreement, YAML and shell lint, Dockerfile lint,
-# an nfpm dry run, and the keeper script tests). On pull requests and pushes
-# to main, it also builds the container image, which runs the image's
-# build-time checks. The release workflow calls it too, and builds the .deb
-# only when it passes.
+# an nfpm dry run, and the keeper script tests). On pull requests, pushes to
+# main, and the release workflow's call, it also builds the container image,
+# which runs the image's build-time checks. The release workflow builds the
+# .deb only when this workflow passes.
 on:
   push:
   pull_request:
@@ -116,10 +116,14 @@ jobs:
     name: Build the image
     # Building the image runs its build-time checks: the review user and its
     # tool installs, the review launcher's probe and calls, and the headless
-    # browsers. The build takes minutes, so it runs on pull requests and on
-    # pushes to main, not on every branch push. It builds as the runner's
-    # user, with its uid and gid; the review user keeps uid 64900.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    # browsers. The build takes minutes, so it runs on pull requests, on
+    # pushes to main, and in the release workflow's call, so a broken image
+    # blocks the release. It doesn't run on other branch or tag pushes. In a
+    # call, github.workflow names the caller. It builds as the runner's user,
+    # with its uid and gid; the review user keeps uid 64900.
+    if: >-
+      github.event_name == 'pull_request' || github.ref == 'refs/heads/main' ||
+      github.workflow != 'CI'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
