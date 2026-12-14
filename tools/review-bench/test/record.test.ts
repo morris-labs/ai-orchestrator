@@ -19,8 +19,9 @@ const finder = (repo: string, diff: string) =>
     "Report every flaw.",
   ].join("\n");
 
+// The rule line follows the finding line with no blank line between them.
 const verify = (id: string, title: string, rule = "Disprove it if you can.") =>
-  ["You check one finding.", `- ${id} P2 src/a.ts:1-2 ${title}`, "", rule].join("\n");
+  ["You check one finding.", `- ${id} P2 src/a.ts:1-2 ${title}`, rule].join("\n");
 
 function runWith(repo: string, prompts: Record<string, string>): string {
   return makeRun({
@@ -86,6 +87,26 @@ describe("promptIdentity", () => {
     const a = runWith("/w", { "triage-1": triage(["F-0001", "F-0002"]) });
     const b = runWith("/w", { "triage-1": triage(["F-0007"]) });
     expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
+  });
+
+  it("leaves out a finding's indented lines and untrusted text, blank lines and all", () => {
+    const fix = (id: string, failure: string, rule: string) =>
+      [
+        "Fix these findings.",
+        `- ${id} P2 src/a.ts:1-2 Something [external]`,
+        `  Source: ${failure}`,
+        "<<<UNTRUSTED_DATA",
+        failure,
+        "",
+        `Evidence for ${failure}`,
+        "UNTRUSTED_DATA>>>",
+        rule,
+      ].join("\n");
+    const a = runWith("/w", { "fix-1": fix("F-0001", "A then B", "Fix only these.") });
+    const b = runWith("/w", { "fix-1": fix("F-0007", "C then D", "Fix only these.") });
+    const c = runWith("/w", { "fix-1": fix("F-0001", "A then B", "Fix these and their tests.") });
+    expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
+    expect(promptIdentity(a).id).not.toBe(promptIdentity(c).id);
   });
 
   it("leaves out a finding's block of lines in a lone verify batch", () => {
