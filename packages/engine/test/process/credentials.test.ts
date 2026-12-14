@@ -113,6 +113,27 @@ describe("credentialNamed", () => {
       "The secrets broker didn't give the engine CLAUDE_CODE_OAUTH_TOKEN_PERSONAL; it goes on without it",
     ]);
   });
+
+  it("warns about the setup token after a child's warning for the same failure", async () => {
+    const warnings: string[] = [];
+    setCredentialSource(
+      {
+        names: async () => {
+          throw new Error("socket closed");
+        },
+        read: async () => ({}),
+      },
+      (m) => warnings.push(m),
+    );
+    expect(await credentialsFor("vendor:codex", "codex")).toEqual({});
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBeUndefined();
+    expect(await credentialsFor("vendor:codex", "codex")).toEqual({});
+    expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBeUndefined();
+    expect(warnings).toEqual([
+      "The secrets broker didn't give a child its credentials; it starts without them",
+      "The secrets broker didn't give the engine CLAUDE_CODE_OAUTH_TOKEN_PERSONAL; it goes on without it",
+    ]);
+  });
 });
 
 describe("credentialsFor", () => {

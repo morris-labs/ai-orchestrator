@@ -17,7 +17,12 @@ export interface CredentialSource {
 
 let source: CredentialSource | null = null;
 let warn: (message: string, fields?: Record<string, unknown>) => void = () => undefined;
-let lastWarning: string | null = null;
+/**
+ * The broker failures reported since the last read that succeeded, each by
+ * its warning and reason, so that a child's warning doesn't hide the
+ * engine's own warning for the same failure.
+ */
+const warned = new Set<string>();
 
 /**
  * Sets the broker the engine asks, or `null` for none, and where its
@@ -29,18 +34,19 @@ export function setCredentialSource(
 ): void {
   source = next;
   warn = onWarning ?? (() => undefined);
-  lastWarning = null;
+  warned.clear();
 }
 
 /** What a child loses when the broker fails. */
 const CHILD_WARNING =
   "The secrets broker didn't give a child its credentials; it starts without them";
 
-/** Reports a broker failure as `summary`, once until a read succeeds again. */
+/** Reports a broker failure as `summary`, once for each reason until a read succeeds again. */
 function warnOnce(err: unknown, summary: string, fields: Record<string, unknown>): void {
   const message = (err as Error).message;
-  if (message === lastWarning) return;
-  lastWarning = message;
+  const key = `${summary}\0${message}`;
+  if (warned.has(key)) return;
+  warned.add(key);
   warn(summary, {
     ...fields,
     reason: message,
@@ -60,7 +66,7 @@ export async function credentialsFor(
   try {
     const names = (await source.names()).filter((n) => wantsCredential(n, profile));
     const values = names.length > 0 ? await source.read(names, `engine ${profile}: ${caller}`) : {};
-    lastWarning = null;
+    warned.clear();
     return values;
   } catch (err) {
     warnOnce(err, CHILD_WARNING, { profile });
@@ -79,7 +85,7 @@ export async function credentialNamed(name: string, caller: string): Promise<str
   try {
     if (!(await source.names()).includes(name)) return undefined;
     const value = (await source.read([name], `engine: ${caller}`))[name];
-    lastWarning = null;
+    warned.clear();
     return value;
   } catch (err) {
     warnOnce(err, `The secrets broker didn't give the engine ${name}; it goes on without it`, {
