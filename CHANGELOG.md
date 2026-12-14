@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.11] - 2026-12-14
+
 ### Changed
 
 - Prompt identities and key matching differ from earlier versions, so a
