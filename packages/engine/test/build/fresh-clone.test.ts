@@ -171,7 +171,9 @@ describe("the fresh-clone check", () => {
     const record = await checkFreshClone(
       options(source, {
         commands: commands({
-          start: [{ command: "node idle.mjs", ready: { port, timeoutSeconds: 1 } }],
+          // The command after `node` keeps the shell running, so `node` is
+          // the shell's child, and only a stop of the whole group ends it.
+          start: [{ command: "node idle.mjs; true", ready: { port, timeoutSeconds: 1 } }],
         }),
       }),
     );

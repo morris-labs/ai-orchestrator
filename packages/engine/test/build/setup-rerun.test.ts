@@ -186,6 +186,61 @@ describe("the setup after a container restart", () => {
     ]);
   });
 
+  it("runs the setup again for a preflight record from an engine that recorded no container", async () => {
+    const c = container();
+    const w = await world(c);
+    w.script({ claude: [T1, T2_SLOW, T2] });
+    await w.start("cart-total", plan(c));
+    await waitForCall(w, "Task T2");
+
+    // An engine before the check wrote no start identity, and an engine
+    // install restarts every container, so the same identity still counts
+    // as another container.
+    const file = join(w.dir("cart-total"), "preflight.json");
+    const { container: _recorded, ...older } = JSON.parse(
+      readFileSync(file, "utf8"),
+    ) as SavedPreflight;
+    writeFileSync(file, JSON.stringify(older));
+    await w.restart();
+    const state = await w.settle("cart-total");
+
+    expect(state).toMatchObject({ step: "review", escalations: [] });
+    expect(setupRuns(c)).toBe(2);
+    const preflight = JSON.parse(w.file("cart-total", "preflight.json")) as SavedPreflight;
+    expect(preflight.container).toBe("boot-1/100");
+    expect(preflight.restarts).toEqual([expect.objectContaining({ container: "boot-1/100" })]);
+  });
+
+  it("escalates a check command that can't run after a restart, though the setup passes", async () => {
+    const c = container();
+    const w = await world(c);
+    // A tool that the old container had and that no setup command makes.
+    const tool = join(tempDir("aio-tool-"), "check");
+    writeFileSync(tool, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const p = plan(c);
+    p.commands = { ...p.commands, typecheck: [{ command: `${tool} src/cart.mjs` }] };
+    w.script({ claude: [T1, T2_SLOW, T2] });
+    await w.start("cart-total", p);
+    await waitForCall(w, "Task T2");
+
+    restartContainer(c, "boot-1/200");
+    repair(c);
+    rmSync(tool);
+    await w.restart();
+    const stopped = await w.settle("cart-total");
+
+    expect(setupRuns(c)).toBe(2);
+    expect(stopped).toMatchObject({ status: "waiting_escalation", step: "tasks" });
+    expect(stopped.escalations).toEqual([
+      expect.objectContaining({ id: "E1", kind: "preflight", taskId: null }),
+    ]);
+    expect(stopped.escalations[0]?.summary).toMatch(
+      /after a container restart, .*can't run: typecheck command/,
+    );
+    // No seat call ran after the restart.
+    expect(w.calls().filter((call) => call.prompt.includes("Task T2"))).toHaveLength(1);
+  });
+
   it("runs nothing again when the engine restarts in the same container", async () => {
     const c = container();
     const w = await world(c);

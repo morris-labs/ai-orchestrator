@@ -225,6 +225,44 @@ describe("direct messages", () => {
     expect(results[0]!.text).toMatch(/0 direct messages/);
   });
 
+  it("gives each milestone a limit of its own", async () => {
+    const world = await buildWorld();
+    world.script({
+      claude: [
+        developer({
+          busCalls: [
+            dm("About this milestone."),
+            {
+              tool: "send_message",
+              arguments: {
+                type: "note",
+                to: "owner",
+                milestone: "M2",
+                body: "About the next one.",
+              },
+            },
+            dm("About this milestone again."),
+          ],
+        }),
+      ],
+    });
+    const plan = cartPlan({
+      directMessagesPerMilestone: 1,
+      milestones: [{ id: "M1", title: "Cart total", goal: "The cart totals.", tasks: ["T1"] }],
+    });
+    await world.start("cart-milestones", plan);
+    await world.settle("cart-milestones");
+
+    const results = (world.calls()[0] as LoggedCall).busResults ?? [];
+    expect(results.map((r) => r.isError)).toEqual([false, false, true]);
+    expect(results[2]!.text).toMatch(/you sent 1 in milestone M1/);
+    const sent = world.jsonFiles("cart-milestones", "messages").map((m) => MessageSchema.parse(m));
+    expect(sent.map((m) => [m.milestone ?? null, m.body])).toEqual([
+      [null, "About this milestone."],
+      ["M2", "About the next one."],
+    ]);
+  });
+
   it("lets the Project manager read every direct message", async () => {
     const world = await buildWorld();
     world.script({

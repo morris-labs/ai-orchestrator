@@ -6,12 +6,19 @@
 // both, a locked test that fails the lint fails every attempt: putting it
 // back fails the lint, and reformatting it fails the lock.
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUILD_PIPELINE } from "../../src/build/index.js";
 import { LOCKED_FORMAT_NOTE } from "../../src/build/gate.js";
-import { CART_DONE, REPORT, buildWorld, cartPlan, type MockResponse } from "./harness.js";
+import {
+  CART_DONE,
+  REPORT,
+  buildWorld,
+  cartPlan,
+  startedCall,
+  type MockResponse,
+} from "./harness.js";
 
 const TEST_FILE = "test/cart.test.mjs";
 
@@ -248,6 +255,8 @@ describe("a test dispute's amendment that fails the lint", () => {
       outcome: "rejected",
       note: expect.stringContaining("fails the plan's lint commands"),
     });
+    // The Test engineer gets one turn to fix the lint, not more.
+    expect(world.calls().filter((c) => c.prompt.includes("lint commands fail"))).toHaveLength(1);
     const lock = lockOf(world);
     expect(lock.files).toEqual([{ path: TEST_FILE, sha256: sha256(WRONG_TEST) }]);
     expect(lock.amendments).toBeUndefined();
@@ -295,7 +304,10 @@ describe("a locked test that fails the lint after a dispute amended it", () => {
     world.script({
       codex: [testsFirst(WRONG_TEST), amend(LONG_TEST)],
       claude: [
-        developer("attempt 2 of", { "lint.mjs": FORMAT_CHECK, [TEST_FILE]: FORMATTED_TEST }),
+        {
+          ...developer("attempt 2 of", { "lint.mjs": FORMAT_CHECK, [TEST_FILE]: FORMATTED_TEST }),
+          delayMs: 1000,
+        },
         developer("test dispute 1 .*amended", {
           "lint.mjs": FORMAT_CHECK,
           [TEST_FILE]: REWRITTEN_TEST,
@@ -305,6 +317,9 @@ describe("a locked test that fails the lint after a dispute amended it", () => {
     });
 
     await world.start("cart-total", lintAddingPlan());
+    // Attempt 2 starts from the test as the lock has it.
+    const second = await startedCall(world, "attempt 2 of");
+    expect(readFileSync(join(second.cwd, TEST_FILE), "utf8")).toBe(LONG_TEST);
     const state = await world.settle("cart-total");
 
     expect(state.tasks[0]).toMatchObject({ status: "done", attempts: 2 });

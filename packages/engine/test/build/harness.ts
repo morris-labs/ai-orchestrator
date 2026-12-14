@@ -82,6 +82,28 @@ export function readCalls(log: string): MockCall[] {
     .map((line) => JSON.parse(line) as MockCall);
 }
 
+/**
+ * Waits for the first call whose prompt matches `match`, and returns it. A
+ * mock CLI logs a call before it waits out its response's `delayMs` and
+ * before it writes any files, so the call's folder holds what the call
+ * found there while that wait lasts.
+ */
+export async function startedCall(
+  world: Pick<BuildWorld, "calls">,
+  match: RegExp | string,
+  ms = 20_000,
+): Promise<MockCall> {
+  const fits = (call: MockCall) =>
+    typeof match === "string" ? call.prompt.includes(match) : match.test(call.prompt);
+  const end = Date.now() + ms;
+  for (;;) {
+    const call = world.calls().find(fits);
+    if (call) return call;
+    if (Date.now() > end) throw new Error(`No call matched ${String(match)}.`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 /** The project id the build requests name. */
 export const PROJECT_ID = "proj-shop";
 
@@ -234,8 +256,12 @@ export interface BuildWorld {
   script(responses: Partial<Record<Vendor, MockResponse[]>>): void;
   /** The calls that reached a mock CLI, oldest first. */
   calls(): MockCall[];
-  /** Closes the manager, as an engine shutdown does, and starts a new one over the same files. */
-  restart(): Promise<void>;
+  /**
+   * Closes the manager, as an engine shutdown does, and starts a new one over
+   * the same files. `between` runs while no manager runs, such as to leave
+   * the files as a crash would.
+   */
+  restart(between?: () => void | Promise<void>): Promise<void>;
   /** Waits until the build's state satisfies `done`. */
   waitFor(slug: string, done: (state: BuildState) => boolean, ms?: number): Promise<BuildState>;
   /**
@@ -353,9 +379,10 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
     calls() {
       return readCalls(log);
     },
-    async restart() {
+    async restart(between) {
       await current.manager.close();
       await current.runs.close();
+      await between?.();
       current = await make();
     },
     async waitFor(slug, done, ms = 30_000) {

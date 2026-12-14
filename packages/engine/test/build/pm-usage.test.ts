@@ -81,6 +81,20 @@ describe("transcript usage", () => {
     });
   });
 
+  it("keeps the largest counts of a response whose lines differ while it streams", async () => {
+    const dir = tempDir("aio-pm-usage-");
+    const file = write(join(dir, `${SESSION}.jsonl`), [
+      assistant({ id: "a", time: T(1), input: 10, output: 1 }),
+      assistant({ id: "a", time: T(1), input: 10, cacheWrite: 90, output: 40 }),
+    ]);
+
+    expect(await transcriptUsage([file], { since: T(0) })).toEqual({
+      turns: 1,
+      tokensIn: 100,
+      tokensOut: 40,
+    });
+  });
+
   it("counts only turns after the build's planning started", async () => {
     const dir = tempDir("aio-pm-usage-");
     const file = write(join(dir, `${SESSION}.jsonl`), [

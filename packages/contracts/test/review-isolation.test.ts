@@ -190,7 +190,9 @@ describe("the coverage statement's isolation lines", () => {
     ).filter((l) => l.startsWith("Isolation") || l.startsWith("Warning") || l.startsWith("- The"));
 
   it("says nothing for a statement from an engine that predates isolation", () => {
-    expect(coverageLines(base).some((l) => l.includes("review user"))).toBe(false);
+    expect(
+      coverageLines(base).filter((l) => /^(Isolation|Warning)|review (roles|user)/.test(l)),
+    ).toEqual([]);
   });
 
   it("states that review roles ran as the review user", () => {

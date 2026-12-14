@@ -11,6 +11,7 @@ import {
   REPORT,
   buildWorld,
   cartPlan,
+  startedCall,
   type BuildWorld,
   type MockCall,
   type MockResponse,
@@ -349,6 +350,7 @@ describe("the brief tests step", () => {
         },
         author({
           match: "round 2 of",
+          delayMs: 1500,
           writeFiles: { "adapter.mjs": STUB_ADAPTER, "bt-01.test.mjs": amended },
         }),
         fix(CART_QTY),
@@ -363,11 +365,13 @@ describe("the brief tests step", () => {
       by: "owner",
       note: "Every item in a cart has a quantity; test with one.",
     });
-    await world.waitFor(slug, (s) => s.step === "review");
-    const [amend] = calls(world, "round 2 of");
-    expect(amend?.prompt).toContain("Every item in a cart has a quantity; test with one.");
+    const amend = await startedCall(world, "round 2 of");
     // The author sees its own stub adapter again, never the filled one.
-    expect(amend?.cwd.startsWith(world.root)).toBe(false);
+    expect(readFileSync(join(amend.cwd, "adapter.mjs"), "utf8")).toBe(STUB_ADAPTER);
+    expect(readFileSync(join(amend.cwd, "bt-01.test.mjs"), "utf8")).toBe(BT01);
+    await world.waitFor(slug, (s) => s.step === "review");
+    expect(amend.prompt).toContain("Every item in a cart has a quantity; test with one.");
+    expect(amend.cwd.startsWith(world.root)).toBe(false);
     expect(readFileSync(join(suite(world, slug), "bt-01.test.mjs"), "utf8")).toBe(amended);
     expect(calls(world, "Task brief-adapter")).toHaveLength(2);
   });
@@ -500,11 +504,15 @@ describe("the brief tests step", () => {
             "bt-01.test.mjs": BT01,
             "bt-02.test.mjs": empty,
           },
+          delayMs: 1500,
         }),
       ],
       codex: [adapter(world, slug)],
     });
     await world.start(slug, plan({ ownerBrief }));
+    // The Brief tester's folder holds the brief while the call runs.
+    const call = await startedCall(world, "You are the Brief tester");
+    const given = readFileSync(join(call.cwd, "BRIEF.md"), "utf8");
     const state = await world.waitFor(slug, (s) => s.step === "review" || s.status !== "running");
     expect(state.step).toBe("review");
     const brief = world.file(slug, "brief-tests/brief.md").split("\n");
@@ -517,8 +525,8 @@ describe("the brief tests step", () => {
       "Shoppers see one total.",
       "An empty cart shows 0.",
     ]);
-    const [call] = calls(world, "You are the Brief tester");
-    expect(call?.prompt).toContain("brief lines");
+    expect(given).toBe(world.file(slug, "brief-tests/brief.md"));
+    expect(call.prompt).toContain("brief lines");
     expect(JSON.parse(world.file(slug, "brief-tests/result.json")).tests).toEqual([
       expect.objectContaining({ id: "BT-01", briefLines: "L5, L11", passed: true }),
       expect.objectContaining({ id: "BT-02", criteria: [], briefLines: "L12", passed: true }),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiClient } from "../src/core";
-import { FakeServer, makeBoxView, makeBuild } from "../src/testing";
+import { FakeServer, makeBoxView, makeBuild, makeInboxItem } from "../src/testing";
 
 describe("FakeServer", () => {
   it("answers every default route within the contract", async () => {
@@ -153,6 +153,109 @@ describe("FakeServer", () => {
     const { messages } = await c.call("builds.messages", { params: { buildId: build.id } });
     expect(messages).toEqual([answer.message]);
     expect(server.contractViolations).toEqual([]);
+  });
+
+  describe("build requests, as the engine answers them", () => {
+    const ID = "01JB8Z5K3W6Q2V9X4T7R0M1N2Q";
+    const setup = (status: ReturnType<typeof makeBuild>["status"]) => {
+      const server = new FakeServer({ builds: [makeBuild({ id: ID, status })] });
+      return { server, c: new ApiClient({ fetch: server.fetch }) };
+    };
+    const params = { buildId: ID };
+
+    it("deletes a build that ended, and refuses every later request on it", async () => {
+      const { server, c } = setup("cancelled");
+      const deleted = await c.call("builds.delete", { params });
+      expect(deleted).toMatchObject({ status: "cancelled", deletedAt: expect.any(String) });
+      expect((await c.call("builds.get", { params })).deletedAt).toBe(deleted.deletedAt);
+      for (const key of ["builds.delete", "builds.resume", "builds.pause"] as const) {
+        await expect(c.call(key, { params }), key).rejects.toMatchObject({
+          code: "invalid_state",
+        });
+      }
+      expect(server.contractViolations).toEqual([]);
+    });
+
+    it("pauses a build that waits for an escalation, and its resume waits again", async () => {
+      const { server, c } = setup("waiting_escalation");
+      server.putInboxItem(ID, makeInboxItem({ id: "I1", ref: "E1" }));
+      expect(await c.call("builds.pause", { params })).toMatchObject({ status: "paused" });
+      expect(await c.call("builds.resume", { params })).toMatchObject({
+        status: "waiting_escalation",
+      });
+      expect(await c.call("builds.pause", { params })).toMatchObject({ status: "paused" });
+      // An escalation resolved during the pause leaves the build paused.
+      expect(
+        await c.call("builds.resolve", { params, body: { escalation: "E1", action: "retry" } }),
+      ).toMatchObject({ status: "paused" });
+      expect(await c.call("builds.resume", { params })).toMatchObject({ status: "running" });
+      expect(server.contractViolations).toEqual([]);
+    });
+
+    it("holds a build in a timed pause until a resume, and refuses an owner's paused build", async () => {
+      const { server, c } = setup("paused");
+      await expect(c.call("builds.pause", { params })).rejects.toMatchObject({
+        code: "invalid_state",
+      });
+      server.state.buildTimedPauses.push(ID);
+      expect(await c.call("builds.pause", { params })).toMatchObject({ status: "paused" });
+      await expect(c.call("builds.pause", { params })).rejects.toMatchObject({
+        code: "invalid_state",
+      });
+    });
+
+    it("refuses an owner post to a build that ended", async () => {
+      for (const status of ["finished", "failed", "cancelled"] as const) {
+        const { server, c } = setup(status);
+        await expect(
+          c.call("builds.post", {
+            params,
+            body: { to: "developer", toTask: "T1", body: "Keep whole dollars." },
+          }),
+          status,
+        ).rejects.toMatchObject({ code: "invalid_state" });
+        expect(server.state.buildMessages[ID] ?? []).toEqual([]);
+      }
+    });
+
+    it("leaves an escalation the Project manager hands to the owner open, and the build waiting", async () => {
+      const { server, c } = setup("waiting_escalation");
+      server.putInboxItem(ID, makeInboxItem({ id: "I1", ref: "E1" }));
+      server.putInboxItem(ID, makeInboxItem({ id: "I2", ref: "E2" }));
+      const handed = await c.call("builds.resolve", {
+        params,
+        body: { escalation: "E1", action: "escalate", note: "The owner picks the format." },
+      });
+      expect(handed.status).toBe("waiting_escalation");
+      expect(server.state.buildInbox[ID]![0]!.answeredAt).toBeNull();
+      // Only the owner's decision answers it from now on.
+      const retry = { escalation: "E1", action: "retry" } as const;
+      await expect(c.call("builds.resolve", { params, body: retry })).rejects.toMatchObject({
+        code: "validation",
+      });
+      await expect(
+        c.call("builds.resolve", {
+          params,
+          body: { escalation: "E1", action: "escalate", by: "owner" },
+        }),
+      ).rejects.toMatchObject({ code: "validation" });
+      expect(
+        await c.call("builds.resolve", { params, body: { ...retry, by: "owner" } }),
+      ).toMatchObject({ status: "running" });
+      await expect(
+        c.call("builds.resolve", { params, body: { ...retry, by: "owner" } }),
+      ).rejects.toMatchObject({ code: "invalid_state" });
+      // A decision that changes the scope goes to the owner too.
+      await c.call("builds.resolve", {
+        params,
+        body: { escalation: "E2", action: "clarify", note: "Drop the CSV.", changes: ["scope"] },
+      });
+      expect(server.state.buildInbox[ID]!.find((i) => i.ref === "E2")!.answeredAt).toBeNull();
+      await expect(
+        c.call("builds.resolve", { params, body: { escalation: "E9", action: "retry" } }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      expect(server.contractViolations).toEqual([]);
+    });
   });
 
   it("answers 400 to a body the schema rejects", async () => {

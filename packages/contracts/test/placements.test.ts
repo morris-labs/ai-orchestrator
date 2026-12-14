@@ -37,11 +37,14 @@ describe("placements", () => {
     expect(roundTrip(BuildPlacementsSchema, saved)).toEqual(saved);
   });
 
-  it("rejects an unknown placement field", () => {
+  it("rejects an unknown placement field or source level", () => {
     expect(() => PlacementOverrideSchema.parse({ speed: "fast" })).toThrow(/speed/);
-    expect(() => SeatPlacementSchema.parse({ ...placement, sources: { vendor: "box" } })).toThrow(
-      /sources/,
-    );
+    const sources = (extra: object) => ({
+      ...placement,
+      sources: { ...placement.sources, ...extra },
+    });
+    expect(() => SeatPlacementSchema.parse(sources({ extra: "role" }))).toThrow(/extra/);
+    expect(() => SeatPlacementSchema.parse(sources({ vendor: "box" }))).toThrow(/vendor/);
   });
 
   it("carries a placement on agent and lease events", () => {

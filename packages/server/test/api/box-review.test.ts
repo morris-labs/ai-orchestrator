@@ -259,6 +259,16 @@ describe("box review through the broker", () => {
       `${BROKER_ROUTES.reviewRuns}/${runState.id}?boxId=${foreign.id}`,
     );
     expect(otherBox.json.error.code).toBe("not_found");
+    // A box of the same project reads the run of another box.
+    const sibling = { ...box, id: "aio-agent-sibling", branch: "claude/sibling" };
+    h.core.views.set(sibling.id, viewOf(sibling));
+    const siblingRun = await request(
+      socket,
+      "GET",
+      `${BROKER_ROUTES.reviewRuns}/${runState.id}?boxId=${sibling.id}`,
+    );
+    expect(siblingRun.status).toBe(404);
+    expect(siblingRun.json.error.code).toBe("run_not_found");
     // The project's engine answers with a run that belongs to another project.
     h.engine.handlers["engine.runs.get"] = () => ({ ...runState, projectId: OTHER_PROJECT });
     const otherProject = await request(

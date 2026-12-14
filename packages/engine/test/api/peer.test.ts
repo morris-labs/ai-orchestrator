@@ -156,7 +156,12 @@ describe("createPeerCheck", () => {
 
   it("finds the row of a v4-mapped connection to a dual-stack listener", () => {
     const { peerCheck } = check([[HEADER, table(64900)]]);
-    expect(peerCheck(conn("::ffff:127.0.0.1", 43446, "::ffff:127.0.0.1")).allowed).toBe(false);
+    // Only the second table the check reads has the row.
+    expect(peerCheck(conn("::ffff:127.0.0.1", 43446, "::ffff:127.0.0.1"))).toEqual({
+      allowed: false,
+      uid: 64900,
+      reason: "other_uid",
+    });
   });
 
   it("lets a peer from outside the container through to the token check", () => {

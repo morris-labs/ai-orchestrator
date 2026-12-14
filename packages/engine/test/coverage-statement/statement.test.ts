@@ -518,6 +518,27 @@ describe("buildCoverageStatement", () => {
     expect(s.cleanWithheld.join(" ")).toMatch(/2,400 changed lines produced no candidates/);
   });
 
+  it("withholds clean when a file group had no reviewer that finished", () => {
+    const base = records();
+    const find = base.rounds[0]!.find!;
+    const s = buildCoverageStatement({
+      ...base,
+      state: runState({
+        derivedFlows: { flows: [], notes: [] },
+        tasks: [runTask("find-G03-claude", "G03", "failed")],
+      }),
+      rounds: [
+        {
+          ...base.rounds[0]!,
+          find: { ...find, tasks: find.tasks.filter((t) => t.groupId !== "G03") },
+        },
+      ],
+    });
+    expect(s.rounds[0]?.unreviewed).toMatchObject([{ groupId: "G03" }]);
+    expect(s.outcome).toBe("clean_withheld");
+    expect(s.cleanWithheld).toContain("1 file group had no reviewer that finished.");
+  });
+
   it("names the groups a budget stop left unreviewed, from the task list when find has no output", () => {
     const s = buildCoverageStatement(
       records({

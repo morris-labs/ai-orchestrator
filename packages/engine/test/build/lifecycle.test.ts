@@ -111,7 +111,9 @@ describe("a box stop and start", () => {
     // The running turn finishes, and the build holds before the gate.
     await world.waitFor("cart-total", () => world.jsonFiles("cart-total", "calls").length === 1);
     await new Promise((r) => setTimeout(r, 300));
-    expect(await world.manager.get("cart-total")).toMatchObject({ status: "paused" });
+    const held = await world.manager.get("cart-total");
+    expect(held).toMatchObject({ status: "paused", step: "tasks" });
+    expect(held?.tasks[0]?.status).not.toBe("done");
 
     const resumed = await world.manager.resume("cart-total", "box");
     expect(resumed.status).toBe("running");

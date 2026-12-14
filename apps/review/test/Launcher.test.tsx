@@ -754,7 +754,9 @@ describe("Launcher folder browsing", () => {
     expect(screen.queryByRole("button", { name: "Browse..." })).toBeNull();
     const field = screen.getByLabelText(/^Folder/);
     fireEvent.change(field, { target: { value: "repos/WideTrial" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    // jsdom never submits a form on Enter, so the cancelled key press is
+    // what shows that a browser doesn't start the run.
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
     await waitFor(() => expect(screen.getByLabelText(/^Repository/)).toHaveValue(NESTED));
     expect(server.callsTo("projects.repos.list").at(-1)!.query).toEqual({
       folder: "repos/WideTrial",

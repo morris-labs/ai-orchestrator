@@ -11,7 +11,16 @@ import {
   type BuildPlanInput,
   type BuildSeatRequestInput,
 } from "@aio/contracts";
-import { CART_DONE, PROJECT_ID, REPORT, buildWorld, cartPlan, type BuildWorld } from "./harness.js";
+import { BUILD_PIPELINE } from "../../src/build/index.js";
+import {
+  CART_DONE,
+  PROJECT_ID,
+  REPORT,
+  buildWorld,
+  cartPlan,
+  type BuildWorld,
+  type BuildWorldOptions,
+} from "./harness.js";
 
 const SLUG = "cart-total";
 
@@ -70,8 +79,8 @@ function freeze(extra: { plan?: Record<string, unknown>; push?: boolean; flow?: 
 }
 
 /** A world whose repository has the `node-dev` specialty and the project's test commands in its policy. */
-async function planningWorld(): Promise<BuildWorld> {
-  const world = await buildWorld();
+async function planningWorld(options: BuildWorldOptions = {}): Promise<BuildWorld> {
+  const world = await buildWorld(options);
   mkdirSync(join(world.root, ".aio/team/specialties"), { recursive: true });
   writeFileSync(join(world.root, ".aio/team/specialties/node-dev.md"), "Use ES modules.\n");
   writeFileSync(
@@ -744,7 +753,8 @@ describe("the recommended flow", () => {
   });
 
   it("records a single-session choice and starts the build in that flow", async () => {
-    const world = await planningWorld();
+    // Every step of the pipeline, so the flow is what leaves out tests first.
+    const world = await planningWorld({ steps: BUILD_PIPELINE });
     await plan(world);
 
     const answer = await world.manager.freeze(freeze({ push: false, flow: "single_session" }));

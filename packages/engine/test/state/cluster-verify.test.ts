@@ -1,5 +1,6 @@
 // The verify stage with the cluster step: one disprover call per cluster, in
 // rank order, the cluster call, the floor, and resume.
+import { rmSync } from "node:fs";
 import {
   FindingInputSchema,
   waitsForPerson,
@@ -235,10 +236,14 @@ describe("the cluster call", () => {
     expect(verifyCalls).toBe(count - 1);
     expect(ctx.findings.find((f) => f.id === "F-0002")?.duplicateOf).toBe("F-0001");
 
-    const again = ctx.findings.find((f) => f.id === "F-0003") as Finding;
-    again.verdict = "pending";
+    // Every finding is pending again, enough for a cluster call, and the
+    // cluster call's saved answer is gone: only the saved plan keeps the
+    // resumed stage from asking again.
+    for (const f of ctx.findings) f.verdict = "pending";
+    rmSync(ctx.store.path(ctx.store.roundFile(1, "calls/cluster-verify-1")));
     await verifyPending(ctx, file);
     expect(clusterCalls).toBe(1);
+    expect(ctx.findings.find((f) => f.id === "F-0002")?.duplicateOf).toBe("F-0001");
   });
 
   it("goes on with the keys alone when the cluster call fails", async () => {
@@ -516,6 +521,55 @@ describe("the call that answered a representative", () => {
     await verifyPending(ctx, file);
     expect(answers).toBe(1);
     expect(member.verdict).toBe("disproved");
+  });
+
+  it("is read on resume when a batch's follow-up call answered", async () => {
+    let calls = 0;
+    const { ctx } = await verifyRun(
+      {
+        copilot: adapter("copilot", {
+          verifyBatch: ({ prompt }) => {
+            calls += 1;
+            // Asked again in its session, the disprover answers for the representative it left out.
+            if (/no `verdicts` entry for F-0001/.test(prompt)) {
+              return {
+                verdicts: [
+                  {
+                    id: "F-0001",
+                    ...confirmed,
+                    members: [
+                      { id: "F-0002", verdict: "disproved", evidence: "Line 9 returns early." },
+                    ],
+                  },
+                ],
+              };
+            }
+            const ids = [...prompt.matchAll(/^### (F-\d+)$/gm)].map((m) => m[1] as string);
+            return {
+              verdicts: ids.filter((id) => id !== "F-0001").map((id) => ({ id, ...confirmed })),
+            };
+          },
+        }),
+        codex: adapter("codex", {}),
+      },
+      (id) => [...emptyCart(id, 1), ...others(id, 4, 1)],
+      { yieldRules: {} },
+    );
+    const file = ctx.store.roundFile(1, "verify");
+    await verifyPending(ctx, file);
+    const plan = await ctx.store.readJson<{ answeredBy?: Record<string, string> }>(
+      file.replace(/\.json$/, "-batches.json"),
+    );
+    // No key a representative's own call could have names the follow-up.
+    expect(plan?.answeredBy?.["F-0001"]).toMatch(/^verify-batch-.*-missing$/);
+    const member = ctx.findings[1] as Finding;
+    expect(member.verdict).toBe("disproved");
+    member.verdict = "pending";
+    member.history = member.history.filter((h) => h.verdict !== "disproved");
+    await verifyPending(ctx, file);
+    expect(calls).toBe(2);
+    expect(member.verdict).toBe("disproved");
+    expect(member.evidence).toContain(plan?.answeredBy?.["F-0001"]);
   });
 });
 

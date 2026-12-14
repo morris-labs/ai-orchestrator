@@ -2,6 +2,8 @@
 // adapter from `createEngineAdapters()` has review isolation, so a call of a
 // review-user run asks the launcher, and never runs its CLI as the container
 // user when the launcher can't run it.
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Vendor } from "@aio/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -54,12 +56,17 @@ describe("the engine's adapters", () => {
           return { available: true, engine: "e", reviewUid: 64900 };
         },
       } as unknown as ReviewRunner);
+      // A script that leaves a mark and fails stands in for the CLI.
+      const dir = tempDir("isolation-wiring-cli-");
+      const ran = join(dir, "ran");
+      const cli = join(dir, "cli");
+      writeFileSync(cli, `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
       const adapter = createEngineAdapters(tempDir("isolation-wiring-"), {
-        [vendor]: { command: "/bin/false" },
+        [vendor]: { command: cli },
       })[vendor];
-      // `/bin/false` stands in for the CLI, so the call fails, as the container user.
       await adapter.review(request("container-user")).catch(() => undefined);
       expect(probes).toBe(0);
+      expect(existsSync(ran)).toBe(true);
     },
   );
 });

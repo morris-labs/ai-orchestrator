@@ -144,8 +144,14 @@ describe("the verify projection", () => {
     await run.start();
     await run.settled();
     await run.decide({ option: "resume", waiveFindingIds: [] });
-    await run.settled();
+    const state = await run.settled();
     expect(scenario.count("verify")).toBeGreaterThan(0);
+    // The limit still holds: the run stops at it again.
+    expect(agentCalls(scenario)).toBe(12);
+    expect(state).toMatchObject({
+      status: "waiting_decision",
+      decision: { kind: "budget", budget: { limits: { calls: 12 }, spent: { calls: 12 } } },
+    });
   });
 });
 

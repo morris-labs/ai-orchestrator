@@ -54,6 +54,16 @@ describe("otherTasks", () => {
       lock: { tests: [...(lock?.tests ?? []), { file: "test/more.test.mjs", criterion: "AC1" }] },
     };
     expect(otherTasks(mixed, "T1").pending).not.toContain("test/more.test.mjs");
+
+    // A file that tests a finished task and an unfinished one, and not this task.
+    const finished = {
+      ...mixed,
+      lock: { tests: [...(lock?.tests ?? []), { file: "test/more.test.mjs", criterion: "AC3" }] },
+    };
+    expect(otherTasks(finished, "T1")).toEqual({
+      earlier: [{ id: "T3", tests: ["test/tax.test.mjs"] }],
+      pending: ["test/label.test.mjs"],
+    });
   });
 
   it("works without a lock", () => {

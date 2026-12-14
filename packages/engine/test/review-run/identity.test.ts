@@ -62,6 +62,8 @@ describe("verifyCaller", () => {
     // The review user running the launcher itself: its parent is a shell of its own.
     expect(() => verifyCaller(sources({ parentStatus: status(64900, 64900) }))).toThrow(/parent/);
     expect(() => verifyCaller(sources({ parentStatus: status(1000, 1000) }))).toThrow(/parent/);
+    // A root process of another user, which a forged SUDO_UID of 1000 can't pass.
+    expect(() => verifyCaller(sources({ parentStatus: status(1001, 0) }))).toThrow(/parent/);
     expect(() => verifyCaller(sources({ parentStatus: null }))).toThrow(/parent/);
   });
 });

@@ -2,9 +2,18 @@
 // believes a contract file is wrong puts a contract dispute in its report.
 // The Contracts step's seat amends the contract or refuses it with a reason,
 // and the attempt runs again without counting.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BuildPlanInput } from "@aio/contracts";
-import { CART_DONE, REPORT, buildWorld, cartPlan, type MockResponse } from "./harness.js";
+import {
+  CART_DONE,
+  REPORT,
+  buildWorld,
+  cartPlan,
+  startedCall,
+  type MockResponse,
+} from "./harness.js";
 
 /** The contract file of the discount task. */
 const DISCOUNT = "src/discount.mjs";
@@ -266,13 +275,16 @@ describe("a contract dispute", () => {
           output: { verdict: "amend", reason: "The rate belongs in the signature." },
           writeFiles: { [DISCOUNT]: "export function discount(total, code, rate = {\n" },
         },
-        finishing("contract dispute 1 about src/discount.mjs is rejected"),
+        { ...finishing("contract dispute 1 about src/discount.mjs is rejected"), delayMs: 1000 },
         T1,
         DISPUTING,
       ],
     });
 
     await world.start("discount", discountPlan());
+    // The attempt after the dispute starts from the contract as it was.
+    const again = await startedCall(world, "contract dispute 1 about src/discount.mjs is rejected");
+    expect(readFileSync(join(again.cwd, DISCOUNT), "utf8")).toBe(DISCOUNT_STUB);
     const state = await world.settle("discount");
 
     const record = JSON.parse(world.file("discount", "tasks/T2/dispute-1.json")) as {

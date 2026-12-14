@@ -159,7 +159,10 @@ export function createFakeCore(): FakeCore {
         if (view(id).status === "running") throw new ApiError("box_running", "Already running.");
         return { ...view(id), status: "starting" };
       },
-      stop: async (id) => ({ ...view(id), status: "stopping" }),
+      stop: async (id) => {
+        record(`stop:${id}`);
+        return { ...view(id), status: "stopping" };
+      },
       restart: async (id) => view(id),
       remove: async (id) => {
         if (view(id).status === "running") throw new ApiError("box_running", "Stop it first.");
