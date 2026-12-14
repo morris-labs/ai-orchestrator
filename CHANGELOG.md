@@ -6,6 +6,13 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The review account's `.claude.json` file and its `backups` folder no
+  longer grow with every review run. At engine startup, the launcher's
+  `reap` mode removes the file's entries for working folders that are gone,
+  the temporary files of an interrupted write, and shell snapshots.
+
 ## [3.31.13] - 2026-12-14
 
 ### Fixed
