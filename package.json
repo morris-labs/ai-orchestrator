@@ -1,7 +1,7 @@
 {
   "name": "aio-workspace",
   "private": true,
-  "version": "3.31.9",
+  "version": "3.31.10",
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {

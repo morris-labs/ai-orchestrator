@@ -1,6 +1,6 @@
 {
   "name": "@aio/server",
-  "version": "3.31.9",
+  "version": "3.31.10",
   "description": "The AI Orchestrator host server: Docker, boxes, projects, worktrees, the REST and WebSocket API, terminals, proxy, scheduler, and services.",
   "private": true,
   "type": "module",

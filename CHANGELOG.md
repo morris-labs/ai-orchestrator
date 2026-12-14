@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.10] - 2026-12-14
+
 ### Fixed
 
 - Flow detection keeps an `export const` line that calls `.from(`, names a
