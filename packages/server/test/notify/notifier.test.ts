@@ -286,7 +286,10 @@ describe("usage alerts", () => {
       boxId: null,
     });
 
-    expect(t.ofType("notification")[0]?.buildId).toBeUndefined();
+    const sent = t.ofType("notification");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: "usage_alert", title: alert.title });
+    expect(sent[0]).not.toHaveProperty("buildId");
   });
 
   it("knows a build already got its estimate alert after a restart", () => {

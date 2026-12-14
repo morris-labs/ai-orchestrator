@@ -255,12 +255,14 @@ describe("drive routes through the broker", () => {
   });
 
   it("stops a granted box, and nothing without a grant", async () => {
-    const { call, driver, idle } = await setup();
+    const { h, call, driver, idle } = await setup();
     const refused = await call("POST", BROKER_ROUTES.driveStop, { boxId: idle.id, target: box.id });
     expect(refused.status).toBe(404);
+    expect(h.core.calls).not.toContain(`stop:${box.id}`);
     const ok = await call("POST", BROKER_ROUTES.driveStop, { boxId: driver.id, target: box.id });
     expect(ok.status).toBe(200);
     expect(ok.json).toMatchObject({ id: box.id, status: "stopping" });
+    expect(h.core.calls).toContain(`stop:${box.id}`);
   });
 
   it("starts a review run of a repository in the granted project", async () => {
@@ -391,14 +393,25 @@ describe("drive routes through the broker", () => {
     );
     expect(refused.status).toBe(404);
     expect(refused.json.error.code).toBe("run_not_found");
-    // The engine answers with a run of another project.
-    h.engine.handlers["engine.runs.get"] = () => ({ ...runState, projectId: LAB });
+    // The mirror knows the run as one of an ungranted project.
     h.runs.upsert({ ...runState, id: "01JB8Z5K3W6Q2V9X4T7R0M1N2Y", projectId: LAB });
     const foreign = await call(
       "GET",
       `${BROKER_ROUTES.driveReviewRuns}/01JB8Z5K3W6Q2V9X4T7R0M1N2Y?boxId=${driver.id}`,
     );
     expect(foreign.json.error.code).toBe("run_not_found");
+    // The mirror doesn't know the run, and the granted project's engine
+    // answers with a run of another project.
+    const unknown = "01JB8Z5K3W6Q2V9X4T7R0M1N2Z";
+    h.engine.handlers["engine.runs.get"] = () => ({ ...runState, id: unknown, projectId: LAB });
+    const asked = h.engine.calls.length;
+    const answered = await call(
+      "GET",
+      `${BROKER_ROUTES.driveReviewRuns}/${unknown}?boxId=${driver.id}`,
+    );
+    expect(answered.json.error.code).toBe("run_not_found");
+    expect(h.engine.calls.slice(asked).map((c) => c.key)).toEqual(["engine.runs.get"]);
+    expect(h.runs.get(unknown)).toBeUndefined();
   });
 
   it("answers no drive routes on a broker without a drive source", async () => {

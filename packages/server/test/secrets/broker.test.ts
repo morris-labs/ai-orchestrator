@@ -123,16 +123,17 @@ describe("SecretsBroker", () => {
       return out;
     });
     const umask = process.umask(0);
+    let after: number | undefined;
     try {
       await broker.open({ container: C, projectId: "p-00000000" });
     } finally {
-      process.umask(umask);
+      // Reading the umask also restores the test's own.
+      after = process.umask(umask);
       listen.mockRestore();
     }
     expect(seen).toEqual([{ dir: 0o700, socket: 0o600 }]);
-    // The broker puts the process umask back.
-    const after = process.umask(umask);
-    expect(after).toBe(umask);
+    // The broker puts back the umask it found.
+    expect(after).toBe(0);
   });
 
   it("maps errors to the broker's codes and statuses without values", async () => {

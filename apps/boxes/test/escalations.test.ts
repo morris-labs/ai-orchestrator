@@ -19,6 +19,7 @@ describe("open escalations", () => {
       makeInboxItem({ id: "I2", ref: "E2", deliveredAt: created }),
       makeInboxItem({ id: "I3", ref: "E3", deliveredAt: created, answeredAt: created }),
       makeInboxItem({ id: "I4", kind: "digest", ref: "milestone-M1", needsAnswer: false }),
+      makeInboxItem({ id: "I5", ref: "E5", answeredAt: created }),
     ];
     expect(openEscalations(items).map((i) => i.ref)).toEqual(["E1", "E2"]);
   });

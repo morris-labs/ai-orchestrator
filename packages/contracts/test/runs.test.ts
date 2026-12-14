@@ -372,8 +372,7 @@ describe("runs", () => {
           groups: groups(10),
           history: [lean, full],
         }).basis;
-      expect(at("lean")).toMatch(/based on/);
-      expect(at("lean")).toMatch(/1 run/);
+      expect(at("lean")).toMatch(/based on 1 run in this project/);
       const leanOnly = estimateRunTokens({
         depth: "thorough",
         scope: "whole",
@@ -383,7 +382,7 @@ describe("runs", () => {
         history: [full],
       });
       expect(leanOnly.basis).not.toMatch(/based on/);
-      expect(at("full")).toMatch(/based on/);
+      expect(at("full")).toMatch(/based on 1 run in this project/);
     });
 
     it("splits groups in turn among reviewers", () => {

@@ -6,6 +6,7 @@
 // so a test fails when the fake and the contracts drift apart.
 import {
   DEFAULT_PROMPT_TEMPLATES,
+  OWNER_PLAN_CHANGES,
   pmItemWaits,
   pmPointer,
   serverRoutes,
@@ -112,6 +113,20 @@ export interface FakeState {
   buildMeetings: Record<string, BuildMeeting>;
   /** Each build's Project manager inbox, oldest first, by build id. */
   buildInbox: Record<string, PmItem[]>;
+  /**
+   * Builds in a timed pause, such as a wait for a vendor's limit reset. A
+   * build summary doesn't show the timed pause, so a test lists the build
+   * here; `builds.pause` holds such a build, as the engine does.
+   */
+  buildTimedPauses: string[];
+  /**
+   * Builds that `builds.pause` held while they waited for an escalation. As
+   * in the engine, a resume returns such a build to `waiting_escalation`
+   * while one of its escalations stays open.
+   */
+  buildEscalationHolds: string[];
+  /** Each build's escalations that the Project manager handed to the owner, by build id. */
+  buildOwnerEscalations: Record<string, string[]>;
   /** Project ids whose container has stale mounts: `boxes.start` refuses without `force`. */
   staleProjects: string[];
   /** Subdirectory names by absolute path, for `fs.dirs`. */
@@ -218,6 +233,9 @@ export class FakeServer {
       buildUsage: {},
       buildMeetings: {},
       buildInbox: {},
+      buildTimedPauses: [],
+      buildEscalationHolds: [],
+      buildOwnerEscalations: {},
       staleProjects: [],
       dirs: {
         "/home/user": ["src", "work"],
@@ -1046,16 +1064,55 @@ const defaultHandlers: Partial<Record<HttpRouteKey, FakeHandler>> = {
     if (!build) throw new FakeApiError("not_found", `No build ${r.params.buildId as string}.`, 404);
     return build;
   },
-  "builds.pause": (r, s) => controlBuild(r, s, "running", "paused"),
-  "builds.resume": (r, s) => controlBuild(r, s, ["paused", "cancelled"], "running"),
+  "builds.pause": (r, s) => {
+    // Like the engine: a pause holds a running build, one that waits for an
+    // escalation, and one in a timed pause, which then lasts until a resume.
+    const build = liveBuild(r, s, "pause");
+    const timed = build.status === "paused" && s.state.buildTimedPauses.includes(build.id);
+    if (build.status !== "running" && build.status !== "waiting_escalation" && !timed) {
+      throw new FakeApiError("invalid_state", `Build ${build.slug} is ${build.status}.`, 409);
+    }
+    s.state.buildTimedPauses = s.state.buildTimedPauses.filter((id) => id !== build.id);
+    if (build.status === "waiting_escalation") s.state.buildEscalationHolds.push(build.id);
+    return storeBuild(s, build, "paused");
+  },
+  "builds.resume": (r, s) => {
+    const build = liveBuild(r, s, "resume");
+    if (build.status !== "paused" && build.status !== "cancelled") {
+      throw new FakeApiError("invalid_state", `Build ${build.slug} is ${build.status}.`, 409);
+    }
+    // Like the engine: an open escalation still holds a build that waited for it.
+    const held =
+      build.status === "paused" &&
+      s.state.buildEscalationHolds.includes(build.id) &&
+      (s.state.buildInbox[build.id] ?? []).some(
+        (i) => i.kind === "escalation" && i.answeredAt === null,
+      );
+    s.state.buildEscalationHolds = s.state.buildEscalationHolds.filter((id) => id !== build.id);
+    return storeBuild(s, build, held ? "waiting_escalation" : "running");
+  },
   "builds.cancel": (r, s) =>
     controlBuild(
       r,
       s,
+      "cancel",
       ["planning", "running", "paused", "waiting_escalation", "failed"],
       "cancelled",
     ),
-  "builds.delete": (r, s) => controlBuild(r, s, ["finished", "failed", "cancelled"], null),
+  "builds.delete": (r, s) => {
+    // Like the engine: a deleted build keeps its status and record, and
+    // refuses every later request.
+    const build = liveBuild(r, s, "delete");
+    if (!["finished", "failed", "cancelled"].includes(build.status)) {
+      throw new FakeApiError(
+        "invalid_state",
+        `Build ${build.slug} is ${build.status}. Cancel it before you delete it.`,
+        409,
+      );
+    }
+    const at = new Date().toISOString();
+    return storeBuild(s, build, null, { deletedAt: at, updatedAt: at });
+  },
   "builds.usage": (r, s) => {
     const buildId = r.params.buildId as string;
     return s.state.buildUsage[buildId] ?? emptyBuildUsage(buildId);
@@ -1083,6 +1140,17 @@ const defaultHandlers: Partial<Record<HttpRouteKey, FakeHandler>> = {
       // Like the engine: a post for a seat of a meeting under way goes into the meeting.
       meeting.posts.push({ body: post.body, postedAt: new Date().toISOString() });
       return { route: "meeting" as const, meeting };
+    }
+    const ended = s.state.builds.find(
+      (b) => b.id === buildId && ["finished", "failed", "cancelled"].includes(b.status),
+    );
+    if (ended) {
+      // Like the engine: no agent of a build that ended takes a post.
+      throw new FakeApiError(
+        "invalid_state",
+        `Build ${ended.slug} is ${ended.status}, so no agent can take a post.`,
+        409,
+      );
     }
     const taskId = post.taskId ?? post.toTask ?? null;
     const milestone = post.milestone ?? null;
@@ -1141,16 +1209,46 @@ const defaultHandlers: Partial<Record<HttpRouteKey, FakeHandler>> = {
   },
   "builds.resolve": (r, s) => {
     // Like the engine: a resolution answers the escalation's inbox item, and
-    // a build that waited for it runs again.
+    // a build that waited for it runs again. The Project manager's hand-off
+    // to the owner, or a decision that changes what only the owner decides,
+    // leaves the escalation open for the owner instead.
     const buildId = r.params.buildId as string;
     const build = s.state.builds.find((b) => b.id === buildId);
     if (!build) throw new FakeApiError("not_found", `No build ${buildId}.`, 404);
-    const { escalation } = r.body as EscalationResolve;
+    const request = r.body as EscalationResolve;
+    const { escalation } = request;
     const item = (s.state.buildInbox[buildId] ?? []).find(
-      (i) => i.kind === "escalation" && i.ref === escalation && i.answeredAt === null,
+      (i) => i.kind === "escalation" && i.ref === escalation,
     );
     if (!item) {
-      throw new FakeApiError("invalid_state", `Escalation ${escalation} isn't open.`, 409);
+      throw new FakeApiError(
+        "not_found",
+        `Build ${build.slug} has no escalation ${escalation}.`,
+        404,
+      );
+    }
+    if (item.answeredAt !== null) {
+      throw new FakeApiError("invalid_state", `Escalation ${escalation} is resolved already.`, 409);
+    }
+    const forOwner = s.state.buildOwnerEscalations[buildId] ?? [];
+    if (forOwner.includes(escalation) && request.by !== "owner") {
+      throw new FakeApiError(
+        "validation",
+        `Escalation ${escalation} waits for the owner. Ask the owner, then record the owner's decision.`,
+        400,
+      );
+    }
+    if (request.action === "escalate" && request.by === "owner") {
+      throw new FakeApiError(
+        "validation",
+        `Escalation ${escalation} is with the owner already.`,
+        400,
+      );
+    }
+    const ownerChanges = request.changes.some((c) => OWNER_PLAN_CHANGES.includes(c));
+    if (request.by !== "owner" && (request.action === "escalate" || ownerChanges)) {
+      s.state.buildOwnerEscalations[buildId] = [...forOwner, escalation];
+      return build;
     }
     s.putInboxItem(buildId, { ...item, answeredAt: new Date().toISOString() });
     if (build.status !== "waiting_escalation") return build;
@@ -1163,24 +1261,63 @@ const defaultHandlers: Partial<Record<HttpRouteKey, FakeHandler>> = {
 };
 
 /**
- * A build request: refuses a build in another status than `from` with
- * `invalid_state`, then stores the build in `to` (`null` keeps its status)
- * and sends its `build.changed` event.
+ * The build a request names: `not_found` for an unknown build, and, as the
+ * engine answers, `invalid_state` for a deleted one.
+ */
+function liveBuild(
+  r: { params: Record<string, unknown> },
+  s: FakeServer,
+  action: string,
+): BuildSummary {
+  const build = s.state.builds.find((b) => b.id === r.params.buildId);
+  if (!build) throw new FakeApiError("not_found", `No build ${r.params.buildId as string}.`, 404);
+  if (build.deletedAt) {
+    throw new FakeApiError(
+      "invalid_state",
+      `Build ${build.slug} was deleted, so you can't ${action} it.`,
+      409,
+    );
+  }
+  return build;
+}
+
+/**
+ * Stores `build` in status `to` (`null` keeps its status) with `extra`
+ * fields, and sends its `build.changed` event.
+ */
+function storeBuild(
+  s: FakeServer,
+  build: BuildSummary,
+  to: BuildSummary["status"] | null,
+  extra: Partial<BuildSummary> = {},
+): BuildSummary {
+  const next = {
+    ...build,
+    status: to ?? build.status,
+    updatedAt: new Date().toISOString(),
+    ...extra,
+  };
+  s.putBuild(next);
+  return next;
+}
+
+/**
+ * A build request: refuses a deleted build, or one in another status than
+ * `from`, with `invalid_state`, then stores the build in `to` (`null` keeps
+ * its status) and sends its `build.changed` event.
  */
 function controlBuild(
   r: { params: Record<string, unknown> },
   s: FakeServer,
+  action: string,
   from: BuildSummary["status"] | BuildSummary["status"][],
   to: BuildSummary["status"] | null,
 ): BuildSummary {
-  const build = s.state.builds.find((b) => b.id === r.params.buildId);
-  if (!build) throw new FakeApiError("not_found", `No build ${r.params.buildId as string}.`, 404);
+  const build = liveBuild(r, s, action);
   if (!([] as string[]).concat(from).includes(build.status)) {
     throw new FakeApiError("invalid_state", `Build ${build.slug} is ${build.status}.`, 409);
   }
-  const next = { ...build, status: to ?? build.status, updatedAt: new Date().toISOString() };
-  s.putBuild(next);
-  return next;
+  return storeBuild(s, build, to);
 }
 
 /** Applies a settings patch: nested objects merge, `null` deletes a key, other values replace. */

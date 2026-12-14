@@ -596,6 +596,14 @@ describe("upgrade plans", () => {
   it("reports a rebuild with the image's CLIs and recreates the containers", async () => {
     const h = makeHarness();
     await h.core.boxes.create({ targetDir: h.dir("app"), layout: "root", start: true });
+    // A project without a running box gets no box restart, so only the
+    // upgrade's own recreation gives it a container again.
+    const idle = await h.core.boxes.create({
+      targetDir: h.dir("idle"),
+      layout: "root",
+      start: true,
+    });
+    await h.core.boxes.stop(idle.id);
     const before = await h.docker.listContainers({ all: true });
     const core = apiCoreOf(h.core, {} as Docker);
     const report = await new UpgradeService({
@@ -610,8 +618,11 @@ describe("upgrade plans", () => {
       runs: () => [],
       resume: async () => {},
     }).start();
-    expect(report).toMatchObject({ image: "reused", fallback: false });
+    expect(report).toMatchObject({ image: "reused", fallback: false, error: null });
     const after = await h.docker.listContainers({ all: true });
+    expect(before).toHaveLength(2);
+    const names = (list: typeof before) => list.map((c) => c.name).sort();
+    expect(names(after)).toEqual(names(before));
     expect(after.every((c) => !before.some((old) => old.id === c.id))).toBe(true);
   });
 });
