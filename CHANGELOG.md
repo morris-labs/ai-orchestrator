@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.13] - 2026-12-14
+
 ### Fixed
 
 - A failing test whose name counts, such as `merges 2 files`, and a lint
