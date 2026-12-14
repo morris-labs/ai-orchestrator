@@ -25,6 +25,16 @@ describe("markTurn", () => {
     expect(nextWaitFrom(restarted, "now")).toBe("now");
   });
 
+  it("forgets where a failed turn stopped once the next turn starts, so a restart during it waits from the restart", () => {
+    const call: WaitedCall = { start: "s", turn: "t1", stopped: "x" };
+    markTurn(call, nextWaitFrom(call, "now"), "t2");
+
+    expect(call.stopped).toBeUndefined();
+    expect(call.rewaits).toEqual([{ from: "x", turn: "t2" }]);
+    // The engine restarts during the turn that began at t2.
+    expect(nextWaitFrom(call, "restart")).toBe("restart");
+  });
+
   it("starts each later call's wait where the call before it ended", () => {
     const calls: WaitedCall[] = [
       { start: "a", turn: "b", end: "c" },
