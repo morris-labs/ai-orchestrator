@@ -359,6 +359,28 @@ describe("the push after a park", () => {
   });
 });
 
+describe("the owner's rerun after an engine fix", () => {
+  it("runs the UI check and the trace again, and the earlier park no longer counts", async () => {
+    const { world, gh } = await atUiEscalation(true);
+    await world.manager.resolve("cart-total", PARK_AC3);
+    await world.settle("cart-total");
+
+    await world.manager.resolve("cart-total", { escalation: "E2", action: "retry", by: "owner" });
+    const state = await world.settle("cart-total");
+
+    // The UI check runs two more rounds for AC3, which still fail the same way.
+    expect(world.calls().filter((c) => c.prompt.includes("Task ui-check"))).toHaveLength(4);
+    expect(state).toMatchObject({ step: "release_ready", status: "waiting_escalation" });
+    expect(state.escalations.at(-1)).toMatchObject({
+      id: "E3",
+      kind: "release_ready",
+      level: "project_manager",
+      criteria: ["AC3"],
+    });
+    expect(gh.created).toEqual([]);
+  });
+});
+
 describe("a park's evidence", () => {
   it("refuses a park without a passing test that mentions the criterion, and takes the owner's", async () => {
     const world = await buildWorld({ review: true, release: true });
