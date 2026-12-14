@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.12] - 2026-12-14
+
 ### Changed
 
 - The release workflow builds the container image before it builds the
