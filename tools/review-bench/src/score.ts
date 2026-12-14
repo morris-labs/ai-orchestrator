@@ -125,6 +125,22 @@ export interface ScoreOptions {
   labels?: Labels;
 }
 
+/**
+ * Throws when `labels` names a finding the run doesn't have or a key entry
+ * the key doesn't have: a typo would otherwise count an entry as missed.
+ */
+function checkLabels(labels: Labels, findings: ReadonlyMap<string, unknown>, key: AnswerKey): void {
+  const entryIds = new Set(key.entries.map((e) => e.id));
+  const problems: string[] = [];
+  for (const [findingId, ids] of Object.entries(labels)) {
+    if (!findings.has(findingId)) problems.push(`the run has no finding ${findingId}`);
+    for (const id of ids) {
+      if (!entryIds.has(id)) problems.push(`the key has no entry ${id} (labeled on ${findingId})`);
+    }
+  }
+  if (problems.length > 0) throw new Error(`The labels don't fit: ${problems.join("; ")}.`);
+}
+
 /** Scores the run in `runDir` against `key`. */
 export async function scoreRun(
   runDir: string,
@@ -134,6 +150,7 @@ export async function scoreRun(
   const labels = options.labels ?? {};
   const findings = readFindings(runDir);
   const byId = new Map(findings.map((f) => [f.id, f]));
+  checkLabels(labels, byId, key);
   const representative = (f: RunFinding) =>
     f.duplicateOf && byId.has(f.duplicateOf) ? f.duplicateOf : f.id;
   const verifyOrder = readVerifyOrder(runDir);
@@ -245,12 +262,17 @@ export function roundNumbers(runDir: string): number[] {
     .sort((a, b) => a - b);
 }
 
+/** The stages that verify findings, in the order a round runs them. */
+const VERIFY_STAGES = ["verify", "triage-verify", "sweep-verify", "triage-sweep-verify"] as const;
+
 /**
  * The order in which the run sent findings to disprovers: for each round,
- * the verify stage, then the sweep's verify stage. A stage that saved
- * batches gives its batches' representatives in batch order, which is the
- * rank order since v3.12.0; an older stage gives the order of its results.
+ * each stage of `VERIFY_STAGES`. A stage that saved batches gives its
+ * batches' representatives in batch order, which is the rank order since
+ * v3.12.0, and then the findings its results add, which it checked outside
+ * a batch; an older stage gives the order of its results.
  */
+
 function readVerifyOrder(runDir: string): string[] {
   const order: string[] = [];
   const seen = new Set<string>();
@@ -261,15 +283,16 @@ function readVerifyOrder(runDir: string): string[] {
     }
   };
   for (const round of roundNumbers(runDir)) {
-    for (const stage of ["verify", "sweep-verify"]) {
+    // In the engine's order: a triage call's declines that a disprover
+    // checks follow the stage the triage call read.
+    for (const stage of VERIFY_STAGES) {
       const base = join(runDir, "rounds", String(round));
       const plan = readJsonIf<{ batches?: Array<{ ids: string[] }> }>(
         join(base, `${stage}-batches.json`),
       );
-      if (plan?.batches && plan.batches.length > 0) {
-        plan.batches.forEach((b) => b.ids.forEach(push));
-        continue;
-      }
+      (plan?.batches ?? []).forEach((b) => b.ids.forEach(push));
+      // After the batches, the findings checked outside them, such as one
+      // checked alone after a stop.
       const results = readJsonIf<Array<{ findingId: string }>>(join(base, `${stage}.json`));
       (Array.isArray(results) ? results : []).forEach((r) => push(r.findingId));
     }

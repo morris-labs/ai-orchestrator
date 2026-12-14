@@ -78,6 +78,16 @@ export function callKind(key: string): string {
 
 const TIME = /"time":"([^"]+)"/;
 const AGENT_ID = /"agentId":"([^"]+)"/;
+const STREAM_ID = /"streamId":"([^"]+)"/;
+
+/** The parsed JSON line, or `undefined` for a line that a crash or a full disk cut short. */
+function parseEvent<T>(line: string): T | undefined {
+  try {
+    return JSON.parse(line) as T;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The longest gap between two events that counts as active time when no
@@ -92,20 +102,32 @@ export interface TimedEvent {
   ms: number;
   agentStarted?: string;
   agentFinished?: string;
+  /** The engine process that wrote the event, as its `streamId`. */
+  stream?: string;
+  /** True for an event that shows the run not running, such as paused, failed, or cancelled. */
+  idle?: boolean;
 }
 
 /**
  * Sums the gaps between consecutive events, in time order, and leaves out
  * each gap longer than `IDLE_GAP_MINUTES` while no agent call is in flight.
  * A gap that a running call spans always counts, however long, so a long
- * call that writes no events stays in.
+ * call that writes no events stays in. A call stops counting as in flight
+ * when the run stops running, or when another engine process writes an
+ * event, because a call doesn't outlive its engine.
  */
 export function activeMinutes(events: readonly TimedEvent[]): number {
   const sorted = [...events].sort((a, b) => a.ms - b.ms);
   const running = new Set<string>();
+  let stream: string | undefined;
   let activeMs = 0;
   for (let i = 0; i < sorted.length - 1; i += 1) {
     const e = sorted[i] as TimedEvent;
+    if (e.stream !== undefined) {
+      if (stream !== undefined && e.stream !== stream) running.clear();
+      stream = e.stream;
+    }
+    if (e.idle) running.clear();
     if (e.agentStarted) running.add(e.agentStarted);
     if (e.agentFinished) running.delete(e.agentFinished);
     const gap = (sorted[i + 1] as TimedEvent).ms - e.ms;
@@ -118,7 +140,8 @@ export function activeMinutes(events: readonly TimedEvent[]): number {
  * Reads the run's cost. `events.jsonl` gives every call, failed ones
  * included, by role and round; the call files under `rounds/N/calls/` give
  * the finished calls by kind. The events file of a long run is large, so
- * the reader parses only `agent.finished` lines in full.
+ * the reader parses only `agent.finished` and `run.changed` lines in full,
+ * and skips a line that a crash cut short.
  */
 export async function readCost(runDir: string, rounds: readonly number[]): Promise<RunCost> {
   const cost: RunCost = {
@@ -143,19 +166,26 @@ export async function readCost(runDir: string, rounds: readonly number[]): Promi
       if (Number.isFinite(ms)) {
         const agentId = AGENT_ID.exec(head)?.[1];
         const event: TimedEvent = { ms };
+        const stream = STREAM_ID.exec(head)?.[1];
+        if (stream) event.stream = stream;
         if (agentId && head.includes('"type":"agent.started"')) event.agentStarted = agentId;
         if (agentId && head.includes('"type":"agent.finished"')) event.agentFinished = agentId;
+        if (head.includes('"type":"run.changed"')) {
+          const status = parseEvent<{ run?: { status?: string } }>(line)?.run?.status;
+          if (status !== undefined && status !== "running") event.idle = true;
+        }
         timed.push(event);
       }
       if (!line.includes('"type":"agent.finished"')) continue;
-      const e = JSON.parse(line) as {
+      const e = parseEvent<{
         vendor: string;
         role: string;
         round?: number;
         outcome?: string;
         elapsedMs?: number;
         tokens?: CallTokens;
-      };
+      }>(line);
+      if (!e) continue;
       const weighted = weigh(e.vendor, e.tokens);
       cost.calls += 1;
       cost.weightedTokens += weighted;
@@ -170,10 +200,10 @@ export async function readCost(runDir: string, rounds: readonly number[]): Promi
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir).sort()) {
       if (!name.endsWith(".json")) continue;
-      const call = JSON.parse(readFileSync(join(dir, name), "utf8")) as {
-        vendor?: string;
-        tokens?: CallTokens;
-      };
+      const call = parseEvent<{ vendor?: string; tokens?: CallTokens }>(
+        readFileSync(join(dir, name), "utf8"),
+      );
+      if (!call) continue;
       add(cost.byKind, callKind(name.slice(0, -5)), weigh(call.vendor ?? "claude", call.tokens));
     }
   }

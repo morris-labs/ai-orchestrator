@@ -294,6 +294,16 @@ describe("a one-task build", () => {
     ]);
   });
 
+  it("hides the build from another project's aio-build", async () => {
+    const other = buildCliEnv(path.join(stack.stateDir, "build.sock"), "other-project-00000000");
+    for (const command of ["status", "pause"]) {
+      const r = await runBuildCli([command, "sales-tax"], other);
+      expect(r.code, r.stderr).toBe(4);
+      expect(r.stderr).toContain("Project other-project-00000000 has no build sales-tax");
+    }
+    expect((await status("sales-tax")).status).toBe("waiting_escalation");
+  });
+
   it("writes a status file that names the step and the task", () => {
     const text = readFileSync(path.join(buildDir("sales-tax"), "STATUS.md"), "utf8");
     expect(text).toContain("Status: waiting_escalation");
@@ -411,7 +421,7 @@ describe("an engine restart mid-build", () => {
       const commands = p.commands as { test: Array<{ command: string }> };
       commands.test = [
         {
-          command: `if grep -qF 'round(' shop/tax.py; then touch ${gateStarted}; while [ -e ${hold} ]; do sleep 0.05; done; fi; python3 -B -m unittest discover -s tests -q`,
+          command: `if grep -qF 'round(' shop/tax.py; then touch '${gateStarted}'; while [ -e '${hold}' ]; do sleep 0.05; done; fi; python3 -B -m unittest discover -s tests -q`,
         },
       ];
     });

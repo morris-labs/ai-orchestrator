@@ -201,6 +201,32 @@ describe.each<Mode>(["engine", "review user"])("ScriptEnvironment as the %s", (m
     await env.dispose();
   });
 
+  it("lets a script load the build output that the setup commands made", async () => {
+    const { dir, commit } = repo();
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\ndist/\n*.log\n");
+    g(dir, "commit", "-q", "-am", "ignore build output");
+    const tip = g(dir, "rev-parse", "HEAD");
+    const env = environment(
+      dir,
+      [
+        {
+          command:
+            "mkdir -p packages/app/dist && echo 'module.exports = \"built\";' > packages/app/dist/index.js && echo x > build.log",
+        },
+      ],
+      mode,
+    );
+    const state = { commit: tip, head: tip };
+    const out = await env.inCheckout("F-0001-tip", "tip", state, (co) => {
+      // An ignored file the setup made stays out; only folders are linked.
+      expect(existsSync(join(co, "build.log"))).toBe(false);
+      return Promise.resolve(node(co, "console.log(require('./packages/app/dist/index.js'))"));
+    });
+    expect(out).toBe("built");
+    expect(commit).not.toBe(tip);
+    await env.dispose();
+  });
+
   it("reports a failed setup as an environment error and never runs the script", async () => {
     const { dir, commit } = repo();
     const env = environment(dir, [{ command: "echo no registry >&2; exit 3" }], mode);

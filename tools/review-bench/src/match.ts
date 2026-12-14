@@ -11,11 +11,60 @@ export interface MatchableFinding {
   failureCase?: string;
 }
 
-function hits(text: string, term: string): boolean {
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const UPPER = /\p{Lu}/u;
+const LOWER_OR_DIGIT = /[\p{Ll}\p{N}]/u;
+
+function wordChar(c: string | undefined): boolean {
+  return c !== undefined && LETTER_OR_DIGIT.test(c);
+}
+
+/**
+ * True when a word starts at `i` of `text`: after a character that is no
+ * letter or digit, or at a camelCase hump, as `Zone` in `timeZone`.
+ */
+function startsWord(text: string, i: number): boolean {
+  const before = text[i - 1];
+  const at = text[i] ?? "";
+  return !wordChar(before) || (UPPER.test(at) && LOWER_OR_DIGIT.test(before ?? ""));
+}
+
+/** True when a word ends before `j` of `text`, as `startsWord` reads one. */
+function endsWord(text: string, j: number): boolean {
+  const after = text[j];
+  return !wordChar(after) || (UPPER.test(after ?? "") && LOWER_OR_DIGIT.test(text[j - 1] ?? ""));
+}
+
+/**
+ * True when `term` occurs in `text` as whole words, with case ignored. A
+ * plural `s` or `es` may follow. A term that ends with `*` is a prefix, such
+ * as `deactivat*` for "deactivated", and `/PATTERN/` is a regular
+ * expression. An underscore counts as a word break, so `old Assignee` finds
+ * `old assignee_id`.
+ */
+export function hits(text: string, term: string): boolean {
   if (term.length > 2 && term.startsWith("/") && term.endsWith("/")) {
     return new RegExp(term.slice(1, -1), "i").test(text);
   }
-  return text.toLowerCase().includes(term.toLowerCase());
+  const prefix = term.length > 1 && term.endsWith("*");
+  const word = prefix ? term.slice(0, -1) : term;
+  const lower = text.toLowerCase();
+  const sought = word.toLowerCase();
+  const checkStart = wordChar(word[0]);
+  const checkEnd = !prefix && wordChar(word.at(-1));
+  for (let i = lower.indexOf(sought); i !== -1; i = lower.indexOf(sought, i + 1)) {
+    if (checkStart && !startsWord(text, i)) continue;
+    const j = i + sought.length;
+    if (
+      !checkEnd ||
+      endsWord(text, j) ||
+      (lower[j] === "s" && endsWord(text, j + 1)) ||
+      (lower.startsWith("es", j) && endsWord(text, j + 2))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sameFile(findingFile: string, keyFile: string): boolean {

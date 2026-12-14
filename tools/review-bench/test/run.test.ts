@@ -67,7 +67,22 @@ describe("planStart", () => {
   });
 
   it("refuses extra options that would lift the run's bounds", () => {
-    for (const flag of ["--round-cap", "--budget-calls", "--pipeline", "--pr", "--box", "--repo"]) {
+    const reserved = [
+      "--budget-tokens",
+      "--budget-calls",
+      "--budget-minutes",
+      "--round-cap",
+      "--pipeline",
+      "--pr",
+      "--box",
+      "--project",
+      "--repo",
+      "--base",
+      "--tip",
+      "--whole-project",
+      "--include-worktree",
+    ];
+    for (const flag of reserved) {
       expect(() => planStart({ ...options, extra: [flag, "5"] })).toThrow(flag);
     }
     expect(() => planStart({ ...options, extra: ["--round-cap=5"] })).toThrow("--round-cap");

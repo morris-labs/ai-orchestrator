@@ -14,7 +14,8 @@ import type { KeyEntry } from "./key.js";
  * - `unexamined_areas`: reviewers examined the hunks but stated no area for
  *   any of them, so the ledger can't say which areas they checked.
  * - `listed_and_sound`: a reviewer listed an area of the entry for a hunk and
- *   marked it sound, which points at the model or its effort.
+ *   marked it sound, which points at the model or its effort, also when
+ *   another reviewer raised findings on the hunk.
  * - `listed_other_findings`: a reviewer listed an area of the entry for a
  *   hunk and raised findings there, none of which matches the entry.
  * - `no_ledger_entry`: no reviewer gave the hunks a verdict, or no hunk
@@ -39,6 +40,8 @@ export const MISS_SORT_TEXT: Readonly<Record<MissSort, string>> = {
 
 /** What the ledger says about one hunk that a missed entry points to. */
 export interface MissHunk {
+  /** The round whose groups hold the hunk: each round numbers its hunks from `G01-H01`. */
+  round: number;
   hunkId: string;
   verdict: string;
   areas: string[];
@@ -53,6 +56,7 @@ export interface Miss {
 }
 
 interface SavedHunk {
+  round: number;
   id: string;
   file: string;
   start: number;
@@ -60,6 +64,7 @@ interface SavedHunk {
 }
 
 interface SavedLedgerEntry {
+  round: number;
   hunkId: string;
   verdict: string;
   reason?: string;
@@ -74,20 +79,29 @@ function sameFile(hunkFile: string, keyFile: string): boolean {
   return hunkFile === keyFile || hunkFile.endsWith(`/${keyFile}`);
 }
 
-/** The hunks and ledger entries of every round of a run folder. */
+/** The hunks and ledger entries of every round of a run folder, each with its round. */
 function readLedger(runDir: string): { hunks: SavedHunk[]; entries: SavedLedgerEntry[] } {
   const hunks: SavedHunk[] = [];
   const entries: SavedLedgerEntry[] = [];
   const rounds = join(runDir, "rounds");
   if (!existsSync(rounds)) return { hunks, entries };
-  for (const round of readdirSync(rounds)) {
-    const groups = readJsonIf<Array<{ hunks?: SavedHunk[] }>>(join(rounds, round, "groups.json"));
-    for (const g of Array.isArray(groups) ? groups : []) hunks.push(...(g.hunks ?? []));
-    const ledgers = readJsonIf<Array<{ entries?: SavedLedgerEntry[] }>>(
-      join(rounds, round, "ledger.json"),
+  for (const name of readdirSync(rounds)) {
+    const round = Number(name);
+    if (!Number.isInteger(round) || round < 1) continue;
+    const groups = readJsonIf<Array<{ hunks?: Array<Omit<SavedHunk, "round">> }>>(
+      join(rounds, name, "groups.json"),
     );
-    for (const l of Array.isArray(ledgers) ? ledgers : []) entries.push(...(l.entries ?? []));
+    for (const g of Array.isArray(groups) ? groups : []) {
+      hunks.push(...(g.hunks ?? []).map((h) => ({ ...h, round })));
+    }
+    const ledgers = readJsonIf<Array<{ entries?: Array<Omit<SavedLedgerEntry, "round">> }>>(
+      join(rounds, name, "ledger.json"),
+    );
+    for (const l of Array.isArray(ledgers) ? ledgers : []) {
+      entries.push(...(l.entries ?? []).map((e) => ({ ...e, round })));
+    }
   }
+  hunks.sort((a, b) => a.round - b.round);
   return { hunks, entries };
 }
 
@@ -102,9 +116,13 @@ function hunksOf(entry: KeyEntry, hunks: readonly SavedHunk[]): SavedHunk[] {
   );
 }
 
+/** The ledger entries of one round's hunk, one for each reviewer that gave it a verdict. */
+function entriesOf(hunk: SavedHunk, entries: readonly SavedLedgerEntry[]): SavedLedgerEntry[] {
+  return entries.filter((e) => e.round === hunk.round && e.hunkId === hunk.id);
+}
+
 /** The ledger's verdict, areas, and reason for a hunk, across reviewers. */
-function merged(hunkId: string, entries: readonly SavedLedgerEntry[]): MissHunk {
-  const own = entries.filter((e) => e.hunkId === hunkId);
+function merged(hunk: SavedHunk, own: readonly SavedLedgerEntry[]): MissHunk {
   const examined = own.filter((e) => e.verdict !== "missing");
   const verdict = examined.some((e) => e.verdict === "findings")
     ? "findings"
@@ -112,7 +130,8 @@ function merged(hunkId: string, entries: readonly SavedLedgerEntry[]): MissHunk 
       ? "sound"
       : "missing";
   return {
-    hunkId,
+    round: hunk.round,
+    hunkId: hunk.id,
     verdict,
     areas: [...new Set(own.flatMap((e) => e.areas ?? []))],
     reason: examined.map((e) => e.reason ?? "").find((r) => r !== "") ?? "",
@@ -127,18 +146,23 @@ export function sortMisses(runDir: string, missed: readonly KeyEntry[]): Miss[] 
   const { hunks, entries } = readLedger(runDir);
   if (!entries.some((e) => Array.isArray(e.areas))) return undefined;
   return missed.map((entry) => {
-    const pointed = hunksOf(entry, hunks).map((h) => merged(h.id, entries));
-    const listed = (h: MissHunk) =>
+    const targets = hunksOf(entry, hunks);
+    const pointed = targets.map((h) => merged(h, entriesOf(h, entries)));
+    // Each reviewer's own entry decides, so one reviewer's sound verdict on
+    // a listed area stands when another raised findings on the hunk.
+    const examined = targets
+      .flatMap((h) => entriesOf(h, entries))
+      .filter((e) => e.verdict !== "missing");
+    const listed = (e: SavedLedgerEntry) =>
       entry.areas && entry.areas.length > 0
-        ? h.areas.some((a) => entry.areas?.includes(a))
-        : h.areas.length > 0;
-    const examined = pointed.filter((h) => h.verdict !== "missing");
-    const sort: MissSort = examined.some((h) => listed(h) && h.verdict === "sound")
+        ? (e.areas ?? []).some((a) => entry.areas?.includes(a))
+        : (e.areas ?? []).length > 0;
+    const sort: MissSort = examined.some((e) => listed(e) && e.verdict === "sound")
       ? "listed_and_sound"
       : examined.some(listed)
         ? "listed_other_findings"
         : examined.length > 0
-          ? examined.every((h) => h.areas.length === 0)
+          ? examined.every((e) => (e.areas ?? []).length === 0)
             ? "unexamined_areas"
             : "area_not_listed"
           : "no_ledger_entry";

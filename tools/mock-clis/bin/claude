@@ -3,6 +3,7 @@
 // MOCK_CLI_SCENARIO. Its lines copy the shapes the real CLI printed (Claude
 // Code 2.1.310). See README.md.
 import { readFileSync } from "node:fs";
+import { sep } from "node:path";
 import { actOutBusCalls } from "../lib/mcp.mjs";
 import {
   addSessionTotal,
@@ -77,6 +78,18 @@ const allowedTools = (flags["--allowedTools"] ?? flags["--allowed-tools"] ?? "")
 const confined = allowedTools.includes(`Edit(/${process.cwd().replace(/\/+$/, "")}/**)`);
 const askless = flags["--permission-mode"] === "dontAsk" || flags["--permission-mode"] === "plan";
 const readOnly = askless && !confined;
+// The folders that `--disallowedTools` denies edits in, such as hidden ones.
+const deniedEdits = (flags["--disallowedTools"] ?? flags["--disallowed-tools"] ?? "")
+  .split(",")
+  .map((rule) => /^Edit\(\/(\/.*?)\/\*\*\)$/.exec(rule)?.[1])
+  .filter(Boolean);
+const under = (dir, path) => path === dir || path.startsWith(`${dir}${sep}`);
+// A confined call edits only under its working folder, outside denied folders.
+const confinement = confined
+  ? {
+      allows: (path) => under(process.cwd(), path) && !deniedEdits.some((dir) => under(dir, path)),
+    }
+  : undefined;
 
 const scenario = loadScenario("claude");
 const picked = pickResponse("claude", scenario, prompt);
@@ -163,10 +176,14 @@ const usageBlock = {
   cache_read_input_tokens: 0,
   cache_creation_input_tokens: 0,
 };
+// The session's tokens so far, this turn's included, once the turn has used them.
+let sessionTotal;
 if (response.delayMs) {
   // The real CLI streams each model response, with its usage, during the
-  // turn, so a call stopped during `delayMs` has already reported its tokens.
+  // turn, so a call stopped during `delayMs` has already reported its tokens,
+  // and a resumed session's total includes them.
   if (!response.error) {
+    sessionTotal = addSessionTotal("claude", scenario, sessionId, tokens);
     emit({
       type: "assistant",
       message: {
@@ -209,10 +226,9 @@ const rateLimitEvent = {
 
 const cost = response.costUsd ?? 0.0123;
 // Like the real CLI, `modelUsage` covers the whole session, earlier turns
-// of a resumed session included, while `usage` covers this turn only.
-const sessionTotal = response.error
-  ? tokens
-  : addSessionTotal("claude", scenario, sessionId, tokens);
+// of a resumed session included, failed and stopped ones too, while `usage`
+// covers this turn only.
+sessionTotal ??= addSessionTotal("claude", scenario, sessionId, tokens);
 const modelUsage = {
   [model]: {
     inputTokens: sessionTotal.input,
@@ -264,7 +280,7 @@ if (response.error) {
   process.exit(response.exitCode ?? 1);
 }
 
-if (!readOnly && response.writeFiles) writeFiles(response);
+if (!readOnly && response.writeFiles) writeFiles(response, confinement);
 const text = answerText(response);
 let structured;
 if (flags["--json-schema"] && typeof response.text !== "string")

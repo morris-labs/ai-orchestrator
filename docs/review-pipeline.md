@@ -1292,20 +1292,6 @@ flaw and its reports can't get different verdicts. The step works as follows:
   keeps them. A stage that a run saved before the cluster step existed
   resumes with the duplicates it saved.
 
-To measure the keys on a saved run with no model call, build the engine and
-replay the run. Run the following commands from the repository root:
-
-```bash
-corepack pnpm --filter @aio/engine build
-node tools/replay/cluster-replay.mjs RUN_DIR --budget 150
-
-```
-
-Replace `RUN_DIR` with the path of the run's folder, which holds the
-`findings.json` file. The report gives the disprover calls that the keys save,
-the calls left with a `P3` floor, an estimate for the cluster call, and what a
-budget of 150 disprover calls verifies in rank order.
-
 ### Root-cause summary
 
 To end a run with a short list of root causes, select **Group confirmed
@@ -1529,24 +1515,6 @@ plan's `review` field:
 
 A run saved before the rules, at state version 6 or earlier, resumes with
 every rule off, so it keeps the reviews and calls it started with.
-
-To measure the rules on a saved run with no model calls, run the replay
-script from the repository root after a build:
-
-```bash
-corepack pnpm build && node tools/replay/yield-replay.mjs RUN_DIR
-
-```
-
-Replace `RUN_DIR` with the run's folder, which holds the `findings.json`
-file. The script reports the calls and weighted tokens that the
-`continuations` and `sweep` rules save, the find calls that the
-`lowYieldGroups` rule moves to the medium tier, an estimate for the
-`batchVerify` rule, and each confirmed finding the rules would lose. Pass
-`--key` with finding IDs to report whether each one survives, and `--json`
-for a machine-readable report. A sweep finding doesn't name its pattern, so
-the script links each one to the most similar pattern and counts it as lost
-when that pattern is no longer a pattern.
 
 ## Severity
 
@@ -1803,7 +1771,9 @@ checkout gets the project's dependencies in one of the following ways:
 
 - When the [policy file](policy.md) lists `setup` commands, the engine runs
   them once for each side and commit, in a checkout of its own, and links
-  the dependency folders they installed into each script's checkout.
+  every ignored folder they made into each script's checkout: installed
+  dependencies and build output, such as `node_modules` and `dist`. A
+  script can then import the built code.
 - Otherwise, the engine links the dependency folders installed in the
   checkout under review, such as `node_modules`, `.venv`, and `venv`, into
   each script's checkout.

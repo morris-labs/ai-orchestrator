@@ -261,6 +261,42 @@ describe("main", () => {
     expect(existsSync(work)).toBe(false);
   });
 
+  it("quotes the printed command's arguments for a shell", async () => {
+    const dir = sampleCase();
+    const work = join(tempDir("review-bench-work-"), "my work");
+    const box = io();
+    const code = await main(
+      [
+        "run",
+        "--case-dir",
+        dir,
+        "--project",
+        "p",
+        "--work-dir",
+        work,
+        "--budget-tokens",
+        "1000",
+        "--dry-run",
+      ],
+      box,
+    );
+    expect(code).toBe(0);
+    expect(box.out).toContain(`--repo '${work}'`);
+  });
+
+  it("refuses a call budget that rounds to 0 before it checks anything out", async () => {
+    const dir = sampleCase();
+    const work = join(tempDir("review-bench-work-"), "w");
+    const box = io();
+    const code = await main(
+      ["run", "--case-dir", dir, "--project", "p", "--work-dir", work, "--budget-calls", "0.4"],
+      box,
+    );
+    expect(code).toBe(2);
+    expect(box.err).toContain("--budget-calls takes a whole number of 1 or more");
+    expect(existsSync(work)).toBe(false);
+  });
+
   describe("the finder template", () => {
     const base = (dir: string) => [
       "run",
@@ -500,7 +536,7 @@ describe("main", () => {
         file,
         sampleRecord({
           runId: "01RUNB",
-          keys: { "K-01": "found", "K-02": "found" },
+          keys: { "K-01": "found", "K-02": "found", "K-03": "missed" },
           settings: { ...sampleRecord().settings, verifyFloor: "P3" },
           prompt: { id: "bbbbbbbbbbbb", kinds: { verify: { prompts: 18, hash: "222222222222" } } },
           metrics: { ...sampleRecord().metrics, found: 10, weightedTokens: 20_000_000 },
@@ -508,7 +544,8 @@ describe("main", () => {
       );
       const box = io({ [RESULTS_ENV]: file });
       expect(await main(["compare", "01RUNA", "01RUNB"], box)).toBe(0);
-      expect(box.out).toContain("K-02: missed -> found");
+      expect(box.out).toContain("K-02: missed -> found (gained)");
+      expect(box.out).toContain("K-03: - -> missed (added to the key)");
       expect(box.out).not.toContain("K-01:");
       expect(box.out).toMatch(/Found\s+9\s+10\s+\+1/);
       expect(box.out).toMatch(/Weighted tokens\s+21,500,000\s+20,000,000\s+-1,500,000/);
@@ -770,6 +807,35 @@ describe("main", () => {
         expect(badUrl.posts).toEqual([]);
         expect(existsSync(work)).toBe(false);
       });
+    });
+
+    it("names the engine's address when it can't reach the engine", async () => {
+      const dir = sampleCase();
+      const work = join(tempDir("review-bench-work-"), "w");
+      const box = io(engineEnv());
+      box.postJson = () =>
+        Promise.reject(
+          Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }),
+        );
+      const code = await main(
+        [
+          "run",
+          "--case-dir",
+          dir,
+          "--project",
+          "p",
+          "--work-dir",
+          work,
+          "--engine",
+          "--budget-calls",
+          "3",
+        ],
+        box,
+      );
+      expect(code).toBe(1);
+      expect(box.err).toMatch(
+        /can't reach the engine at http:\/\/\S+: fetch failed \(ECONNREFUSED\)/,
+      );
     });
 
     it("reports the engine's refusal", async () => {

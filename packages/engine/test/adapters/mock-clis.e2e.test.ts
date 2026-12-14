@@ -381,3 +381,111 @@ describe("missing CLI", () => {
     });
   });
 });
+
+describe("the mock CLIs' own fidelity", () => {
+  /** Runs the mock claude in `cwd` and returns its stream's result line. */
+  const runClaude = (cwd: string, env: Record<string, string | undefined>, args: string[]) => {
+    const out = spawnSync(
+      join(MOCK_BIN, "claude"),
+      ["-p", "--output-format", "stream-json", "--verbose", ...args],
+      {
+        cwd,
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+      },
+    );
+    const lines = out.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    return lines.find((l) => l.type === "result") as {
+      modelUsage?: Record<string, { inputTokens: number }>;
+    };
+  };
+
+  it("keeps a codex thread's total when the thread resumes on a later day", async () => {
+    const { dir, env, adapters } = setup();
+    const first = await adapters.codex.review(request(dir, "FIND bugs"));
+    // Move the thread's rollout file to a day folder of its own, as if the
+    // thread started before midnight.
+    const sessions = join(env.CODEX_HOME, "sessions");
+    const found = spawnSync("find", [sessions, "-name", `*${first.sessionId!}.jsonl`], {
+      encoding: "utf8",
+    }).stdout.trim();
+    const earlier = join(sessions, "2020", "01", "01");
+    mkdirSync(earlier, { recursive: true });
+    spawnSync("mv", [found, earlier]);
+    const more = await adapters.codex.continueReview({
+      ...request(dir, "MORE please"),
+      sessionId: first.sessionId!,
+    });
+    expect(more.tokens).toMatchObject({ input: 1200, output: 80 });
+  });
+
+  it("lets a confined claude call edit only under its folder, outside hidden folders, and never commit", () => {
+    const base = tempDir("aio-mockcli-confined-");
+    const work = join(base, "work");
+    const hidden = join(work, "hidden");
+    mkdirSync(hidden, { recursive: true });
+    spawnSync("git", ["init", "-q"], { cwd: work });
+    const file = join(base, "scenario.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        claude: {
+          responses: [
+            {
+              match: "WRITE",
+              output: { done: true },
+              writeFiles: {
+                "ok.txt": "ok\n",
+                "../outside.txt": "no\n",
+                [join(base, "abs.txt")]: "no\n",
+                "hidden/secret.txt": "no\n",
+              },
+              commit: "feat: everything",
+            },
+          ],
+        },
+      }),
+    );
+    runClaude(work, { MOCK_CLI_SCENARIO: file }, [
+      "--allowedTools",
+      `Read(/${work}/**),Edit(/${work}/**)`,
+      "--disallowedTools",
+      `Bash,Read(/${hidden}/**),Edit(/${hidden}/**)`,
+      "--permission-mode",
+      "dontAsk",
+      "WRITE it",
+    ]);
+    expect(existsSync(join(work, "ok.txt"))).toBe(true);
+    expect(existsSync(join(base, "outside.txt"))).toBe(false);
+    expect(existsSync(join(base, "abs.txt"))).toBe(false);
+    expect(existsSync(join(hidden, "secret.txt"))).toBe(false);
+    const log = spawnSync("git", ["log", "--oneline"], { cwd: work, encoding: "utf8" });
+    expect(log.stdout.trim()).toBe("");
+  });
+
+  it("counts a failed claude turn in the session's total, as a resumed session reports it", () => {
+    const work = tempDir("aio-mockcli-total-");
+    const file = join(work, "scenario.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        claude: {
+          responses: [
+            { match: "FIRST", output: { done: true }, tokens: { input: 100, output: 1 } },
+            { match: "FAIL", error: "crash", tokens: { input: 20, output: 1 } },
+            { match: "AGAIN", output: { done: true }, tokens: { input: 3, output: 1 } },
+          ],
+        },
+      }),
+    );
+    const env = { MOCK_CLI_SCENARIO: file };
+    const id = "11111111-2222-3333-4444-555555555555";
+    runClaude(work, env, ["--session-id", id, "FIRST"]);
+    runClaude(work, env, ["--resume", id, "FAIL"]);
+    const again = runClaude(work, env, ["--resume", id, "AGAIN"]);
+    expect(again.modelUsage?.["claude-opus-5-5"]?.inputTokens).toBe(123);
+  });
+});

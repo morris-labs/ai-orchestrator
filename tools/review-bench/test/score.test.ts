@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { callKind, checkKey, formatReport, scoreRun, type AnswerKey } from "../src/index.js";
 import { makeRun } from "./fixture.js";
@@ -169,6 +171,35 @@ describe("scoreRun", () => {
       inTop10: 1,
       lastFoundRank: 2,
     });
+  });
+
+  it("ranks findings checked outside a batch and in the triage stages after the batches", async () => {
+    const dir = makeRun({
+      findings: [
+        { id: "F-0001", file: "src/a.ts", title: "Other" },
+        { id: "F-0002", file: "src/a.ts", title: "Other two" },
+        { id: "F-0003", file: "src/undo.ts", title: "500 after an edit" },
+      ],
+      verifyBatches: [["F-0001"]],
+      verifyOrder: ["F-0001", "F-0002"],
+    });
+    writeFileSync(
+      join(dir, "rounds", "1", "triage-verify.json"),
+      JSON.stringify([{ findingId: "F-0003" }]),
+    );
+    const report = await scoreRun(dir, key);
+    expect(report.ranks.verifyOrderLength).toBe(3);
+    expect(report.entries.find((e) => e.id === "K-01")?.verifyRank).toBe(3);
+  });
+
+  it("refuses labels that name a finding or a key entry that doesn't exist", async () => {
+    const dir = makeRun({ findings: [{ id: "F-0001", file: "src/undo.ts", title: "500" }] });
+    await expect(scoreRun(dir, key, { labels: { "F-0009": ["K-01"] } })).rejects.toThrow(
+      /the run has no finding F-0009/,
+    );
+    await expect(scoreRun(dir, key, { labels: { "F-0001": ["K-99"] } })).rejects.toThrow(
+      /the key has no entry K-99/,
+    );
   });
 
   it("falls back to the order of verify.json when the run saved no batches", async () => {
@@ -429,13 +460,73 @@ describe("scoreRun", () => {
         "M-05": "listed_and_sound",
       });
       expect(report.misses?.find((m) => m.id === "M-02")?.hunks).toEqual([
-        { hunkId: "G01-H02", verdict: "sound", areas: ["logic"], reason: "Checked." },
+        { round: 1, hunkId: "G01-H02", verdict: "sound", areas: ["logic"], reason: "Checked." },
       ]);
       const text = formatReport(report, missKey);
       expect(text).toContain(
         "Miss sort: 2 listed and marked sound, 1 area not listed, 1 no ledger entry, 1 listed with other findings",
       );
       expect(text).toContain("M-02 area not listed: G01-H02 sound [logic] Checked.");
+    });
+
+    it("keeps one reviewer's sound verdict on a listed area when another raised findings", async () => {
+      const dir = makeRun({
+        findings: [],
+        hunks,
+        ledger: [
+          { hunkId: "G01-H01", verdict: "sound", reason: "Checked.", areas: ["state"] },
+          { hunkId: "G01-H01", verdict: "findings", areas: ["logic"] },
+        ],
+      });
+      const report = await scoreRun(dir, missKey);
+      expect(report.misses?.find((m) => m.id === "M-01")?.sort).toBe("listed_and_sound");
+    });
+
+    it("reads each round's ledger against that round's hunks", async () => {
+      const dir = makeRun({
+        findings: [],
+        hunks,
+        ledger: [{ hunkId: "G01-H01", verdict: "missing", areas: [] }],
+      });
+      // Round 2 numbers its hunks from G01-H01 again, for other code.
+      const round2 = join(dir, "rounds", "2");
+      mkdirSync(round2);
+      writeFileSync(
+        join(round2, "groups.json"),
+        JSON.stringify([
+          {
+            id: "G01",
+            files: ["src/z.ts"],
+            hunks: [{ id: "G01-H01", file: "src/z.ts", start: 1, end: 5 }],
+          },
+        ]),
+      );
+      writeFileSync(
+        join(round2, "ledger.json"),
+        JSON.stringify([
+          {
+            key: "G01-claude",
+            vendor: "claude",
+            groupId: "G01",
+            entries: [
+              {
+                hunkId: "G01-H01",
+                verdict: "sound",
+                reason: "Fine.",
+                areas: ["state"],
+                reviewers: [],
+                file: "src/z.ts",
+              },
+            ],
+          },
+        ]),
+      );
+      const report = await scoreRun(dir, missKey);
+      const m01 = report.misses?.find((m) => m.id === "M-01");
+      expect(m01?.sort).toBe("no_ledger_entry");
+      expect(m01?.hunks).toEqual([
+        { round: 1, hunkId: "G01-H01", verdict: "missing", areas: [], reason: "" },
+      ]);
     });
 
     it("sorts a miss whose examined hunks state no area at all as unexamined areas", async () => {

@@ -1,6 +1,7 @@
 // A result record: one scored run, with what produced it and what it scored,
 // in a shape that later runs can be compared with.
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import { basename, join } from "node:path";
 import { evidenceKindOf, type Finding } from "@aio/contracts";
 import { promptIdentity, type PromptIdentity } from "./prompt-identity.js";
@@ -25,7 +26,12 @@ export interface RecordSettings {
    * the option.
    */
   accounts?: Record<string, string> | null;
-  /** The single vendor, the one vendor that every role uses, or `mixed`. */
+  /**
+   * The single vendor, the one vendor whose calls the run started, or
+   * `mixed`; `null` when the run asked for no single vendor and started no
+   * call. Role overrides alone don't set it, because the roles they leave
+   * out take the profile's vendors.
+   */
   vendor: string | null;
   profile: string | null;
   modelTier: string | null;
@@ -114,16 +120,12 @@ function readJsonIf<T>(path: string): T | undefined {
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 
-/** The run's vendor: its single vendor, or the one vendor that every role names, or `mixed`. */
-function vendorOf(request: Record<string, unknown>): string | null {
+/** The run's vendor: its single vendor, or the one vendor whose calls it started, or `mixed`. */
+function vendorOf(request: Record<string, unknown>, models: BenchRecord["models"]): string | null {
   const single = str(request.singleVendor);
   if (single) return single;
-  const roles = request.roles;
-  if (!roles || typeof roles !== "object") return null;
   const vendors = new Set(
-    Object.values(roles as Record<string, unknown>).flatMap((v) =>
-      Array.isArray(v) ? v : v ? [v] : [],
-    ),
+    Object.values(models).flatMap((byModel) => Object.keys(byModel).map((m) => m.split("/")[0])),
   );
   if (vendors.size === 0) return null;
   return vendors.size === 1 ? String([...vendors][0]) : "mixed";
@@ -132,7 +134,7 @@ function vendorOf(request: Record<string, unknown>): string | null {
 /** The state version from which a thorough run without a shape is `lean`. */
 const LEAN_STATE_VERSION = 10;
 
-function settingsOf(state: SavedState | undefined): RecordSettings {
+function settingsOf(state: SavedState | undefined, models: BenchRecord["models"]): RecordSettings {
   const request = state?.request;
   if (!request) {
     return {
@@ -174,7 +176,7 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
       request.accounts && typeof request.accounts === "object"
         ? (request.accounts as Record<string, string>)
         : null,
-    vendor: vendorOf(request),
+    vendor: vendorOf(request, models),
     profile: str(request.profile),
     modelTier: str(request.modelTier),
     verifyFloor: str(request.verifyFloor),
@@ -185,12 +187,36 @@ function settingsOf(state: SavedState | undefined): RecordSettings {
   };
 }
 
+/**
+ * The lines of `file`, read a block at a time, so a file larger than the
+ * longest string Node can hold still reads.
+ */
+function* fileLines(file: string): Generator<string> {
+  const fd = openSync(file, "r");
+  try {
+    const block = Buffer.alloc(1 << 20);
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    for (;;) {
+      const n = readSync(fd, block, 0, block.length, null);
+      if (n === 0) break;
+      const lines = (rest + decoder.write(block.subarray(0, n))).split("\n");
+      rest = lines.pop() ?? "";
+      yield* lines;
+    }
+    rest += decoder.end();
+    if (rest !== "") yield rest;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Counts the calls that started, by role and tier, then by vendor and model. */
 function modelsOf(runDir: string): BenchRecord["models"] {
   const file = join(runDir, "events.jsonl");
   const out: BenchRecord["models"] = {};
   if (!existsSync(file)) return out;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
+  for (const line of fileLines(file)) {
     if (!line.includes('"type":"agent.started"')) continue;
     let e: { role?: string; tier?: string; vendor?: string; model?: string };
     try {
@@ -264,6 +290,7 @@ export function buildRecord(
 ): BenchRecord {
   const state = readJsonIf<SavedState>(join(runDir, "state.json"));
   const engine = readJsonIf<{ engineVersion?: unknown }>(join(runDir, "engine-version.json"));
+  const models = modelsOf(runDir);
   return {
     case: report.case,
     runId: str(state?.id) ?? basename(runDir),
@@ -272,8 +299,8 @@ export function buildRecord(
     scoredAt: options.scoredAt ?? new Date().toISOString(),
     status: str(state?.status),
     engineVersion: str(engine?.engineVersion),
-    settings: settingsOf(state),
-    models: modelsOf(runDir),
+    settings: settingsOf(state, models),
+    models,
     prompt: promptIdentity(runDir),
     metrics: metricsOf(runDir, report),
     keys: Object.fromEntries(report.entries.map((e) => [e.id, e.status])),

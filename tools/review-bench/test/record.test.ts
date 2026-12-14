@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildRecord,
@@ -18,7 +20,7 @@ const finder = (repo: string, diff: string) =>
   ].join("\n");
 
 const verify = (id: string, title: string, rule = "Disprove it if you can.") =>
-  ["You check one finding.", `- ${id} P2 src/a.ts:1-2 ${title}`, rule].join("\n");
+  ["You check one finding.", `- ${id} P2 src/a.ts:1-2 ${title}`, "", rule].join("\n");
 
 function runWith(repo: string, prompts: Record<string, string>): string {
   return makeRun({
@@ -84,6 +86,42 @@ describe("promptIdentity", () => {
     const a = runWith("/w", { "triage-1": triage(["F-0001", "F-0002"]) });
     const b = runWith("/w", { "triage-1": triage(["F-0007"]) });
     expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
+  });
+
+  it("leaves out a finding's block of lines in a lone verify batch", () => {
+    const batch = (findings: Array<[string, string, string]>) =>
+      [
+        "Check these findings.",
+        "## Findings",
+        "",
+        ...findings.flatMap(([id, title, failure]) => [
+          `### ${id}`,
+          "P2 src/a.ts:1-2",
+          title,
+          failure,
+          "",
+        ]),
+        "## Rules",
+        "Confirm only with evidence.",
+      ].join("\n");
+    const a = runWith("/w", {
+      "verify-batch-0a1b2c3d4e5f": batch([["F-0001", "Undo fails", "A then B > 500"]]),
+    });
+    const b = runWith("/w", {
+      "verify-batch-0a1b2c3d4e5f": batch([["F-0007", "Export leaks", "C then D > leak"]]),
+    });
+    expect(promptIdentity(a).id).toBe(promptIdentity(b).id);
+  });
+
+  it("replaces the run ID of a run folder copied under another name", () => {
+    const prompt = (runId: string) => `Read /runs/${runId}/notes.\nReview the group.`;
+    const run = (runId: string) =>
+      makeRun({
+        findings: [],
+        state: { id: runId, request: { repoPath: "/w" } },
+        prompts: { "triage-0a1b2c3d4e5f": prompt(runId) },
+      });
+    expect(promptIdentity(run("01RUNA")).id).toBe(promptIdentity(run("01RUNB")).id);
   });
 
   it("gives follow-up prompts their own kinds, apart from the first calls", () => {
@@ -298,6 +336,43 @@ describe("buildRecord", () => {
       budget: null,
       vendor: null,
     });
+  });
+
+  it("names the vendors whose calls ran, not those a partial role override names", async () => {
+    const dir = makeRun({
+      findings: [],
+      state: {
+        id: "01MIX",
+        status: "finished",
+        request: { repoPath: "/w", roles: { reviewer: ["codex"] } },
+      },
+      started: [
+        { role: "reviewer", tier: "large", vendor: "codex", model: "gpt-5.5" },
+        { role: "disprover", tier: "medium", vendor: "claude", model: "claude-sonnet-5-5" },
+      ],
+    });
+    const record = buildRecord(dir, await scoreRun(dir, key));
+    expect(record.settings.vendor).toBe("mixed");
+  });
+
+  it("counts a started call whose line crosses a read block", async () => {
+    const dir = makeRun({
+      findings: [],
+      state: { id: "01BIG", status: "finished", request: { repoPath: "/w" } },
+    });
+    const started = JSON.stringify({
+      type: "agent.started",
+      role: "reviewer",
+      tier: "large",
+      vendor: "claude",
+      model: "claude-opus-5-5",
+    });
+    // The first line fills most of a 1 MiB block, so the second spans two.
+    const filler = JSON.stringify({ type: "usage.sample", pad: "x".repeat((1 << 20) - 40) });
+    writeFileSync(join(dir, "events.jsonl"), `${filler}\n${started}\n${started}`);
+    const record = buildRecord(dir, await scoreRun(dir, key));
+    expect(record.models).toEqual({ "reviewer/large": { "claude/claude-opus-5-5": 2 } });
+    expect(record.settings.vendor).toBe("claude");
   });
 
   it("records two finder passes, so results show which arm ran", async () => {

@@ -84,9 +84,32 @@ function subscriptions(proc: Proc): number {
   return proc.output().match(/Event subscriber connected/g)?.length ?? 0;
 }
 
+/** Kills each process that still runs. */
+function killAll(procs: readonly Proc[]): void {
+  for (const p of procs) {
+    if (p.child.exitCode === null && p.child.signalCode === null) p.child.kill("SIGKILL");
+  }
+}
+
+/**
+ * Starts an engine and a server on a sample repository. When startup fails,
+ * it kills the processes it started and removes the folder, unless
+ * `AIO_E2E_KEEP=1`, before it throws.
+ */
 export async function startStack(options: StackOptions): Promise<Stack> {
   requireBuilt();
   const dir = mkdtempSync(path.join(tempBase(), "aio-e2e-"));
+  const started: Proc[] = [];
+  try {
+    return await buildStack(options, dir, started);
+  } catch (error) {
+    killAll(started);
+    if (process.env.AIO_E2E_KEEP !== "1") rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function buildStack(options: StackOptions, dir: string, started: Proc[]): Promise<Stack> {
   const repo = execFileSync(SAMPLE_BUILD, [path.join(dir, "sample")], { encoding: "utf8" }).trim();
   options.prepareRepo?.(repo);
   const projectId = projectIdForRoot(repo);
@@ -132,6 +155,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   });
   const launchEngine = async () => {
     const proc = startProcess(ENGINE_MAIN, engineEnv);
+    started.push(proc);
     await waitForOutput(proc, "the engine to listen", "The engine is listening");
     return proc;
   };
@@ -145,6 +169,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       AIO_DEV_ENGINES: `${projectId}=127.0.0.1:${enginePort}:${engineToken}`,
     }),
   );
+  started.push(server);
   const serverUrl = `https://127.0.0.1:${serverPort}`;
   await waitForOutput(server, "the server to listen", "listening on");
   const serverToken = readFileSync(
@@ -209,9 +234,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       if (process.env.AIO_E2E_DEBUG === "1") {
         console.error(`--- server\n${server.output()}\n--- engine\n${engine.output()}`);
       }
-      for (const p of [server, engine]) {
-        if (p.child.exitCode === null && p.child.signalCode === null) p.child.kill("SIGKILL");
-      }
+      killAll([server, engine]);
       if (process.env.AIO_E2E_KEEP !== "1") rmSync(dir, { recursive: true, force: true });
     },
   };
