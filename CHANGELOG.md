@@ -6,6 +6,25 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow builds the container image before it builds the
+  `.deb` file, so a broken image blocks a release.
+
+### Fixed
+
+- A build's failure fingerprint counts TypeScript's lowercase
+  `error TS2305` lines. Before, a failing type check's fingerprint was only
+  its exit code, so two different type errors in a row looked like the
+  Developer was stuck on one problem.
+- The UI test server behaves as the engine does for builds: a deleted build
+  refuses later requests, a build waiting for an escalation can pause, a
+  finished build refuses posts, and a hand-off to the owner leaves the
+  escalation open.
+- About 55 tests that passed with the code they guard broken now fail on
+  that breakage, across the engine, the server, the contracts, and the
+  apps.
+
 ## [3.31.11] - 2026-12-14
 
 ### Changed
