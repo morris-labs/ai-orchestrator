@@ -5,9 +5,11 @@
 // environment gives each script checkout the dependencies in one of two ways:
 //
 // - `setup`: the policy's `setup` commands run once per side and commit, in a
-//   prepared checkout that the engine owns, and each script checkout links
-//   the ignored folders they made: installed dependencies and build output,
-//   such as `node_modules` and `dist`.
+//   prepared checkout that the engine owns, and each script checkout gets
+//   the ignored folders they made: it links installed dependencies, such as
+//   `node_modules`, and gets its own copy of other folders, such as build
+//   output in `dist`, so a script that writes there doesn't change what
+//   another script reads.
 // - `linked`: without setup commands, each script checkout links the
 //   dependency folders installed in the checkout under review.
 //
@@ -20,7 +22,7 @@
 // and setup commands run as the engine's user. With review isolation on,
 // `ReviewUserWork` (`review-user.ts`) makes them review-user clones and runs
 // setup commands as the review user.
-import { lstat, mkdir, readlink, symlink } from "node:fs/promises";
+import { cp, lstat, mkdir, readlink, symlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { PolicyCommand } from "@aio/contracts";
 import type { CommandRunner } from "../core.js";
@@ -64,7 +66,11 @@ export interface ScriptWorkspace {
    * `dist`.
    */
   dependencyDirs(root: string): Promise<string[]>;
-  /** Links each of `dirs` under `root` into `dir`, one of this workspace's checkouts. */
+  /**
+   * Gives `dir`, one of this workspace's script checkouts, each of `dirs`
+   * under `root`: a link to each dependency folder (`DEPENDENCY_DIRS`), and
+   * a copy of each other folder. Leaves anything already at a name as it is.
+   */
   link(dir: string, root: string, dirs: readonly string[]): Promise<void>;
 }
 
@@ -231,7 +237,7 @@ function engineWorkspace(options: ScriptEnvironmentOptions): ScriptWorkspace {
     shell: options.shell,
     dependencyDirs: async (root) =>
       parseSetupDirs(await options.git.run(IGNORED_DIRS_ARGS, { cwd: root })),
-    link: (dir, root, dirs) => linkDirs({ root, dirs: [...dirs] }, dir),
+    link: (dir, root, dirs) => fillDirs({ root, dirs: [...dirs] }, dir),
   };
 }
 
@@ -272,7 +278,37 @@ async function dependencyDirs(git: Git, root: string): Promise<string[]> {
   return parseDependencyDirs(await git.run(IGNORED_DIRS_ARGS, { cwd: root }));
 }
 
-/** Links each dependency folder into `dir` at the same path, unless something is there. */
+/** True for a dependency folder, which script checkouts share through a link. */
+export function isDependencyDir(rel: string): boolean {
+  return DEPENDENCY_DIRS.includes(basename(rel));
+}
+
+/**
+ * Gives script checkout `dir` the folders of `deps` at the same paths: a
+ * link to each dependency folder, and a copy of each other folder, such as
+ * build output, which a script can change. Leaves anything already there.
+ */
+async function fillDirs(deps: Prepared, dir: string): Promise<void> {
+  await linkDirs({ root: deps.root, dirs: deps.dirs.filter(isDependencyDir) }, dir);
+  for (const rel of deps.dirs.filter((d) => !isDependencyDir(d))) {
+    const target = join(dir, rel);
+    if (
+      await lstat(target).then(
+        () => true,
+        () => false,
+      )
+    )
+      continue;
+    await mkdir(dirname(target), { recursive: true });
+    await cp(join(deps.root, rel), target, {
+      recursive: true,
+      verbatimSymlinks: true,
+      force: false,
+    });
+  }
+}
+
+/** Links each folder into `dir` at the same path, unless something is there. */
 async function linkDirs(deps: Prepared, dir: string): Promise<void> {
   for (const rel of deps.dirs) {
     const target = join(dir, rel);

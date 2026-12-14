@@ -1770,10 +1770,12 @@ checkout of the tip, and of the base when it reproduced at the tip. The
 checkout gets the project's dependencies in one of the following ways:
 
 - When the [policy file](policy.md) lists `setup` commands, the engine runs
-  them once for each side and commit, in a checkout of its own, and links
-  every ignored folder they made into each script's checkout: installed
-  dependencies and build output, such as `node_modules` and `dist`. A
-  script can then import the built code.
+  them once for each side and commit, in a checkout of its own, and gives
+  each script's checkout every ignored folder they made. It links the
+  installed dependencies, such as `node_modules`, and copies other folders,
+  such as build output in `dist`, so that a script that writes there
+  doesn't change what another script reads. A script can then import the
+  built code.
 - Otherwise, the engine links the dependency folders installed in the
   checkout under review, such as `node_modules`, `.venv`, and `venv`, into
   each script's checkout.
