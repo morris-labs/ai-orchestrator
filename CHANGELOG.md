@@ -6,6 +6,22 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A failing test whose name counts, such as `merges 2 files`, and a lint
+  problem whose message counts, such as Pylint's `Similar lines in 2
+  files`, no longer pass for count lines, which the test baseline and the
+  diagnostics comparison leave out.
+- After an engine restart, a build step no longer reuses the head where an
+  earlier failed turn stopped, which let the interrupted turn's commits go
+  unchecked as other seats' work.
+- A change to the shebang line of a locked JavaScript or TypeScript test no
+  longer passes as formatting only.
+- The engine never asks the broker for a setup token for a Claude child,
+  including the `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` name that an
+  account named `file-descriptor` maps to. A failed setup token read warns
+  with the token's name.
+
 ## [3.31.12] - 2026-12-14
 
 ### Changed
