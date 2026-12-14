@@ -452,6 +452,8 @@ describe("ClaudeAdapter.buildArgs", () => {
   it("passes no MCP flags to a write call without the bus", () => {
     const args = adapter.buildArgs(req(z.object({}), { tools: "write" }));
     expect(args).not.toContain("--mcp-config");
+    // The fixer keeps the account's MCP servers.
+    expect(args).not.toContain("--strict-mcp-config");
     expect(args).not.toContain("--allowedTools");
   });
 

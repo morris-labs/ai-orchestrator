@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock, GrantingBroker, MemoryEventSink, type EngineDeps } from "../../src/core.js";
 import { ExecaRunner } from "../../src/range/exec.js";
 import { InvalidStateError, RunController } from "../../src/state/controller.js";
+import { contextOf } from "./harness.js";
 import { Scenario, buildSampleRepo } from "./scenario.js";
 import { uniqueRunId } from "./run-ids.js";
 
@@ -83,6 +84,16 @@ describe("a single-vendor review run", () => {
     await expect(run.assign("disprover", ["claude"])).resolves.toMatchObject({
       roles: { disprover: "claude" },
     });
+  });
+
+  it("refuses to retry a failed single-vendor Codex run by finishing with Claude", async () => {
+    const repo = buildSampleRepo();
+    const { deps } = setup(new Scenario());
+    const run = await create(repo, deps, { singleVendor: "codex" });
+    contextOf(run).state.status = "failed";
+    await expect(run.retry({ finishWithClaude: true })).rejects.toThrow(/only codex/);
+    expect(run.state.status).toBe("failed");
+    expect(run.state.roles.disprover).toBe("codex");
   });
 
   it("refuses a single vendor that has no adapter", async () => {

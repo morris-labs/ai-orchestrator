@@ -345,12 +345,49 @@ describe("checkDesignCitation", () => {
         ctx,
       ),
     ).toMatch(/ADR/);
+    // A file outside the base holds the quote, so only containment refuses it.
+    writeFileSync(join(base, "..", "outside.ts"), "// anything at all\n");
     expect(
       await checkDesignCitation(
         answer({ source: "base_code", location: "../outside.ts", quote: "anything at all" }),
         ctx,
       ),
-    ).not.toBeNull();
+    ).toMatch(/isn't at the base/);
+  });
+
+  it("refuses a quote that its source doesn't hold", async () => {
+    const { tip, base } = dirs();
+    const ctx = {
+      intent: { source: "owner" as const, text: "Members can undo their own entries only." },
+      tipDir: tip,
+      baseDir: base,
+    };
+    expect(
+      await checkDesignCitation(
+        answer({ source: "intent", location: "brief", quote: "members can undo any entry" }),
+        ctx,
+      ),
+    ).toMatch(/isn't in the statement of intent/);
+    expect(
+      await checkDesignCitation(
+        answer({
+          source: "adr",
+          location: "docs/adr/0003-start-date.md",
+          quote: "An edit without a start date clears it.",
+        }),
+        ctx,
+      ),
+    ).toMatch(/isn't in the ADR/);
+    expect(
+      await checkDesignCitation(
+        answer({
+          source: "base_code",
+          location: "src/rotation.ts:1",
+          quote: "Rotation skips every member.",
+        }),
+        ctx,
+      ),
+    ).toMatch(/the change wrote it/);
   });
 
   it("has nothing to check on a disproof that doesn't call the behavior intended", async () => {

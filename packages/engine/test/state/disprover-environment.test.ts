@@ -12,6 +12,7 @@ import { FindingInputSchema, type Finding, type Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TURN_CAPS, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
 import { disposeCheckouts, verifyPending } from "../../src/state/steps.js";
+import { tempDir } from "../tmp.js";
 import { reviewUserFixture, type ReviewUserFixture } from "../verify/review-user-fixture.js";
 import { makeRun } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
@@ -76,8 +77,8 @@ async function verify(
   setup: string[] = [],
   mode: Mode = "engine",
   fixture: ReviewUserFixture | null = mode === "review user" ? reviewUserFixture() : null,
+  requests: AdapterRequest[] = [],
 ) {
-  const requests: AdapterRequest[] = [];
   const { ctx } = await makeRun({
     adapters: { claude: disprover(requests) },
     request: { thoroughShape: "lean", singleVendor: "claude" },
@@ -265,10 +266,22 @@ describe("a disprover's environment as the review user, on the review volume", (
     expect(fixture?.invocations()).toContainEqual(["cleanup", runDir]);
   });
 
-  it("fails the stage, and never runs a script as the engine's user, when the launcher refuses", async () => {
+  it("refuses the run, and never runs a script as the engine's user, when the launcher refuses", async () => {
     const fixture = reviewUserFixture({ refuse: true });
-    await expect(
-      verify(withDependencies(), ["pnpm test"], [], "review user", fixture),
-    ).rejects.toThrow(/review launcher/);
+    const requests: AdapterRequest[] = [];
+    const marker = join(tempDir("refused-setup-"), "ran");
+    const error = await verify(
+      withDependencies(),
+      ["pnpm test"],
+      [`: > '${marker}'`],
+      "review user",
+      fixture,
+      requests,
+    ).catch((e: unknown) => e);
+    // No disprover was asked for a script, and no setup command ran.
+    expect(requests).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(fixture.invocations().map((a) => a[0])).toEqual(["probe"]);
+    expect((error as Error).message).toMatch(/review launcher/);
   });
 });

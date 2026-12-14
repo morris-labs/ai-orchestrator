@@ -168,6 +168,10 @@ describe("the cluster call's answer", () => {
       },
       [head, headAgain, undoUnique],
     );
+    // F-9999 is unknown, and F-0041 is already placed under the first cause.
+    expect(links).toEqual([
+      { a: "F-0040", b: "F-0041", source: "model", rootCause: "HEAD skips the gate" },
+    ]);
     const clusters = buildClusters([head, headAgain, undoUnique], links);
     expect(clusters).toContainEqual(
       expect.objectContaining({
@@ -255,7 +259,13 @@ describe("the cluster call's chunks", () => {
     const many = Array.from({ length: 2 * CLUSTER_CALL_LIMIT }, (_, i) =>
       filler(100 + i, `src/area${i % 7}/file${i}.ts`),
     );
-    const all = [...many, ...loading];
+    // Path order alone would put the first report in the first chunk and the
+    // others in the last.
+    const spread: Finding[] = loading.map((f, i) => ({
+      ...f,
+      file: i === 0 ? "src/aaa/session.tsx" : "src/zzz/session.tsx",
+    }));
+    const all = [...many, ...spread];
     const chunks = clusterChunks(all, all);
     expect(chunks.every((c) => c.length <= CLUSTER_CALL_LIMIT)).toBe(true);
     expect(
@@ -264,7 +274,7 @@ describe("the cluster call's chunks", () => {
         .map((f) => f.id)
         .sort(),
     ).toEqual(all.map((f) => f.id).sort());
-    const withLoading = chunks.filter((c) => c.some((f) => loading.includes(f)));
+    const withLoading = chunks.filter((c) => c.some((f) => spread.includes(f)));
     expect(withLoading).toHaveLength(1);
   });
 });

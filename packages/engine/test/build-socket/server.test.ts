@@ -428,6 +428,13 @@ describe("the build socket", () => {
     });
     expect(other.status).toBe(404);
     expect(builds.pause).not.toHaveBeenCalled();
+    // A planning record answers only for its own project, too.
+    const planning = await send(path, "POST", BUILD_SOCKET_ROUTES.status, {
+      projectId: "proj-2",
+      boxId: null,
+      slug: "in-planning",
+    });
+    expect(planning.status).toBe(404);
     const own = await send(path, "POST", BUILD_SOCKET_ROUTES.pause, {
       projectId: buildState.projectId,
       boxId: null,
@@ -500,6 +507,24 @@ describe("the build socket", () => {
       }),
     ).rejects.toThrow(/owned by uid/);
     expect(existsSync(join(base, "real", "build.sock"))).toBe(false);
+  });
+
+  it("refuses a socket that another process listens on, and leaves it in place", async () => {
+    const { path } = await open();
+    await expect(
+      serveBuildSocket({
+        path,
+        builds: fakeBuildManager(),
+        projectId: "proj-1",
+        log: silentLogger,
+      }),
+    ).rejects.toThrow(/Another process listens/);
+    const res = await send(path, "POST", BUILD_SOCKET_ROUTES.status, {
+      projectId: "proj-1",
+      boxId: null,
+      slug: "cart-total",
+    });
+    expect(res.status).toBe(200);
   });
 
   it("replaces a stale socket file and removes the socket on close", async () => {
