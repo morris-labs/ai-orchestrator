@@ -113,8 +113,9 @@ export function isCountLine(line: string): boolean {
 /**
  * Failure lines from a command's output, with timings, addresses, and colors
  * removed. Count lines keep their words but not their numbers, so a run with
- * fewer failures than the baseline doesn't look like it has a new failure;
- * per-test lines still tell the failures apart.
+ * fewer failures than the baseline doesn't look like it has a new failure.
+ * A line that names a failing test keeps its numbers, as in `× uploads 2
+ * files`, so tests whose names differ only in a number stay apart.
  */
 export function extractFailures(output: string): string[] {
   const seen = new Set<string>();
@@ -125,10 +126,25 @@ export function extractFailures(output: string): string[] {
       .replace(/0x[0-9a-f]+/gi, "0x")
       .replace(/\s+/g, " ")
       .trim();
-    if (SUMMARY_RE.test(line)) line = line.replace(/\d+/g, "N");
+    if (SUMMARY_RE.test(line) && !NAMED_FAILURE_RE.test(line)) line = line.replace(/\d+/g, "N");
     if (line) seen.add(line);
   }
   return [...seen].sort();
+}
+
+/**
+ * Failure line `line` as an engine before 3.31.13 wrote it. Those engines
+ * also replaced the numbers of a named failing test's line that held a count
+ * word, as in `× uploads N files`, and a stored baseline can still hold such
+ * a line.
+ */
+export function legacyFailureLine(line: string): string {
+  return SUMMARY_RE.test(line) ? line.replace(/\d+/g, "N") : line;
+}
+
+/** True when `known` holds failure line `line`, as this engine or an earlier one wrote it. */
+export function isKnownFailure(known: ReadonlySet<string>, line: string): boolean {
+  return known.has(line) || known.has(legacyFailureLine(line));
 }
 
 /** The most diagnostic lines that `diagnosticLines()` keeps. */
@@ -365,7 +381,7 @@ function newLines(
     return newDiagnostics(before.diagnostics, current.diagnostics, before.diagnosticsFormat);
   }
   const known = new Set([...before.failures, ...(allowed ?? [])]);
-  return current.failures.filter((f) => !known.has(f));
+  return current.failures.filter((f) => !isKnownFailure(known, f));
 }
 
 /**
@@ -394,7 +410,7 @@ export function compareGate(
     const allowed = excusedLines.get(key(c));
     if (allowed && !c.timedOut) {
       const lines = c.failures.filter((line) => !isCountLine(line));
-      if (lines.length > 0 && lines.every((line) => allowed.has(line))) continue;
+      if (lines.length > 0 && lines.every((line) => isKnownFailure(allowed, line))) continue;
     }
     const b = before.get(key(c));
     if (!b || b.passed) {

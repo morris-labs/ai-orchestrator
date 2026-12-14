@@ -8,6 +8,7 @@ import {
   extractFailures,
   formatRegressions,
   isCountLine,
+  isKnownFailure,
   keptOutput,
   newDiagnostics,
   runGate,
@@ -521,6 +522,42 @@ describe("isCountLine", () => {
     ]) {
       expect(isCountLine(line), line).toBe(false);
     }
+  });
+});
+
+describe("extractFailures with counts in test names", () => {
+  it("keeps the numbers of a failing test's name", () => {
+    expect(extractFailures("× uploads 2 files\n× uploads 3 files")).toEqual([
+      "× uploads 2 files",
+      "× uploads 3 files",
+    ]);
+  });
+
+  it("reports a failing test that differs from a known one only by a number", () => {
+    const result = compareGate(
+      run({ command: "pnpm test", passed: false, failures: extractFailures("× uploads 2 files") }),
+      run({ command: "pnpm test", passed: false, failures: extractFailures("× uploads 3 files") }),
+    );
+    expect(result.regressions.map((r) => r.newFailures)).toEqual([["× uploads 3 files"]]);
+  });
+});
+
+describe("isKnownFailure", () => {
+  it("matches a line as an earlier engine saved it", () => {
+    expect(isKnownFailure(new Set(["× merges N files"]), "× merges 2 files")).toBe(true);
+    expect(isKnownFailure(new Set(["× merges N errors"]), "× merges 2 errors")).toBe(true);
+  });
+
+  it("keeps lines that differ by a number apart", () => {
+    expect(isKnownFailure(new Set(["× uploads 2 files"]), "× uploads 3 files")).toBe(false);
+  });
+
+  it("lets a stored baseline excuse a failure in the earlier form", () => {
+    const result = compareGate(
+      run({ command: "pnpm test", passed: false, failures: ["× merges N files"] }),
+      run({ command: "pnpm test", passed: false, failures: extractFailures("× merges 2 files") }),
+    );
+    expect(result.regressed).toBe(false);
   });
 });
 
