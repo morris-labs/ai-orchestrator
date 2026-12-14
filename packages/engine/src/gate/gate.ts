@@ -93,13 +93,21 @@ const SUMMARY_RE = new RegExp(`\\b\\d+\\s+(${COUNT_WORDS})\\b`, "i");
 // A count line after `extractFailures()` replaced its numbers with `N`.
 const COUNT_LINE_RE = new RegExp(`\\bN\\s+(${COUNT_WORDS})\\b`, "i");
 
+// A line that names one failing test, such as vitest's `× merges 2 files`,
+// jest's `✕`, `FAIL file > name`, pytest's `FAILED`, TAP's `not ok 3 -`,
+// mocha's `1) `, or Go's `--- FAIL:`, after an optional `pnpm -r` prefix.
+// Its name can hold a count, as in `merges 2 files`, so it can look like a
+// count line. ESLint's `✖ 3 problems` is a count line, so `✖` isn't here.
+const NAMED_FAILURE_RE =
+  /^(?:\S+ \S+: )?\s*(?:[×✗✕]|not ok\b|(?:\d+|N)\) |FAIL(?:ED)?\b|--- FAIL\b)/;
+
 /**
  * True for a failure line that only counts failures, such as
  * `Tests N failed | N passed`. A count line doesn't name a test, so the
- * test baseline ignores it.
+ * test baseline ignores it. A line that names a failing test is never one.
  */
 export function isCountLine(line: string): boolean {
-  return COUNT_LINE_RE.test(line);
+  return COUNT_LINE_RE.test(line) && !NAMED_FAILURE_RE.test(line);
 }
 
 /**
@@ -139,6 +147,12 @@ const FILE_HEADING_RE = /^\S*[/\\.]\S*$/;
 const UNDER_HEADING_RE = /^\s+\d+:\d+\s/;
 /** The file that format 2 puts before a line under a file heading. */
 const HEADED_RE = /^\S+ (?=L:C\b)/;
+/**
+ * A position that `normalizeDiagnostic()` wrote, such as `L:C`, `(L,C)`,
+ * `file.py:L`, or `line L`. A line with one names a problem, not a count,
+ * even when its message counts, as in Pylint's `Similar lines in 2 files`.
+ */
+const POSITION_RE = /\bL:C\b|\(L,C\)|\.[A-Za-z0-9]+:L\b|\bline L\b/;
 /** A summary line without a count word: a bare count, or Pylint's score. */
 const SCORE_RE = /^N$|\brated at -?N\b/;
 
@@ -176,10 +190,9 @@ export function diagnosticLines(output: string): string[] {
     let line = normalizeDiagnostic(raw);
     if (FILE_HEADING_RE.test(raw)) heading = line;
     else if (heading !== undefined && UNDER_HEADING_RE.test(raw)) line = `${heading} ${line}`;
-    if (SUMMARY_RE.test(line) || /\d/.test(line)) {
+    if (!POSITION_RE.test(line) && /\d/.test(line)) {
       const counted = line.replace(/\d+/g, "N");
       if (isCountLine(counted) || SCORE_RE.test(counted)) continue;
-      if (SUMMARY_RE.test(line)) line = counted;
     }
     lines.push(line);
     if (lines.length >= DIAGNOSTIC_LINE_LIMIT) break;

@@ -7,6 +7,7 @@ import {
   diagnosticLines,
   extractFailures,
   formatRegressions,
+  isCountLine,
   keptOutput,
   newDiagnostics,
   runGate,
@@ -473,6 +474,19 @@ describe("diagnosticLines summaries and repeats", () => {
     ]);
   });
 
+  it("keeps a positioned problem whose message counts files", () => {
+    const output = [
+      "src/a.py:12:0: R0801: Similar lines in 2 files",
+      "src/b.ts(3,1): error TS2305: Module has 2 issues",
+      "Found 2 errors in 2 files",
+    ].join("\n");
+
+    expect(diagnosticLines(output)).toEqual([
+      "src/a.py:L:C: R0801: Similar lines in 2 files",
+      "src/b.ts(L,C): error TS2305: Module has 2 issues",
+    ]);
+  });
+
   it("names the file on each line under an ESLint file heading", () => {
     const output = ["", "/repo/src/a.ts", "  3:1  error  Unexpected var  no-var", ""].join("\n");
 
@@ -480,6 +494,33 @@ describe("diagnosticLines summaries and repeats", () => {
       "/repo/src/a.ts",
       "/repo/src/a.ts L:C error Unexpected var no-var",
     ]);
+  });
+});
+
+describe("isCountLine", () => {
+  it("is true for a runner's count line", () => {
+    for (const line of [
+      "Tests N failed | N passed (N)",
+      "Tests: N failed, N passed, N total",
+      "✖ N problems (N errors, N warnings)",
+      "[warn] Code style issues found in N files. Run Prettier with --write to fix.",
+    ]) {
+      expect(isCountLine(line), line).toBe(true);
+    }
+  });
+
+  it("is false for a failing test whose name counts", () => {
+    for (const line of [
+      "× merges N files",
+      "packages/engine test:  FAIL  src/a.test.ts > merges N files",
+      "✕ reports N issues",
+      "FAILED tests/test_a.py::test_merge - assert N files",
+      "not ok N - merges N files",
+      "N) merges N files",
+      "--- FAIL: TestMerge (N files)",
+    ]) {
+      expect(isCountLine(line), line).toBe(false);
+    }
   });
 });
 
