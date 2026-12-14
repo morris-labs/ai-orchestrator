@@ -650,8 +650,18 @@ async function runCoverage(c: ServerClient, runId: string): Promise<CoverageStat
   } catch (err) {
     // An older server has no coverage route.
     if (err instanceof ApiCallError && [404, 405, 501].includes(err.status)) return null;
+    if (containerStopped(err)) return null;
     throw err;
   }
+}
+
+/**
+ * True for the server's `conflict` when the container that holds a run isn't
+ * running. The server answers from its copy of the run and its findings
+ * then, but not for the coverage or the rounds, which only the engine has.
+ */
+function containerStopped(err: unknown): boolean {
+  return err instanceof ApiCallError && err.code === "conflict";
 }
 
 function coverageText(coverage: CoverageStatement): string {
@@ -1855,7 +1865,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
         }
         const [run, rounds, coverage] = await Promise.all([
           c.call("runs.get", { params: { runId } }),
-          c.call("runs.rounds", { params: { runId } }),
+          c.call("runs.rounds", { params: { runId } }).catch((err: unknown) => {
+            if (containerStopped(err)) return { rounds: [] };
+            throw err;
+          }),
           runCoverage(c, runId),
         ]);
         print({ run, rounds: rounds.rounds, ...(coverage ? { coverage } : {}) }, () => {

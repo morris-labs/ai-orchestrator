@@ -201,6 +201,53 @@ describe("merge", () => {
     expect(weaker.findings[0]?.severityFields?.kind).toBe("product_bug");
   });
 
+  it("keeps a severity a disprover changed when a later round reports the issue higher", () => {
+    const fields = {
+      impact: "request_fails" as const,
+      reach: "ordinary_sequence" as const,
+      kind: "product_bug" as const,
+    };
+    const first = mergeCandidates(
+      [],
+      [cand({ ...raw("Bad check"), severity: "P2", severity_fields: fields }, "codex-gpt")],
+      ctx(),
+    ).findings[0]!;
+    const lowered = { ...fields, impact: "misleading_message" as const };
+    const verified: Finding = {
+      ...first,
+      verdict: "confirmed",
+      severity: "P3",
+      severityFields: lowered,
+      history: [
+        ...first.history,
+        {
+          time: "2026-10-28T09:05:00.000Z",
+          verdict: "confirmed",
+          actor: { kind: "agent", vendor: "claude", model: "m" },
+          severityChange: {
+            from: "P2",
+            to: "P3",
+            fields: [
+              {
+                field: "impact",
+                from: "request_fails",
+                to: "misleading_message",
+                reason: "Only a label.",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const again = mergeCandidates(
+      [verified],
+      [cand({ ...raw("Bad check"), severity: "P2", severity_fields: fields }, "copilot-auto")],
+      ctx(),
+    );
+    expect(again.findings[0]).toMatchObject({ severity: "P3", severityFields: lowered });
+    expect(again.findings[0]?.alsoReportedBy).toEqual(["copilot-auto"]);
+  });
+
   it("compares issues", () => {
     expect(linesOverlap([1, 5], [5, 9])).toBe(true);
     expect(linesOverlap([1, 4], [5, 9])).toBe(false);

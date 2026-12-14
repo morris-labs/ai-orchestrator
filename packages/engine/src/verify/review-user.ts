@@ -49,8 +49,12 @@ import type { ScratchArea } from "./verify.js";
  */
 const COMMAND_NPROC = 4096;
 
-/** Writes standard input to a new script file `$1`, never over anything at that name. */
-const WRITE_SCRIPT = 'set -C; mkdir -p -- "$(dirname -- "$1")" && cat > "$1" && chmod 700 -- "$1"';
+/**
+ * Writes standard input to a new script file `$1`, never over anything at
+ * that name. Mode 755: the engine, another user, reads the script back with
+ * `readOwnFile` to keep it in the run record.
+ */
+const WRITE_SCRIPT = 'set -C; mkdir -p -- "$(dirname -- "$1")" && cat > "$1" && chmod 755 -- "$1"';
 
 /**
  * Links `$2/REL` at `$1/REL` for each further argument, unless something is

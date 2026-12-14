@@ -1393,6 +1393,24 @@ describe("review", () => {
     ]);
   });
 
+  it("lists and shows a run whose container is stopped, without the coverage and rounds", async () => {
+    const stopped = {
+      status: 409,
+      body: {
+        error: { code: "conflict", message: "The container that holds the run is not running." },
+      },
+    };
+    server.on(`GET /api/v1/runs/${RUN}/coverage`, stopped);
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, stopped);
+    server.on(`GET /api/v1/runs/${RUN}/findings`, { body: { findings: [finding] } });
+    server.on(`GET /api/v1/runs/${RUN}`, { body: runState });
+    expect(await cli(["review", "findings", RUN])).toBe(0);
+    expect(out).toContain("src/mailer.ts:120-134");
+    out = "";
+    expect(await cli(["review", "status", RUN])).toBe(0);
+    expect(out).not.toContain("Coverage:");
+  });
+
   it("lists findings with filters", async () => {
     server.on(`GET /api/v1/runs/${RUN}/findings`, { body: { findings: [finding] } });
     await cli(["review", "findings", RUN, "--severity", "P1", "--round", "2"]);

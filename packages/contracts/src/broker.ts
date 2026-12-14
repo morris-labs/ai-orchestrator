@@ -370,13 +370,15 @@ export type BrokerDriveReviewStartRequest = z.infer<typeof BrokerDriveReviewStar
  * `validation` for a malformed request or another branch, `unauthorized`
  * for a TCP request without the right bearer token, `run_not_found`,
  * `conflict`, and `engine_mismatch` for a review request the project's
- * engine can't take, `image_missing` and `stale_mounts` for a box the
+ * engine can't take, `dirty_tree` for a review of a tree with uncommitted
+ * changes, `image_missing` and `stale_mounts` for a box the
  * server can't create or start, and `internal`.
  */
 export const BrokerErrorCodeSchema = ApiErrorCodeSchema.extract([
   "not_found",
   "run_not_found",
   "conflict",
+  "dirty_tree",
   "engine_mismatch",
   "image_missing",
   "stale_mounts",

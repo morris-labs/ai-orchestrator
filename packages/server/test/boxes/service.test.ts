@@ -975,6 +975,47 @@ describe("move and relink", () => {
     await expect(h.core.boxes.move(a.id, target)).resolves.toEqual({ movedBoxes: [] });
   });
 
+  it("drops other boxes' drive grants for a project that a move deletes", async () => {
+    const h = makeHarness();
+    const driver = await h.core.boxes.create({
+      targetDir: h.dir("driver"),
+      layout: "root",
+      start: false,
+    });
+    const a = await h.core.boxes.create({
+      targetDir: h.dir("old", "app"),
+      layout: "root",
+      start: false,
+    });
+    await h.core.boxes.update(driver.id, { driveProjects: [a.projectId] });
+    fs.mkdirSync(path.join(h.home, "new"));
+    await h.core.boxes.move(a.id, path.join(h.home, "new", "app"));
+    expect(() => h.core.projects.get(a.projectId)).toThrow(ApiError);
+    expect(h.core.boxes.get(driver.id).driveProjects).toBeUndefined();
+  });
+
+  it("saves an edit that sends back a grant for a project whose record is gone", async () => {
+    const h = makeHarness();
+    const driver = await h.core.boxes.create({
+      targetDir: h.dir("driver"),
+      layout: "root",
+      start: false,
+    });
+    const other = await h.core.boxes.create({
+      targetDir: h.dir("other"),
+      layout: "root",
+      start: false,
+    });
+    // A grant that a server before the fix left behind.
+    h.core.db.boxes.put({ ...h.core.boxes.get(driver.id), driveProjects: ["gone-0a1b2c3d"] });
+    await h.core.boxes.update(driver.id, { driveProjects: ["gone-0a1b2c3d", other.projectId] });
+    expect(h.core.boxes.get(driver.id).driveProjects).toEqual([other.projectId]);
+    // A project the box never had still needs a record.
+    await expect(
+      h.core.boxes.update(driver.id, { driveProjects: ["never-4e5f6a7b"] }),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("refuses to move a directory that holds a worktree box", async () => {
     const h = makeHarness();
     const repo = initRepo(h.dir("repo"));

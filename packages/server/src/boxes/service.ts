@@ -1287,6 +1287,7 @@ export class BoxService {
       this.repos.projects.put(carried);
     }
     const moved: string[] = [];
+    const regranted: Box[] = [];
     this.repos.transaction(() => {
       for (const b of siblings) {
         const next = this.repoint(b, newDir);
@@ -1299,9 +1300,11 @@ export class BoxService {
       ) {
         this.repos.engines.delete(oldProject.id);
         this.repos.projects.delete(oldProject.id);
+        regranted.push(...this.dropDriveGrants(oldProject.id));
       }
     });
     for (const m of moved) this.publish(this.get(m), "stopped");
+    for (const b of regranted) this.publish(b, this.status(b));
     return { movedBoxes: moved };
   }
 
@@ -1353,7 +1356,13 @@ export class BoxService {
     }
     if (u.sshRemoteRefs !== undefined) next.sshRemoteRefs = u.sshRemoteRefs;
     if (u.driveProjects !== undefined) {
-      const projects = [...new Set(u.driveProjects)];
+      // A grant the box already holds for a project whose record is gone,
+      // as a server before this fix left one, drops out quietly, so the
+      // edit that sends it back still saves.
+      const projects = [...new Set(u.driveProjects)].filter(
+        (projectId) =>
+          this.repos.projects.get(projectId) || !box.driveProjects?.includes(projectId),
+      );
       // `get` throws `not_found` for a project that doesn't exist.
       for (const projectId of projects) this.deps.projects.get(projectId);
       if (projects.length > 0) next.driveProjects = projects;
@@ -1726,19 +1735,29 @@ export class BoxService {
     }
     await this.deps.projects.removeReviewVolume(project.id);
     this.repos.projects.delete(project.id);
-    // A project's ID comes from its folder, so a grant left behind would
-    // cover a project added again at the same folder.
+    for (const b of this.dropDriveGrants(project.id)) this.publish(b, this.status(b));
+    return { removed: true, boxes: boxes.map((b) => b.id) };
+  }
+
+  /**
+   * Removes project `projectId` from every box's drive grants, when its
+   * record goes, and returns the boxes it changed, to publish. A project's
+   * ID comes from its folder, so a grant left behind would cover a project
+   * added again at the same folder.
+   */
+  private dropDriveGrants(projectId: string): Box[] {
+    const changed: Box[] = [];
     for (const b of this.repos.boxes.list()) {
-      if (!b.driveProjects?.includes(project.id)) continue;
+      if (!b.driveProjects?.includes(projectId)) continue;
       const next: Box = {
         ...b,
-        driveProjects: b.driveProjects.filter((id) => id !== project.id),
+        driveProjects: b.driveProjects.filter((id) => id !== projectId),
         updatedAt: this.now(),
       };
       if (next.driveProjects?.length === 0) delete next.driveProjects;
-      this.publish(this.repos.boxes.put(next), this.status(next));
+      changed.push(this.repos.boxes.put(next));
     }
-    return { removed: true, boxes: boxes.map((b) => b.id) };
+    return changed;
   }
 
   /**

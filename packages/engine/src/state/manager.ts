@@ -23,6 +23,7 @@ import {
   estimateRunTokens,
   resolveReviewEffort,
   runDepth,
+  isLeanThorough,
   type IntentAnswer,
 } from "@aio/contracts";
 import {
@@ -349,10 +350,12 @@ export class EngineRunManager implements RunManager {
       })) {
         const group = groups.find((g) => g.id === task.groupId);
         const base = strongestGroupTier(group ? [group] : groups);
+        // As `callTier` gives the run's reviewers their tier.
         const { tier } = roleTier(base, "reviewer", {
           choice: request.modelTier ?? "auto",
           persisting: false,
           depth,
+          lean: isLeanThorough(request),
         });
         const { model } = chooseCallModel(
           this.deps.models,

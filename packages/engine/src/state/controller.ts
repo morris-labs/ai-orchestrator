@@ -52,7 +52,12 @@ import {
   RunContext,
   isTerminal,
 } from "./context.js";
-import { readOnlyCheckoutPath, removeCheckout, scriptCheckoutsDir } from "./checkout.js";
+import {
+  readOnlyCheckoutPath,
+  removeCheckout,
+  removeLegacyCheckouts,
+  scriptCheckoutsDir,
+} from "./checkout.js";
 import { drivePrePush } from "./prepush.js";
 import { retryProblems, tipMovedNotice } from "./retry.js";
 import { disposeCheckouts, ensureWholeBase, syncFloorLabels } from "./steps.js";
@@ -258,6 +263,7 @@ export class RunController {
     await removeBaseWorktree(git, baseWorktreePath(runId));
     await removeCheckout(git, readOnlyCheckoutPath(runId));
     await removeCheckout(git, scriptCheckoutsDir(runId));
+    await removeLegacyCheckouts(git, runId);
     // The review user's checkouts too; its scratch folders stay for the
     // resumed verify stage.
     if (state.isolation?.effective === "review-user" && !isTerminal(state.status)) {
@@ -750,6 +756,8 @@ export class RunController {
   /**
    * True when a confirmed answer must restart the run to reach the fixer:
    * a finished pre-push run that fixes. An active run reaches it on its own.
+   * A run that stopped after the stage its request named stays stopped, as
+   * it stopped before the fixer by request.
    */
   private reopensForFix(): boolean {
     const ctx = this.ctx;
@@ -757,6 +765,7 @@ export class RunController {
       !this.active &&
       ctx.state.status === "finished" &&
       ctx.state.stage === "done" &&
+      ctx.state.stopReason !== "stopped_after_stage" &&
       !ctx.state.request.readOnly &&
       ctx.eng.phase === "pre-push"
     );

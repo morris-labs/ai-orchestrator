@@ -4,8 +4,9 @@
 // another run edits that one, and the engine can't tell their changes from
 // an agent's. Everything inside an engine checkout is the engine's, so
 // restoring one after a read-only call changed it can't lose anyone's work.
-import { mkdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, rm, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
 import type { Git } from "../range/git.js";
 import { engineTempDir } from "../process/temp-parent.js";
 
@@ -44,6 +45,45 @@ export async function removeCheckout(git: Git, path: string): Promise<void> {
   await rm(path, { recursive: true, force: true }).catch(() => undefined);
   // Drops the entries of worktrees inside `path`, such as script checkouts.
   await git.ok(["worktree", "prune"]).catch(() => false);
+}
+
+/**
+ * The checkouts an engine before 3.20 made for a run straight in the shared
+ * temporary folder: the read-only checkout, the script checkouts' folder, and
+ * the base worktree.
+ */
+export function legacyCheckoutPaths(runId: string, base: string = tmpdir()): string[] {
+  return ["tip", "scripts", "base"].map((kind) => join(base, `aio-${kind}-${runId}`));
+}
+
+/**
+ * Removes the worktrees an older engine left for run `runId` in the shared
+ * temporary folder, such as a run that started before an upgrade. Any user
+ * can create a name there, so it removes only what git lists as the
+ * repository's worktrees, and then each emptied folder. Never rejects.
+ */
+export async function removeLegacyCheckouts(
+  git: Git,
+  runId: string,
+  base: string = tmpdir(),
+): Promise<void> {
+  let listed: string;
+  try {
+    listed = await git.run(["worktree", "list", "--porcelain"]);
+  } catch {
+    return;
+  }
+  const worktrees = listed
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length));
+  for (const legacy of legacyCheckoutPaths(runId, base)) {
+    const inside = worktrees.filter((w) => w === legacy || w.startsWith(`${legacy}${sep}`));
+    if (inside.length === 0) continue;
+    for (const path of inside) await git.removeWorktree(path);
+    // Only an empty folder goes; anything else there isn't the engine's to remove.
+    await rmdir(legacy).catch(() => undefined);
+  }
 }
 
 /**

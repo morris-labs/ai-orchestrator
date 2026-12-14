@@ -38,6 +38,7 @@ export const EXIT_CODES: Record<BrokerClientErrorCode, number> = {
   secrets_unavailable: 5,
   run_not_found: 1,
   conflict: 1,
+  dirty_tree: 1,
   engine_mismatch: 1,
   image_missing: 1,
   stale_mounts: 1,

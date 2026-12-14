@@ -159,6 +159,20 @@ describe("a disproof that calls the behavior intended", () => {
     ).toBe("disproved");
   });
 
+  it("stays a disproof with a checked citation when its executed check shows the behavior", () => {
+    const d = decideVerdict({ ...byDesign, script: executed }, run(1), null, [], false, {
+      design: { problem: null },
+    });
+    expect(d).toMatchObject({ verdict: "disproved", evidenceKind: "reading" });
+    expect(d.evidence).toMatch(/checked citation rules intended/);
+    // Without the citation, the run still asks a person.
+    expect(
+      decideVerdict({ ...byDesign, script: executed }, run(1), null, [], false, {
+        design: { problem: "The disproof cites no source of intent." },
+      }).verdict,
+    ).toBe("intent_question");
+  });
+
   it("finds an uncited 'by design' ruling in the evidence when the basis isn't given", () => {
     const { disproofBasis: _basis, ...rest } = byDesign;
     expect(decideVerdict(rest, null, null).verdict).toBe("intent_question");

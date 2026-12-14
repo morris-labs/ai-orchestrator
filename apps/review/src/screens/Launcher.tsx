@@ -170,12 +170,18 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
   const canBrowse = pickDirectory !== undefined && machineIsLocal;
   // The folder the Repository list shows, for one project. `null` shows the
   // default list: the root, its worktrees, and its nested repositories.
-  const [folder, setFolder] = useState<{ projectId: string; path: string } | null>(null);
+  // `listing` counts the requests, so listing the same folder again lists it again.
+  const [folder, setFolder] = useState<{
+    projectId: string;
+    path: string;
+    listing: number;
+  } | null>(null);
   const [folderText, setFolderText] = useState("");
   // The folder the engine listed, resolved, for the hint.
   const [listedFolder, setListedFolder] = useState<string | null>(null);
   const folderPath =
     folder !== null && folder.projectId === summary?.project.id ? folder.path : null;
+  const folderListing = folderPath !== null ? (folder?.listing ?? 0) : 0;
 
   useEffect(() => {
     if (!summary) {
@@ -227,13 +233,14 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
     };
     // `repoOptions` is read for the old selection's branch only, so a change
     // to it doesn't list the folder again.
-  }, [api, summary, folderPath]);
+  }, [api, summary, folderPath, folderListing]);
 
   function showFolder(path: string) {
     if (!summary) return;
     setError(null);
     setListedFolder(null);
-    setFolder({ projectId: summary.project.id, path });
+    const projectId = summary.project.id;
+    setFolder((f) => ({ projectId, path, listing: (f?.listing ?? 0) + 1 }));
   }
 
   async function browse() {

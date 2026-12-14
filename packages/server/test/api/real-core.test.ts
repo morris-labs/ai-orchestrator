@@ -167,6 +167,22 @@ describe("the server over the real core", () => {
     expect(refused.status).toBe(400);
   });
 
+  it("names the repository in a repository's policy, so a client can tell it from the project's", async () => {
+    const { home, api } = await start(dockerWithImage());
+    const root = path.join(home, "work", "app");
+    fs.mkdirSync(path.join(root, "lib"), { recursive: true });
+    const project = (await api("POST", "/api/v1/projects", { root })).json;
+    const url = `/api/v1/projects/${project.id as string}/policy`;
+    const repo = path.join(root, "lib");
+    const ofRepo = await api("GET", `${url}?repo=${encodeURIComponent(repo)}`);
+    expect(ofRepo.json).toMatchObject({ repo, path: path.join(repo, ".aio", "policy.yaml") });
+    const saved = await api("PUT", `${url}?repo=${encodeURIComponent(repo)}`, {
+      text: "version: 1\n",
+    });
+    expect(saved.json).toMatchObject({ repo, exists: true });
+    expect((await api("GET", url)).json.repo).toBeUndefined();
+  });
+
   it("relays core events and notifies a session that ends on its own", async () => {
     const docker = dockerWithImage();
     const { home, api, server } = await start(docker);

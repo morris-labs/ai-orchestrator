@@ -153,7 +153,13 @@ interface Loaded {
   policy: PolicyFile;
   text?: string | null;
   revision?: string;
+  /** The repository the file belongs to; absent for the project's file. */
+  repo?: string;
 }
+
+/** The error for a server that answered a repository's query with the project's file. */
+export const REPO_POLICY_UNSUPPORTED =
+  "This machine's server is older than 3.31.10 and reads only the project's policy, so it can't edit a repository's policy. Upgrade the server on that machine.";
 
 export function Policy({
   projectId,
@@ -238,6 +244,12 @@ export function Policy({
       .then(
         (r) => {
           if (!live) return;
+          // An older server ignores `repo` and returns the project's file;
+          // Save stays off so that it can't overwrite the project's policy.
+          if (repo && r.repo !== repo) {
+            setError(new Error(REPO_POLICY_UNSUPPORTED));
+            return;
+          }
           load(r);
           setLoadedFor(selectedKey);
         },

@@ -279,4 +279,61 @@ describe("deriveFlows", () => {
     ]);
     expect(flows).toEqual([]);
   });
+
+  it("reads an exported one-line query that calls .from(), and drops only import lines", () => {
+    const { flows } = deriveFlows([
+      file(
+        "src/a.ts",
+        'import { db } from "./db";',
+        "export const del = () => db.delete(users).where(eq(id, db.select().from(x)));",
+      ),
+      file(
+        "src/b.ts",
+        'export * from "./other";',
+        "export { y } from 'members';",
+        "export const add = () => db.insert(users).values({ id: 1 });",
+      ),
+    ]);
+    expect(flows.map((f) => [f.entities, f.writers])).toEqual([
+      [[{ kind: "table", name: "users" }], ["src/a.ts", "src/b.ts"]],
+    ]);
+  });
+
+  it("names a schema-qualified table by its own name, quoted or bare", () => {
+    const { flows } = deriveFlows([
+      file("src/a.ts", 'db.run(\'INSERT INTO "public"."users" (id) VALUES (1)\');'),
+      file("src/b.ts", 'db.run(\'UPDATE "public"."users" SET name = 1\');'),
+      file("src/c.ts", "db.run('DELETE FROM [dbo].[users] WHERE id = 1');"),
+    ]);
+    expect(flows.map((f) => [f.entities, f.writers])).toEqual([
+      [[{ kind: "table", name: "users" }], ["src/a.ts", "src/b.ts", "src/c.ts"]],
+    ]);
+  });
+
+  it("reads a parenthesized Python import over several lines", () => {
+    const { flows } = deriveFlows([
+      file("app/store.py", "def set_a(): pass"),
+      file("app/a.py", "from app.store import (", "    set_a,  # the setter", "    reset_b,", ")"),
+      file("app/b.py", "from .store import (\n    reset_b\n)"),
+    ]);
+    expect(flows.map((f) => [f.entities, f.writers])).toEqual([
+      [[{ kind: "module", name: "app/store.py" }], ["app/a.py", "app/b.py"]],
+    ]);
+  });
+
+  it("follows a path alias such as @/ to a changed state module", () => {
+    const { flows } = deriveFlows([
+      file("src/stores/filter.ts", "export function setFilter(f) {}"),
+      file("src/components/List.tsx", 'import { setFilter } from "@/stores/filter";'),
+      file("src/components/Reset.tsx", "import { resetFilter } from '~/stores/filter';"),
+      // An npm scope isn't an alias.
+      file("src/components/Other.tsx", 'import { setFilter } from "@scope/stores/filter";'),
+    ]);
+    expect(flows.map((f) => [f.entities, f.writers])).toEqual([
+      [
+        [{ kind: "module", name: "src/stores/filter.ts" }],
+        ["src/components/List.tsx", "src/components/Reset.tsx"],
+      ],
+    ]);
+  });
 });

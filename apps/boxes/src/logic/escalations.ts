@@ -52,7 +52,8 @@ function idsOf(text: string): string[] {
 /**
  * The owner's resolve request for escalation `escalation` from `form`, or
  * `null` when the form lacks what its action needs: a note for `clarify`,
- * and a task order for `reorder`.
+ * a task order for `reorder`, and the findings to waive for a `decide` with
+ * `resume_waive`, which without IDs would waive every unfixed finding.
  */
 export function ownerResolution(
   escalation: string,
@@ -70,6 +71,7 @@ export function ownerResolution(
   }
   if (form.action === "decide") {
     const waive = form.decision === "resume_waive" ? idsOf(form.waive) : [];
+    if (form.decision === "resume_waive" && waive.length === 0) return null;
     request.decision = {
       option: form.decision,
       ...(waive.length > 0 ? { waiveFindingIds: waive } : {}),

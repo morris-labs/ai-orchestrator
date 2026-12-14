@@ -231,6 +231,26 @@ describe("EngineRunManager", () => {
     ]);
   });
 
+  it("previews a lean thorough run's reviewers at the large tier, as the run calls them", async () => {
+    const policyPath = join(tempDir("aio-preview-lean-"), "policy.yaml");
+    writeFileSync(
+      policyPath,
+      'version: 1\ntierModels:\n  codex:\n    small: "gpt-5.4-mini"\n    medium: "gpt-5.4"\n    large: "gpt-5.5"\n',
+    );
+    const { runs } = manager(repo, policyPath);
+    const preview = await runs.preview({
+      projectId: "sample",
+      repoPath: repo,
+      base: "origin/main",
+      readOnly: true,
+      depth: "thorough",
+      modelTier: "auto",
+      roles: { reviewer: ["codex"] },
+    } as never);
+    expect(preview.groups.some((g) => g.tier !== "large")).toBe(true);
+    expect(preview.reviewerEfforts!.map((e) => e.model)).toEqual(["gpt-5.5"]);
+  });
+
   it.each([
     { scope: undefined, includeWorktree: false },
     { scope: undefined, includeWorktree: true },

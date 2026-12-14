@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_POLICY, FindingInputSchema, type RoleAssignment } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
@@ -469,6 +469,19 @@ describe.each<Mode>(["engine", "review user"])("verifyFinding as the %s", (mode)
     );
     expect(result?.decision).toMatchObject({ verdict: "confirmed", verification: "script" });
   });
+
+  it.runIf(mode === "review user")(
+    "writes the script so that the engine, another user, can read it back",
+    async () => {
+      const { scratch, repo, base } = dirs();
+      await verifyFinding(
+        finding,
+        "codex",
+        deps({ path: "r.sh", interpreter: "sh", content: "exit 1\n" }, scratch, repo, base),
+      );
+      expect(statSync(join(scratch, "r.sh")).mode & 0o777).toBe(0o755);
+    },
+  );
 
   it("runs the script only in the engine's script checkouts, never in the checkout under review", async () => {
     const { root, scratch, repo, base } = dirs();
