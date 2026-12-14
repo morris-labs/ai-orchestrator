@@ -22,6 +22,11 @@
 // Every round saves `tests-first/round-N.json` as it goes: its start before
 // the agent call, the answer after it, and the check last. A restarted build
 // continues from the last finished part.
+//
+// A `park` resolution of a tests first escalation (see `park.ts`) locks the
+// last checked round as it is: each test that passed the red check, and each
+// test of a parked criterion. The criteria trace at release ready then runs
+// them.
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BuildCriterion } from "@aio/contracts";
@@ -33,7 +38,7 @@ import { checkFailsOnlyOnBaseline, loadBaseline } from "../baseline.js";
 import { outsideWritable } from "../gate.js";
 import { pathMatcher } from "../paths.js";
 import { runGateCommand } from "../../gate/gate.js";
-import { runRedCheck, type ListedTest, type RedCheck } from "../red-check.js";
+import { runRedCheck, type ListedTest, type RedCheck, type RedTestResult } from "../red-check.js";
 import {
   landedWhileWaiting,
   markTurn,
@@ -41,6 +46,7 @@ import {
   seatWaits,
   type WaitedCall,
 } from "../seat-wait.js";
+import { parkedCriteria } from "../parked.js";
 import { stepGrants } from "../step-files.js";
 import { setupNote, testEnvironmentNote } from "../test-command.js";
 import type { RoleTask } from "../roles/index.js";
@@ -101,6 +107,24 @@ export interface RoundRecord extends WaitedCall {
 }
 
 export type CheckedRound = RoundRecord & { check: RoundCheck };
+
+/** True when a test passed the red check: it failed on an assertion, or passed for a criterion that already holds. */
+export function passedRedCheck(
+  test: Pick<RedCheck["tests"][number], "outcome" | "criterion">,
+  holds: ReadonlySet<string>,
+): boolean {
+  return test.outcome === "failed" || (test.outcome === "passed" && holds.has(test.criterion));
+}
+
+/** The last round of tests first that has its check, or `null` when none has. */
+export async function latestCheckedRound(ctx: BuildContext): Promise<CheckedRound | null> {
+  let latest: CheckedRound | null = null;
+  for (let n = 1; ; n += 1) {
+    const record = await ctx.store.readJson<RoundRecord>(ctx.store.path(roundFile(n)));
+    if (!record) return latest;
+    if (record.check) latest = record as CheckedRound;
+  }
+}
 
 /** A round file, relative to the build directory. */
 export function roundFile(round: number): string {
@@ -428,15 +452,20 @@ async function round(
   return checked;
 }
 
-/** Commits the round's tests and records the test lock. */
-async function lock(ctx: BuildContext, scope: Scope, record: CheckedRound): Promise<void> {
+/** Commits the round's tests, or the ones in `only`, and records the test lock. */
+async function lock(
+  ctx: BuildContext,
+  scope: Scope,
+  record: CheckedRound,
+  only: (test: RedTestResult) => boolean = () => true,
+): Promise<void> {
   if (await ctx.worktree.dirty()) {
     await ctx.worktree.commitAll(`test(build): add the tests first for ${ctx.plan.title}`);
   }
   const commit = await ctx.worktree.head();
   // Only test paths: other seats' commits since the base aren't tests.
   const changed = (await ctx.worktree.changedSince(scope.base)).filter(pathMatcher(scope.paths));
-  const tests = record.check.tests.map(({ file, name, criterion, command }) => ({
+  const tests = record.check.tests.filter(only).map(({ file, name, criterion, command }) => ({
     file,
     name,
     criterion,
@@ -481,6 +510,7 @@ async function afterRedCheck(
     kind: "tests_first",
     level: "project_manager",
     taskId: null,
+    criteria: scope.criteria.map((c) => c.id),
     summary: "The Test engineer's revision after the coverage check failed the engine's checks.",
     details: [
       roundReport(revision.check),
@@ -515,6 +545,10 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
     criteria,
     paths: granted,
   };
+  const parked = [...parkedCriteria(ctx.state.escalations).values()].filter(
+    (p) => p.kind === "tests_first",
+  );
+  if (parked.length > 0) return lockParked(ctx, scope, new Set(parked.map((p) => p.criterion)));
   const from = (await ctx.store.readJson<RetryRecord>(ctx.store.path(RETRY_FILE)))?.from ?? 1;
   const last = from + testsFirstRoundCap(criteria.length) - 1;
   const base = from + TESTS_FIRST_ROUND_CAP - 1;
@@ -549,6 +583,7 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
     kind: "tests_first",
     level: "project_manager",
     taskId: null,
+    criteria: scope.criteria.map((c) => c.id),
     summary: stalled
       ? `The Test engineer's tests failed the engine's checks in ${count} rounds, and round ${ran} made no progress: it left as many problems as the round before it.`
       : `The Test engineer's tests failed the engine's checks in all ${count} rounds.`,
@@ -559,6 +594,24 @@ export async function runTestsFirst(ctx: BuildContext): Promise<StepOutcome> {
     ].join("\n"),
   });
   return "wait";
+}
+
+/**
+ * Locks the last checked round after a park: each test that passed the red
+ * check, and each test of a parked criterion. A park skips the coverage
+ * check: the engine can't check the round's tests, and the trace at release
+ * ready runs them.
+ */
+async function lockParked(
+  ctx: BuildContext,
+  scope: Scope,
+  parked: ReadonlySet<string>,
+): Promise<StepOutcome> {
+  const record = await latestCheckedRound(ctx);
+  if (!record) throw new Error("A tests first park needs a checked round.");
+  const holds = new Set(scope.criteria.filter((c) => c.alreadyHolds).map((c) => c.id));
+  await lock(ctx, scope, record, (t) => parked.has(t.criterion) || passedRedCheck(t, holds));
+  return "next";
 }
 
 /**

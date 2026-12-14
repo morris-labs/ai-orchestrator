@@ -203,6 +203,19 @@ describe("aio-build", () => {
       cause: "engine_defect",
       note: "The gate reads the wrong file.",
     });
+    expect(
+      await resolve([
+        "park",
+        "--criteria",
+        "AC3,AC4",
+        "--engine-defect",
+        "--note",
+        "The UI check can't lock a passing test.",
+      ]),
+    ).toMatchObject({ action: "park", criteria: ["AC3", "AC4"], cause: "engine_defect" });
+    expect(
+      await resolve(["retry", "--owner", "--changes", "scope", "--criteria", "AC3"]),
+    ).toMatchObject({ action: "retry", by: "owner", changes: ["scope"], criteria: ["AC3"] });
     expect(builds.resolve.mock.calls[0]?.[0]).toBe("cart-total");
   });
 

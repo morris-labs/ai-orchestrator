@@ -1007,8 +1007,20 @@ export type EscalationStatus = z.infer<typeof EscalationStatusSchema>;
  * - `decide`: answers the decision that the build's review run waits for,
  *   then retries.
  * - `escalate`: hands the escalation to the owner, with a note that says why.
+ * - `park`: for an escalation of a proof step, tests first or release
+ *   ready, whose work is done but whose proof the engine can't trace or
+ *   lock because of an engine defect: marks the criteria in `criteria`
+ *   parked and goes on without a pause. The push waits until the owner
+ *   accepts each parked criterion.
  */
-export const EscalationActionSchema = z.enum(["retry", "reorder", "clarify", "decide", "escalate"]);
+export const EscalationActionSchema = z.enum([
+  "retry",
+  "reorder",
+  "clarify",
+  "decide",
+  "escalate",
+  "park",
+]);
 export type EscalationAction = z.infer<typeof EscalationActionSchema>;
 
 /**
@@ -1070,9 +1082,17 @@ const resolutionFields = {
   /**
    * What caused the escalation. With `engine_defect`, the engine writes the
    * note to an engine defect note and pauses the build until the owner
-   * resumes it. Needs `note`, and an action other than `escalate`.
+   * resumes it, except with `park`, after which the build goes on. Needs
+   * `note`, and an action other than `escalate`.
    */
   cause: EscalationCauseSchema.optional(),
+  /**
+   * With `park`: the criteria to park, each one that the escalation's
+   * `criteria` names. With the owner's `retry` that changes the scope, for
+   * the escalation that holds the push: the parked criteria that the owner
+   * accepts. Absent there means every criterion that the escalation names.
+   */
+  criteria: z.array(PlanIdSchema).min(1).optional(),
 };
 
 /** Adds an issue for each field that a resolution's action needs and lacks. */
@@ -1083,9 +1103,24 @@ export function checkEscalationResolve(
     order?: string[];
     decision?: unknown;
     cause?: EscalationCause;
+    criteria?: string[];
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (r.action === "park" && r.cause !== "engine_defect") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["cause"],
+      message: "park is for an engine defect: add the engine_defect cause",
+    });
+  }
+  if (r.criteria !== undefined && r.action !== "park" && r.action !== "retry") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["criteria"],
+      message: `${r.action} takes no criteria: they go with park, or with the owner's retry that accepts parked criteria`,
+    });
+  }
   if (r.cause === "engine_defect" && r.note === undefined) {
     ctx.addIssue({
       code: "custom",
@@ -1100,11 +1135,12 @@ export function checkEscalationResolve(
       message: "an engine defect pauses the build for the owner already: use another action",
     });
   }
-  const needs: Partial<Record<EscalationAction, "note" | "order" | "decision">> = {
+  const needs: Partial<Record<EscalationAction, "note" | "order" | "decision" | "criteria">> = {
     reorder: "order",
     clarify: "note",
     decide: "decision",
     escalate: "note",
+    park: "criteria",
   };
   const field = needs[r.action];
   if (field && r[field] === undefined) {
@@ -1162,6 +1198,18 @@ export const EscalationSchema = z.object({
    * resolution named an engine defect as the cause.
    */
   defectNote: z.string().min(1).optional(),
+  /**
+   * For an escalation of a proof step, tests first or release ready: the
+   * criteria that the step can't prove, which a `park` resolution can name.
+   * Absent for any other escalation, and for one that an engine from before
+   * parking raised.
+   */
+  criteria: z.array(PlanIdSchema).optional(),
+  /**
+   * For the release ready escalation that holds the push: the parked
+   * criteria that wait for the owner's acceptance.
+   */
+  parkedCriteria: z.array(PlanIdSchema).optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type Escalation = z.infer<typeof EscalationSchema>;

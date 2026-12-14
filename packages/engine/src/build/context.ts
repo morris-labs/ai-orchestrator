@@ -506,6 +506,8 @@ export class BuildContext {
       taskId: draft.taskId,
       tasks,
       ...(draft.runId ? { runId: draft.runId } : {}),
+      ...(draft.criteria ? { criteria: draft.criteria } : {}),
+      ...(draft.parkedCriteria ? { parkedCriteria: draft.parkedCriteria } : {}),
       step: this.state.step,
       summary: draft.summary,
       file: `escalations/${id}.json`,

@@ -58,7 +58,7 @@ export const BUILD_USAGE = `Usage:
   aio-build resolve SLUG ESCALATION ACTION [--note TEXT] [--order TASKS]
                     [--decision OPTION] [--waive FINDINGS] [--push yes|no]
                     [--changes PARTS] [--own FILES] [--setup COMMAND]
-                    [--engine-defect] [--owner] [--json]
+                    [--criteria IDS] [--engine-defect] [--owner] [--json]
   aio-build help
 
 Plans and drives a build of this box's project through the AI Orchestrator
@@ -148,6 +148,11 @@ Requests:
                         waits for with --decision, then retry.
               escalate  Hand the escalation to the owner, with the reason
                         in --note.
+              park      For a tests_first or release_ready escalation that
+                        names criteria the engine can't prove: park the
+                        criteria in --criteria, with --engine-defect and
+                        --note. The build goes on without a pause, and the
+                        push waits for the owner's acceptance.
             A decision that changes the criteria, the scope, or the
             milestones is the owner's: name the changes with --changes, and
             the engine marks the escalation for the owner instead of
@@ -167,7 +172,13 @@ Requests:
             --engine-defect with the defect in --note: the engine writes
             an engine defect note in the build directory and pauses the
             build. Don't fix the engine in this session. A separate session
-            fixes it, and the owner resumes the build.
+            fixes it, and the owner resumes the build. When the work of a
+            proof step is done and only its proof fails for an engine
+            defect, park the criteria instead: the engine refuses a park
+            unless a test that mentions each criterion passes, or the owner
+            parks it. The owner accepts parked criteria with retry --owner
+            --changes scope --criteria IDS on the escalation that holds the
+            push.
 
 A build that a box started takes pause, resume, and cancel requests only
 from that box. Any box of the project can read its status.
@@ -230,10 +241,15 @@ Options:
                  as a link that a setup command needs. The engine adds it to
                  the build plan's setup commands, before the plan's own, so
                  that the setup after a container restart replays it.
+  --criteria IDS With park: the criteria to park, separated by commas, each
+                 one that the escalation names. With the owner's retry
+                 --changes scope of the escalation that holds the push: the
+                 parked criteria that the owner accepts.
   --engine-defect
                  Name an engine defect as the escalation's cause. Needs
                  --note, which describes the defect, and an action other
-                 than escalate. The build pauses until the owner resumes it.
+                 than escalate. The build pauses until the owner resumes
+                 it, except after park.
   --owner        Record the decision as the owner's, which the Project
                  manager relays.
   --direct       Print only the direct messages to the owner.
@@ -364,6 +380,7 @@ const OPTIONS: Record<string, readonly string[]> = {
     "--changes",
     "--own",
     "--setup",
+    "--criteria",
     "--engine-defect",
     "--owner",
   ],
@@ -388,6 +405,7 @@ const VALUE_OPTIONS = [
   "--changes",
   "--own",
   "--setup",
+  "--criteria",
 ];
 
 /** Options that take no value. */
@@ -438,6 +456,7 @@ function resolution(
   const changes = values.get("--changes");
   const own = values.get("--own");
   const setup = values.get("--setup");
+  const criteria = values.get("--criteria");
   if (waive !== undefined && option === undefined) throw new Error("--waive needs --decision.");
   return {
     escalation,
@@ -452,6 +471,7 @@ function resolution(
     ...(changes !== undefined ? { changes: list(changes) } : {}),
     ...(own !== undefined ? { own: list(own) } : {}),
     ...(setup !== undefined ? { setup } : {}),
+    ...(criteria !== undefined ? { criteria: list(criteria) } : {}),
     ...(flags.has("--engine-defect") ? { cause: "engine_defect" } : {}),
   };
 }

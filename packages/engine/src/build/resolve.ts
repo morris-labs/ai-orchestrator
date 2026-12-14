@@ -16,6 +16,14 @@
 // engine then writes the resolver's note to an engine defect note in the
 // build directory, for a separate session that fixes the engine, and the
 // controller pauses the build until the owner resumes it.
+//
+// The `park` action names an engine defect in a proof step, tests first or
+// release ready, whose work is done but whose proof the engine can't trace
+// or lock. The engine writes the engine defect note, marks the criteria
+// parked, and the build goes on without a pause (see `park.ts` and
+// `parked.ts`). The push then waits for the owner's acceptance of each
+// parked criterion: the owner's `retry --changes scope`, with `criteria`,
+// of the escalation that holds the push.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -27,6 +35,7 @@ import {
 import { EngineError } from "../api/core-interface.js";
 import { runningEngineVersion } from "../main/version.js";
 import type { BuildContext } from "./context.js";
+import { checkPark } from "./park.js";
 import { isPathGlob, pathMatcher } from "./paths.js";
 import { globToRegExp } from "../policy/glob.js";
 import { reopenBriefTests } from "./steps/brief-tests.js";
@@ -129,6 +138,38 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
   }
   if (request.push !== undefined && request.by !== "owner") {
     refuse("The push answer is the owner's. Record it with the owner's decision.");
+  }
+  if (request.action === "retry" && request.criteria !== undefined) {
+    checkAcceptance(escalation, request.criteria, request);
+  }
+}
+
+/**
+ * Checks an owner's acceptance of parked criteria: a retry that changes the
+ * scope, of the escalation that holds the push, naming only the criteria
+ * that it holds.
+ */
+function checkAcceptance(
+  escalation: Escalation,
+  criteria: readonly string[],
+  request: EscalationResolve,
+): void {
+  const held = escalation.parkedCriteria;
+  if (!held) {
+    refuse(
+      `A retry with criteria accepts parked criteria, on the release ready escalation that holds the push. Escalation ${escalation.id} holds no parked criteria. To park criteria, use park.`,
+    );
+  }
+  if (!request.changes.includes("scope")) {
+    refuse(
+      "Accepting a parked criterion changes the scope, which only the owner decides: add --changes scope to the owner's decision.",
+    );
+  }
+  const unknown = criteria.filter((id) => !held.includes(id));
+  if (unknown.length > 0) {
+    refuse(
+      `Escalation ${escalation.id} holds the push for ${held.join(", ")} only. It doesn't hold ${unknown.join(", ")}.`,
+    );
   }
 }
 
@@ -285,14 +326,30 @@ async function writeDefectNote(
   const details = typeof saved?.details === "string" ? saved.details.trim() : "";
   const { slug } = ctx.state;
   const engine = runningEngineVersion();
+  const who = request.by === "owner" ? "The owner" : "The Project manager";
+  const what =
+    request.action === "park"
+      ? [
+          `${who} found that an engine defect keeps the engine from proving`,
+          `${(request.criteria ?? []).join(", ")}, and parked ${request.criteria?.length === 1 ? "it" : "them"}. The build goes on`,
+          "without a pause: the criteria trace marks the criteria parked, and the",
+          'release ready digest and the pull request list them under "Unproven',
+          'criteria". The push waits until the owner accepts each parked',
+          "criterion. Fix the engine in a separate session, not in the build's",
+          "session, and install the fix. Then the owner can rerun the trace with",
+          "a retry of the escalation that holds the push.",
+        ]
+      : [
+          `${who} found that an engine defect raised this escalation.`,
+          "The build is paused until the owner resumes it. Fix the engine in a",
+          "separate session, not in the build's session, and install the fix. Then",
+          `the owner resumes the build with \`aio-build resume ${slug}\`, and the`,
+          `resolution (${request.action}) runs.`,
+        ];
   const lines = [
     `# Engine defect: build ${slug}, escalation ${escalation.id}`,
     "",
-    "The Project manager found that an engine defect raised this escalation.",
-    "The build is paused until the owner resumes it. Fix the engine in a",
-    "separate session, not in the build's session, and install the fix. Then",
-    `the owner resumes the build with \`aio-build resume ${slug}\`, and the`,
-    `resolution (${request.action}) runs.`,
+    ...what,
     "",
     `The engine that ran the build was version ${engine}. To tell whether a`,
     `new engine runs, compare it with the \`Engine:\` line of \`aio-build status ${slug}\`:`,
@@ -382,6 +439,7 @@ async function resolveOne(ctx: BuildContext, request: EscalationResolve): Promis
     return "owner";
   }
   checkRequest(ctx, escalation, request);
+  if (request.action === "park") await checkPark(ctx, escalation, request);
   // Only the push answer's escalation, raised once the pull request
   // description is written, needs the answer; an earlier one, such as a
   // UI check's, retries without it.
@@ -393,7 +451,10 @@ async function resolveOne(ctx: BuildContext, request: EscalationResolve): Promis
   ) {
     refuse("The build plan has no push answer. Record the owner's answer to resolve this.");
   }
-  await REOPEN[escalation.kind]?.(ctx, escalation, request);
+  // A tests first park locks the last round as it is, so no new round starts.
+  if (request.action !== "park" || escalation.kind !== "tests_first") {
+    await REOPEN[escalation.kind]?.(ctx, escalation, request);
+  }
   if (request.push !== undefined) await ctx.recordPush(request.push);
   if (request.own && escalation.taskId) await ctx.recordOwned(escalation.taskId, request.own);
   if (request.setup !== undefined) await recordSetup(ctx, request.setup);
@@ -413,6 +474,7 @@ async function resolveOne(ctx: BuildContext, request: EscalationResolve): Promis
     ...(request.own !== undefined ? { own: request.own } : {}),
     ...(request.setup !== undefined ? { setup: request.setup } : {}),
     ...(request.cause !== undefined ? { cause: request.cause } : {}),
+    ...(request.criteria !== undefined ? { criteria: request.criteria } : {}),
     changes: request.changes,
     resolvedAt: now,
   };

@@ -394,6 +394,7 @@ export async function runUiCheck(
     kind: "release_ready",
     level: "project_manager",
     taskId: null,
+    criteria: ids,
     summary: `The Test engineer's UI check found no passing test for ${ids.join(", ")} in ${UI_CHECK_ROUNDS} rounds.`,
     details: [
       final ? roundReport(final.check) : "",
