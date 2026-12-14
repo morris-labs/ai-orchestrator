@@ -141,6 +141,7 @@ export function createHandlers(deps: ApiDeps): HttpHandlers {
         throw new ApiError(
           "conflict",
           `The container ${known.container} that holds run ${runId} is not running.`,
+          { containerStopped: true, container: known.container },
         );
       }
       engine.assertVersion();
