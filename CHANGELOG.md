@@ -6,6 +6,21 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A build's Project manager can park criteria that an engine defect keeps
+  tests first or the release ready step from proving, with `aio-build
+  resolve SLUG ESCALATION park --criteria IDS --engine-defect --note
+  "DEFECT"`. The engine writes the engine defect note and the build goes
+  on without a pause. The criteria trace marks the criteria parked with the
+  tests that mention them, and the release ready digest and the pull
+  request list them first, under "Unproven criteria". The push waits until
+  the owner accepts each parked criterion with `retry --owner --changes
+  scope --criteria IDS`, or reruns the trace after an engine fix with
+  `retry --owner`. The engine refuses a park of a step that writes the
+  work, and the Project manager's park of a criterion without a passing
+  test that mentions it.
+
 ## [3.31.14] - 2026-12-14
 
 ### Fixed

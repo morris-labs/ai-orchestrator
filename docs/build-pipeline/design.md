@@ -981,7 +981,10 @@ A milestone or build is release ready when all of the following hold:
 - Every test and UI check criterion has at least one passing locked test,
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
-  criterion's tests passed the UI check.
+  criterion's tests passed the UI check. A criterion that the Project
+  manager parked for an engine defect counts in place of a traced one when
+  a test that mentions its ID passes, but the push waits until the owner
+  accepts it. For details, see [Park](escalations.md#park).
 - The brief tests pass on the final branch, after the review's fixes. A
   failure goes to Developer fix calls, as at the brief tests step, and past
   two of them to a `release_ready` escalation. A test that the Developer
@@ -1104,7 +1107,9 @@ bounds. It works as follows:
   manager resolves it with the `engine defect` cause and writes an engine
   defect note in the build directory, and a separate session fixes the
   engine. The build continues once the owner resumes it. For details, see
-  [Escalations](escalations.md#engine-defects).
+  [Escalations](escalations.md#engine-defects). An engine defect that only
+  keeps a proof step from proving finished work parks the criteria
+  instead, and the build goes on.
 
 The following conditions escalate:
 
