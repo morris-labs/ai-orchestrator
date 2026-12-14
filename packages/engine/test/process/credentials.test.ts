@@ -47,6 +47,9 @@ describe("wantsCredential", () => {
     expect(wantsCredential("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "vendor:claude")).toBe(false);
     expect(isWithheld("CLAUDE_CODE_OAUTH_TOKEN_WORK", "vendor:claude")).toBe(true);
     expect(isWithheld("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "vendor:claude")).toBe(false);
+    // An account named file-descriptor maps to that name, but the launcher,
+    // not the broker, sets the variable a child reads.
+    expect(wantsCredential("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "vendor:claude")).toBe(false);
     const env = childEnv("vendor:claude", {}, { CLAUDE_CODE_OAUTH_TOKEN_WORK: "SYNTHETIC_setup" });
     expect(env.CLAUDE_CODE_OAUTH_TOKEN_WORK).toBeUndefined();
   });
@@ -106,7 +109,9 @@ describe("credentialNamed", () => {
       (m) => warnings.push(m),
     );
     expect(await credentialNamed("CLAUDE_CODE_OAUTH_TOKEN_PERSONAL", "claude")).toBeUndefined();
-    expect(warnings).toHaveLength(1);
+    expect(warnings).toEqual([
+      "The secrets broker didn't give the engine CLAUDE_CODE_OAUTH_TOKEN_PERSONAL; it goes on without it",
+    ]);
   });
 });
 

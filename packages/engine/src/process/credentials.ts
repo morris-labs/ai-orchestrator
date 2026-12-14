@@ -32,12 +32,16 @@ export function setCredentialSource(
   lastWarning = null;
 }
 
-/** Reports a broker failure once until a read succeeds again. */
-function warnOnce(err: unknown, fields: Record<string, unknown>): void {
+/** What a child loses when the broker fails. */
+const CHILD_WARNING =
+  "The secrets broker didn't give a child its credentials; it starts without them";
+
+/** Reports a broker failure as `summary`, once until a read succeeds again. */
+function warnOnce(err: unknown, summary: string, fields: Record<string, unknown>): void {
   const message = (err as Error).message;
   if (message === lastWarning) return;
   lastWarning = message;
-  warn("The secrets broker didn't give a child its credentials; it starts without them", {
+  warn(summary, {
     ...fields,
     reason: message,
   });
@@ -59,7 +63,7 @@ export async function credentialsFor(
     lastWarning = null;
     return values;
   } catch (err) {
-    warnOnce(err, { profile });
+    warnOnce(err, CHILD_WARNING, { profile });
     return {};
   }
 }
@@ -78,7 +82,9 @@ export async function credentialNamed(name: string, caller: string): Promise<str
     lastWarning = null;
     return value;
   } catch (err) {
-    warnOnce(err, { name });
+    warnOnce(err, `The secrets broker didn't give the engine ${name}; it goes on without it`, {
+      name,
+    });
     return undefined;
   }
 }
