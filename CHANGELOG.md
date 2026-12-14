@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.31.14] - 2026-12-14
+
 ### Fixed
 
 - The review account's `.claude.json` file and its `backups` folder no
