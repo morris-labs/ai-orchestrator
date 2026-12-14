@@ -11,6 +11,7 @@
 import type { PolicyCommand } from "@aio/contracts";
 import {
   isCountLine,
+  isKnownFailure,
   newDiagnostics,
   type GateCommandKind,
   type GateCommandResult,
@@ -215,7 +216,9 @@ export function failsOnlyOnBaseline(
   if (protect.some((path) => result.command.includes(path))) return false;
   const lines = testFailures(result);
   if (lines.length === 0) return false;
-  return lines.every((line) => excused.has(line) && !protect.some((path) => line.includes(path)));
+  return lines.every(
+    (line) => isKnownFailure(excused, line) && !protect.some((path) => line.includes(path)),
+  );
 }
 
 /** True when a command didn't start: the shell couldn't find or run it, or its directory is missing. */

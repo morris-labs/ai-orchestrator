@@ -56,6 +56,14 @@ const ENGINE_PREFIX = /^AIO_/;
  */
 const SETUP_TOKEN = /^CLAUDE_CODE_OAUTH_TOKEN_(?!FILE_DESCRIPTOR$)./;
 
+/**
+ * Every broker name of the setup-token shape. The engine never asks the
+ * broker for one for a child, not even `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`:
+ * an account named `file-descriptor` maps to that name, and the variable a
+ * child reads holds a descriptor number that only the review launcher sets.
+ */
+const BROKER_SETUP_TOKEN = /^CLAUDE_CODE_OAUTH_TOKEN_./;
+
 /** True when `name` is an account's `claude setup-token` token in the broker. */
 export function isSetupTokenName(name: string): boolean {
   return SETUP_TOKEN.test(name);
@@ -118,7 +126,7 @@ export function looksLikeCredential(name: string): boolean {
  * GitHub tokens for `git` and `gh`. Always false for `untrusted`.
  */
 export function wantsCredential(name: string, profile: EnvProfile): boolean {
-  if (ENGINE_PREFIX.test(name) || SETUP_TOKEN.test(name)) return false;
+  if (ENGINE_PREFIX.test(name) || BROKER_SETUP_TOKEN.test(name)) return false;
   return kept(profile).some((re) => re.test(name));
 }
 

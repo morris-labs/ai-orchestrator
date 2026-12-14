@@ -8,9 +8,8 @@
 // together with data that stays fixed for one case, such as the intent
 // brief. The identity hashes those shared lines after it replaces the
 // checkout path, the run ID, and commit hashes with placeholders and drops
-// every line that names a finding ID, with the lines that follow it up to a
-// blank line or a heading, so that a kind with one prompt, such as one
-// verify batch, doesn't hash the run's findings.
+// the findings' text (see `normalizedLines()`), so that a kind with one
+// prompt, such as one verify batch, doesn't hash the run's findings.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -81,13 +80,26 @@ function readRunNames(runDir: string): { repo?: string; runId?: string } {
 }
 
 const FINDING_ID = /\bF-\d{3,}\b/;
+/** A finding's heading in a batch prompt, `### F-0001`, or its `Id:` line in a verify prompt. */
+const FINDING_BLOCK = /^(?:### |Id: )F-\d{3,}\b/;
+/** A finding's list item, such as `- F-0001 P2 src/a.ts:1-2 Title`. */
+const FINDING_ITEM = /^\s*- F-\d{3,}\b/;
+const UNTRUSTED_OPEN = "<<<UNTRUSTED_DATA";
+const UNTRUSTED_CLOSE = "UNTRUSTED_DATA>>>";
 const COMMIT = /\b[0-9a-f]{7,40}\b/g;
 
 /**
  * The lines of a saved prompt with the run's own names replaced and its
- * findings dropped: each line that names a finding ID, and the lines that
- * follow it up to a blank line or a heading, which hold the finding's
- * location, title, and failure case.
+ * findings dropped, as the engine's templates write them:
+ *
+ * - A finding's block, from its `### F-0001` heading or `Id: F-0001` line up
+ *   to a blank line or a heading.
+ * - A finding's list item, `- F-0001 ...`, with the indented lines under it.
+ * - Any other line that names a finding ID, alone.
+ *
+ * An untrusted-data fence in a finding is dropped whole, blank lines
+ * included. Template text right after a finding, such as a rule line with no
+ * blank line before it, stays.
  */
 function normalizedLines(
   text: string,
@@ -99,14 +111,22 @@ function normalizedLines(
   for (const id of runIds) if (id) t = t.split(id).join("<RUN>");
   t = t.replace(COMMIT, "<SHA>");
   const out: string[] = [];
-  let inFinding = false;
+  let finding: "block" | "item" | null = null;
+  let fenced = false;
   for (const line of t.split("\n")) {
-    if (FINDING_ID.test(line)) {
-      inFinding = true;
+    if (fenced) {
+      if (line.trim() === UNTRUSTED_CLOSE) fenced = false;
       continue;
     }
-    if (inFinding && (line.trim() === "" || line.startsWith("#"))) inFinding = false;
-    if (!inFinding) out.push(line);
+    if (FINDING_BLOCK.test(line)) finding = "block";
+    else if (FINDING_ITEM.test(line)) finding = "item";
+    else if (finding !== null && line.trim() === UNTRUSTED_OPEN) fenced = true;
+    else if (finding === "block" && line.trim() !== "" && !line.startsWith("#")) continue;
+    else if (finding === "item" && /^\s/.test(line) && line.trim() !== "") continue;
+    else {
+      finding = null;
+      if (!FINDING_ID.test(line)) out.push(line);
+    }
   }
   return out;
 }

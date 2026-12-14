@@ -1080,6 +1080,17 @@ describe("review", () => {
     expect(out).not.toContain("Coverage:");
   });
 
+  it("reports any other conflict from the rounds of a run", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/coverage`, { body: { coverage: null } });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, {
+      status: 409,
+      body: { error: { code: "conflict", message: "The run changed while it was read." } },
+    });
+    server.on(`GET /api/v1/runs/${RUN}`, { body: runState });
+    expect(await cli(["review", "status", RUN])).not.toBe(0);
+    expect(err).toContain("The run changed while it was read.");
+  });
+
   it("shows the effective reviewer effort by vendor", async () => {
     const task = {
       round: 1,
@@ -1397,7 +1408,11 @@ describe("review", () => {
     const stopped = {
       status: 409,
       body: {
-        error: { code: "conflict", message: "The container that holds the run is not running." },
+        error: {
+          code: "conflict",
+          message: "The container that holds the run is not running.",
+          details: { containerStopped: true, container: "aio-agent-proj-a" },
+        },
       },
     };
     server.on(`GET /api/v1/runs/${RUN}/coverage`, stopped);
@@ -1409,6 +1424,17 @@ describe("review", () => {
     out = "";
     expect(await cli(["review", "status", RUN])).toBe(0);
     expect(out).not.toContain("Coverage:");
+  });
+
+  it("reports any other conflict from the rounds of a run", async () => {
+    server.on(`GET /api/v1/runs/${RUN}/coverage`, { body: { coverage: null } });
+    server.on(`GET /api/v1/runs/${RUN}/rounds`, {
+      status: 409,
+      body: { error: { code: "conflict", message: "The run changed while it was read." } },
+    });
+    server.on(`GET /api/v1/runs/${RUN}`, { body: runState });
+    expect(await cli(["review", "status", RUN])).not.toBe(0);
+    expect(err).toContain("The run changed while it was read.");
   });
 
   it("lists findings with filters", async () => {

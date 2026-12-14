@@ -224,23 +224,51 @@ export async function allDisputes(ctx: BuildContext): Promise<DisputeRecord[]> {
 /** The number the next dispute of `taskId` gets. */
 /**
  * The paths that amended contracts changed in commits after `base`, so a
- * task's permission check and set-aside leave them be. A record saved before
- * the engine kept the amendment's commit names only its contract file.
+ * task's permission check and set-aside leave them be.
  */
 export async function contractAmendmentPaths(ctx: BuildContext, base: string): Promise<string[]> {
   const paths = new Set<string>();
   for (const record of await allDisputes(ctx)) {
     if (record.kind !== "contract" || record.outcome !== "amended") continue;
-    if (!record.amended) {
-      paths.add(record.test);
+    const amended = record.amended ?? (await earlierAmendment(ctx, record));
+    if (!amended || amended.commit === base) continue;
+    if (!(await ctx.worktree.git.ok(["merge-base", "--is-ancestor", base, amended.commit]))) {
       continue;
     }
-    const { commit } = record.amended;
-    if (commit === base) continue;
-    if (!(await ctx.worktree.git.ok(["merge-base", "--is-ancestor", base, commit]))) continue;
-    for (const path of record.amended.paths) paths.add(path);
+    for (const path of amended.paths) paths.add(path);
   }
   return [...paths].sort();
+}
+
+/**
+ * The amendment of a contract dispute that an engine before 3.31.13 saved
+ * without its commit: the branch's latest commit with the subject that
+ * engine gave it, and the paths that commit changed. `undefined` when the
+ * branch has no such commit, so no task's check leaves the contract be.
+ */
+async function earlierAmendment(
+  ctx: BuildContext,
+  record: DisputeRecord,
+): Promise<{ commit: string; paths: string[] } | undefined> {
+  const subject = `feat(build): amend ${record.test} after contract dispute ${record.id} of task ${record.taskId}`;
+  const commits = await ctx.worktree.git
+    .run(["log", "--fixed-strings", `--grep=${subject}`, "--format=%H%x00%s", "HEAD"])
+    .catch(() => "");
+  const commit = commits
+    .split("\n")
+    .map((line) => line.split("\0"))
+    .find(([, s]) => s === subject)?.[0];
+  if (!commit) return undefined;
+  const out = await ctx.worktree.git.run([
+    "diff-tree",
+    "--no-commit-id",
+    "--no-renames",
+    "--name-only",
+    "-r",
+    "-z",
+    commit,
+  ]);
+  return { commit, paths: out.split("\0").filter((p) => p !== "") };
 }
 
 export async function nextDisputeId(ctx: BuildContext, taskId: string): Promise<number> {

@@ -31,7 +31,8 @@ describe("the cost reader", () => {
 
   it("stops counting a call as running once the run stops or another engine takes over", () => {
     // A call starts at 0 and never finishes; the engine dies, and the run is
-    // resumed by another engine an hour later.
+    // resumed by another engine an hour later. Only the first 5 minutes and
+    // the last minute count.
     expect(
       activeMinutes([
         { ms: 0, agentStarted: "a1", stream: "s1" },
@@ -40,7 +41,7 @@ describe("the cost reader", () => {
         { ms: 125 * MIN, stream: "s2" },
         { ms: 126 * MIN, stream: "s2" },
       ]),
-    ).toBe(66);
+    ).toBe(6);
     // The run fails while the call is in flight; a person resumes it later.
     expect(
       activeMinutes([

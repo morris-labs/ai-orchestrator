@@ -205,7 +205,10 @@ function parseErrors(file: ts.SourceFile): number | undefined {
 export function syntaxTokens(path: string, text: string, kind: ts.ScriptKind): string[] | null {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
   if (parseErrors(file) !== 0) return null;
-  const out: string[] = [];
+  // The parser reads a shebang as trivia, and no comment range covers it,
+  // yet it chooses the interpreter, so it counts word for word.
+  const shebang = ts.getShebang(text);
+  const out: string[] = shebang === undefined ? [] : [`shebang:${shebang.trimEnd()}`];
   const comments = (pos: number) => {
     for (const range of ts.getLeadingCommentRanges(text, pos) ?? []) {
       out.push(commentToken(text.slice(range.pos, range.end)));

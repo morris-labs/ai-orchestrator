@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
@@ -224,6 +225,35 @@ describe.each<Mode>(["engine", "review user"])("ScriptEnvironment as the %s", (m
     });
     expect(out).toBe("built");
     expect(commit).not.toBe(tip);
+    await env.dispose();
+  });
+
+  it("gives each script its own copy of the build output, and links the dependencies", async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\ndist/\n");
+    g(dir, "commit", "-q", "-am", "ignore build output");
+    const tip = g(dir, "rev-parse", "HEAD");
+    const env = environment(
+      dir,
+      [
+        {
+          command:
+            "mkdir -p dist node_modules/dep && echo 'module.exports = \"built\";' > dist/index.js && echo 'module.exports = 1;' > node_modules/dep/index.js",
+        },
+      ],
+      mode,
+    );
+    const state = { commit: tip, head: tip };
+    await env.inCheckout("F-0001-tip", "tip", state, (co) => {
+      expect(lstatSync(join(co, "node_modules")).isSymbolicLink()).toBe(true);
+      expect(lstatSync(join(co, "dist")).isSymbolicLink()).toBe(false);
+      writeFileSync(join(co, "dist", "index.js"), 'module.exports = "changed";\n');
+      return Promise.resolve();
+    });
+    const out = await env.inCheckout("F-0002-tip", "tip", state, (co) =>
+      Promise.resolve(node(co, "console.log(require('./dist/index.js'))")),
+    );
+    expect(out).toBe("built");
     await env.dispose();
   });
 

@@ -113,8 +113,8 @@ export interface TimedEvent {
  * each gap longer than `IDLE_GAP_MINUTES` while no agent call is in flight.
  * A gap that a running call spans always counts, however long, so a long
  * call that writes no events stays in. A call stops counting as in flight
- * when the run stops running, or when another engine process writes an
- * event, because a call doesn't outlive its engine.
+ * when the run stops running, and before the first event that another
+ * engine process writes, because a call doesn't outlive its engine.
  */
 export function activeMinutes(events: readonly TimedEvent[]): number {
   const sorted = [...events].sort((a, b) => a.ms - b.ms);
@@ -130,8 +130,12 @@ export function activeMinutes(events: readonly TimedEvent[]): number {
     if (e.idle) running.clear();
     if (e.agentStarted) running.add(e.agentStarted);
     if (e.agentFinished) running.delete(e.agentFinished);
-    const gap = (sorted[i + 1] as TimedEvent).ms - e.ms;
-    if (gap <= IDLE_GAP_MINUTES * 60_000 || running.size > 0) activeMs += gap;
+    const next = sorted[i + 1] as TimedEvent;
+    const gap = next.ms - e.ms;
+    // When another engine writes the next event, this engine's calls ended
+    // somewhere in the gap, so they don't hold it open.
+    const handover = stream !== undefined && next.stream !== undefined && next.stream !== stream;
+    if (gap <= IDLE_GAP_MINUTES * 60_000 || (running.size > 0 && !handover)) activeMs += gap;
   }
   return Math.round((activeMs / 60_000) * 10) / 10;
 }

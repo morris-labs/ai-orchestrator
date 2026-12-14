@@ -30,7 +30,8 @@ export interface WaitedCall {
   /**
    * The branch head when a turn of the call last stopped with an error.
    * Commits after it are other seats', so the call's next turn waits from
-   * it. Unset after an engine restart, which leaves the turn's end unknown.
+   * it. The next turn's start clears it, so a restart during that turn,
+   * which leaves the turn's end unknown, finds it unset.
    */
   stopped?: string;
 }
@@ -49,9 +50,11 @@ export function nextWaitFrom(call: WaitedCall, head: string): string {
  * turn sets `turn`. A later one, after an error or an engine restart ran
  * the call again, adds a wait from `from` (see `nextWaitFrom()`) and keeps
  * `turn`: after a restart, the commits before `from` can be the
- * interrupted agent's own, which the step must check, not leave be.
+ * interrupted agent's own, which the step must check, not leave be. It
+ * clears `stopped`, which belongs to the turn before.
  */
 export function markTurn(call: WaitedCall, from: string, head: string): void {
+  delete call.stopped;
   if (call.turn === undefined) {
     call.turn = head;
     return;

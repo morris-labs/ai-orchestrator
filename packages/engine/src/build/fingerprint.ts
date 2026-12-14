@@ -7,7 +7,7 @@
 // Lines that the baseline excuses (known failing and flaky tests) and lines
 // that the gate quarantined don't feed a fingerprint: they say nothing about
 // the attempt.
-import { extractFailures, isCountLine } from "../gate/gate.js";
+import { extractFailures, isCountLine, isKnownFailure } from "../gate/gate.js";
 import { emptyBaseline, excusedFailures, type TestBaseline } from "./baseline.js";
 import type { TaskGateCommand, TaskGateResult } from "./gate.js";
 
@@ -68,7 +68,9 @@ function ignoredLines(c: TaskGateCommand, options: FingerprintOptions): Set<stri
 function firstErrorLine(c: TaskGateCommand, options: FingerprintOptions): string {
   const ignored = ignoredLines(c, options);
   const inOrder = c.outputTail.split("\n").flatMap((line) => extractFailures(line));
-  const line = [...inOrder, ...c.failures].find((l) => !isCountLine(l) && !ignored.has(l));
+  const line = [...inOrder, ...c.failures].find(
+    (l) => !isCountLine(l) && !isKnownFailure(ignored, l),
+  );
   if (line !== undefined) {
     const normalized = normalizeErrorLine(line);
     if (normalized !== "") return normalized;

@@ -162,6 +162,17 @@ describe("formattingOnly", () => {
     expect(formattingOnly("a.tsx", "x = <p>'a'</p>;", 'x = <p>"a"</p>;')).toBe(false);
   });
 
+  it("refuses a change to a shebang line, and keeps one through a format", () => {
+    const node = "#!/usr/bin/env node\nconst a = 1;\n";
+    const bun = "#!/usr/bin/env bun\nconst a = 1;\n";
+    const formatted = "#!/usr/bin/env node\n\nconst a = 1\n";
+    const dropped = "const a = 1;\n";
+
+    expect(formattingOnly("test/run.test.mjs", node, bun)).toBe(false);
+    expect(formattingOnly("test/run.test.mjs", node, dropped)).toBe(false);
+    expect(formattingOnly("test/run.test.mjs", node, formatted)).toBe(true);
+  });
+
   it("refuses a file that doesn't parse", () => {
     expect(formattingOnly("a.ts", "f(", "f( ")).toBe(false);
   });

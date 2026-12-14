@@ -657,11 +657,15 @@ async function runCoverage(c: ServerClient, runId: string): Promise<CoverageStat
 
 /**
  * True for the server's `conflict` when the container that holds a run isn't
- * running. The server answers from its copy of the run and its findings
- * then, but not for the coverage or the rounds, which only the engine has.
+ * running, which its details mark with `containerStopped`. The server
+ * answers from its copy of the run and its findings then, but not for the
+ * coverage or the rounds, which only the engine has. Any other conflict is
+ * an error.
  */
 function containerStopped(err: unknown): boolean {
-  return err instanceof ApiCallError && err.code === "conflict";
+  if (!(err instanceof ApiCallError) || err.code !== "conflict") return false;
+  const details = err.details as { containerStopped?: unknown } | undefined;
+  return details?.containerStopped === true;
 }
 
 function coverageText(coverage: CoverageStatement): string {

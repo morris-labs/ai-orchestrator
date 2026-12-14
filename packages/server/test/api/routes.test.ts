@@ -715,6 +715,16 @@ describe("errors", () => {
     expect(res.json().error.code).toBe("box_running");
   });
 
+  it("marks the conflict of a run whose container isn't running", async () => {
+    h.runs.upsert({ ...runState, container: "aio-agent-proj-stopped" });
+    const res = await call("GET", `${V1}/runs/${runState.id}/rounds`);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatchObject({
+      code: "conflict",
+      details: { containerStopped: true, container: "aio-agent-proj-stopped" },
+    });
+  });
+
   it("answers adoption_refused before starting a job", async () => {
     const res = await call("POST", `${V1}/boxes`, {
       targetDir: "/work/example-app",

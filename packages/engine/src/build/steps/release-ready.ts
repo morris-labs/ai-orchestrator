@@ -67,7 +67,7 @@ import type {
 } from "@aio/contracts";
 import { coverageLines, stopReasonText, waitsForPerson } from "@aio/contracts";
 import { RunCancelled, describeError } from "../../calls/index.js";
-import type { GateCommandResult } from "../../gate/gate.js";
+import { isKnownFailure, legacyFailureLine, type GateCommandResult } from "../../gate/gate.js";
 import { untrusted } from "../../prompts/templates.js";
 import {
   baselineCheck,
@@ -333,8 +333,11 @@ function ownerChecks(ctx: BuildContext): BuildCriterion[] {
  * the build made pass.
  */
 function knownFailingLines(baseline: TestBaseline, gate: FinalGateRecord, fixed = false): string[] {
+  // A baseline that an earlier engine saved can hold a line's earlier form.
   const failing = new Set(
-    gate.failing.flatMap((e) => e.failures.map((f) => `${commandKey(e)}\0${f}`)),
+    gate.failing.flatMap((e) =>
+      [...e.failures, ...e.failures.map(legacyFailureLine)].map((f) => `${commandKey(e)}\0${f}`),
+    ),
   );
   return baseline.knownFailing.flatMap((entry) =>
     entry.failures
@@ -667,10 +670,10 @@ function inheritedFailures(result: TaskGateResult, baseline: TestBaseline): Inhe
 
 /** The failure lines of test command `c` that preflight recorded. */
 function inheritedTests(c: GateCommandResult, baseline: TestBaseline): string[] {
-  const known = baseline.knownFailing
-    .filter((e) => commandKey(e) === commandKey(c))
-    .flatMap((e) => e.failures);
-  return testFailures(c).filter((line) => known.includes(line));
+  const known = new Set(
+    baseline.knownFailing.filter((e) => commandKey(e) === commandKey(c)).flatMap((e) => e.failures),
+  );
+  return testFailures(c).filter((line) => isKnownFailure(known, line));
 }
 
 /**

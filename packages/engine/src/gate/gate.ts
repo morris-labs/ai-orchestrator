@@ -93,20 +93,29 @@ const SUMMARY_RE = new RegExp(`\\b\\d+\\s+(${COUNT_WORDS})\\b`, "i");
 // A count line after `extractFailures()` replaced its numbers with `N`.
 const COUNT_LINE_RE = new RegExp(`\\bN\\s+(${COUNT_WORDS})\\b`, "i");
 
+// A line that names one failing test, such as vitest's `× merges 2 files`,
+// jest's `✕`, `FAIL file > name`, pytest's `FAILED`, TAP's `not ok 3 -`,
+// mocha's `1) `, or Go's `--- FAIL:`, after an optional `pnpm -r` prefix.
+// Its name can hold a count, as in `merges 2 files`, so it can look like a
+// count line. ESLint's `✖ 3 problems` is a count line, so `✖` isn't here.
+const NAMED_FAILURE_RE =
+  /^(?:\S+ \S+: )?\s*(?:[×✗✕]|not ok\b|(?:\d+|N)\) |FAIL(?:ED)?\b|--- FAIL\b)/;
+
 /**
  * True for a failure line that only counts failures, such as
  * `Tests N failed | N passed`. A count line doesn't name a test, so the
- * test baseline ignores it.
+ * test baseline ignores it. A line that names a failing test is never one.
  */
 export function isCountLine(line: string): boolean {
-  return COUNT_LINE_RE.test(line);
+  return COUNT_LINE_RE.test(line) && !NAMED_FAILURE_RE.test(line);
 }
 
 /**
  * Failure lines from a command's output, with timings, addresses, and colors
  * removed. Count lines keep their words but not their numbers, so a run with
- * fewer failures than the baseline doesn't look like it has a new failure;
- * per-test lines still tell the failures apart.
+ * fewer failures than the baseline doesn't look like it has a new failure.
+ * A line that names a failing test keeps its numbers, as in `× uploads 2
+ * files`, so tests whose names differ only in a number stay apart.
  */
 export function extractFailures(output: string): string[] {
   const seen = new Set<string>();
@@ -117,10 +126,25 @@ export function extractFailures(output: string): string[] {
       .replace(/0x[0-9a-f]+/gi, "0x")
       .replace(/\s+/g, " ")
       .trim();
-    if (SUMMARY_RE.test(line)) line = line.replace(/\d+/g, "N");
+    if (SUMMARY_RE.test(line) && !NAMED_FAILURE_RE.test(line)) line = line.replace(/\d+/g, "N");
     if (line) seen.add(line);
   }
   return [...seen].sort();
+}
+
+/**
+ * Failure line `line` as an engine before 3.31.13 wrote it. Those engines
+ * also replaced the numbers of a named failing test's line that held a count
+ * word, as in `× uploads N files`, and a stored baseline can still hold such
+ * a line.
+ */
+export function legacyFailureLine(line: string): string {
+  return SUMMARY_RE.test(line) ? line.replace(/\d+/g, "N") : line;
+}
+
+/** True when `known` holds failure line `line`, as this engine or an earlier one wrote it. */
+export function isKnownFailure(known: ReadonlySet<string>, line: string): boolean {
+  return known.has(line) || known.has(legacyFailureLine(line));
 }
 
 /** The most diagnostic lines that `diagnosticLines()` keeps. */
@@ -139,6 +163,12 @@ const FILE_HEADING_RE = /^\S*[/\\.]\S*$/;
 const UNDER_HEADING_RE = /^\s+\d+:\d+\s/;
 /** The file that format 2 puts before a line under a file heading. */
 const HEADED_RE = /^\S+ (?=L:C\b)/;
+/**
+ * A position that `normalizeDiagnostic()` wrote, such as `L:C`, `(L,C)`,
+ * `file.py:L`, or `line L`. A line with one names a problem, not a count,
+ * even when its message counts, as in Pylint's `Similar lines in 2 files`.
+ */
+const POSITION_RE = /\bL:C\b|\(L,C\)|\.[A-Za-z0-9]+:L\b|\bline L\b/;
 /** A summary line without a count word: a bare count, or Pylint's score. */
 const SCORE_RE = /^N$|\brated at -?N\b/;
 
@@ -176,10 +206,9 @@ export function diagnosticLines(output: string): string[] {
     let line = normalizeDiagnostic(raw);
     if (FILE_HEADING_RE.test(raw)) heading = line;
     else if (heading !== undefined && UNDER_HEADING_RE.test(raw)) line = `${heading} ${line}`;
-    if (SUMMARY_RE.test(line) || /\d/.test(line)) {
+    if (!POSITION_RE.test(line) && /\d/.test(line)) {
       const counted = line.replace(/\d+/g, "N");
       if (isCountLine(counted) || SCORE_RE.test(counted)) continue;
-      if (SUMMARY_RE.test(line)) line = counted;
     }
     lines.push(line);
     if (lines.length >= DIAGNOSTIC_LINE_LIMIT) break;
@@ -352,7 +381,7 @@ function newLines(
     return newDiagnostics(before.diagnostics, current.diagnostics, before.diagnosticsFormat);
   }
   const known = new Set([...before.failures, ...(allowed ?? [])]);
-  return current.failures.filter((f) => !known.has(f));
+  return current.failures.filter((f) => !isKnownFailure(known, f));
 }
 
 /**
@@ -381,7 +410,7 @@ export function compareGate(
     const allowed = excusedLines.get(key(c));
     if (allowed && !c.timedOut) {
       const lines = c.failures.filter((line) => !isCountLine(line));
-      if (lines.length > 0 && lines.every((line) => allowed.has(line))) continue;
+      if (lines.length > 0 && lines.every((line) => isKnownFailure(allowed, line))) continue;
     }
     const b = before.get(key(c));
     if (!b || b.passed) {

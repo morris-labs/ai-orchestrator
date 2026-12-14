@@ -33,6 +33,7 @@ import { readOwnFile } from "../review-run/files.js";
 import { REVIEW_PATHS, runsDir, type ReviewPaths } from "../review-run/paths.js";
 import type { CheckoutState } from "../state/checkout.js";
 import {
+  DEPENDENCY_DIRS,
   IGNORED_DIRS_ARGS,
   parseSetupDirs,
   ScriptEnvironmentError,
@@ -57,17 +58,26 @@ const COMMAND_NPROC = 4096;
 const WRITE_SCRIPT = 'set -C; mkdir -p -- "$(dirname -- "$1")" && cat > "$1" && chmod 755 -- "$1"';
 
 /**
- * Links `$2/REL` at `$1/REL` for each further argument, unless something is
- * there. Exported for tests.
+ * Gives `$1/REL` the folder `$2/REL` for each further argument, unless
+ * something is there: a link for a dependency folder (`DEPENDENCY_DIRS`),
+ * and a copy of any other folder, such as build output, so a script that
+ * writes there doesn't change what another script reads. Exported for tests.
  */
 export const LINK_DIRS = `dir=$1; root=$2; shift 2
 for rel do
   t="$dir/$rel"
   if [ -e "$t" ] || [ -L "$t" ]; then continue; fi
   mkdir -p -- "$(dirname -- "$t")" || exit 1
-  # Another call can make the same link between the check above and this
-  # one. -n keeps ln from following that link and linking inside its target.
-  ln -sn -- "$root/$rel" "$t" || [ "$(readlink -- "$t")" = "$root/$rel" ] || exit 1
+  case "\${rel##*/}" in
+    ${DEPENDENCY_DIRS.join("|")})
+      # Another call can make the same link between the check above and this
+      # one. -n keeps ln from following that link and linking inside its target.
+      ln -sn -- "$root/$rel" "$t" || [ "$(readlink -- "$t")" = "$root/$rel" ] || exit 1 ;;
+    *)
+      # -P copies links as links, so a link in the folder can't pull in
+      # what it points to.
+      cp -RP -- "$root/$rel" "$t" || exit 1 ;;
+  esac
 done`;
 
 export interface ReviewUserWorkOptions {
