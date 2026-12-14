@@ -131,6 +131,19 @@ function count(name: string, value: string | undefined): number | undefined {
   return n;
 }
 
+/** A positive count, rounded to a whole number, refused when it rounds to 0. */
+function wholeCount(name: string, value: string | undefined): number | undefined {
+  const n = count(name, value);
+  if (n === undefined) return undefined;
+  if (Math.round(n) < 1) throw new UsageError(`${name} takes a whole number of 1 or more.`);
+  return Math.round(n);
+}
+
+/** `arg` quoted for a POSIX shell when it holds anything but safe characters. */
+export function shellQuote(arg: string): string {
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
 async function score(args: string[], io: Io): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -306,7 +319,17 @@ async function startOnEngine(
   target: { url: string; token: string },
   body: Record<string, unknown>,
 ): Promise<number> {
-  const response = await io.postJson(target.url, { authorization: `Bearer ${target.token}` }, body);
+  let response: Awaited<ReturnType<Io["postJson"]>>;
+  try {
+    response = await io.postJson(target.url, { authorization: `Bearer ${target.token}` }, body);
+  } catch (error) {
+    const cause = (error as { cause?: { message?: string; code?: string } }).cause;
+    const detail = cause?.code ?? cause?.message;
+    io.stderr(
+      `review-bench: can't reach the engine at ${target.url}: ${(error as Error).message}${detail ? ` (${detail})` : ""}. Check that the engine runs and listens there, or give --engine-url.\n`,
+    );
+    return 1;
+  }
   if (response.status < 200 || response.status >= 300) {
     io.stderr(
       `review-bench: the engine refused the run with status ${response.status}: ${response.text.slice(0, 2000)}\n`,
@@ -362,11 +385,11 @@ async function run(args: string[], io: Io): Promise<number> {
   }
   const finderTemplate = template as FinderTemplate | undefined;
   const budget: Partial<RunBudget> = {};
-  const tokens = count("--budget-tokens", values["budget-tokens"]);
-  const calls = count("--budget-calls", values["budget-calls"]);
+  const tokens = wholeCount("--budget-tokens", values["budget-tokens"]);
+  const calls = wholeCount("--budget-calls", values["budget-calls"]);
   const minutes = count("--budget-minutes", values["budget-minutes"]);
-  if (tokens !== undefined) budget.weightedTokens = Math.round(tokens);
-  if (calls !== undefined) budget.calls = Math.round(calls);
+  if (tokens !== undefined) budget.weightedTokens = tokens;
+  if (calls !== undefined) budget.calls = calls;
   if (minutes !== undefined) budget.minutes = minutes;
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
   const workDir = resolve(values["work-dir"] ?? join(".aio", "bench", `${caseDef.id}-${stamp}`));
@@ -437,7 +460,7 @@ async function run(args: string[], io: Io): Promise<number> {
   }
   const aio = values.aio ?? "aio";
   if (values["dry-run"]) {
-    io.stdout(`${[aio, ...argv].join(" ")}\n`);
+    io.stdout(`${[aio, ...argv].map(shellQuote).join(" ")}\n`);
     return 0;
   }
   prepareCheckout(dir, workDir);

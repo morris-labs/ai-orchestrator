@@ -69,7 +69,7 @@ export function formatReport(report: ScoreReport, key: AnswerKey): string {
         m.hunks
           .map(
             (h) =>
-              `${h.hunkId} ${h.verdict} [${h.areas.join(", ")}]${h.reason ? ` ${h.reason}` : ""}`,
+              `${h.round > 1 ? `round ${h.round} ` : ""}${h.hunkId} ${h.verdict} [${h.areas.join(", ")}]${h.reason ? ` ${h.reason}` : ""}`,
           )
           .join("; ") || "no hunk covers its lines";
       out.push(`  ${m.id} ${MISS_SORT_TEXT[m.sort]}: ${hunks}`);

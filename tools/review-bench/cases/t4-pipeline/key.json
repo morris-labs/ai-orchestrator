@@ -20,9 +20,9 @@
         ],
         "all": [
           ["500", "UNIQUE", "constraint"],
-          ["edit", "different Open Occurrence", "new Occurrence"]
+          ["edit*", "different Open Occurrence", "new Occurrence"]
         ],
-        "none": ["/stale (Assignee|Due Date)/", "silently revert"],
+        "none": ["/stale (Assignee|Due Date)/", "silently revert*"],
         "symbols": ["undoAction", "editChore"],
         "lines": [
           {
@@ -51,7 +51,7 @@
       ],
       "match": {
         "files": ["src/server/undo/service.ts"],
-        "all": [["stale", "old Assignee", "revert", "original assignee", "contradicts"]],
+        "all": [["stale", "old Assignee", "revert*", "original assignee", "contradicts"]],
         "symbols": ["undoAction"],
         "lines": [
           {
@@ -75,7 +75,7 @@
           ["assignee", "Open Occurrence"],
           ["Rotation holds", "rotation_members", "blockingChores", "only", "no longer in", "Undo"]
         ],
-        "none": ["toLocaleLowerCase", "NOCASE", "empties the Rotation", "reactivat", "/reviv/"],
+        "none": ["toLocaleLowerCase", "NOCASE", "empties the Rotation", "reactivat*", "/reviv/"],
         "symbols": ["leaveRotations", "blockingChores"],
         "lines": [
           {
@@ -122,10 +122,10 @@
         "all": [
           ["weekly", "weekday", "calendar"],
           ["today"],
-          ["complet", "last action", "just finished"]
+          ["complet*", "last action", "just finished"]
         ],
         "none": [
-          "reorder",
+          "reorder*",
           "toggle order",
           "input order",
           "same Weekly weekdays",
@@ -184,7 +184,7 @@
           "src/client/features/chores/choreFormModel.ts",
           "src/client/features/chores/ChoreForm.tsx"
         ],
-        "all": [["weekday"], ["order", "reorder"]],
+        "all": [["weekday"], ["order", "reorder*"]],
         "symbols": ["editChore", "toSchedule", "validateSchedule"],
         "lines": [
           {
@@ -299,7 +299,10 @@
       "sources": ["reproducer gate K-G1 (high)", "T4 criteria A-2 (medium)"],
       "match": {
         "files": ["package.json"],
-        "all": [["start"], ["build", "dist/node/server/main.js", "Cannot find module"]],
+        "all": [
+          ["/\\bstart(s|ed|ing)?\\b/"],
+          ["build", "dist/node/server/main.js", "Cannot find module"]
+        ],
         "none": ["never cleans dist"],
         "symbols": ["scripts.start"],
         "lines": [
@@ -332,7 +335,7 @@
           "src/client/pages/ChangePinPage.tsx",
           "src/client/features/members/MemberItem.tsx"
         ],
-        "all": [["PIN"], ["maxLength", "truncat", "cut", "9-digit", "nine", "ninth", "9 digits"]],
+        "all": [["PIN"], ["maxLength", "truncat*", "cut", "9-digit", "nine", "ninth", "9 digits"]],
         "symbols": ["AddMemberForm", "SetupPage", "SignInPage", "ChangePinPage", "MemberItem"],
         "lines": [
           {
@@ -363,7 +366,7 @@
         ],
         "all": [
           ["Undo", "undoes"],
-          ["deactivat"],
+          ["deactivat*"],
           [
             "/reviv/",
             "/live (rotating )?chore/",
@@ -371,7 +374,7 @@
             "/empty rotation|rotation is empty|no rotation/"
           ]
         ],
-        "none": ["Rotation holds the Member", "silently revert"],
+        "none": ["Rotation holds the Member", "silently revert*"],
         "symbols": ["leaveRotations", "undoAction", "checkRules"]
       }
     },

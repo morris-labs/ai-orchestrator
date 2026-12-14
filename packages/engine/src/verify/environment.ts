@@ -6,7 +6,8 @@
 //
 // - `setup`: the policy's `setup` commands run once per side and commit, in a
 //   prepared checkout that the engine owns, and each script checkout links
-//   the dependency folders they installed.
+//   the ignored folders they made: installed dependencies and build output,
+//   such as `node_modules` and `dist`.
 // - `linked`: without setup commands, each script checkout links the
 //   dependency folders installed in the checkout under review.
 //
@@ -57,7 +58,11 @@ export interface ScriptWorkspace {
   checkout(name: string): ScriptCheckout;
   /** Runs a setup command line through a shell. */
   shell: CommandRunner;
-  /** The ignored dependency folders in `root`, one of this workspace's checkouts. */
+  /**
+   * The ignored folders in `root`, one of this workspace's prepared
+   * checkouts: what its setup commands made, such as `node_modules` and
+   * `dist`.
+   */
   dependencyDirs(root: string): Promise<string[]>;
   /** Links each of `dirs` under `root` into `dir`, one of this workspace's checkouts. */
   link(dir: string, root: string, dirs: readonly string[]): Promise<void>;
@@ -224,7 +229,8 @@ function engineWorkspace(options: ScriptEnvironmentOptions): ScriptWorkspace {
   return {
     checkout: (name) => new EngineCheckout(options.git, join(options.dir, name)),
     shell: options.shell,
-    dependencyDirs: (root) => dependencyDirs(options.git, root),
+    dependencyDirs: async (root) =>
+      parseSetupDirs(await options.git.run(IGNORED_DIRS_ARGS, { cwd: root })),
     link: (dir, root, dirs) => linkDirs({ root, dirs: [...dirs] }, dir),
   };
 }
@@ -245,6 +251,20 @@ export function parseDependencyDirs(out: string): string[] {
     .split("\0")
     .map((p) => p.replace(/\/$/, ""))
     .filter((p) => p !== "" && DEPENDENCY_DIRS.includes(basename(p)));
+}
+
+/**
+ * Every ignored folder in the output of `git ls-files` with
+ * `IGNORED_DIRS_ARGS`: in a prepared checkout, what the setup commands made,
+ * build output included. A script that imports the built code finds it
+ * there. Ignored files stay out.
+ */
+export function parseSetupDirs(out: string): string[] {
+  return out
+    .split("\0")
+    .filter((p) => p.endsWith("/"))
+    .map((p) => p.replace(/\/$/, ""))
+    .filter((p) => p !== "");
 }
 
 /** The ignored dependency folders in `root`, relative to it. */

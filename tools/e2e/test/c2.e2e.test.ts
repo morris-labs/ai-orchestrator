@@ -286,7 +286,8 @@ describe("C2: server and engine talk", () => {
     expect(run.stopReason).toBe("clean");
   });
 
-  it("answers aio-build over the engine's build socket, for its own project only", async () => {
+  // build.e2e.test.ts checks that another project can't see or pause a build.
+  it("answers aio-build over the engine's build socket", async () => {
     const buildCli = (project: string, ...args: string[]) =>
       new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
         execFile(
@@ -312,8 +313,6 @@ describe("C2: server and engine talk", () => {
     const own = await buildCli(projectId, "status", "no-such-build");
     expect(own).toMatchObject({ code: 4 });
     expect(own.stderr).toContain(`Project ${projectId} has no build no-such-build`);
-    const other = await buildCli("other-project-00000000", "pause", "no-such-build");
-    expect(other.code).toBe(4);
   });
 
   it("stops both processes with exit code 0 on SIGTERM", async () => {

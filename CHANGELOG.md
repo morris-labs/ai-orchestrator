@@ -6,6 +6,50 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- Prompt identities and key matching differ from earlier versions, so a
+  review bench comparison against an earlier record can report changed
+  prompts and different matches.
+
+### Fixed
+
+- A review rerun removes every ignored folder that the setup commands made,
+  not only the first one.
+- Review bench key terms match whole words. A term still matches its plural
+  and a camelCase or underscore part, `term*` matches a prefix, and
+  `/PATTERN/` is a regular expression. Before, a term also matched inside a
+  longer word. The two sample keys use stems.
+- Review bench results:
+  - `saveResult` takes a lock file, so two runs that finish together both
+    keep their records, and keeps a line it can't read.
+  - The default results file inside a Git submodule is the superproject's.
+  - Scoring reads every verify stage, including triage and sweep verdicts,
+    and refuses a label that names an unknown finding or key entry.
+  - The cost report skips a torn event line, and active time stops when a
+    run goes idle or its event stream restarts.
+  - The miss sort joins hunks and ledger entries in the same round, and
+    decides each one from its own reviewer's entry.
+  - A record's vendor comes from the calls that started when the request
+    names no single vendor, and the record reader streams large event
+    files.
+  - Prompt identity replaces the run's ID and folder name, and leaves out
+    finding text, so two runs of the same prompts compare as equal.
+  - A comparison says whether an entry was added to or removed from the key.
+  - The CLI refuses a budget that rounds to zero calls before the checkout,
+    quotes `--dry-run` arguments for a shell, and names the engine URL when
+    it can't reach the engine.
+- The mock `claude` CLI honors `Edit` denials from `--disallowedTools` and
+  counts the tokens of failed turns. The mock `codex` CLI finds a rollout in
+  any date folder and keeps one rollout per thread.
+- The e2e stack stops the processes it started when a start fails, and the
+  build e2e test checks that another project can't see or pause a build.
+
+### Removed
+
+- The `tools/replay/cluster-replay.mjs` and `tools/replay/yield-replay.mjs`
+  scripts, which had drifted from the engine's saved run format.
+
 ## [3.31.10] - 2026-12-14
 
 ### Fixed

@@ -249,14 +249,27 @@ function rolloutDir(home, date) {
   );
 }
 
+/**
+ * The thread's rollout file, in the folder of the day it started, or null.
+ * A thread resumed on a later day keeps the file it started in, as the real
+ * CLI does.
+ */
+function findRollout(home, thread) {
+  const root = join(home, "sessions");
+  if (!existsSync(root)) return null;
+  const suffix = `${thread}.jsonl`;
+  for (const entry of readdirSync(root, { recursive: true })) {
+    if (String(entry).endsWith(suffix)) return join(root, String(entry));
+  }
+  return null;
+}
+
 /** The newest `total_token_usage` in the thread's rollout file, or null. */
 function readTotal(home, thread) {
-  const dir = rolloutDir(home, new Date());
-  if (!existsSync(dir)) return null;
-  const name = readdirSync(dir).find((n) => n.endsWith(`${thread}.jsonl`));
-  if (!name) return null;
+  const file = findRollout(home, thread);
+  if (!file) return null;
   let found = null;
-  for (const line of readFileSync(join(dir, name), "utf8").split("\n")) {
+  for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.includes("total_token_usage")) continue;
     const usage = JSON.parse(line).payload?.info?.total_token_usage;
     if (usage) found = { input: usage.input_tokens, output: usage.output_tokens };
@@ -298,8 +311,8 @@ function writeRollout(home, thread, r, turn, total) {
   const dir = rolloutDir(home, now);
   mkdirSync(dir, { recursive: true });
   const stamp = now.toISOString().slice(0, 19).replace(/:/g, "-");
-  // A thread keeps one rollout file across calls, as the real CLI does.
-  const existing = readdirSync(dir).find((n) => n.endsWith(`${thread}.jsonl`));
+  // A thread keeps one rollout file across calls and days, as the real CLI does.
+  const existing = findRollout(home, thread);
   const window = (w, minutes) =>
     w === undefined
       ? null
@@ -329,7 +342,7 @@ function writeRollout(home, thread, r, turn, total) {
     },
   };
   writeFileSync(
-    join(dir, existing ?? `rollout-${stamp}-${thread}.jsonl`),
+    existing ?? join(dir, `rollout-${stamp}-${thread}.jsonl`),
     `${JSON.stringify(line)}\n`,
     {
       flag: "a",

@@ -34,7 +34,7 @@ import { REVIEW_PATHS, runsDir, type ReviewPaths } from "../review-run/paths.js"
 import type { CheckoutState } from "../state/checkout.js";
 import {
   IGNORED_DIRS_ARGS,
-  parseDependencyDirs,
+  parseSetupDirs,
   ScriptEnvironmentError,
   type ScriptCheckout,
   type ScriptWorkspace,
@@ -191,10 +191,10 @@ export class ReviewUserWork implements ScriptWorkspace {
     );
     if (result.exitCode !== 0) {
       throw new ScriptEnvironmentError(
-        `The review user couldn't list the dependency folders in ${root}: ${tail(result)}`,
+        `The review user couldn't list the folders that setup made in ${root}: ${tail(result)}`,
       );
     }
-    return parseDependencyDirs(result.stdout);
+    return parseSetupDirs(result.stdout);
   }
 
   async link(dir: string, root: string, dirs: readonly string[]): Promise<void> {

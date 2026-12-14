@@ -8,8 +8,9 @@
 // together with data that stays fixed for one case, such as the intent
 // brief. The identity hashes those shared lines after it replaces the
 // checkout path, the run ID, and commit hashes with placeholders and drops
-// every line that names a finding ID, so that a kind with one prompt, such
-// as triage, doesn't hash the run's findings.
+// every line that names a finding ID, with the lines that follow it up to a
+// blank line or a heading, so that a kind with one prompt, such as one
+// verify batch, doesn't hash the run's findings.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -60,28 +61,54 @@ function shortHash(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
-function readRequestRepo(runDir: string): string | undefined {
+/** The run's checkout path and run ID, as its `state.json` file saves them. */
+function readRunNames(runDir: string): { repo?: string; runId?: string } {
   const file = join(runDir, "state.json");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return {};
   try {
-    const state = JSON.parse(readFileSync(file, "utf8")) as { request?: { repoPath?: unknown } };
+    const state = JSON.parse(readFileSync(file, "utf8")) as {
+      id?: unknown;
+      request?: { repoPath?: unknown };
+    };
     const repo = state.request?.repoPath;
-    return typeof repo === "string" && repo !== "" ? repo : undefined;
+    return {
+      ...(typeof repo === "string" && repo !== "" ? { repo } : {}),
+      ...(typeof state.id === "string" && state.id !== "" ? { runId: state.id } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
 const FINDING_ID = /\bF-\d{3,}\b/;
 const COMMIT = /\b[0-9a-f]{7,40}\b/g;
 
-/** The lines of a saved prompt with the run's own names replaced and finding lines dropped. */
-function normalizedLines(text: string, repo: string | undefined, runId: string): string[] {
+/**
+ * The lines of a saved prompt with the run's own names replaced and its
+ * findings dropped: each line that names a finding ID, and the lines that
+ * follow it up to a blank line or a heading, which hold the finding's
+ * location, title, and failure case.
+ */
+function normalizedLines(
+  text: string,
+  repo: string | undefined,
+  runIds: readonly string[],
+): string[] {
   let t = text;
   if (repo) t = t.split(repo).join("<REPO>");
-  if (runId) t = t.split(runId).join("<RUN>");
+  for (const id of runIds) if (id) t = t.split(id).join("<RUN>");
   t = t.replace(COMMIT, "<SHA>");
-  return t.split("\n").filter((line) => !FINDING_ID.test(line));
+  const out: string[] = [];
+  let inFinding = false;
+  for (const line of t.split("\n")) {
+    if (FINDING_ID.test(line)) {
+      inFinding = true;
+      continue;
+    }
+    if (inFinding && (line.trim() === "" || line.startsWith("#"))) inFinding = false;
+    if (!inFinding) out.push(line);
+  }
+  return out;
 }
 
 /** The lines of the first prompt that every other prompt has too, in the first prompt's order. */
@@ -94,8 +121,9 @@ function sharedLines(prompts: readonly string[][]): string[] {
 
 /** Derives the prompt identity of the run in `runDir` from its saved prompts. */
 export function promptIdentity(runDir: string): PromptIdentity {
-  const repo = readRequestRepo(runDir);
-  const runId = basename(runDir);
+  // A copied run folder keeps its run ID in its prompts under another name.
+  const { repo, runId } = readRunNames(runDir);
+  const runIds = [...new Set([runId ?? "", basename(runDir)])].sort((a, b) => b.length - a.length);
   const byKind = new Map<string, string[][]>();
   const roundsDir = join(runDir, "rounds");
   const rounds = existsSync(roundsDir) ? readdirSync(roundsDir).sort() : [];
@@ -105,7 +133,7 @@ export function promptIdentity(runDir: string): PromptIdentity {
     for (const name of readdirSync(calls).sort()) {
       if (!name.endsWith(SUFFIX)) continue;
       const kind = promptKind(name.slice(0, -SUFFIX.length));
-      const lines = normalizedLines(readFileSync(join(calls, name), "utf8"), repo, runId);
+      const lines = normalizedLines(readFileSync(join(calls, name), "utf8"), repo, runIds);
       const list = byKind.get(kind) ?? [];
       list.push(lines);
       byKind.set(kind, list);

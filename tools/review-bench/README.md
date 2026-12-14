@@ -58,8 +58,12 @@ A finding matches a key entry when all the following are true:
 
 1. The finding's file equals, or ends with, one of the paths in `match.files`.
 1. Every keyword group in `match.all` hits the finding's title, symbol, or
-   failure case. A group hits when at least one of its terms occurs, with case
-   ignored. A term written as `/PATTERN/` is a regular expression.
+   failure case. A group hits when at least one of its terms occurs as whole
+   words, with case ignored, so `own` doesn't hit "shown". A plural `s` or
+   `es` may follow a term, and a camelCase hump or an underscore counts as a
+   word break, so `timeZone` hits `isValidTimeZone`. A term that ends with
+   `*` is a prefix, such as `deactivat*` for "deactivated". A term written as
+   `/PATTERN/` is a regular expression.
 1. No term in `match.none` hits the same text.
 
 The `match.symbols` and `match.lines` hints help a person check a match; they

@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** Reads all of stdin as text. */
 export function readStdin() {
@@ -102,14 +102,21 @@ export function answerText(response) {
  * directory. With `response.commit`, commits every change in the working
  * directory with that message afterward, as an agent that commits does. A
  * clean working directory gets no commit.
+ *
+ * With `confinement`, as for a confined call, it writes only the files that
+ * `confinement.allows(absolutePath)` allows, skips the rest as the real CLI
+ * denies them, and never commits.
  */
-export function writeFiles(response) {
+export function writeFiles(response, confinement) {
   for (const [file, content] of Object.entries(response.writeFiles ?? {})) {
-    const target = isAbsolute(file) ? file : join(process.cwd(), file);
+    const target = resolve(process.cwd(), file);
+    if (confinement && !confinement.allows(target)) continue;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
+  // A confined call has no shell, so it can't commit.
   const changed =
+    !confinement &&
     response.commit &&
     execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() !== "";
   if (changed) {

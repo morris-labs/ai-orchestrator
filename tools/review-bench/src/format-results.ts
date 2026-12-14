@@ -169,7 +169,15 @@ export function formatComparison(a: BenchRecord, b: BenchRecord): string {
     for (const k of changed) {
       const from = a.keys[k];
       const to = b.keys[k];
-      const way = rank(to) < rank(from) ? "gained" : "lost";
+      // An entry that only one record has was added to or removed from the key.
+      const way =
+        from === undefined
+          ? "added to the key"
+          : to === undefined
+            ? "removed from the key"
+            : rank(to) < rank(from)
+              ? "gained"
+              : "lost";
       out.push(`  ${k}: ${from ?? "-"} -> ${to ?? "-"} (${way})`);
     }
   }

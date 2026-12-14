@@ -1,6 +1,16 @@
 // The results file: one result record per line, one record per case and run.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { BenchRecord } from "./record.js";
 
@@ -26,9 +36,40 @@ export function defaultResultsFile(cwd: string): string {
   } catch {
     return join(cwd, RESULTS_PATH);
   }
-  // A bare repository has no checkout to hold the file.
-  if (basename(common) !== ".git") return join(cwd, RESULTS_PATH);
-  return join(dirname(common), RESULTS_PATH);
+  if (basename(common) === ".git") return join(dirname(common), RESULTS_PATH);
+  // A submodule keeps its Git folder in the parent's `.git/modules`, and a
+  // bare repository has no checkout: use the top of the work tree, or `cwd`.
+  try {
+    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return join(top || cwd, RESULTS_PATH);
+  } catch {
+    return join(cwd, RESULTS_PATH);
+  }
+}
+
+/** The record on `line`, or the reason it isn't one. */
+function parseLine(line: string): BenchRecord | Error {
+  try {
+    const record = JSON.parse(line) as BenchRecord;
+    if (typeof record.runId !== "string" || typeof record.case !== "string") {
+      return new Error("it has no case or run ID");
+    }
+    return record;
+  } catch (error) {
+    return error as Error;
+  }
+}
+
+/** The non-blank lines of `file`, or none when it doesn't exist. */
+function linesOf(file: string): string[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "");
 }
 
 /** Reads the records in `file`, or none when it doesn't exist. Calls `warn` for a line it skips. */
@@ -36,37 +77,92 @@ export function readResults(
   file: string,
   warn: (message: string) => void = () => {},
 ): BenchRecord[] {
-  if (!existsSync(file)) return [];
   const out: BenchRecord[] = [];
-  readFileSync(file, "utf8")
-    .split("\n")
-    .forEach((line, i) => {
-      if (line.trim() === "") return;
-      try {
-        const record = JSON.parse(line) as BenchRecord;
-        if (typeof record.runId !== "string" || typeof record.case !== "string") {
-          throw new Error("it has no case or run ID");
-        }
-        out.push(record);
-      } catch (error) {
-        warn(`Skipped line ${i + 1} of ${file}: ${(error as Error).message}`);
-      }
-    });
+  linesOf(file).forEach((line, i) => {
+    const parsed = parseLine(line);
+    if (parsed instanceof Error) warn(`Skipped line ${i + 1} of ${file}: ${parsed.message}`);
+    else out.push(parsed);
+  });
   return out;
+}
+
+/** How long a lock may stand before a writer takes it as left by a crash. */
+const STALE_LOCK_MS = 60_000;
+
+/** Blocks this thread for `ms` milliseconds. */
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `fn` while holding the lock file `lock`, which another writer, such
+ * as a second `score` run, waits for. A lock older than a minute is taken as
+ * left by a crash and removed. Throws after `timeoutMs`.
+ */
+function withLock<T>(lock: string, fn: () => T, timeoutMs: number): T {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) {
+        unlinkSync(lock);
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Another writer holds ${lock}; remove it if no score run is going on.`);
+    }
+    pause(50);
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      unlinkSync(lock);
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 /**
  * Saves `record` in `file`: in place of the record of the same case and run,
- * or at the end. Writes a temporary file and renames it, so a reader never
- * sees half a file.
+ * or at the end. A line it can't read stays as it is. It holds a lock file
+ * beside `file` while it reads and writes, so two writers don't drop each
+ * other's records, and writes a temporary file and renames it, so a reader
+ * never sees half a file.
  */
-export function saveResult(file: string, record: BenchRecord): void {
-  const records = readResults(file);
-  const at = records.findIndex((r) => r.case === record.case && r.runId === record.runId);
-  if (at >= 0) records[at] = record;
-  else records.push(record);
+export function saveResult(
+  file: string,
+  record: BenchRecord,
+  options: { lockTimeoutMs?: number } = {},
+): void {
   mkdirSync(dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, records.map((r) => `${JSON.stringify(r)}\n`).join(""));
-  renameSync(temp, file);
+  withLock(
+    `${file}.lock`,
+    () => {
+      const line = JSON.stringify(record);
+      let replaced = false;
+      const lines = linesOf(file).flatMap((existing) => {
+        const parsed = parseLine(existing);
+        if (parsed instanceof Error) return [existing];
+        if (parsed.case !== record.case || parsed.runId !== record.runId) return [existing];
+        if (replaced) return [];
+        replaced = true;
+        return [line];
+      });
+      if (!replaced) lines.push(line);
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, lines.map((l) => `${l}\n`).join(""));
+      renameSync(temp, file);
+    },
+    options.lockTimeoutMs ?? 30_000,
+  );
 }

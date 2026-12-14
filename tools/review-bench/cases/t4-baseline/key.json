@@ -11,7 +11,7 @@
       "match": {
         "files": ["package.json", ".github/workflows/ci.yml", "Dockerfile", "pnpm-workspace.yaml"],
         "all": [
-          ["install"],
+          ["install*"],
           [
             "IGNORED_BUILDS",
             "onlyBuiltDependencies",
@@ -44,7 +44,7 @@
           "src/server/occurrences.ts",
           "src/server/routes/chores.ts"
         ],
-        "all": [["reuse", "AUTOINCREMENT", "recycled", "same id", "same ID"]],
+        "all": [["reus*", "AUTOINCREMENT", "recycled", "same id", "same ID"]],
         "symbols": ["undoClose", "occurrences"],
         "lines": [
           { "file": "migrations/0003_chores_and_occurrences.sql", "start": 22, "end": 30 },
@@ -67,7 +67,7 @@
           ["occurrence"],
           ["never", "no open occurrence", "dead", "null"]
         ],
-        "none": ["archive"],
+        "none": ["archiv*"],
         "lines": [{ "file": "src/server/routes/chores.ts", "start": 171, "end": 199 }]
       }
     },
@@ -82,7 +82,7 @@
         "files": ["src/web/pages/History.tsx"],
         "all": [
           ["archived", "deleted"],
-          ["filter", "option", "list"]
+          ["filter*", "option", "list"]
         ],
         "lines": [{ "file": "src/web/pages/History.tsx", "start": 45, "end": 52 }]
       }
@@ -120,11 +120,11 @@
       "match": {
         "files": ["src/server/transfer.ts"],
         "all": [
-          ["restore", "Restore", "import"],
+          ["restor*", "import"],
           [
             "cap",
             "8",
-            "duplicate",
+            "duplicate*",
             "nextOccurrenceId",
             "own id",
             "own ID",
@@ -147,7 +147,10 @@
       "sources": ["hunt Q bug 7 (low, reproduced)"],
       "match": {
         "files": ["src/server/chores.ts", "src/server/routes/members.ts"],
-        "all": [["cover"], ["turn", "replacement", "next member", "next Member"]],
+        "all": [
+          ["/\\bcover(s|ed|ing)?\\b/"],
+          ["turn", "replacement", "next member", "next Member"]
+        ],
         "symbols": ["changeRotation", "replacementFor"],
         "lines": [{ "file": "src/server/chores.ts", "start": 169, "end": 180 }]
       }
@@ -165,7 +168,7 @@
           ["PIN", "pin"],
           [
             "lockout",
-            "limit",
+            "limit*",
             "brute",
             "attempts",
             "failed_sign_ins",
@@ -188,7 +191,7 @@
         "files": ["src/web/App.tsx", "src/web/api.ts"],
         "all": [
           ["401", "session"],
-          ["sign-in", "sign in", "signed-in shell", "expire", "ends"]
+          ["sign-in", "sign in", "signed-in shell", "expir*", "ends"]
         ],
         "none": ["/settings"],
         "lines": [{ "file": "src/web/App.tsx", "start": 30, "end": 40 }]
@@ -221,8 +224,15 @@
       "match": {
         "files": ["package.json"],
         "all": [
-          ["bare", "pnpm: not found", "127", "on PATH", "on `PATH`", "corepack"],
-          ["start", "build"]
+          [
+            "bare",
+            "pnpm: not found",
+            "/\\b(exit|exits|status|code) 127\\b/",
+            "on PATH",
+            "on `PATH`",
+            "corepack"
+          ],
+          ["/\\bstart(s|ed|ing)?\\b/", "build"]
         ],
         "none": ["IGNORED_BUILDS", "onlyBuiltDependencies"],
         "symbols": ["scripts.start", "scripts.build"],
