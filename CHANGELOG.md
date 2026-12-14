@@ -20,7 +20,23 @@ section's heading must have the form `## [X.Y.Z]`.
 - The engine never asks the broker for a setup token for a Claude child,
   including the `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` name that an
   account named `file-descriptor` maps to. A failed setup token read warns
-  with the token's name.
+  with the token's name, also after a child's warning for the same broker
+  failure.
+- A failing test's name keeps its numbers in gate failure lines, so a new
+  failure such as `uploads 3 files` no longer passes as the known
+  `uploads 2 files`. A baseline that an earlier engine saved still matches.
+- A contract dispute that an earlier engine amended exempts the contract
+  only for tasks that started before the amendment, not for every later
+  task.
+- Each disprover script's checkout gets its own copy of the setup's build
+  output, such as `dist`, so a script that writes there no longer changes
+  what another script reads. Dependency folders stay shared links.
+- `aio review status` reports a conflict from the server unless it says the
+  run's container is stopped, instead of hiding any conflict.
+- In the review bench, a prompt's identity keeps template lines that follow
+  a finding with no blank line, two `score` runs can no longer both take a
+  stale results lock, and the time before a resumed run's first event no
+  longer counts as active.
 
 ## [3.31.12] - 2026-12-14
 
