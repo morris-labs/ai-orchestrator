@@ -76,6 +76,29 @@ describe("the results file", () => {
     expect(readResults(file)).toHaveLength(2);
   });
 
+  it("leaves a stale lock to the writer that is already taking it", () => {
+    const file = join(tempDir("review-bench-results-"), "results.jsonl");
+    const lock = `${file}.lock`;
+    const old = new Date(Date.now() - 120_000);
+    writeFileSync(lock, "");
+    utimesSync(lock, old, old);
+    // Another writer holds the guard: it saw the lock stale too, and it can
+    // make a fresh lock in its place, which this writer must not remove.
+    writeFileSync(`${lock}.stale`, "");
+    expect(() => saveResult(file, sampleRecord(), { lockTimeoutMs: 100 })).toThrow(
+      /Another writer holds/,
+    );
+    expect(existsSync(lock)).toBe(true);
+    expect(readResults(file)).toEqual([]);
+
+    // A guard that a crash left stale goes, and then the stale lock does.
+    utimesSync(`${lock}.stale`, old, old);
+    saveResult(file, sampleRecord());
+    expect(readResults(file)).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(`${lock}.stale`)).toBe(false);
+  });
+
   it("lives in the main checkout's .aio folder, also when you work in a linked worktree", () => {
     const root = realpathSync(tempDir("review-bench-repo-"));
     const g = (cwd: string, ...a: string[]) =>

@@ -94,6 +94,47 @@ function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** True when `path` is older than `STALE_LOCK_MS`, or gone. */
+function isStale(path: string): boolean {
+  try {
+    return Date.now() - statSync(path).mtimeMs > STALE_LOCK_MS;
+  } catch {
+    return true;
+  }
+}
+
+/** Removes `path`, which can be gone already. */
+function removeIfThere(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
+ * Removes the stale lock `lock` while holding the guard file `LOCK.stale`,
+ * and only when it is still stale. Two writers that both saw it stale can't
+ * then both remove it: the second one could remove the fresh lock that the
+ * first made in its place. Without the guard, a writer leaves the lock to
+ * the writer that holds it, and removes a guard that a crash left stale.
+ */
+function removeStaleLock(lock: string): void {
+  const guard = `${lock}.stale`;
+  try {
+    closeSync(openSync(guard, "wx"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (existsSync(guard) && isStale(guard)) removeIfThere(guard);
+    return;
+  }
+  try {
+    if (existsSync(lock) && isStale(lock)) removeIfThere(lock);
+  } finally {
+    removeIfThere(guard);
+  }
+}
+
 /**
  * Runs `fn` while holding the lock file `lock`, which another writer, such
  * as a second `score` run, waits for. A lock older than a minute is taken as
@@ -108,13 +149,9 @@ function withLock<T>(lock: string, fn: () => T, timeoutMs: number): T {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    try {
-      if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) {
-        unlinkSync(lock);
-        continue;
-      }
-    } catch {
-      continue;
+    if (isStale(lock)) {
+      removeStaleLock(lock);
+      if (!existsSync(lock)) continue;
     }
     if (Date.now() > deadline) {
       throw new Error(`Another writer holds ${lock}; remove it if no score run is going on.`);
@@ -124,11 +161,7 @@ function withLock<T>(lock: string, fn: () => T, timeoutMs: number): T {
   try {
     return fn();
   } finally {
-    try {
-      unlinkSync(lock);
-    } catch {
-      // Already gone.
-    }
+    removeIfThere(lock);
   }
 }
 
