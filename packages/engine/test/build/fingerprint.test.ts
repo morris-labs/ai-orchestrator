@@ -62,14 +62,27 @@ describe("failureFingerprint", () => {
     const typecheck = (out: string) =>
       failureFingerprint(gate(command(out, { kind: "typecheck", command: "tsc --noEmit" })));
 
-    expect(typecheck("src/cart.ts(3,10): error TS2305: No exported member 'sum'.")).toEqual(
+    const ts = typecheck("src/cart.ts(3,10): error TS2305: No exported member 'sum'.");
+    const python = failureFingerprint(
+      gate(command('File "/srv/a/cart.py", line 12, in total: Error')),
+    );
+    const go = failureFingerprint(gate(command("--- FAIL: cart_test.go:9: got 0, want 5")));
+
+    // Each fingerprint holds the error line, not the exit code that stands
+    // in when the output has no error line.
+    expect(ts).toEqual([
+      "typecheck `tsc --noEmit`: <path>: error TS2305: No exported member 'sum'.",
+    ]);
+    expect(python).toEqual([`test \`${TEST}\`: File "<path>", line <n>, in total: Error`]);
+    expect(go).toEqual([`test \`${TEST}\`: --- FAIL: cart_test.go: got 0, want 5`]);
+    expect(
       typecheck("packages/shop/src/cart.ts(41,2): error TS2305: No exported member 'sum'."),
-    );
-    expect(failureFingerprint(gate(command('File "/srv/a/cart.py", line 12 Error')))).toEqual(
-      failureFingerprint(gate(command('File "/home/b/cart.py", line 40 Error'))),
-    );
-    expect(failureFingerprint(gate(command("--- FAIL: cart_test.go:9: got 0, want 5")))).toEqual(
-      failureFingerprint(gate(command("--- FAIL: cart_test.go:31: got 0, want 5"))),
+    ).toEqual(ts);
+    expect(
+      failureFingerprint(gate(command('File "/home/b/cart.py", line 40, in total: Error'))),
+    ).toEqual(python);
+    expect(failureFingerprint(gate(command("--- FAIL: cart_test.go:31: got 0, want 5")))).toEqual(
+      go,
     );
   });
 

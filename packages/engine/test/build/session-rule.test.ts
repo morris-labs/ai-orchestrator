@@ -90,6 +90,8 @@ describe("whether a message resumes a session", () => {
     expect(freshReason(session(SMALL), changed, T0 + MIN, settings)).toBe("placement");
     const moved = { ...placement, vendor: "codex" as const };
     expect(freshReason(session(SMALL), moved, T0 + MIN, settings)).toBe("placement");
+    const smaller = { ...placement, tier: "medium" as const };
+    expect(freshReason(session(SMALL), smaller, T0 + MIN, settings)).toBe("placement");
   });
 
   it("starts a fresh agent when the placement asks for one or the vendor kept no session", () => {

@@ -3,13 +3,20 @@
 // the test or rejects the dispute, the Project manager rules on repeated
 // disputes, and the owner decides an amendment that changes a criterion.
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUILD_PIPELINE } from "../../src/build/index.js";
 import { SHORT_ANSWER_NOTE_START } from "../../src/calls/index.js";
 import { BuildWorktree } from "../../src/build/worktree.js";
-import { CART_DONE, REPORT, buildWorld, cartPlan, type MockResponse } from "./harness.js";
+import {
+  CART_DONE,
+  REPORT,
+  buildWorld,
+  cartPlan,
+  startedCall,
+  type MockResponse,
+} from "./harness.js";
 
 const TEST_FILE = "test/cart.test.mjs";
 const RUN_TEST = "node test/cart.test.mjs";
@@ -251,6 +258,35 @@ describe("a test dispute that waits for the Test engineer", () => {
 
     expect(state.tasks[0]).toMatchObject({ status: "done" });
     expect(dispute(world, 1)).toMatchObject({ outcome: "amended" });
+    expect(world.git(world.root, "ls-tree", "--name-only", "build/cart-total", "NOTES.md")).toBe(
+      "",
+    );
+  });
+
+  it("puts back a file outside the test that the Test engineer changed when it rejects", async () => {
+    const world = await buildWorld({ steps: BUILD_PIPELINE });
+    world.script({
+      codex: [
+        testsFirst(RIGHT_TEST),
+        {
+          ...verdict({ verdict: "reject", reason: "AC1 wants the sum, and the test checks it." }),
+          writeFiles: { "NOTES.md": "The Test engineer's note.\n" },
+        },
+      ],
+      claude: [
+        { ...finishing("test dispute 1 .*rejected"), delayMs: 1000 },
+        disputing("attempt 1 of"),
+      ],
+    });
+
+    await world.start("cart-total");
+    // The Developer's next attempt starts without the note.
+    const again = await startedCall(world, /test dispute 1 .*rejected/);
+    expect(existsSync(join(again.cwd, "NOTES.md"))).toBe(false);
+    const state = await world.settle("cart-total");
+
+    expect(state.tasks[0]).toMatchObject({ status: "done" });
+    expect(dispute(world, 1)).toMatchObject({ outcome: "rejected" });
     expect(world.git(world.root, "ls-tree", "--name-only", "build/cart-total", "NOTES.md")).toBe(
       "",
     );

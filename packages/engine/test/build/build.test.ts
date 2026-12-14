@@ -256,7 +256,9 @@ describe("build requests", () => {
     // The agent call finishes, and the build holds before the gate.
     await world.waitFor("cart-total", () => world.jsonFiles("cart-total", "calls").length === 1);
     await new Promise((r) => setTimeout(r, 300));
-    expect((await world.manager.get("cart-total"))?.status).toBe("paused");
+    const held = await world.manager.get("cart-total");
+    expect(held).toMatchObject({ status: "paused", step: "tasks" });
+    expect(held?.tasks[0]?.status).not.toBe("done");
     expect(world.file("cart-total", "STATUS.md")).toContain("Status: paused");
 
     await world.manager.resume("cart-total");
@@ -322,6 +324,8 @@ describe("escalations from agent calls", () => {
     expect(state.escalations).toEqual([
       expect.objectContaining({ kind: "agent_call", taskId: "T1", level: "project_manager" }),
     ]);
+    // The engine retries the failed call once before it escalates.
+    expect(world.calls().filter((call) => call.prompt.includes("Task T1"))).toHaveLength(2);
   });
 
   it("refuses a plan whose placement breaks the single-vendor setting, and calls no vendor", async () => {

@@ -1,6 +1,6 @@
 // The task gate's permission check: changed paths outside the seat's
 // writable globs fail it, except paths exempted by their exact name.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { outsideWritable, runTaskGate } from "../../src/build/gate.js";
@@ -57,5 +57,9 @@ describe("runTaskGate", () => {
 
     expect(gate.setAside).toEqual(["app/[slug]/page.test.mjs"]);
     expect(gate.commands.map((c) => c.passed)).toEqual([true]);
+    // The gate puts the later task's test back once the suite ends.
+    expect(readFileSync(join(tree.path, "app/[slug]/page.test.mjs"), "utf8")).toBe(
+      "process.exit(1);\n",
+    );
   });
 });

@@ -71,7 +71,10 @@ export interface GateComparison {
   regressions: Regression[];
 }
 
-const FAILURE_RE = /\b(FAIL(?:ED|URE)?|ERROR|Error|failed|AssertionError|Traceback|not ok)\b|✗|✖|×/;
+// A failure word, a failure mark, or a TypeScript diagnostic such as
+// `error TS2305`, which tsc prints in lowercase.
+const FAILURE_RE =
+  /\b(FAIL(?:ED|URE)?|ERROR|Error|failed|AssertionError|Traceback|not ok)\b|\berror TS\d+\b|✗|✖|×/;
 // A passing test's line, such as vitest's `✓ retries a failed call`, the
 // Node.js test runner's `✔`, TAP's `ok 4 - ...`, or jest's `PASS file`, after
 // an optional `pnpm -r` prefix such as `packages/engine test: `. Its name can
