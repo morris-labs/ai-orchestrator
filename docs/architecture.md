@@ -560,7 +560,7 @@ starts it through the review runner, `packages/engine/src/adapters/review-runner
 | `probe` | Prints one JSON line: the launcher, the engine identity, the review uid, the caller's uid, and the modes. |
 | `call` | Reads one JSON request line on standard input, then relays the rest of standard input to the program. Runs `/usr/bin/claude`, `/usr/bin/codex`, or a command on pipes of its own, and copies its standard output and standard error unchanged. |
 | `kill CALL_ID` | Sends `SIGKILL` to the process group recorded in `/var/lib/aio-review/calls/CALL_ID.pgid`. |
-| `reap` | Kills every process of the review user but itself, then clears call records, temporary folders, and Codex sign-in copies. |
+| `reap` | Kills every process of the review user but itself, then clears call records, temporary folders, and Codex sign-in copies, and trims each Claude account's `.claude.json` file and shell snapshots. |
 | `cleanup PATH...` | Removes up to 256 paths: a path under `/var/lib/aio-review/runs`, a Claude project folder (`claude/ACCOUNT_NAME/projects/FOLDER`), a Claude session log (`FOLDER/SESSION_ID.jsonl`), or a Codex rollout (`codex/ACCOUNT_NAME/sessions/YYYY/MM/DD/rollout-*.jsonl`). |
 | `session-usage claude ACCOUNT_NAME SESSION_ID` | Prints the message ID, model, and token counts of each response in a Claude session's transcripts, which are mode 0600. |
 | `session-logs` | Prints one JSON line for each Claude project folder, with its sessions, and for each Codex rollout, with the working folder on its first line, each with the time it last changed. |
@@ -995,8 +995,12 @@ through the launcher. The code is in
   goes on its own. One `session-logs` call lists them and one `cleanup`
   call per 256 paths removes them.
 
-The account's `.claude.json` file and its `backups` folder keep growing
-with each new working folder; the engine leaves them alone.
+Claude Code adds an entry to the account's `.claude.json` file for each
+working folder, and keeps copies of the file in its `backups` folder. At
+startup, after `reap` stops every review process, the launcher removes the
+entries for folders that are gone, the temporary files of an interrupted
+write, and the account's shell snapshots, so the file and its copies stop
+growing with each run.
 
 ## Repository layout
 

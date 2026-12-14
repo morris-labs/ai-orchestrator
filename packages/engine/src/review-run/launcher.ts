@@ -13,7 +13,7 @@
 // | `probe` | Prints one JSON line with the launcher's version. |
 // | `call` | Runs one vendor CLI call or one command from a request on standard input. |
 // | `kill CALL_ID` | Sends SIGKILL to the process group recorded for the call. |
-// | `reap` | Kills every process of the review user but itself, and clears call leftovers. |
+// | `reap` | Kills every process of the review user but itself, clears call leftovers, and trims Claude accounts. |
 // | `cleanup PATH...` | Removes paths under the runs folder, Claude project folders and session logs, and Codex rollouts. |
 // | `session-usage claude ACCOUNT_NAME SESSION_ID` | Prints the usage of a Claude session's transcripts. |
 // | `session-logs` | Lists the Claude project folders and Codex rollouts, with when each last changed. |
@@ -560,7 +560,63 @@ function reap(deps: LauncherDeps): number {
       rmSync(join(dir, leftover), { recursive: true, force: true });
     }
   }
+  const claude = join(paths.root, "claude");
+  for (const name of realFolders(claude).filter((n) => NAME.test(n))) {
+    try {
+      trimClaudeAccount(join(claude, name), uid);
+    } catch {
+      // The next reap tries again; a call doesn't need the trim.
+    }
+  }
   return 0;
+}
+
+/** The largest `.claude.json` that `reap` trims. */
+const MAX_CLAUDE_CONFIG_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Trims what Claude Code keeps in a review account folder for working
+ * folders that are gone. Claude Code adds a `projects` entry to
+ * `.claude.json` for each folder it runs in, and review calls run in a new
+ * checkout or scratch folder each time, so the file and its copies in
+ * `backups/` grow with every run. `reap` runs it after it kills every review
+ * process, so no Claude Code process writes the file meanwhile. It also
+ * removes the temporary copies that an interrupted write left, and shell
+ * snapshots, which only a running session reads. A file it can't read or
+ * parse stays as it is.
+ */
+function trimClaudeAccount(dir: string, uid: number): void {
+  for (const entry of readdirSync(dir)) {
+    if (entry.startsWith(".claude.json.tmp.")) rmSync(join(dir, entry), { force: true });
+  }
+  if (realFolders(dir).includes("shell-snapshots")) {
+    emptyOwnDir(join(dir, "shell-snapshots"), 0o700, uid);
+  }
+  let config: unknown;
+  try {
+    config = JSON.parse(
+      readOwnFile(join(dir, ".claude.json"), uid, MAX_CLAUDE_CONFIG_BYTES).toString("utf8"),
+    );
+  } catch {
+    return;
+  }
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return;
+  const projects = (config as { projects?: unknown }).projects;
+  if (projects === null || typeof projects !== "object" || Array.isArray(projects)) return;
+  const kept = Object.fromEntries(Object.entries(projects).filter(([folder]) => exists(folder)));
+  if (Object.keys(kept).length === Object.keys(projects).length) return;
+  const trimmed = { ...config, projects: kept };
+  replaceFile(dir, ".claude.json", `${JSON.stringify(trimmed, null, 2)}\n`, 0o600, "reap");
+}
+
+/** True when `path` names something, a link included. */
+function exists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

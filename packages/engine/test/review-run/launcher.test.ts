@@ -530,6 +530,43 @@ describe("reap", () => {
     expect(readdirSync(join(l.root, "tmp"))).toEqual([]);
     expect(readdirSync(join(l.root, "codex/work"))).toEqual(["config.toml"]);
   });
+
+  it("trims a Claude account's entries for gone folders, its write leftovers, and shell snapshots", async () => {
+    const l = layout();
+    const account = join(l.root, "claude/work");
+    mkdirSync(join(account, "shell-snapshots"), { recursive: true });
+    mkdirSync(join(account, "backups"));
+    writeFileSync(join(account, "shell-snapshots/snapshot-bash-1.sh"), "");
+    writeFileSync(join(account, "backups/.claude.json.backup.1"), "{}");
+    writeFileSync(join(account, ".claude.json.tmp.7.abc"), "{}");
+    const kept = tempDir("review-kept-");
+    const gone = join(tempDir("review-gone-"), "aio-tip-01JF0000000000000000000001");
+    writeFileSync(
+      join(account, ".claude.json"),
+      JSON.stringify({
+        hasCompletedOnboarding: true,
+        projects: { [kept]: { allowedTools: [] }, [gone]: { allowedTools: [] } },
+      }),
+    );
+    const r = await run(l, ["reap"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(account, ".claude.json"), "utf8"))).toEqual({
+      hasCompletedOnboarding: true,
+      projects: { [kept]: { allowedTools: [] } },
+    });
+    expect(readdirSync(account).sort()).toEqual([".claude.json", "backups", "shell-snapshots"]);
+    expect(readdirSync(join(account, "shell-snapshots"))).toEqual([]);
+    expect(readdirSync(join(account, "backups"))).toEqual([".claude.json.backup.1"]);
+  });
+
+  it("leaves a Claude account's .claude.json that it can't parse as it is", async () => {
+    const l = layout();
+    const account = join(l.root, "claude/work");
+    mkdirSync(account, { recursive: true });
+    writeFileSync(join(account, ".claude.json"), "{not json");
+    expect((await run(l, ["reap"])).code).toBe(0);
+    expect(readFileSync(join(account, ".claude.json"), "utf8")).toBe("{not json");
+  });
 });
 
 describe("cleanup", () => {
