@@ -93,6 +93,7 @@ export function toCliRequest(
     ...(request.account !== undefined ? { account: request.account } : {}),
     ...(request.isolation !== undefined ? { isolation: request.isolation } : {}),
     ...(request.team !== undefined ? { team: request.team } : {}),
+    ...(request.callKey !== undefined ? { callKey: request.callKey } : {}),
     outputSchema: schema.output,
     jsonSchema: schema.json,
   };

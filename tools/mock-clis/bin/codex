@@ -188,14 +188,14 @@ if (response.error) {
   process.exit(response.exitCode ?? 1);
 }
 
-if ((sandbox !== "read-only" || bypass) && response.writeFiles) {
+if ((sandbox !== "read-only" || bypass) && (response.writeFiles || response.patches)) {
   writeFiles(response);
   emit({
     type: "item.completed",
     item: {
       id: "item_0",
       type: "file_change",
-      changes: Object.keys(response.writeFiles).map((path) => ({ path, kind: "update" })),
+      changes: Object.keys(response.writeFiles ?? {}).map((path) => ({ path, kind: "update" })),
       status: "completed",
     },
   });

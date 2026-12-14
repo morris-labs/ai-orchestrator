@@ -157,7 +157,7 @@ if (response.error) {
   process.exit(response.exitCode ?? 1);
 }
 
-if (writable && response.writeFiles) writeFiles(response);
+if (writable && (response.writeFiles || response.patches)) writeFiles(response);
 
 const text = answerText(response);
 const tokens = response.tokens ?? { input: 900, output: 60 };

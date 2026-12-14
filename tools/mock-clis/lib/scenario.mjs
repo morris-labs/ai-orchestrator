@@ -34,9 +34,15 @@ export function loadScenario(cli) {
   return { path, responses: Array.isArray(section.responses) ? section.responses : [] };
 }
 
+/** The engine's key for this call, from `AIO_CALL_KEY`, or `null` without one. */
+export function callKey() {
+  return process.env.AIO_CALL_KEY || null;
+}
+
 /**
- * Picks the response for `prompt` and records its use. Returns `null` when
- * nothing matches.
+ * Picks the response for `prompt` and records its use. A response with a
+ * `key` answers only the call whose `AIO_CALL_KEY` is that key. Returns
+ * `null` when nothing matches.
  */
 export function pickResponse(cli, scenario, prompt) {
   return withLock(scenario.path, () => {
@@ -44,8 +50,10 @@ export function pickResponse(cli, scenario, prompt) {
     const state =
       statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
     const used = state[cli] ?? {};
+    const key = callKey();
     const index = scenario.responses.findIndex(
       (r, i) =>
+        (r.key === undefined || r.key === key) &&
         (r.match === undefined || new RegExp(r.match).test(prompt)) &&
         (r.times === undefined || (used[i] ?? 0) < r.times),
     );
@@ -88,7 +96,11 @@ export function addSessionTotal(cli, scenario, id, turn) {
 export function logCall(cli, entry) {
   const path = process.env.MOCK_CLI_LOG;
   if (!path) return;
-  appendFileSync(path, `${JSON.stringify({ cli, cwd: process.cwd(), ...entry })}\n`);
+  const key = callKey();
+  appendFileSync(
+    path,
+    `${JSON.stringify({ cli, cwd: process.cwd(), pid: process.pid, ...(key ? { callKey: key } : {}), ...entry })}\n`,
+  );
 }
 
 /** The answer text: `text` verbatim, or `output` as JSON. */
@@ -97,15 +109,62 @@ export function answerText(response) {
   return JSON.stringify(response.output ?? { findings: [] });
 }
 
+/** Commits every change in the working directory with `message`, unless it is clean. */
+function commitAll(message) {
+  if (execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() === "") return;
+  execFileSync("git", ["add", "-A"], { stdio: "ignore" });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Mock Agent",
+      "-c",
+      "user.email=mock-agent@example.com",
+      "commit",
+      "-q",
+      "--no-verify",
+      "-m",
+      message,
+    ],
+    { stdio: "ignore" },
+  );
+}
+
+/**
+ * Applies `response.patches` in the working directory, in order: each is
+ * `{ "file": PATH, "commit": MESSAGE }`, a `git diff --binary` patch that
+ * `git apply` applies, and, with `commit`, a commit of every change after
+ * it. A relative `file` is resolved against the scenario file's folder.
+ * Throws when a patch doesn't apply.
+ */
+function applyPatches(response) {
+  const from = process.env.MOCK_CLI_SCENARIO ? dirname(process.env.MOCK_CLI_SCENARIO) : ".";
+  for (const patch of response.patches ?? []) {
+    const file = resolve(from, patch.file);
+    try {
+      execFileSync("git", ["apply", "--binary", "--whitespace=nowarn", file], {
+        stdio: ["ignore", "ignore", "pipe"],
+        encoding: "utf8",
+      });
+    } catch (err) {
+      const detail = String(err?.stderr ?? err?.message ?? err).trim();
+      logCall("patch", { patchError: `${patch.file}: ${detail}` });
+      throw new Error(`mock CLI: the patch ${file} doesn't apply: ${detail}`, { cause: err });
+    }
+    if (patch.commit) commitAll(patch.commit);
+  }
+}
+
 /**
  * Writes `response.writeFiles` ({ relative path: content }) under the working
- * directory. With `response.commit`, commits every change in the working
- * directory with that message afterward, as an agent that commits does. A
- * clean working directory gets no commit.
+ * directory, then applies `response.patches` (see `applyPatches`). With
+ * `response.commit`, commits every change in the working directory with that
+ * message afterward, as an agent that commits does. A clean working
+ * directory gets no commit.
  *
  * With `confinement`, as for a confined call, it writes only the files that
  * `confinement.allows(absolutePath)` allows, skips the rest as the real CLI
- * denies them, and never commits.
+ * denies them, applies no patch, and never commits.
  */
 export function writeFiles(response, confinement) {
   for (const [file, content] of Object.entries(response.writeFiles ?? {})) {
@@ -114,28 +173,10 @@ export function writeFiles(response, confinement) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
-  // A confined call has no shell, so it can't commit.
-  const changed =
-    !confinement &&
-    response.commit &&
-    execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() !== "";
-  if (changed) {
-    execFileSync("git", ["add", "-A"], { stdio: "ignore" });
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Mock Agent",
-        "-c",
-        "user.email=mock-agent@example.com",
-        "commit",
-        "-q",
-        "-m",
-        response.commit,
-      ],
-      { stdio: "ignore" },
-    );
-  }
+  // A confined call has no shell, so it can't apply a patch or commit.
+  if (confinement) return;
+  applyPatches(response);
+  if (response.commit) commitAll(response.commit);
 }
 
 export function sleep(ms) {

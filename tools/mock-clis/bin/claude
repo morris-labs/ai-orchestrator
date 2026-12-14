@@ -280,7 +280,7 @@ if (response.error) {
   process.exit(response.exitCode ?? 1);
 }
 
-if (!readOnly && response.writeFiles) writeFiles(response, confinement);
+if (!readOnly && (response.writeFiles || response.patches)) writeFiles(response, confinement);
 const text = answerText(response);
 let structured;
 if (flags["--json-schema"] && typeof response.text !== "string")

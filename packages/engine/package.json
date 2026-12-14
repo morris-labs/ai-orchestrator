@@ -44,6 +44,7 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
+    "@aio/replay": "workspace:*",
     "@types/node": "^22.20.5",
     "@types/ws": "^8.18.1",
     "vitest": "^5.0.5"
