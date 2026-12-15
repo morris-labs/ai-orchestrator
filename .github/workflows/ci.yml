@@ -11,6 +11,10 @@ on:
   push:
   pull_request:
   workflow_call:
+    secrets:
+      # Reads the private fixtures repository of the replay job.
+      REPLAY_FIXTURES_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -74,8 +78,12 @@ jobs:
     # they live outside this repository. The job runs only when the
     # REPLAY_FIXTURES_REPO repository variable names the fixtures repository,
     # and the REPLAY_FIXTURES_TOKEN secret can read it; otherwise it is
-    # skipped. The suite itself skips when the checkout holds no fixture.
-    if: vars.REPLAY_FIXTURES_REPO != ''
+    # skipped. The suite itself skips when the checkout holds no fixture. A
+    # pull request from a fork can't read the secret, so it skips the job too.
+    if: >-
+      vars.REPLAY_FIXTURES_REPO != '' &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
