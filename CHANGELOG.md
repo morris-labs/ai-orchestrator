@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.32.0] - 2026-12-15
+
 ### Added
 
 - A build's Project manager can park criteria that an engine defect keeps

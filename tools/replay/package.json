@@ -1,6 +1,6 @@
 {
   "name": "@aio/replay",
-  "version": "3.31.14",
+  "version": "3.32.0",
   "description": "Turns a recorded build into a replay fixture that runs through the build engine with no model call.",
   "private": true,
   "type": "module",
