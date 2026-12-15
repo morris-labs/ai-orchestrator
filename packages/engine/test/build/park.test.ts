@@ -435,7 +435,7 @@ describe("a park's evidence", () => {
       ],
     });
     expect(world.file("cart-total", "release/pull-request.md")).toMatch(
-      /^## Unproven criteria\n[\s\S]*- \[ \] AC1: [^\n]*Parked at E1 by the owner for an engine defect\. No test that mentions it passes\./,
+      /^## Unproven criteria\n[\s\S]*- \[ \] AC1: [^\n]*Parked at E1 by the owner for an engine defect\. The engine has no record of a passing test that mentions it\./,
     );
   });
 });

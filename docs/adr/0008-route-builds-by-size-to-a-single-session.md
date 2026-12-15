@@ -29,11 +29,11 @@ Both arms ended with equal final review results, and the baseline met 13 of
 14 criteria. Under ADR 0006, the pipeline's extra seats haven't earned their
 cost at those sizes, so the cheaper flow is the default recommendation there.
 
-The threshold is provisional. A remeasurement with a fixed pass bar of at
-most 1.5 times the baseline's tokens in decides the default flow for each
-size. If the pipeline fails the large task too, the single-session flow
-becomes the default for every size, and the parts of the pipeline that
-helped move into it.
+A remeasurement confirmed the threshold. The pipeline met its pass bar on
+one large feature, on the third run, and missed it on two medium features
+and on a large app from an empty repository. The app was accepted on product quality. The pipeline therefore stays the recommendation
+for large and high-risk tasks only. For the numbers, see
+[issue #115](https://github.com/morris-labs/ai-orchestrator/issues/115).
 
 ## Considered options
 

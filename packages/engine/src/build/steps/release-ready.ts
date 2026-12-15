@@ -412,7 +412,7 @@ function unprovenLines(ctx: BuildContext, trace: TraceRecord, notes: boolean): s
     const evidence =
       passing.length > 0
         ? `A test that mentions it passes: ${passing.join(", ")}.`
-        : "No test that mentions it passes.";
+        : "The engine has no record of a passing test that mentions it.";
     const note =
       notes && c.parked.defectNote ? ` The engine defect note: \`${c.parked.defectNote}\`.` : "";
     const state = accepted.has(c.id)
