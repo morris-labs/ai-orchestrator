@@ -20,6 +20,20 @@ section's heading must have the form `## [X.Y.Z]`.
   `retry --owner`. The engine refuses a park of a step that writes the
   work, and the Project manager's park of a criterion without a passing
   test that mentions it.
+- The build replay harness: `tools/replay` exports a recorded build as a
+  replay fixture, with the base tree, the frozen plan, and each agent call's
+  answer and changes rebuilt from the branch history. The export strips host
+  paths, account folders, and session IDs, and refuses a fixture that holds
+  a secret. The engine's replay suite runs each fixture in the folder that
+  `AIO_REPLAY_FIXTURES` names through the real engine with no model call,
+  and checks the final status, each task's attempts, the escalation kinds,
+  and the locked tests. A call that the fixture doesn't hold fails the
+  replay and names its key. `replay cut` cuts a fixture at an escalation to
+  check a past engine defect. CI runs the suite when a fixtures repository
+  is set up.
+- The engine passes each agent call's key to the vendor CLI as
+  `AIO_CALL_KEY`, and the mock CLIs answer a response by its `key` and
+  apply recorded `patches`.
 
 ## [3.31.14] - 2026-12-14
 
