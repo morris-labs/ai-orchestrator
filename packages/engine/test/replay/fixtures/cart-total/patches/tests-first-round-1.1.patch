@@ -1,0 +1,10 @@
+diff --git a/test/cart.test.mjs b/test/cart.test.mjs
+index 2e2a09cd4106e0af75b056e5a971352495312ddb..9a3e99092d884d88d0bb88c85afac3a583fcb535 100644
+--- a/test/cart.test.mjs
++++ b/test/cart.test.mjs
+@@ -1,4 +1,4 @@
++// AC1: the cart reports the sum of its item prices.
+ import assert from "node:assert/strict";
+ import { total } from "../src/cart.mjs";
+ assert.equal(total([{ price: 2 }, { price: 3 }]), 5);
+-console.log("ok");

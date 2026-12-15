@@ -19,6 +19,10 @@ export interface EscalationDraft {
   details: string;
   /** The review run the escalation is about, when one is. */
   runId?: string;
+  /** For a proof step's escalation: the criteria it can't prove, which a park can name. */
+  criteria?: string[];
+  /** For the escalation that holds the push: the parked criteria that wait for the owner. */
+  parkedCriteria?: string[];
 }
 
 /**

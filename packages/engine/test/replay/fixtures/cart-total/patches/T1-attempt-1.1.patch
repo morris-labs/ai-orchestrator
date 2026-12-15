@@ -1,0 +1,9 @@
+diff --git a/src/cart.mjs b/src/cart.mjs
+index c3c611bb590e9e17a48f673b05f514e57a99ab2e..aee2863aefed3e0685de7fb9b838e0917a3c8848 100644
+--- a/src/cart.mjs
++++ b/src/cart.mjs
+@@ -1,3 +1,3 @@
+ export function total(items) {
+-  return 0;
++  return items.reduce((sum, item) => sum + item.price, 0);
+ }

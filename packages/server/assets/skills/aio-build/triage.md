@@ -25,6 +25,7 @@ Resolve anything the frozen plan already covers, with
 | A `contract_dispute` you rule on | `clarify --note "THE RULING"`: the Contracts step's Developer applies it to the contract. `retry` keeps the contract. A change that the architecture doesn't already imply needs a planning meeting first |
 | A task needs a file that the plan left out of its owned files, such as an `unowned_files` escalation, or a gate that put back its changes to a file no unfinished task owns | `retry --own FILE,FILE` or `clarify --note "WHY" --own FILE` |
 | A `contracts` escalation that names existing files the Contracts step can't change, such as a route catalog test that needs a case for a new route | `retry --own FILE,FILE`; the step may change them, test paths included, from its next attempt on |
+| A `tests_first` or `release_ready` escalation whose `criteria` field names criteria, where the work is done but an engine defect keeps the engine from proving it, such as a UI check that refuses a passing test | `park --criteria IDS --engine-defect --note "WHAT IS WRONG"`: see "Park proof that the engine can't trace" |
 | A `release_ready` final gate escalation whose summary says that the base branch already had a failure | CI fails on it too, so the build isn't release ready: `retry`, with `--own FILE` for a file the fix calls can't change. When the build can't fix it, such as a test that fails only in the box, hand it to the owner, who accepts it with `retry --owner --changes scope` |
 | A `brief_tests` escalation whose suite, adapter, or fix calls ran out of rounds | Read the round or run file that `details` names. `retry` gives the seat as many rounds again; `clarify --note "THE ANSWER"` adds your note for the Brief tester. A brief test that fails because the code misses the owner's words needs a code fix, not a changed test |
 | A `tests_first`, `brief_tests`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
@@ -63,11 +64,46 @@ fix is installed, or when the `Engine:` line of `aio-build status SLUG`
 differs from the note's `- Engine:` line (see "Tell which engine runs" in
 the `SKILL.md` file); the resolution then runs, and the build continues.
 
+### Park proof that the engine can't trace
+
+When a proof step's escalation names criteria in its `criteria` field, and
+the work is done but an engine defect keeps the engine from tracing or
+locking the proof, park the criteria instead of pausing the build:
+
+```bash
+aio-build resolve SLUG EN park --criteria AC3,AC4 --engine-defect --note "WHAT IS WRONG, WHERE, AND THE EVIDENCE"
+
+```
+
+The engine writes the engine defect note and the build goes on. Tell the
+owner the note's full path, as for any engine defect. The release ready
+digest and the pull request list the parked criteria first, under
+"Unproven criteria".
+
+The engine refuses a park unless a test that mentions each criterion
+passed in its last run at release ready; in tests first, the last round
+needs a test that names it. Don't park work that fails: when the code
+doesn't do what a criterion says, retry. A defect in a step that writes
+the work, such as a task's attempts, still pauses the build: use `retry
+--engine-defect`. When the refusal names a criterion that only the owner
+can judge, hand the escalation to the owner, who can park it with
+`--owner`.
+
+Before the push, the build raises a `release_ready` escalation for the
+owner whose `parkedCriteria` field names the parked criteria. Ask the owner
+whether to accept each one, then relay the answer:
+
+- Accept: `aio-build resolve SLUG EN retry --owner --changes scope --criteria IDS --note "THE OWNER'S ANSWER"`.
+- After the engine fix is installed: `aio-build resolve SLUG EN retry
+  --owner`. The engine runs the UI check and the trace again, and earlier
+  parks no longer count.
+
 ### Level `owner`: the owner decides
 
 `missing_secret`, `missing_service`, a test fix that changes what a
 criterion means, a brief test that the Developer disputes (`brief_tests`
-at the owner level), the push answer of `release_ready`, and every
+at the owner level), the push answer of `release_ready`, the push that
+waits for parked criteria (`release_ready` with `parkedCriteria`), and every
 escalation you handed up. Tell the owner the summary and the choice in plain words,
 then relay the owner's answer word for word:
 

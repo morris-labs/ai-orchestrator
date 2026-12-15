@@ -43,6 +43,12 @@ export interface CliAdapterOptions {
   now?: () => Date;
 }
 
+/**
+ * The variable that holds a call's key in the vendor CLI's environment, such
+ * as `T3-attempt-1`. The mock CLIs in `tools/mock-clis` answer by it.
+ */
+export const CALL_KEY_ENV = "AIO_CALL_KEY";
+
 /** Environment every vendor call gets unless `CliAdapterOptions.env` overrides it. */
 export const VENDOR_ENV: Record<string, string> = { PYTHONDONTWRITEBYTECODE: "1" };
 
@@ -82,7 +88,8 @@ export abstract class CliAdapter implements CliVendorAdapter {
 
   /** The environment of one call, whose folder `dispatch` chose once. */
   protected envFor(req: CliRequest<unknown>): Record<string, string | undefined> {
-    return "accountFolder" in req ? this.envWith(req.accountFolder) : this.env;
+    const env = "accountFolder" in req ? this.envWith(req.accountFolder) : this.env;
+    return req.callKey === undefined ? env : { ...env, [CALL_KEY_ENV]: req.callKey };
   }
 
   private envWith(dir: string | undefined): Record<string, string | undefined> {

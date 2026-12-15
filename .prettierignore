@@ -12,3 +12,4 @@ packaging/build/
 .aio/
 .claude/
 packaging/deb/build/
+packages/engine/test/replay/fixtures/

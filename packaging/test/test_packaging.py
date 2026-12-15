@@ -399,7 +399,7 @@ class WorkflowTest(unittest.TestCase):
         # pull requests, on pushes to main, and in the release workflow's call,
         # so a broken image blocks a release, with the GitHub Actions cache.
         doc = load_yaml(WORKFLOWS / "ci.yml")
-        self.assertEqual(set(doc["jobs"]), {"workspace", "packaging", "image"})
+        self.assertEqual(set(doc["jobs"]), {"workspace", "replay", "packaging", "image"})
         job = doc["jobs"]["image"]
         self.assertTrue(job["runs-on"].startswith("ubuntu"), job["runs-on"])
         condition = job["if"]
@@ -416,6 +416,21 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--cache-to type=gha", runs)
         uses = [s.get("uses", "") for s in job["steps"]]
         self.assertTrue(any(u.startswith("docker/setup-buildx-action@") for u in uses), uses)
+
+    def test_the_release_passes_the_replay_token_to_ci(self):
+        # A called workflow gets no secret that its caller doesn't pass, so a
+        # release would fail at the checkout of the replay fixtures.
+        ci = load_yaml(WORKFLOWS / "ci.yml")
+        # YAML 1.1 reads the `on` key as true.
+        call = ci.get("on", ci.get(True))["workflow_call"]
+        self.assertFalse(call["secrets"]["REPLAY_FIXTURES_TOKEN"]["required"])
+        self.assertIn("vars.REPLAY_FIXTURES_REPO != ''", ci["jobs"]["replay"]["if"])
+        self.assertIn("head.repo.full_name == github.repository", ci["jobs"]["replay"]["if"])
+        release = load_yaml(WORKFLOWS / "release.yml")
+        self.assertEqual(
+            release["jobs"]["ci"]["secrets"],
+            {"REPLAY_FIXTURES_TOKEN": "${{ secrets.REPLAY_FIXTURES_TOKEN }}"},
+        )
 
     def test_ci_runs_the_keeper_tests(self):
         doc = load_yaml(WORKFLOWS / "ci.yml")

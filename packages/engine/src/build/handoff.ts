@@ -9,6 +9,7 @@
 import { PM_SEAT, type BuildMilestone } from "@aio/contracts";
 import type { BuildContext } from "./context.js";
 import { oneLine } from "./inbox.js";
+import { parkedCriteria } from "./parked.js";
 import { planningStart, projectManagerUsage, type TranscriptUsage } from "./pm-usage.js";
 import { digestFile, usageSince, usageTable } from "./digests.js";
 
@@ -55,6 +56,17 @@ function planState(ctx: BuildContext, milestones: readonly BuildMilestone[]): st
       const commit = progress.commit ? `, commit \`${progress.commit.slice(0, 12)}\`` : "";
       return `- ${task.id} ${task.title} (${milestoneOf.get(task.id) ?? "no milestone"}): ${progress.status} in ${plural(progress.attempts, "attempt")}${commit}.`;
     }),
+    ...parkedLines(ctx),
+  ];
+}
+
+/** The parked criteria, which the push waits on until the owner accepts them. */
+function parkedLines(ctx: BuildContext): string[] {
+  const parks = [...parkedCriteria(ctx.state.escalations).values()];
+  if (parks.length === 0) return [];
+  return [
+    "",
+    `Parked criteria, for an engine defect: ${parks.map((p) => `${p.criterion} (at ${p.escalation})`).join(", ")}. The release ready step lists them as unproven, and the push waits until the owner accepts each one.`,
   ];
 }
 

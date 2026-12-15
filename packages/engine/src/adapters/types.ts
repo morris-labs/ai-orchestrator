@@ -109,6 +109,8 @@ export interface CliRequest<T = unknown> {
    * agent's token without putting it on the command line.
    */
   team?: TeamAttachment;
+  /** The caller's key for the call. The child gets it as `AIO_CALL_KEY` (`CALL_KEY_ENV`). */
+  callKey?: string;
 }
 
 /** The variable that carries an agent's team chat token to a CLI that reads it from its environment. */

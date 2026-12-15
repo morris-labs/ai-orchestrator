@@ -17,6 +17,8 @@ export default tseslint.config(
       ".claude/**",
       ".pnpm-store/**",
       "scripts/**",
+      // Replay fixtures hold a recorded project's files as they were.
+      "packages/engine/test/replay/fixtures/**",
       // Runtime trees that scripts/stage-runtime.mjs assembles.
       "packaging/build/**",
       "packaging/deb/build/**",

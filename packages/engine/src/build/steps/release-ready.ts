@@ -17,7 +17,12 @@
 //    first doesn't cover the UI check criteria, so first the UI check (see
 //    `ui-check.ts`) locks a passing test for each one that no locked test
 //    names. Each `command` criterion traces to its proof in the fresh-clone
-//    check.
+//    check. A criterion that no locked test or proof shows also gets the
+//    tests that the engine's records list for it and that mention its ID,
+//    run once (see `park.ts`). A criterion that a `park` resolution named
+//    is parked when one of those tests passes, or when the owner parked it,
+//    and the trace passes without it. The UI check skips parked criteria.
+//    Each run of the trace, pass or fail, saves `release/trace-run.json`.
 // 2. The Scribe (`release/scribe.json`): the decision records, the glossary
 //    entries, and the changelog entry, committed on the build branch, and the
 //    pull request's title and description.
@@ -39,7 +44,11 @@
 //    still fail, the known failing tests that the build fixed, and the flaky
 //    tests, which the engine adds.
 // 5. The push answer in the build plan. Without one, the build stops at an
-//    escalation for the owner. With `false`, the branch stays local.
+//    escalation for the owner. With `false`, the branch stays local. With
+//    `true`, the push waits while a parked criterion has no acceptance from
+//    the owner: the step escalates to the owner, who accepts each one with
+//    a resolution that changes the scope, or retries after an engine fix,
+//    which reruns the trace.
 // 6. The push and CI loop: the build's review run pushes the build branch,
 //    opens the pull request, and fixes failing checks with the Developer
 //    seat. It never pushes the default branch and never merges. A retry
@@ -48,13 +57,14 @@
 //    before it pushes.
 //
 // The build then ends release ready, with a digest for the Project manager
-// in `digests/release-ready.md`. The digest lists the criteria and the usage
-// by seat and step.
+// in `digests/release-ready.md`. The digest lists the parked criteria first,
+// under "Unproven criteria", as the pull request description does, then the
+// criteria and the usage by seat and step.
 //
 // The single-session flow writes no locked tests and has no Scribe, so it
 // skips the criteria trace and the Scribe: the pull request lists the
 // criteria as the plan states them, under the plan's title.
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
   BuildCriterion,
@@ -80,6 +90,8 @@ import {
   type TestBaseline,
 } from "../baseline.js";
 import { namedPaths } from "../paths.js";
+import { TRACE_RUN_FILE, evidenceTests, testKey, type TracedTest } from "../park.js";
+import { acceptedCriteria, isParkAcceptance, parkedCriteria, type Park } from "../parked.js";
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import {
@@ -96,7 +108,6 @@ import {
   runTaskGate,
   type TaskGateResult,
 } from "../gate.js";
-import type { ListedTest } from "../red-check.js";
 import { runListedTest } from "../test-command.js";
 import { writablePaths, type RoleTask } from "../roles/index.js";
 import { stepGrants } from "../step-files.js";
@@ -127,16 +138,28 @@ export const RELEASE_FILES = {
 export interface TracedCriterion {
   id: string;
   verification: BuildCriterion["verification"];
-  /** The locked tests that name the criterion, each with whether it passed. */
-  tests: Array<ListedTest & { passed: boolean }>;
+  /**
+   * The locked tests that name the criterion, each with whether it passed.
+   * For a criterion that they don't show, also the other tests that the
+   * engine's records list for it and that mention its ID, with `locked`
+   * set to `false`.
+   */
+  tests: TracedTest[];
   /** A `command` criterion's proof, as the fresh-clone check ran it. */
   proof?: { command: string; passed: boolean; reason?: string };
-  /** True when at least one of its tests, or its proof, passed. */
+  /** True when at least one of its locked tests, or its proof, passed. */
   passed: boolean;
+  /**
+   * The park that stands in for the proof: the escalation whose resolution
+   * parked the criterion, and who parked it. Absent for a traced criterion,
+   * and in a trace that an engine from before parking saved.
+   */
+  parked?: { escalation: string; by: Park["by"]; defectNote?: string };
 }
 
 /** The criteria trace, as `release/trace.json` saves it. */
 export interface TraceRecord {
+  /** True when each criterion passed or is parked. */
   passed: boolean;
   criteria: TracedCriterion[];
 }
@@ -229,30 +252,51 @@ function checkedCriteria(ctx: BuildContext): BuildCriterion[] {
 }
 
 /**
- * Traces each test and UI check criterion to the locked tests that name it,
- * and runs each of those tests' commands once in the worktree with
- * `runListedTest()`: a run of no tests doesn't count as a pass.
+ * Runs a per-test command once in the worktree with `runListedTest()`, so
+ * a run of no tests doesn't count as a pass. `results` keeps each
+ * command's result for the next test that shares it.
  */
-async function traceCriteria(ctx: BuildContext): Promise<TraceRecord> {
-  const lock = await readTestLock(ctx.store);
-  const locked = lock?.tests ?? [];
+async function runOnce(
+  ctx: BuildContext,
+  results: Map<string, boolean>,
+  command: string,
+): Promise<boolean> {
+  let passed = results.get(command);
+  if (passed === undefined) {
+    const run = await runListedTest(command, ctx.plan.commands, {
+      repoPath: ctx.worktree.path,
+      shell: ctx.services.shell,
+      signal: ctx.signal,
+    });
+    passed = run.passed;
+    results.set(command, passed);
+  }
+  return passed;
+}
+
+/** Runs `work`, then deletes the files that it left untracked in the worktree. */
+async function tidy<T>(ctx: BuildContext, work: () => Promise<T>): Promise<T> {
   const before = new Set(await ctx.worktree.untracked());
-  const results = new Map<string, boolean>();
+  const result = await work();
+  const leftovers = (await ctx.worktree.untracked()).filter((path) => !before.has(path));
+  await ctx.worktree.remove(leftovers);
+  return result;
+}
+
+/**
+ * Traces each test and UI check criterion to the locked tests that name it,
+ * and runs each of those tests' commands once in the worktree.
+ */
+async function traceCriteria(
+  ctx: BuildContext,
+  results: Map<string, boolean>,
+): Promise<TracedCriterion[]> {
+  const locked = (await readTestLock(ctx.store))?.tests ?? [];
   const criteria: TracedCriterion[] = [];
   for (const criterion of checkedCriteria(ctx)) {
-    const tests: TracedCriterion["tests"] = [];
+    const tests: TracedTest[] = [];
     for (const test of locked.filter((t) => t.criterion === criterion.id)) {
-      let passed = results.get(test.command);
-      if (passed === undefined) {
-        const run = await runListedTest(test.command, ctx.plan.commands, {
-          repoPath: ctx.worktree.path,
-          shell: ctx.services.shell,
-          signal: ctx.signal,
-        });
-        passed = run.passed;
-        results.set(test.command, passed);
-      }
-      tests.push({ ...test, passed });
+      tests.push({ ...test, passed: await runOnce(ctx, results, test.command) });
     }
     criteria.push({
       id: criterion.id,
@@ -261,9 +305,48 @@ async function traceCriteria(ctx: BuildContext): Promise<TraceRecord> {
       passed: tests.some((t) => t.passed),
     });
   }
-  const leftovers = (await ctx.worktree.untracked()).filter((path) => !before.has(path));
-  await ctx.worktree.remove(leftovers);
-  return { passed: criteria.every((c) => c.passed), criteria };
+  return criteria;
+}
+
+/**
+ * Adds to each criterion that no locked test or proof shows the other
+ * tests that the engine's records list for it and that mention its ID,
+ * each run once. They prove nothing on their own: they are the evidence
+ * that a park needs.
+ */
+async function addEvidence(
+  ctx: BuildContext,
+  criteria: readonly TracedCriterion[],
+  results: Map<string, boolean>,
+): Promise<void> {
+  for (const c of criteria.filter((c) => !c.passed)) {
+    for (const test of await evidenceTests(ctx, c.id, new Set(c.tests.map(testKey)))) {
+      c.tests.push({ ...test, passed: await runOnce(ctx, results, test.command), locked: false });
+    }
+  }
+}
+
+/**
+ * Marks each criterion that no locked test or proof shows and that a park
+ * names as parked, when a test that mentions it passes or the owner parked it.
+ */
+function applyParks(criteria: readonly TracedCriterion[], parks: ReadonlyMap<string, Park>): void {
+  for (const c of criteria) {
+    const park = parks.get(c.id);
+    if (c.passed || !park) continue;
+    if (park.by !== "owner" && !c.tests.some((t) => t.passed)) continue;
+    c.parked = {
+      escalation: park.escalation,
+      by: park.by,
+      ...(park.defectNote ? { defectNote: park.defectNote } : {}),
+    };
+  }
+}
+
+/** The parked criteria of the trace that the owner hasn't accepted. */
+function unacceptedParks(ctx: BuildContext, trace: TraceRecord): string[] {
+  const accepted = acceptedCriteria(ctx.state.escalations);
+  return trace.criteria.filter((c) => c.parked && !accepted.has(c.id)).map((c) => c.id);
 }
 
 /**
@@ -289,15 +372,70 @@ function traceProofs(ctx: BuildContext, fresh: FreshCloneRecord | null): TracedC
     });
 }
 
-function traceLine(c: TracedCriterion): string {
+function traceLine(c: TracedCriterion, parks: ReadonlyMap<string, Park>): string {
+  const park = parks.get(c.id);
+  const parked =
+    park && !c.parked && !c.passed
+      ? ` It was parked at ${park.escalation}, but no test that mentions it passes, so the park doesn't stand.`
+      : "";
+  const tests = c.tests.map(
+    (t) =>
+      `"${t.name}" in ${t.file} ${t.passed ? "passes" : "fails"}${t.locked === false ? " (not locked)" : ""}`,
+  );
   if (c.proof) {
-    return `- ${c.id} (${c.verification}): \`${c.proof.command}\` ${c.proof.passed ? "passes" : "fails"} in a fresh clone${c.proof.reason ? `. ${c.proof.reason}` : ""}.`;
+    const proof = `\`${c.proof.command}\` ${c.proof.passed ? "passes" : "fails"} in a fresh clone${c.proof.reason ? `. ${c.proof.reason}` : ""}`;
+    return `- ${c.id} (${c.verification}): ${[proof, ...tests].join("; ")}.${parked}`;
   }
-  if (c.tests.length === 0) {
-    return `- ${c.id} (${c.verification}): no locked test names this criterion, so nothing shows that it holds.`;
+  if (!c.tests.some((t) => t.locked !== false)) {
+    const others = tests.length > 0 ? ` Other tests that mention it: ${tests.join("; ")}.` : "";
+    return `- ${c.id} (${c.verification}): no locked test names this criterion, so nothing shows that it holds.${others}${parked}`;
   }
-  const tests = c.tests.map((t) => `"${t.name}" in ${t.file} ${t.passed ? "passes" : "fails"}`);
-  return `- ${c.id} (${c.verification}): ${tests.join("; ")}.`;
+  return `- ${c.id} (${c.verification}): ${tests.join("; ")}.${parked}`;
+}
+
+/** Who parked a criterion, in words. */
+function parkedBy(by: Park["by"]): string {
+  return by === "owner" ? "the owner" : "the Project manager";
+}
+
+/**
+ * The parked criteria as checklist lines: each with its text, the
+ * escalation that parked it, the tests that mention it and pass, and
+ * whether the owner accepted it. `notes` adds the engine defect note.
+ */
+function unprovenLines(ctx: BuildContext, trace: TraceRecord, notes: boolean): string[] {
+  const accepted = acceptedCriteria(ctx.state.escalations);
+  const texts = new Map(ctx.plan.criteria.map((c) => [c.id, c.text]));
+  return trace.criteria.flatMap((c) => {
+    if (!c.parked) return [];
+    const passing = c.tests.filter((t) => t.passed).map((t) => `\`${t.file}\` "${t.name}"`);
+    const evidence =
+      passing.length > 0
+        ? `A test that mentions it passes: ${passing.join(", ")}.`
+        : "The engine has no record of a passing test that mentions it.";
+    const note =
+      notes && c.parked.defectNote ? ` The engine defect note: \`${c.parked.defectNote}\`.` : "";
+    const state = accepted.has(c.id)
+      ? "The owner accepted it."
+      : "It waits for the owner's acceptance.";
+    return [
+      `- [ ] ${c.id}: ${texts.get(c.id) ?? ""} Parked at ${c.parked.escalation} by ${parkedBy(c.parked.by)} for an engine defect.${note} ${evidence} ${state}`,
+    ];
+  });
+}
+
+/** The "Unproven criteria" section, or nothing when no criterion is parked. */
+function unprovenSection(ctx: BuildContext, trace: TraceRecord, notes: boolean): string[] {
+  const lines = unprovenLines(ctx, trace, notes);
+  if (lines.length === 0) return [];
+  return [
+    "## Unproven criteria",
+    "",
+    "An engine defect kept the build from tracing these criteria to a locked test that passes, so the build parked them. Nothing the engine ran proves them. Check each one before you merge.",
+    "",
+    ...lines,
+    "",
+  ];
 }
 
 function scribeTask(ctx: BuildContext, ownedFiles: string[], context: string): RoleTask {
@@ -517,12 +655,13 @@ export function pullRequestBody(
   const unchecked = followUps.filter((f) => f.intentQuestion === undefined);
   const fixed = knownFailingLines(baseline, gate, true);
   const texts = new Map(ctx.plan.criteria.map((c) => [c.id, c.text]));
-  const traced = trace.criteria.map((c) => {
+  const traced = trace.criteria.flatMap((c) => {
+    if (c.parked) return [];
     if (c.proof) {
       return `${c.id}: ${texts.get(c.id) ?? ""} Verified by \`${c.proof.command}\` in a fresh clone of the branch.`;
     }
     const passing = c.tests.filter((t) => t.passed).map((t) => `\`${t.file}\` "${t.name}"`);
-    return `${c.id}: ${texts.get(c.id) ?? ""} Verified by ${passing.join(", ")}.`;
+    return [`${c.id}: ${texts.get(c.id) ?? ""} Verified by ${passing.join(", ")}.`];
   });
   const criteria = singleSession(ctx)
     ? [
@@ -532,6 +671,7 @@ export function pullRequestBody(
       ]
     : bullets(traced, "No criterion has an automated check.");
   return [
+    ...unprovenSection(ctx, trace, false),
     scribe.body,
     "",
     "## Acceptance criteria",
@@ -631,7 +771,9 @@ function inheritedAccepted(ctx: BuildContext): boolean {
       e.kind === "release_ready" &&
       e.status === "resolved" &&
       e.resolution?.by === "owner" &&
-      e.resolution.changes.includes("scope"),
+      e.resolution.changes.includes("scope") &&
+      // The owner's acceptance of parked criteria accepts no failure.
+      !isParkAcceptance(e),
   );
 }
 
@@ -977,6 +1119,30 @@ async function pushAndWatch(
   return record;
 }
 
+/**
+ * Raises the escalation that holds the push while parked criteria wait for
+ * the owner's acceptance. Only the owner accepts a parked criterion, as only
+ * the owner accepts a failure that the base already had.
+ */
+async function holdPush(ctx: BuildContext, waiting: readonly string[]): Promise<void> {
+  const slug = ctx.state.slug;
+  await ctx.escalate({
+    kind: "release_ready",
+    level: "owner",
+    taskId: null,
+    parkedCriteria: [...waiting],
+    summary: `The push waits for the owner: ${waiting.join(", ")} ${waiting.length === 1 ? "is" : "are"} parked, and nothing the engine ran proves ${waiting.length === 1 ? "it" : "them"}.`,
+    details: [
+      `An engine defect kept the build from tracing ${waiting.join(", ")} to a locked test that passes, so the build parked ${waiting.length === 1 ? "it" : "them"}. The pull request description in ${RELEASE_FILES.pullRequest} lists each parked criterion under "Unproven criteria", with the tests that mention it.`,
+      "",
+      "Ask the owner, then record the owner's answer:",
+      "",
+      `- To accept parked criteria and push: aio-build resolve ${slug} ESCALATION retry --owner --changes scope --criteria IDS --note "THE OWNER'S ANSWER". Without --criteria, the owner accepts every criterion that this escalation names. A criterion left out holds the push again.`,
+      `- After a separate session fixed the engine and the fix is installed: aio-build resolve ${slug} ESCALATION retry --owner. The engine runs the UI check and the criteria trace again, and earlier parks no longer count.`,
+    ].join("\n"),
+  });
+}
+
 /** The digest for the Project manager. */
 function digest(
   ctx: BuildContext,
@@ -995,6 +1161,7 @@ function digest(
   return [
     `# Build ${ctx.state.slug} is release ready`,
     "",
+    ...unprovenSection(ctx, trace, true),
     ...(singleSession(ctx)
       ? [
           "The build ran the single-session flow: one Developer session, one review run whose confirmed findings went back to that session, and no tests first, Contracts step, or Scribe.",
@@ -1008,7 +1175,20 @@ function digest(
     ...(singleSession(ctx)
       ? []
       : [
-          `- Criteria traced to passing tests: ${trace.criteria.map((c) => c.id).join(", ") || "none"}.`,
+          `- Criteria traced to passing tests: ${
+            trace.criteria
+              .filter((c) => !c.parked)
+              .map((c) => c.id)
+              .join(", ") || "none"
+          }.`,
+          ...(trace.criteria.some((c) => c.parked)
+            ? [
+                `- Parked criteria, which nothing proves: ${trace.criteria
+                  .filter((c) => c.parked)
+                  .map((c) => c.id)
+                  .join(", ")}.`,
+              ]
+            : []),
         ]),
     `- Owner checks for the owner: ${owner.map((c) => c.id).join(", ") || "none"}.`,
     freshCloneLine(fresh),
@@ -1040,6 +1220,14 @@ function digest(
   ].join("\n");
 }
 
+/** A sentence that names the parked criteria, or nothing when none is parked. */
+function parkedNote(trace: TraceRecord): string {
+  const parked = trace.criteria.filter((c) => c.parked).map((c) => c.id);
+  return parked.length > 0
+    ? ` Parked criteria, which nothing proves: ${parked.join(", ")}; the digest lists them first.`
+    : "";
+}
+
 /** The release ready step. */
 export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
   let trace = await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace));
@@ -1061,23 +1249,36 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
     await ctx.store.writeJson(ctx.store.path(RELEASE_FILES.trace), trace);
   }
   if (!trace) {
-    const unchecked = await uncheckedUiCriteria(ctx);
+    const parks = parkedCriteria(ctx.state.escalations);
+    // A parked criterion's proof is what the engine can't lock, so the UI
+    // check doesn't try it again.
+    const unchecked = (await uncheckedUiCriteria(ctx)).filter((c) => !parks.has(c.id));
     if (unchecked.length > 0 && (await runUiCheck(ctx, unchecked)) === "wait") return "wait";
-    trace = await traceCriteria(ctx);
+    const results = new Map<string, boolean>();
+    const criteria = await tidy(ctx, async () => {
+      const traced = [...(await traceCriteria(ctx, results)), ...traceProofs(ctx, fresh)];
+      await addEvidence(ctx, traced, results);
+      return traced;
+    });
     if (ctx.signal.aborted) throw new RunCancelled();
-    const proofs = traceProofs(ctx, fresh);
-    trace = {
-      passed: trace.passed && proofs.every((c) => c.passed),
-      criteria: [...trace.criteria, ...proofs],
-    };
+    applyParks(criteria, parks);
+    trace = { passed: criteria.every((c) => c.passed || c.parked !== undefined), criteria };
+    await ctx.store.writeJson(ctx.store.path(TRACE_RUN_FILE), trace);
     if (!trace.passed) {
-      const failing = trace.criteria.filter((c) => !c.passed);
+      const failing = criteria.filter((c) => !c.passed && !c.parked);
+      const ids = failing.map((c) => c.id);
       await ctx.escalate({
         kind: "release_ready",
         level: "project_manager",
         taskId: null,
-        summary: `No passing test shows that ${failing.map((c) => c.id).join(", ")} ${failing.length === 1 ? "holds" : "hold"}.`,
-        details: ["Criteria trace:", ...trace.criteria.map(traceLine)].join("\n"),
+        criteria: ids,
+        summary: `No passing test shows that ${ids.join(", ")} ${failing.length === 1 ? "holds" : "hold"}.`,
+        details: [
+          "Criteria trace:",
+          ...criteria.map((c) => traceLine(c, parks)),
+          "",
+          `When the work is done and an engine defect keeps the engine from tracing a criterion to a locked test, park the criterion: resolve this escalation with park --criteria IDS --engine-defect --note "DEFECT". The build then goes on, and the push waits for the owner's acceptance. The engine refuses the park unless a test that mentions each criterion passes, as the trace's lines marked "not locked" can show. When the code doesn't do what a criterion says, the work isn't done: retry instead.`,
+        ].join("\n"),
       });
       return "wait";
     }
@@ -1131,6 +1332,11 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
     return "wait";
   }
   if (ctx.plan.push) {
+    const waiting = unacceptedParks(ctx, trace);
+    if (waiting.length > 0) {
+      await holdPush(ctx, waiting);
+      return "wait";
+    }
     push = await pushAndWatch(ctx, scribe.title, body);
     if (!push) return "wait";
   }
@@ -1156,9 +1362,11 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
   await ctx.toProjectManager({
     kind: "digest",
     ref: "release-ready",
-    summary: push
-      ? `Build ${ctx.state.slug} is release ready: its pull request's checks pass.`
-      : `Build ${ctx.state.slug} is release ready: its branch stays local.`,
+    summary: `${
+      push
+        ? `Build ${ctx.state.slug} is release ready: its pull request's checks pass.`
+        : `Build ${ctx.state.slug} is release ready: its branch stays local.`
+    }${parkedNote(trace)}`,
     file: RELEASE_FILES.digest,
     needsAnswer: false,
   });
@@ -1175,6 +1383,7 @@ export async function reopenReleaseReady(
   escalation: Escalation,
   request: EscalationResolve,
 ): Promise<void> {
+  if (escalation.parkedCriteria) await reopenParkedHold(ctx, request);
   // A final gate or a fresh-clone check that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
   await nextFreshCloneFixRound(ctx);
@@ -1190,6 +1399,21 @@ export async function reopenReleaseReady(
       ? "rerun"
       : "keep",
   );
+}
+
+/**
+ * Prepares the step after the owner's answer to the escalation that holds
+ * the push. The pull request description lists the parks and the owner's
+ * acceptances, so the step writes it again. A retry without a scope change
+ * comes after an engine fix: the step runs the UI check and the criteria
+ * trace again.
+ */
+async function reopenParkedHold(ctx: BuildContext, request: EscalationResolve): Promise<void> {
+  await rm(ctx.store.path(RELEASE_FILES.pullRequest), { force: true });
+  if (request.action === "retry" && !request.changes.includes("scope")) {
+    await rm(ctx.store.path(RELEASE_FILES.trace), { force: true });
+    await rm(ctx.store.path(TRACE_RUN_FILE), { force: true });
+  }
 }
 
 /**

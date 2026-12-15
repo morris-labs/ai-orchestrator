@@ -27,9 +27,11 @@ import {
   type BuildPipeline,
   type EngineBuildManager,
 } from "../../src/build/index.js";
-import { GrantingBroker, MemoryEventSink } from "../../src/core.js";
+import type { ReviewRuns } from "../../src/build/context.js";
+import { GrantingBroker, MemoryEventSink, type CommandRunner } from "../../src/core.js";
 import type { GitHubClient } from "../../src/postpush/github.js";
 import { silentLogger } from "../../src/main/logger.js";
+import { ExecaRunner } from "../../src/range/exec.js";
 import { TeamBus } from "../../src/team/index.js";
 import { createRunManager, type EngineRunManager } from "../../src/state/manager.js";
 import { MOCK_BIN } from "../adapters/helpers.js";
@@ -37,12 +39,18 @@ import { closeBeforeRemoval, tempDir } from "../tmp.js";
 
 /** One scripted answer of a mock CLI; see `tools/mock-clis/README.md`. */
 export interface MockResponse {
+  /** Answers only the call with this call key (`AIO_CALL_KEY`). */
+  key?: string;
   match?: string;
   times?: number;
   output?: unknown;
   writeFiles?: Record<string, string>;
+  /** Patches applied after `writeFiles`, in order, each committed when it names a message. */
+  patches?: { file: string; commit: string | null }[];
   /** Commits every change after `writeFiles`, with this message. */
   commit?: string;
+  /** Raw answer text instead of `output`. */
+  text?: string;
   error?: string;
   /** Replaces the error's default text. */
   errorMessage?: string;
@@ -58,6 +66,14 @@ export interface MockResponse {
 /** One call that reached a mock CLI, as its log line records it. */
 export interface MockCall {
   cli: string;
+  /** The engine's key for the call, from `AIO_CALL_KEY`. */
+  callKey?: string;
+  /** The mock CLI's process ID. */
+  pid?: number;
+  /** The index of the scenario response that answered, or `-1` for none. */
+  responseIndex?: number;
+  /** For a `patch` line: why a response's patch didn't apply. */
+  patchError?: string;
   /** The directory the CLI ran in. */
   cwd: string;
   prompt: string;
@@ -213,6 +229,22 @@ export interface BuildWorldOptions {
   handlers?: BuildPipeline["handlers"];
   /** The container's start identity, asked on every drive. Default: the engine's own reading. */
   containerStart?: () => Promise<string | null>;
+  /**
+   * Makes the Git repository the builds run in, and returns its path.
+   * Default: a small Node.js project with a cart module stub (`CART_STUB`).
+   */
+  project?: () => string;
+  /**
+   * Wraps the command runner of the engines, which runs `git` and, through a
+   * shell, the plan's commands. Default: the engine's own runner.
+   */
+  runner?: (inner: CommandRunner) => CommandRunner;
+  /** The review runs the builds start, in place of the engine's run manager. */
+  reviews?: ReviewRuns;
+  /** More environment for the mock CLIs. */
+  env?: Record<string, string>;
+  /** The account skills folders that hold specialties. Default: none. */
+  skillDirs?: () => string[];
 }
 
 /**
@@ -256,12 +288,18 @@ export interface BuildWorld {
   script(responses: Partial<Record<Vendor, MockResponse[]>>): void;
   /** The calls that reached a mock CLI, oldest first. */
   calls(): MockCall[];
+  /** The mock CLIs' log file, one JSON line per call. */
+  readonly log: string;
+  /** The mock CLIs' scenario file, which `script()` writes. */
+  readonly scenario: string;
   /**
    * Closes the manager, as an engine shutdown does, and starts a new one over
    * the same files. `between` runs while no manager runs, such as to leave
    * the files as a crash would.
    */
   restart(between?: () => void | Promise<void>): Promise<void>;
+  /** Closes the manager and the run manager, as an engine shutdown does, and starts none. */
+  close(): Promise<void>;
   /** Waits until the build's state satisfies `done`. */
   waitFor(slug: string, done: (state: BuildState) => boolean, ms?: number): Promise<BuildState>;
   /**
@@ -270,6 +308,8 @@ export interface BuildWorld {
    * stops running.
    */
   settle(slug: string): Promise<BuildState>;
+  /** The build's state when `settle()` would return it now, and `null` while it still runs. */
+  settled(slug: string): Promise<BuildState | null>;
   /** The build's directory. */
   dir(slug: string): string;
   /** A file in the build's directory, as text. */
@@ -281,12 +321,17 @@ export interface BuildWorld {
 
 /** Starts a build world. Close it with `restart()` or let the test end. */
 export async function buildWorld(options: BuildWorldOptions = {}): Promise<BuildWorld> {
-  const root = sampleProject();
+  const root = (options.project ?? sampleProject)();
   const work = tempDir("aio-build-cli-");
   const scenario = join(work, "scenario.json");
   const log = join(work, "calls.jsonl");
   writeFileSync(scenario, "{}");
-  const env = { MOCK_CLI_SCENARIO: scenario, MOCK_CLI_LOG: log, ANTHROPIC_API_KEY: undefined };
+  const env = {
+    ...options.env,
+    MOCK_CLI_SCENARIO: scenario,
+    MOCK_CLI_LOG: log,
+    ANTHROPIC_API_KEY: undefined,
+  };
   const cliOptions = (vendor: Vendor) => ({
     env,
     account: "user@example.com",
@@ -325,13 +370,14 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
       adapters: bridgeAdapters(adapters()),
       log: silentLogger,
       github: options.github ?? NO_GITHUB,
+      ...(options.runner ? { runner: options.runner(new ExecaRunner()) } : {}),
     };
     const runs = await createRunManager(core);
     const manager = await createBuildManager({
       ...core,
-      skillDirs: () => [],
+      skillDirs: options.skillDirs ?? (() => []),
       team,
-      reviews: runs,
+      reviews: options.reviews ?? runs,
       reviewPollMs: 25,
       pipeline: worldPipeline(options),
       ...(options.secretNames ? { secretNames: options.secretNames } : {}),
@@ -348,6 +394,29 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
     await team.close().catch(() => undefined);
   });
   const dir = (slug: string) => join(root, BUILDS_DIR, slug);
+  // The build's state changes before its `build.changed` event goes out,
+  // and the event reaches `events.jsonl` after the stream, so a settled
+  // build is one whose last event shows the same status and whose file
+  // holds every `build.changed` event the stream sent. A restarted
+  // manager sends no event for a build that stays waiting, so a build
+  // with no event in this manager's stream settles on its status alone.
+  const isSettled = (s: BuildState): boolean => {
+    const sent = current.events.ofType("build.changed").filter((e) => e.build.id === s.id);
+    if (sent.length === 0) return s.status !== "running";
+    const shown = sent.at(-1)?.build;
+    const file = join(dir(s.slug), "events.jsonl");
+    const saved = existsSync(file)
+      ? readFileSync(file, "utf8")
+          .split("\n")
+          .filter((line) => line.includes('"type":"build.changed"')).length
+      : 0;
+    return (
+      s.status !== "running" &&
+      shown?.status === s.status &&
+      shown.step === s.step &&
+      saved >= sent.length
+    );
+  };
   const world: BuildWorld = {
     root,
     get manager() {
@@ -379,6 +448,12 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
     calls() {
       return readCalls(log);
     },
+    log,
+    scenario,
+    async close() {
+      await current.manager.close();
+      await current.runs.close();
+    },
     async restart(between) {
       await current.manager.close();
       await current.runs.close();
@@ -396,29 +471,11 @@ export async function buildWorld(options: BuildWorldOptions = {}): Promise<Build
       throw new Error(`build ${slug} didn't reach the state; last: ${JSON.stringify(last)}`);
     },
     settle(slug) {
-      // The build's state changes before its `build.changed` event goes out,
-      // and the event reaches `events.jsonl` after the stream, so a settled
-      // build is one whose last event shows the same status and whose file
-      // holds every `build.changed` event the stream sent. A restarted
-      // manager sends no event for a build that stays waiting, so a build
-      // with no event in this manager's stream settles on its status alone.
-      return world.waitFor(slug, (s) => {
-        const sent = current.events.ofType("build.changed").filter((e) => e.build.id === s.id);
-        if (sent.length === 0) return s.status !== "running";
-        const shown = sent.at(-1)?.build;
-        const file = join(dir(slug), "events.jsonl");
-        const saved = existsSync(file)
-          ? readFileSync(file, "utf8")
-              .split("\n")
-              .filter((line) => line.includes('"type":"build.changed"')).length
-          : 0;
-        return (
-          s.status !== "running" &&
-          shown?.status === s.status &&
-          shown.step === s.step &&
-          saved >= sent.length
-        );
-      });
+      return world.waitFor(slug, isSettled);
+    },
+    async settled(slug) {
+      const state = await current.manager.get(slug);
+      return state && isSettled(state) ? BuildStateSchema.parse(state) : null;
     },
     dir,
     file(slug, path) {

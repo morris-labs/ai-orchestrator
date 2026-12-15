@@ -1,0 +1,118 @@
+[
+  {
+    "after": null,
+    "results": [
+      {
+        "command": "node --check src/cart.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "preflight.json"
+      },
+      {
+        "command": "node lint.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "preflight.json"
+      },
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "output": "\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n0 !== 5\n\n    at file:///workspace/project/.worktrees/build-cart-total/test/cart.test.mjs:3:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5",
+        "source": "preflight.json",
+        "failures": [
+          "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+        ]
+      },
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "output": "\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n0 !== 5\n\n    at file:///workspace/project/.worktrees/build-cart-total/test/cart.test.mjs:3:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5",
+        "source": "preflight.json",
+        "failures": [
+          "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+        ]
+      },
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "output": "\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n0 !== 5\n\n    at file:///workspace/project/.worktrees/build-cart-total/test/cart.test.mjs:3:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5",
+        "source": "preflight.json",
+        "failures": [
+          "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+        ]
+      }
+    ]
+  },
+  {
+    "after": "tests-first-round-1",
+    "results": [
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "output": "\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n0 !== 5\n\n    at file:///workspace/project/.worktrees/build-cart-total/test/cart.test.mjs:4:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5",
+        "source": "tests-first/round-1.json",
+        "outcome": "failed"
+      }
+    ]
+  },
+  {
+    "after": "T1-attempt-1",
+    "results": [
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "tasks/T1/attempt-1.json"
+      },
+      {
+        "command": "node --check src/cart.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "tasks/T1/attempt-1.json"
+      },
+      {
+        "command": "node lint.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "tasks/T1/attempt-1.json"
+      },
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "release/fresh-clone.json"
+      },
+      {
+        "command": "node --check src/cart.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "release/fresh-clone.json"
+      },
+      {
+        "command": "node lint.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "release/fresh-clone.json"
+      },
+      {
+        "command": "node test/cart.test.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "",
+        "source": "release/trace.json"
+      }
+    ]
+  }
+]

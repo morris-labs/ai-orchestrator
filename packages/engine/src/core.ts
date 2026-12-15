@@ -121,6 +121,12 @@ export interface AdapterRequest {
   output?: AdapterOutput;
   /** The team chat bus to attach to this call only; see `src/team/`. */
   team?: TeamAttachment;
+  /**
+   * The caller's key for the call, such as `T3-attempt-1`. The adapter passes
+   * it to the vendor CLI as `AIO_CALL_KEY`, so a log or a stand-in CLI can
+   * tell the call apart without reading its prompt.
+   */
+  callKey?: string;
   /** A session of the same vendor to resume. Absent, the call starts a fresh session. */
   sessionId?: string;
   /**

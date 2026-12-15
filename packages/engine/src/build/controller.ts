@@ -574,7 +574,10 @@ export class BuildController {
       throw new EngineError("invalid_state", `Build ${this.slug} stops with the engine.`);
     }
     if ((await resolveEscalation(this.ctx, request)) === "owner") return this.state;
-    if (request.cause === "engine_defect") return this.holdForDefect();
+    // A park goes on without a pause: the push waits for the owner instead.
+    if (request.cause === "engine_defect" && request.action !== "park") {
+      return this.holdForDefect();
+    }
     // A cancel under way ends the build, so the resolution doesn't resume it.
     if (!this.resumable() || this.cancelling) return this.state;
     if (this.driver) {

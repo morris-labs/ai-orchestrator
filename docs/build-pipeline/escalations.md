@@ -24,6 +24,11 @@ The file holds the following fields:
 - `defectNote`: the engine defect note, when the resolution named an
   engine defect as the cause. For details, see
   [Engine defects](#engine-defects).
+- `criteria`: for an escalation of the criteria trace, the UI check, or a
+  tests first round, the criteria that the step can't prove, which a `park`
+  resolution can name. For details, see [Park](#park).
+- `parkedCriteria`: for the release ready escalation that holds the push,
+  the parked criteria that wait for the owner's acceptance.
 
 ## What escalates
 
@@ -40,7 +45,7 @@ The file holds the following fields:
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `brief_tests` | The Brief tester's suite fails the engine's checks in three rounds, the Test engineer doesn't fill the adapter in two rounds, or the build still fails a brief test after two Developer fix calls; a retry gives as many again. Or the Developer disputes a brief test: the owner decides, with `retry` to keep the test, or `clarify` with a reading that the Brief tester applies. See [Brief tests](design.md#brief-tests). | Project manager; owner for a disputed test |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
-| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, or the plan has no push answer. | Project manager; owner for the push answer |
+| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, the plan has no push answer, or a parked criterion holds the push until the owner accepts it. | Project manager; owner for the push answer and parked criteria |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
@@ -180,6 +185,11 @@ Replace the following:
     `--decision cancel`, and then retries.
   - `escalate`: hands the escalation to the owner, with the reason in
     `--note`.
+  - `park`: parks the criteria in `--criteria` of a `tests_first` or
+    `release_ready` escalation whose work is done but whose proof an
+    engine defect keeps the engine from tracing or locking. Needs
+    `--engine-defect` and `--note`. The build goes on without a pause. For
+    details, see [Park](#park).
 
 To name an engine defect as the escalation's cause, add `--engine-defect`.
 For details, see [Engine defects](#engine-defects).
@@ -290,6 +300,102 @@ the `escalate` action.
 
 The API takes the cause as `"cause": "engine_defect"` in the resolve
 request.
+
+### Park
+
+An engine defect in a proof step, tests first or the release ready step's
+UI check and criteria trace, can keep the engine from proving work that is
+done: for example, a UI check that refuses a round over an entry that names
+no test, though the criterion's test passes. A pause and an engine
+reinstall for such a defect cost more than the defect. Park the criteria
+instead, and the build goes on.
+
+To park criteria, run the following command:
+
+```bash
+aio-build resolve SLUG ESCALATION park --criteria IDS --engine-defect --note "DEFECT"
+
+```
+
+Replace the following:
+
+- `SLUG`: the build's short name.
+- `ESCALATION`: the escalation's ID. Its `criteria` field must name each
+  criterion that you park.
+- `IDS`: the criterion IDs to park, separated by commas, such as `AC3,AC4`.
+- `DEFECT`: what is wrong in the engine, where, and the evidence.
+
+The engine then does the following:
+
+1. Resolves the escalation with the `park` action and writes the engine
+   defect note, as for any engine defect. The build doesn't pause.
+2. For a `tests_first` escalation, locks the last checked round as it is:
+   each test that passed the red check, and each test of a parked
+   criterion. No new round runs, and the step skips the coverage check.
+3. At release ready, skips the UI check for the parked criteria, and runs
+   the criteria trace. For each criterion that no locked test proves, the
+   trace also runs the tests that the engine's records list for it, from
+   the test lock, the UI check rounds, and the tests first rounds, whose
+   file mentions the criterion's ID. A parked criterion counts as parked
+   when one of those tests passes, or when the owner parked it. The
+   `release/trace.json` file marks it `parked`, with those tests, and the
+   `release/trace-run.json` file holds the trace's last run, pass or fail.
+4. Lists the parked criteria first in the pull request description and in
+   the release ready digest, under "Unproven criteria".
+5. Holds the push while a parked criterion has no acceptance from the
+   owner. The step raises a `release_ready` escalation for the owner,
+   whose `parkedCriteria` field names those criteria. A build whose push
+   answer is `no` finishes with the parked criteria listed.
+
+The engine refuses a park in the following cases:
+
+- The escalation comes from a step that writes the work, such as a task's
+  `attempt_cap` or `agent_call` escalation. Its engine defect still pauses
+  the build: resolve it with `retry --engine-defect`, as
+  [Engine defects](#engine-defects) describes.
+- The escalation names no criteria, such as a final gate escalation, or an
+  escalation that an engine from before parking raised. Retry it, and park
+  the escalation that the step raises.
+- At release ready, no test that mentions the criterion passed in its last
+  run, in the last UI check round or the last trace run. Park is for proof
+  that the engine can't trace, not for work that fails.
+- In tests first, no code exists yet, so no test can pass. The last round
+  needs a test that names the criterion, in a file that mentions its ID,
+  and the trace at release ready needs a test that mentions it to pass. The
+  park locks the last round, so each criterion that it doesn't name needs
+  a test there that passed the red check.
+
+The owner can park a criterion without a passing test, with `--owner`.
+
+Only the owner accepts a parked criterion, as only the owner accepts a
+failure that the base already had. Ask the owner, then relay the owner's
+answer on the escalation that holds the push:
+
+- To accept parked criteria, run the following command:
+
+  ```bash
+  aio-build resolve SLUG ESCALATION retry --owner --changes scope --criteria IDS --note "THE OWNER'S ANSWER"
+
+  ```
+
+  Without `--criteria`, the owner accepts every criterion that the
+  escalation names. A criterion left out holds the push again. The pull
+  request description says which parked criteria the owner accepted. An
+  acceptance of parked criteria doesn't accept a failure that the base
+  already had.
+- After a separate session fixes the engine and the fix is installed, run
+  the trace again:
+
+  ```bash
+  aio-build resolve SLUG ESCALATION retry --owner
+
+  ```
+
+  The engine runs the UI check and the criteria trace again, and the parks
+  and acceptances before it no longer count. A criterion that the trace
+  still can't prove escalates again.
+
+An owner's park with `--changes scope` also accepts the criteria it parks.
 
 ### Decisions for the owner
 

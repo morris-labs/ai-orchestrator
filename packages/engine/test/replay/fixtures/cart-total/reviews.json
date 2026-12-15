@@ -1,0 +1,122 @@
+[
+  {
+    "state": {
+      "id": "01M9T70XB6YBM3VAYMDETBQ7EC",
+      "projectId": "proj-shop",
+      "container": "aio-agent-proj-build",
+      "request": {
+        "projectId": "proj-shop",
+        "repoPath": "/workspace/project/.worktrees/build-cart-total",
+        "base": "0a9598f0d2fcb39b4a65d12e8049a06aab8b6069",
+        "tip": "build/cart-total",
+        "mergeBase": true,
+        "exactBase": false,
+        "pipeline": "pre-push",
+        "profile": "offload",
+        "readOnly": false,
+        "includeWorktree": false,
+        "crossVendor": true,
+        "roundCap": 2,
+        "overlapThreshold": 0.5,
+        "continuationCap": 0,
+        "roles": {
+          "fixer": "claude"
+        },
+        "modelTier": "auto",
+        "verifyFloor": "P3",
+        "depth": "standard",
+        "copilotReview": false,
+        "intent": {
+          "source": "build",
+          "text": "The build \"Add a total to the cart\".\n\nDerived acceptance criteria, which the planning team wrote from the above and which rank below it:\n- AC1: The cart reports the sum of its item prices."
+        },
+        "finderTemplate": "checklist",
+        "build": {
+          "buildId": "01M9T70WVF5MJ8A1BSN9M14AY5",
+          "fixer": {
+            "placement": {
+              "vendor": "claude",
+              "tier": "large",
+              "effort": "medium",
+              "seat": "developer",
+              "sources": {
+                "vendor": "role",
+                "tier": "role",
+                "effort": "role"
+              },
+              "fresh": true
+            },
+            "context": "This change is the build \"Add a total to the cart\" on the branch build/cart-total. Keep each fix within the task it belongs to.\n\nTask T1: Cart total\nMake total() return the sum of the item prices.\nOwned files: src/cart.mjs\nAcceptance criteria:\n- AC1: The cart reports the sum of its item prices.\n\nLocked tests, which tests first wrote against the acceptance criteria:\n- test/cart.test.mjs\n\nA derived acceptance criterion or a locked test alone is no reason to leave a confirmed finding unfixed. When a confirmed finding conflicts with a derived acceptance criterion or a locked test, and the owner's criteria support the fix, fix it, update the locked test to match in the same commit, and name the owner's criterion that supports the fix in the commit message. The engine records each locked test you change as an amendment of the test lock. Leave a finding unfixed under `notFixed` only when an owner's criterion requires the current behavior, and name that owner's criterion in the reason, such as `owner criterion 8 requires it`."
+          },
+          "gate": {
+            "tests": [
+              {
+                "command": "node test/cart.test.mjs"
+              }
+            ],
+            "typecheck": [
+              {
+                "command": "node --check src/cart.mjs"
+              }
+            ],
+            "lint": [
+              {
+                "command": "node lint.mjs"
+              }
+            ],
+            "excused": []
+          }
+        }
+      },
+      "status": "finished",
+      "stage": "done",
+      "round": 1,
+      "baseSha": "0a9598f0d2fcb39b4a65d12e8049a06aab8b6069",
+      "tipSha": "c9da27a9668898d7687476ccde3b831538adfce2",
+      "profile": "offload",
+      "roles": {
+        "reviewer": [
+          "codex"
+        ],
+        "disprover": "codex",
+        "confirmer": "codex",
+        "fixer": "claude"
+      },
+      "stopReason": "clean",
+      "decision": null,
+      "policyFile": "/workspace/project/.aio/policy.yaml",
+      "tasks": [
+        {
+          "key": "find-G01-codex",
+          "round": 1,
+          "stage": "find",
+          "role": "reviewer",
+          "groupId": "G01",
+          "label": "Review G01",
+          "vendor": "codex",
+          "state": "done",
+          "startedAt": "2026-12-14T12:04:17.018Z",
+          "finishedAt": "2026-12-14T12:04:17.064Z",
+          "seq": 0
+        }
+      ],
+      "derivedFlows": {
+        "flows": [],
+        "notes": [
+          "Found no shared state: no table, model, or state module that two or more changed source files write."
+        ]
+      },
+      "isolation": {
+        "mode": "auto",
+        "effective": "container-user",
+        "reason": "This engine runs without review isolation."
+      },
+      "createdAt": "2026-12-14T12:04:16.891Z",
+      "updatedAt": "2026-12-14T12:04:17.092Z",
+      "finishedAt": "2026-12-14T12:04:17.092Z",
+      "stateVersion": 10
+    },
+    "findings": [],
+    "patches": []
+  }
+]
