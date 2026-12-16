@@ -6,6 +6,29 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- A build runs a `harden` step between the brief tests and the review, in
+  every flow and size. The fresh-clone check runs there, so the review reads
+  the Developer's fixes for a branch that doesn't install, start, or build
+  from an empty clone. In a pipeline build, the UI check runs there too, so
+  a test for each UI check criterion joins the test lock before the review.
+  Records are under `harden/` in the build directory. A check that runs out
+  of fix calls or rounds, or that the environment blocks, raises a `harden`
+  escalation, which takes `retry`, `--own FILES`, and `--engine-defect`. A
+  UI check escalation also takes `park`.
+
+### Changed
+
+- Release ready runs the fresh-clone check again, because the review's fixes
+  can break it, with records and fix calls of its own. It runs the UI check
+  only for a criterion that still has no locked test, such as in a build
+  that an older engine took past the `harden` step.
+- A retry of an escalation that names a parked criterion ends the park, so
+  the UI check tries the criterion again. Before, a park whose test a later
+  fix broke kept the criterion out of the UI check, and each retry failed
+  the same way.
+
 ## [3.36.0] - 2026-12-20
 
 ### Added

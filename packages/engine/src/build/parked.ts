@@ -1,12 +1,15 @@
 // Parked criteria, as the build state records them. A `park` resolution of
-// a tests first or release ready escalation names criteria whose work is
-// done but whose proof the engine can't trace or lock because of an engine
-// defect. The build goes on, and the criteria trace marks them parked (see
-// `park.ts` and `steps/release-ready.ts`). Only the owner accepts a parked
-// criterion: with a resolution that changes the scope, as for a failure
-// that the base already had. The owner's retry of the escalation that holds
-// the push, without a scope change, reruns the trace after an engine fix,
-// and the parks and acceptances before it no longer count.
+// a tests first, harden, or release ready escalation names criteria whose
+// work is done but whose proof the engine can't trace or lock because of an
+// engine defect. The build goes on, and the criteria trace marks them
+// parked (see `park.ts` and `steps/release-ready.ts`). Only the owner
+// accepts a parked criterion: with a resolution that changes the scope, as
+// for a failure that the base already had. The owner's retry of the
+// escalation that holds the push, without a scope change, reruns the trace
+// after an engine fix, and the parks and acceptances before it no longer
+// count. A retry of a later escalation that names a parked criterion takes
+// its park back: the park didn't stand, such as after a review fix broke the
+// criterion's test.
 //
 // These helpers read only the escalations, so every step can use them.
 import type { Escalation, EscalationKind, EscalationLevel } from "@aio/contracts";
@@ -41,12 +44,20 @@ function current(escalations: readonly Escalation[]): readonly Escalation[] {
   return escalations.slice(last + 1);
 }
 
-/** The parked criteria, by ID. A later park of a criterion takes the place of an earlier one. */
+/**
+ * The parked criteria, by ID. A later park of a criterion takes the place of
+ * an earlier one, and any other resolution of a later escalation that names
+ * the criterion as unproven ends its park.
+ */
 export function parkedCriteria(escalations: readonly Escalation[]): Map<string, Park> {
   const parks = new Map<string, Park>();
   for (const e of current(escalations)) {
     const r = e.resolution;
-    if (e.status !== "resolved" || r?.action !== "park") continue;
+    if (e.status !== "resolved" || !r) continue;
+    if (r.action !== "park") {
+      for (const criterion of e.criteria ?? []) parks.delete(criterion);
+      continue;
+    }
     for (const criterion of r.criteria ?? []) {
       parks.set(criterion, {
         criterion,

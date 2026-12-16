@@ -74,12 +74,12 @@ describe("provableProblems", () => {
   });
 
   it("refuses a criterion whose method no step of the flow proves, and names the rule", () => {
-    // The engine before the UI check: release ready proved only the owner checks.
+    // The engine before the UI check: no step proved the UI check criteria.
     const before: EngineSteps = {
       steps: BUILD_PIPELINE,
       capabilities: {
         ...STEP_CAPABILITIES,
-        release_ready: { ...STEP_CAPABILITIES.release_ready, proves: { pipeline: ["owner"] } },
+        harden: {},
       },
     };
 
@@ -166,6 +166,28 @@ describe("provableProblems", () => {
     // A browser test runner in a test command, or a component test path, can hold one.
     expect(provableProblems(uiPlan([], "npx playwright test"), ENGINE_STEPS)).toEqual([]);
     expect(provableProblems(uiPlan(["test/StockPage.test.tsx"]), ENGINE_STEPS)).toEqual([]);
+  });
+
+  it("names harden once when a UI check criterion has no test path to write in", () => {
+    const untested = plan({
+      criteria: [{ id: "AC1", text: "The stock page shows the total.", verification: "ui" }],
+      tasks: [
+        {
+          id: "T1",
+          title: "Stock page",
+          description: "Show the total.",
+          ownedFiles: ["src/StockPage.tsx"],
+          criteria: ["AC1"],
+        },
+      ],
+      commands: { setup: [{ command: "npm ci" }], test: [{ command: "npx playwright test" }] },
+    });
+
+    expect(provableProblems(untested, ENGINE_STEPS)).toEqual([
+      expect.stringMatching(
+        /^empty-writable-set: The harden step writes the tests of the UI check criteria, in the UI check, but the plan gives it no file/,
+      ),
+    ]);
   });
 
   it("takes a browser test that a task owns, which the UI check can list", () => {
@@ -361,7 +383,7 @@ const REGRESSIONS: {
       steps: BUILD_PIPELINE,
       capabilities: {
         ...STEP_CAPABILITIES,
-        release_ready: { ...STEP_CAPABILITIES.release_ready, proves: { pipeline: ["owner"] } },
+        harden: {},
       },
     },
     refusal: /unproven-method: Criterion AC2 takes the ui verification method/,
@@ -376,7 +398,7 @@ describe("the regression table", () => {
     });
   });
 
-  it("accepts T4's plan shape on this engine, whose release ready step runs the UI check", async () => {
+  it("accepts T4's plan shape on this engine, whose harden step runs the UI check", async () => {
     await expect(
       refuseUnfinishablePlan(uiPlan(["tests/e2e/stock.spec.ts"]), repo({}), ENGINE_STEPS),
     ).resolves.toBeUndefined();

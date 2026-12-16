@@ -116,7 +116,7 @@ export function reviewTaskContext(ctx: BuildContext, lock: TestLock | null = nul
   if (lock && lock.files.length > 0) {
     lines.push(
       "",
-      "Locked tests, which tests first wrote against the acceptance criteria:",
+      "Locked tests, which check the acceptance criteria:",
       ...lock.files.map((f) => `- ${f.path}`),
     );
   }

@@ -17,11 +17,16 @@ import {
   checkFreshClone,
   type FreshCloneOptions,
 } from "../../src/build/fresh-clone.js";
-import { BUILD_PIPELINE } from "../../src/build/index.js";
 import { proofProblems } from "../../src/build/plan-check.js";
 import { ProcessRunner, ShellRunner } from "../../src/range/exec.js";
 import { tempDir } from "../tmp.js";
-import { CART_DONE, buildWorld, cartPlan, type MockResponse } from "./harness.js";
+import {
+  CART_DONE,
+  STEPS_BEFORE_HARDEN,
+  buildWorld,
+  cartPlan,
+  type MockResponse,
+} from "./harness.js";
 
 /** A server that listens on `PORT` until it is stopped, and writes its pid to `PID_FILE` when set. */
 const SERVER = [
@@ -445,7 +450,7 @@ function shopPlan(port: number, proof?: BuildCriterion["proof"]): BuildPlanInput
 describe("the fresh-clone check in the release ready step", () => {
   it("sends a start that fails from a fresh clone to a Developer fix call, then traces the command criterion to its proof", async () => {
     const port = await freePort();
-    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    const world = await buildWorld({ steps: STEPS_BEFORE_HARDEN, review: true, release: true });
     world.script({
       codex: [TEST_ENGINEER, SCRIBE, CLEAN_REVIEW],
       claude: [
@@ -504,7 +509,7 @@ describe("the fresh-clone check in the release ready step", () => {
 
   it("escalates a failing proof after its fix calls, and a retry that gives a file starts new ones", async () => {
     const port = await freePort();
-    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    const world = await buildWorld({ steps: STEPS_BEFORE_HARDEN, review: true, release: true });
     world.script({
       codex: [TEST_ENGINEER, SCRIBE, CLEAN_REVIEW],
       claude: [

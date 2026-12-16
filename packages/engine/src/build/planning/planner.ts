@@ -1250,7 +1250,7 @@ function policyCommandsText(policy: PolicyFile): string {
     "",
     ...lists,
     "",
-    "The policy file has no build or start commands, so the draft plan takes yours. The fresh-clone check at release ready runs the start commands right after setup, before the build, as the owner runs them in a fresh clone.",
+    "The policy file has no build or start commands, so the draft plan takes yours. The fresh-clone check, before the review and again at release ready, runs the start commands right after setup, before the build, as the owner runs them in a fresh clone.",
   ].join("\n");
 }
 

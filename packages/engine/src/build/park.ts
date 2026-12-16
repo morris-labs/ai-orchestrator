@@ -11,7 +11,9 @@
 // pass or fail, in `TRACE_RUN_FILE`. The engine refuses the Project
 // manager's park of a criterion unless such a test passed in its last run:
 //
-// - At release ready, in the last UI check round or the last trace run.
+// - At harden and at release ready, in the last UI check round of either step
+//   or the last trace run. Harden's only criteria are the UI check's: its
+//   fresh-clone escalations name none, so nobody can park one.
 // - In tests first, no code exists yet, so no test can pass. The criterion
 //   needs a test in the last round that names it, and the trace at release
 //   ready needs that test, or another one that mentions the ID, to pass. A
@@ -21,13 +23,17 @@
 // The owner can park a criterion without the evidence.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Escalation, EscalationResolve } from "@aio/contracts";
+import type { Escalation, EscalationKind, EscalationResolve } from "@aio/contracts";
 import { EngineError } from "../api/core-interface.js";
+import { CHECK_STEPS } from "./check-steps.js";
 import type { BuildContext } from "./context.js";
 import type { ListedTest } from "./red-check.js";
 import { readTestLock } from "./test-lock.js";
 import { latestCheckedRound, passedRedCheck, roundFile } from "./steps/tests-first.js";
 import { uiCheckRoundFile, type UiCheckRound } from "./steps/ui-check.js";
+
+/** The escalation kinds of the steps that prove criteria, which take a park. */
+const PARK_KINDS: readonly EscalationKind[] = ["tests_first", "harden", "release_ready"];
 
 /** The last run of the criteria trace, pass or fail, relative to the build directory. */
 export const TRACE_RUN_FILE = "release/trace-run.json";
@@ -78,8 +84,8 @@ async function rounds<T>(ctx: BuildContext, file: (n: number) => string): Promis
 
 /**
  * Every test that the engine's records list, without repeats, and the last
- * result at release ready of each one that ran there: the UI check rounds',
- * then the last trace run's.
+ * result of each one that ran against the code: harden's UI check rounds',
+ * then release ready's, then the last trace run's.
  */
 async function recordedTests(
   ctx: BuildContext,
@@ -95,10 +101,12 @@ async function recordedTests(
   for (const round of await rounds<TestsFirstRound>(ctx, roundFile)) {
     for (const test of round.check?.tests ?? []) add(test);
   }
-  for (const round of await rounds<UiCheckRound>(ctx, uiCheckRoundFile)) {
-    for (const test of round.check?.tests ?? []) {
-      add(test);
-      results.set(testKey(test), test.passed);
+  for (const step of CHECK_STEPS) {
+    for (const round of await rounds<UiCheckRound>(ctx, (n) => uiCheckRoundFile(step, n))) {
+      for (const test of round.check?.tests ?? []) {
+        add(test);
+        results.set(testKey(test), test.passed);
+      }
     }
   }
   const run = await ctx.store.readJson<TraceRun>(ctx.store.path(TRACE_RUN_FILE));
@@ -137,9 +145,9 @@ export async function checkPark(
   escalation: Escalation,
   request: EscalationResolve,
 ): Promise<void> {
-  if (escalation.kind !== "release_ready" && escalation.kind !== "tests_first") {
+  if (!PARK_KINDS.includes(escalation.kind)) {
     refuse(
-      `park is for proof only: it parks criteria that tests first or release ready can't prove. Escalation ${escalation.id} is a ${escalation.kind} escalation, from a step that writes the work, so an engine defect there pauses the build until the engine is fixed. Resolve it with retry --engine-defect --note "DEFECT".`,
+      `park is for proof only: it parks criteria that tests first, harden, or release ready can't prove. Escalation ${escalation.id} is a ${escalation.kind} escalation, from a step that writes the work, so an engine defect there pauses the build until the engine is fixed. Resolve it with retry --engine-defect --note "DEFECT".`,
     );
   }
   const named = request.criteria ?? [];
@@ -155,14 +163,14 @@ export async function checkPark(
     );
   }
   if (escalation.kind === "tests_first") await checkTestsFirstPark(ctx, escalation, request);
-  else if (request.by !== "owner") await checkReleasePark(ctx, named);
+  else if (request.by !== "owner") await checkProvenPark(ctx, named);
 }
 
 /**
- * A release ready park: each criterion needs a test that mentions its ID
- * and passed in its last run at release ready.
+ * A park at harden or release ready: each criterion needs a test that
+ * mentions its ID and passed in its last run against the code.
  */
-async function checkReleasePark(ctx: BuildContext, named: readonly string[]): Promise<void> {
+async function checkProvenPark(ctx: BuildContext, named: readonly string[]): Promise<void> {
   const { listed, results } = await recordedTests(ctx);
   const unproven: string[] = [];
   for (const id of named) {

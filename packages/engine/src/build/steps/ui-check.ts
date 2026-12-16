@@ -1,9 +1,12 @@
-// The UI check: the part of the release ready step that proves the UI check
+// The UI check: the part of the harden step that proves the UI check
 // criteria. Tests first locks tests for the test criteria only, because a
-// UI check runs the app, which doesn't exist before the code. So before the
-// criteria trace, the Test engineer lists a test for each UI check
-// criterion that no locked test names: a browser test that a Developer
-// wrote, or a new one in the test paths. The engine checks each round:
+// UI check runs the app, which doesn't exist before the code. So once the
+// code exists, and before the review, the Test engineer lists a test for
+// each UI check criterion that no locked test names: a browser test that a
+// Developer wrote, or a new one in the test paths. Release ready runs the
+// check again before the criteria trace, for a criterion that still has no
+// locked test, such as in a build that an older engine started. The engine
+// checks each round:
 //
 // - Each test names a UI check criterion in scope, and its file exists and
 //   mentions that ID.
@@ -16,19 +19,21 @@
 // to the test lock, so the trace runs them and no later fix changes them.
 // After `UI_CHECK_ROUNDS` rounds that fail, the step escalates, and a retry
 // gives the Test engineer as many rounds again. Each round saves
-// `release/ui-check/round-N.json` as it goes, so a restarted engine
-// continues from the last finished part.
+// `ui-check/round-N.json` in the directory of the step that runs the check,
+// `harden/` or `release/`, as it goes, so a restarted engine continues from
+// the last finished part.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BuildCriterion } from "@aio/contracts";
 import { RunCancelled } from "../../calls/index.js";
 import { untrusted } from "../../prompts/templates.js";
+import { CHECK_DIRS, PASSED_BEFORE, checkGrants, type CheckStep } from "../check-steps.js";
 import type { BuildContext } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import { outsideWritable } from "../gate.js";
+import { parkedCriteria } from "../parked.js";
 import type { ListedTest } from "../red-check.js";
 import type { RoleTask } from "../roles/index.js";
-import { stepGrants } from "../step-files.js";
 import { runListedTest, setupNote, testEnvironmentNote } from "../test-command.js";
 import { checkLock, lockFiles, readTestLock, writeTestLock } from "../test-lock.js";
 import { TEST_ENGINEER, checkCommands } from "./tests-first.js";
@@ -36,12 +41,14 @@ import { TEST_ENGINEER, checkCommands } from "./tests-first.js";
 /** The rounds the Test engineer gets in each run of the UI check before the step escalates. */
 export const UI_CHECK_ROUNDS = 2;
 
-/** Where a retry after an escalation starts, relative to the build directory. */
-const RETRY_FILE = "release/ui-check-retry.json";
+/** Where a retry after `step`'s escalation starts, relative to the build directory. */
+function retryFile(step: CheckStep): string {
+  return `${CHECK_DIRS[step]}/ui-check-retry.json`;
+}
 
-/** A UI check round file, relative to the build directory. */
-export function uiCheckRoundFile(round: number): string {
-  return `release/ui-check/round-${round}.json`;
+/** A round file of the UI check that `step` runs, relative to the build directory. */
+export function uiCheckRoundFile(step: CheckStep, round: number): string {
+  return `${CHECK_DIRS[step]}/ui-check/round-${round}.json`;
 }
 
 /** One listed test's run. */
@@ -92,22 +99,27 @@ async function readText(path: string): Promise<string | null> {
 
 /**
  * The UI check criteria that no locked test names, which the UI check
- * covers. The single-session flow locks no tests and has none.
+ * covers. A parked criterion's proof is what the engine can't lock, so the
+ * check doesn't try it again. The single-session flow locks no tests and has
+ * none.
  */
-export async function uncheckedUiCriteria(ctx: BuildContext): Promise<BuildCriterion[]> {
+async function uncheckedUiCriteria(ctx: BuildContext): Promise<BuildCriterion[]> {
   if (ctx.plan.flow === "single_session") return [];
   const named = new Set((await readTestLock(ctx.store))?.tests.map((t) => t.criterion) ?? []);
-  return ctx.plan.criteria.filter((c) => c.verification === "ui" && !named.has(c.id));
+  const parks = parkedCriteria(ctx.state.escalations);
+  return ctx.plan.criteria.filter(
+    (c) => c.verification === "ui" && !named.has(c.id) && !parks.has(c.id),
+  );
 }
 
 /**
  * The paths the Test engineer may change: the plan's test paths and the
- * files that resolutions of release ready escalations gave the step.
+ * files that resolutions gave the checks of `step`.
  */
-function uiCheckPaths(ctx: BuildContext): string[] {
+function uiCheckPaths(ctx: BuildContext, step: CheckStep): string[] {
   return unique([
     ...ctx.plan.tasks.flatMap((task) => task.tests),
-    ...stepGrants(ctx.state.escalations, "release_ready"),
+    ...checkGrants(ctx.state.escalations, step),
   ]);
 }
 
@@ -169,6 +181,7 @@ async function roundContext(
 
 function roleTask(
   ctx: BuildContext,
+  step: CheckStep,
   criteria: readonly BuildCriterion[],
   paths: string[],
   context: string,
@@ -177,7 +190,9 @@ function roleTask(
     id: "ui-check",
     title: `UI checks for ${ctx.plan.title}`,
     description: [
-      "The code for these UI check criteria exists, and every task and the review run passed. Prove each criterion with a test that runs the app, such as a headless browser test, and asserts on what the user sees.",
+      "The code for these UI check criteria exists.",
+      PASSED_BEFORE[step],
+      "Prove each criterion with a test that runs the app, such as a headless browser test, and asserts on what the user sees.",
       "When a test in the repository already checks a criterion and names its ID, list it as it is. Otherwise, write one in the files you may change.",
       "This is not the red check: each test must pass now, and its command must run that test and at least one test.",
       "List at least one passing test for each criterion. The engine locks the tests you list, and the plan's type check and lint commands must pass with them in place.",
@@ -290,31 +305,39 @@ async function checkRound(
   return { passed: all.length === 0, problems: all, tests, outside };
 }
 
-/** Runs round `n`, or returns its saved result when it already finished. */
+/** Runs round `n` of `step`'s check, or returns its saved result when it already finished. */
 async function round(
   ctx: BuildContext,
+  step: CheckStep,
   criteria: readonly BuildCriterion[],
   n: number,
   last: number,
 ): Promise<CheckedRound> {
-  const path = ctx.store.path(uiCheckRoundFile(n));
+  const path = ctx.store.path(uiCheckRoundFile(step, n));
   let record = await ctx.store.readJson<UiCheckRound>(path);
   if (record?.check) return record as CheckedRound;
   if (!record) {
-    record = { round: n, start: await ctx.worktree.head(), callKey: `release-ui-check-${n}` };
+    const callKey = `${CHECK_DIRS[step]}-ui-check-${n}`;
+    record = { round: n, start: await ctx.worktree.head(), callKey };
     await ctx.store.writeJson(path, record);
   }
   const previous =
     n > 1
-      ? await ctx.store.readJson<UiCheckRound>(ctx.store.path(uiCheckRoundFile(n - 1)))
+      ? await ctx.store.readJson<UiCheckRound>(ctx.store.path(uiCheckRoundFile(step, n - 1)))
       : undefined;
-  const paths = uiCheckPaths(ctx);
+  const paths = uiCheckPaths(ctx, step);
   const waited = record;
   const outcome = await ctx.callSeat({
     seat: TEST_ENGINEER,
     key: record.callKey,
-    step: "release_ready",
-    task: roleTask(ctx, criteria, paths, await roundContext(ctx, criteria, n, last, previous)),
+    step,
+    task: roleTask(
+      ctx,
+      step,
+      criteria,
+      paths,
+      await roundContext(ctx, criteria, n, last, previous),
+    ),
     taskIds: ctx.plan.tasks.map((task) => task.id),
     started: async () => {
       // A restart that runs the call again keeps the first turn's head, so
@@ -339,7 +362,7 @@ async function round(
  * the new commit. The locked files that the round reformatted get their new
  * hashes: the round put back every other change to them.
  */
-async function lock(ctx: BuildContext, record: CheckedRound): Promise<void> {
+async function lock(ctx: BuildContext, step: CheckStep, record: CheckedRound): Promise<void> {
   if (await ctx.worktree.dirty()) {
     await ctx.worktree.commitAll(`test(build): add the UI checks for ${ctx.plan.title}`);
   }
@@ -351,7 +374,7 @@ async function lock(ctx: BuildContext, record: CheckedRound): Promise<void> {
   const paths = [...(current?.files.map((f) => f.path) ?? []), ...tests.map((t) => t.file)];
   await writeTestLock(ctx.store, {
     ...(current ?? {
-      redCheck: uiCheckRoundFile(record.round),
+      redCheck: uiCheckRoundFile(step, record.round),
       lockedAt: new Date(ctx.services.clock.now()).toISOString(),
     }),
     commit,
@@ -361,24 +384,25 @@ async function lock(ctx: BuildContext, record: CheckedRound): Promise<void> {
 }
 
 /**
- * Runs the UI check for the UI check criteria that no locked test names.
- * Returns `"locked"` when a round passed and its tests joined the test
- * lock, or `"wait"` when the step escalated.
+ * Runs the UI check in `step` for the UI check criteria that no locked test
+ * names and that aren't parked. Returns `"passed"` when there are none, or
+ * when a round passed and its tests joined the test lock, and `"wait"` when
+ * the step escalated.
  */
-export async function runUiCheck(
-  ctx: BuildContext,
-  criteria: readonly BuildCriterion[],
-): Promise<"locked" | "wait"> {
-  const from = (await ctx.store.readJson<{ from: number }>(ctx.store.path(RETRY_FILE)))?.from ?? 1;
+export async function runUiCheck(ctx: BuildContext, step: CheckStep): Promise<"passed" | "wait"> {
+  const criteria = await uncheckedUiCriteria(ctx);
+  if (criteria.length === 0) return "passed";
+  const retry = await ctx.store.readJson<{ from: number }>(ctx.store.path(retryFile(step)));
+  const from = retry?.from ?? 1;
   const last = from + UI_CHECK_ROUNDS - 1;
   let final: CheckedRound | undefined;
   try {
     for (let n = from; n <= last; n += 1) {
       await ctx.calls.checkpoint();
-      final = await round(ctx, criteria, n, last);
+      final = await round(ctx, step, criteria, n, last);
       if (final.check.passed) {
-        await lock(ctx, final);
-        return "locked";
+        await lock(ctx, step, final);
+        return "passed";
       }
     }
   } catch (error) {
@@ -391,7 +415,7 @@ export async function runUiCheck(
   const missing = criteria.filter((c) => !proven.has(c.id)).map((c) => c.id);
   const ids = missing.length > 0 ? missing : criteria.map((c) => c.id);
   await ctx.escalate({
-    kind: "release_ready",
+    kind: step,
     level: "project_manager",
     taskId: null,
     criteria: ids,
@@ -399,7 +423,7 @@ export async function runUiCheck(
     details: [
       final ? roundReport(final.check) : "",
       "",
-      `Round files: ${Array.from({ length: UI_CHECK_ROUNDS }, (_, i) => uiCheckRoundFile(from + i)).join(", ")}.`,
+      `Round files: ${Array.from({ length: UI_CHECK_ROUNDS }, (_, i) => uiCheckRoundFile(step, from + i)).join(", ")}.`,
       "",
       `A retry gives the Test engineer ${UI_CHECK_ROUNDS} more rounds. The Test engineer may change the plan's test paths. When a criterion's test belongs in another file, such as a browser test outside them, give it with \`aio-build resolve ${ctx.state.slug} ESCALATION retry --own FILES\`. When the app doesn't do what a criterion says, no test can pass until the code changes.`,
     ].join("\n"),
@@ -408,12 +432,12 @@ export async function runUiCheck(
 }
 
 /**
- * Prepares the UI check to run again after its escalation was resolved:
+ * Prepares `step`'s UI check to run again after its escalation was resolved:
  * the Test engineer gets new rounds after the last one.
  */
-export async function reopenUiCheck(ctx: BuildContext): Promise<void> {
+export async function reopenUiCheck(ctx: BuildContext, step: CheckStep): Promise<void> {
   let last = 0;
-  while (await ctx.store.readJson(ctx.store.path(uiCheckRoundFile(last + 1)))) last += 1;
+  while (await ctx.store.readJson(ctx.store.path(uiCheckRoundFile(step, last + 1)))) last += 1;
   if (last === 0) return;
-  await ctx.store.writeJson(ctx.store.path(RETRY_FILE), { from: last + 1 });
+  await ctx.store.writeJson(ctx.store.path(retryFile(step)), { from: last + 1 });
 }

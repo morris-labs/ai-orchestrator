@@ -18,6 +18,7 @@ import { tempDir } from "../tmp.js";
 import {
   CART_DONE,
   REPORT,
+  STEPS_BEFORE_HARDEN,
   buildWorld,
   cartPlan,
   type BuildWorld,
@@ -195,13 +196,14 @@ interface UiWorld {
 /**
  * Starts `uiPlan(push)` in a world whose UI check fails every round, with a
  * local bare origin and a GitHub fake, and returns once the build waits at
- * the UI check's escalation.
+ * release ready's UI check escalation. For a park at harden, see
+ * `harden.test.ts`.
  */
 async function atUiEscalation(push: boolean): Promise<UiWorld> {
   const origin = join(tempDir("aio-origin-"), "origin.git");
   const gh = new PassingGitHub(origin);
   const world = await buildWorld({
-    steps: BUILD_PIPELINE,
+    steps: STEPS_BEFORE_HARDEN,
     review: true,
     release: true,
     github: gh,

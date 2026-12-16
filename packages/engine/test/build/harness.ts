@@ -202,12 +202,22 @@ function sampleProject(): string {
 
 /**
  * The steps a build world runs unless a test asks for others: the build
- * pipeline without tests first and the brief tests, so a scenario about a
- * later step scripts only the seats of that step. Scenarios about those
- * steps pass the steps they need.
+ * pipeline without tests first, the brief tests, and harden, so a scenario
+ * about a later step scripts only the seats of that step and runs the plan's
+ * commands no more often than it needs. Scenarios about those steps pass the
+ * steps they need.
  */
 export const WORLD_STEPS: readonly BuildStep[] = BUILD_PIPELINE.filter(
-  (step) => step !== "tests_first" && step !== "brief_tests",
+  (step) => step !== "tests_first" && step !== "brief_tests" && step !== "harden",
+);
+
+/**
+ * The steps of an engine from before harden. A build that it took to the
+ * review or past it reaches release ready with nothing that harden proves,
+ * so release ready's own checks do the work.
+ */
+export const STEPS_BEFORE_HARDEN: readonly BuildStep[] = BUILD_PIPELINE.filter(
+  (step) => step !== "harden",
 );
 
 export interface BuildWorldOptions {

@@ -85,6 +85,16 @@ the Builds area of the Boxes app, or not at all. Execution ends
 when the build is release ready or when it needs a decision that only the
 owner can make.
 
+Execution has three parts, as the following table shows. Using the product
+is the last part of build and test, not a part of the review, so the review
+reads the fixes that using it leads to:
+
+| Part | Steps |
+|---|---|
+| Build and test | Preflight, Contracts, tests first, tasks, brief tests, and harden |
+| Review | The review run and its fixes |
+| Release | Release ready |
+
 ## Build size
 
 The Analyst estimates a build size, and the owner can change it. The size
@@ -128,10 +138,14 @@ rest:
    session, and every later task and attempt resumes it. The task gate
    checks each attempt. No tests are locked, so the Developer writes the
    tests that show each criterion holds, in its owned files.
-3. **Review**: one review run on the whole build diff, as in single PR
+3. **Brief tests**, as in a pipeline build, for a plan with owner's
+   criteria.
+4. **Harden**, without the UI check, which needs a test lock: the build
+   branch must work from a fresh clone.
+5. **Review**: one review run on the whole build diff, as in single PR
    mode. The run's fixer resumes the Developer's session, so the confirmed
    findings go back to the session that wrote the code.
-4. **Release ready**, without the criteria trace and the Scribe. The
+6. **Release ready**, without the criteria trace and the Scribe. The
    final gate, the push answer, and the push and CI loop run as in a
    pipeline build. The pull request lists the criteria as the plan states
    them, and the digest lists the criteria and the usage by seat and step.
@@ -508,9 +522,9 @@ Each milestone runs these steps in order:
 5. **Brief tests.** An agent that never saw the code writes behavior tests
    from the owner's criteria, and the build must pass them before its
    review. See [Brief tests](#brief-tests).
-6. **Harden.** The Test engineer tries to break the integrated code. Its bug
-   reports use the review pipeline's finding schema. Each report includes a
-   failing test, which joins the locked tests.
+6. **Harden.** The build must work as a product before its review: the build
+   branch runs from a fresh clone, and the Test engineer locks a passing
+   test for each UI check criterion. See [Harden](#harden).
 7. **Simplify.** The Simplifier cleans up, and the tests must stay green.
 8. **Review.** The engine starts a review pipeline run, with the review lenses
    of every seated specialist as focus areas. The Developer seat fills the
@@ -520,9 +534,9 @@ Each milestone runs these steps in order:
 9. **Release ready.** In release train mode, the milestone goes to the
    post-push loop. In single PR mode, the next milestone starts.
 
-The engine runs the Contracts, Tests first, Tasks, Brief tests, Review, and
-Release ready steps, after preflight. The Integrate, Harden, and Simplify steps
-join only when a measurement shows a gap that they close; see
+The engine runs the Contracts, Tests first, Tasks, Brief tests, Harden,
+Review, and Release ready steps, after preflight. The Integrate and Simplify
+steps join only when a measurement shows a gap that they close; see
 [Delivery phases](#delivery-phases). A single-session build runs fewer
 steps still; see [Flow](#flow).
 
@@ -532,8 +546,7 @@ whole build diff after the last milestone, and the earlier milestones end
 with the full suite.
 
 The build size sets which steps run, as the following table shows. The
-Integrate, Harden, and Simplify rows show the design for when those steps
-join:
+Integrate and Simplify rows show the design for when those steps join:
 
 | Step | Small | Medium | Large |
 |---|---|---|---|
@@ -542,7 +555,7 @@ join:
 | Tasks | One task | Runs | Runs |
 | Integrate | Skipped | Runs | Runs |
 | Brief tests | Runs | Runs | Runs |
-| Harden | Skipped | Last milestone only | Each milestone |
+| Harden | Runs | Runs | Runs |
 | Simplify | Skipped | Last milestone only | Each milestone |
 | Review | Runs | Runs | Runs |
 
@@ -842,16 +855,40 @@ another vendor, through `singleVendor` or `placements`. Such a plan can set
 
 #### How the brief tests fit with Harden
 
-The brief tests take the first half of the Harden step's design: an agent
-other than the Developer exercises the finished product, and each bug it
-finds becomes a failing test that the Developer fixes before the review.
-The two divide the work by what each can see. The brief tests own
-conformance to the owner's words on ordinary paths, written without the
-code. Harden, when it joins, explores what the brief doesn't list: flows
-across features, unusual orders, bad input, restarts, and restored data,
-with the code and the running app in view. It runs after the brief tests,
-so it starts from a build that passes them, and it reuses their adapter,
-their suite folder, their red check, and their fix path.
+The brief tests and [Harden](#harden) both exercise the finished product
+before the review, and they divide the work by what each can see. The brief
+tests own conformance to the owner's words on ordinary paths, written
+without the code. Harden runs after them, so it starts from a build that
+passes them, with the code and the running app in view.
+
+### Harden
+
+Harden is the last part of build and test. It runs once, after the brief
+tests and before the review, in every flow and size, so the Developer's
+fixes and the tests that it leads to are part of what the review reads. It
+answers one question, whether the product runs, with two checks in order:
+
+1. The [fresh-clone check](#fresh-clone-check), with its Developer fix
+   calls.
+2. The [UI check](#ui-check), for each UI check criterion that no locked
+   test names. A single-session build locks no tests, so it skips this
+   check.
+
+Each check saves its records under `harden/` as it goes, so a restarted
+engine continues from the last finished one. A check that runs out of fix
+calls or rounds, or that the environment blocks, raises a `harden`
+escalation.
+
+[Release ready](#release-ready) runs both checks again, with records, call
+keys, and fix counts of its own under `release/`. The review's fixes can
+break a fresh clone that harden passed, so the fresh-clone check always
+runs again. The UI check's tests are in the test lock by then, and the
+criteria trace reruns them, so release ready runs the UI check only for a
+criterion that still has no locked test.
+
+Harden doesn't explore the product yet: an agent that uses it as a person
+does, across features, in an unusual order, and with bad input, and that
+turns each bug into a failing test, is a later addition.
 
 ### Build review
 
@@ -944,7 +981,8 @@ owner approves the methods with the spec:
 - **UI check:** the Test engineer runs the app in the box with a headless
   browser and asserts on the page state. Tests first covers only the test
   criteria, because the app doesn't exist before the code. The UI check
-  criteria get their tests at release ready; see [UI check](#ui-check). It attaches screenshots for the
+  criteria get their tests at harden, once the code exists and before the
+  review; see [UI check](#ui-check). It attaches screenshots for the
   owner. A model judges a screenshot against the UI designer's spec only when
   the build plan opts in.
 - **Owner check:** a manual item on the pull request's checklist.
@@ -953,8 +991,9 @@ owner approves the methods with the spec:
   optional folder, and what it must do. The proof expects an exit status
   (default 0), with an optional regular expression that the output must
   match, or a ready probe for a command that keeps running, such as a
-  server. The engine runs each proof in the fresh-clone check at release
-  ready, and the criteria trace records the result. Tests first and the
+  server. The engine runs each proof in the fresh-clone check, at harden and
+  again at release ready, and the criteria trace records the release ready
+  result. Tests first and the
   coverage check skip these criteria. The plan-approval check refuses a
   command criterion without a proof, a proof on another method, an output
   pattern that isn't a valid regular expression, and a proof with both a
@@ -976,8 +1015,8 @@ owner approves the methods with the spec:
 
 A milestone or build is release ready when all of the following hold:
 
-- The build branch works from a fresh clone, and every command criterion's
-  proof passes there. See [Fresh-clone check](#fresh-clone-check).
+- The build branch works from a fresh clone after the review's fixes, and
+  every command criterion's proof passes there. See [Fresh-clone check](#fresh-clone-check).
 - Every test and UI check criterion has at least one passing locked test,
   which the engine verifies by tracing criteria IDs to tests. Each test
   criterion's tests passed the red check in tests first, and each UI check
@@ -1009,8 +1048,10 @@ A milestone or build is release ready when all of the following hold:
 The build worktree holds ignored files, such as installed dependencies and
 build output, that can hide a missing step: a `start` script that needs a
 build first, or an install that the pinned package manager refuses. So the
-release ready step's first part clones the build branch with
-`git clone --no-hardlinks` into a new temporary folder and runs, in order:
+check clones the build branch with `git clone --no-hardlinks` into a new
+temporary folder. It runs twice: as the first part of harden, so the review
+reads its fixes, and as the first part of release ready, because the
+review's fixes can break it. Each run does the following, in order:
 
 1. The plan's setup commands, in the environment of the plan's test
    commands, as preflight runs them. A failing setup command ends the check.
@@ -1028,8 +1069,9 @@ release ready step's first part clones the build branch with
    clone.
 
 The engine deletes the clone afterwards and saves the run in
-`release/fresh-clone.json`. A plan without start commands skips that part,
-and the release ready digest says so.
+`harden/fresh-clone.json` or `release/fresh-clone.json`, by the step that
+ran it. A pass at harden never counts as release ready's run. A plan without
+start commands skips the start part, and the release ready digest says so.
 
 ```json
 "commands": {
@@ -1041,8 +1083,9 @@ and the release ready digest says so.
 ```
 
 A failure goes to a Developer fix call with the check's report, at most two
-times (`release/fresh-clone-fixes.json`), and the check runs again after
-each one. A failure past that raises a `release_ready` escalation; a retry
+times in each step (`fresh-clone-fixes.json`, beside the step's record), and
+the check runs again after each one. A failure past that raises an
+escalation of the step's kind, `harden` or `release_ready`; a retry
 gives two more fix calls, and `--own FILES` gives the fix calls files
 outside their paths, such as a new configuration file. Some failures come
 from the environment, not the branch: a probe's port in use before the
@@ -1054,7 +1097,7 @@ and can't stop that process.
 
 ### UI check
 
-Before the criteria trace, the release ready step runs the UI check for each
+The harden step runs the UI check, after its fresh-clone check, for each
 UI check criterion that no locked test names. The Test engineer lists a
 passing test for each one, such as a headless browser test that a Developer
 wrote and that names the criterion's ID, or writes one in the plan's test
@@ -1069,11 +1112,20 @@ criterion, and then checks each round:
   lint commands pass with the tests in place.
 
 A round that passes commits the Test engineer's files and adds its tests to
-the test lock, so the criteria trace runs them and no later fix changes
-them. After two rounds that fail, the step raises a `release_ready`
-escalation that names each criterion without a passing test. A retry gives
-the Test engineer two more rounds, and `--own FILES` gives it files outside
-the test paths, such as a browser test folder.
+the test lock. The review then reads them, the criteria trace at release
+ready runs them, and no later Developer call changes them. The review run's
+fixer can, as it can any locked test; see
+[Test disputes](test-disputes.md). After two rounds that fail, the step
+raises a `harden` escalation that names each criterion without a passing
+test. A retry gives the Test engineer two more rounds, and `--own FILES`
+gives it files outside the test paths, such as a browser test folder.
+
+Release ready runs the UI check before the criteria trace, with rounds of
+its own and a `release_ready` escalation, only for a criterion that still
+has no locked test: in a build that an older engine took past harden, after
+the review's fixer deleted a criterion's only test, or when the owner asks
+for the trace again after an engine fix. Neither step runs it for a parked
+criterion.
 
 A single-session build has no locked tests and no Scribe, so it skips the
 criteria trace and the written record. Its pull request lists the criteria
@@ -1374,8 +1426,9 @@ Each of the following joins the default flow only when a measurement shows
 a gap that it closes:
 
 - Parallel Developers, with a worktree for each task.
-- The Harden and Simplify steps, and the Integrate step that parallel
-  Developers need.
+- The Simplify step, and the Integrate step that parallel Developers need.
+- The part of the Harden step that uses the product as a person does and
+  turns each bug into a failing test.
 - A review pipeline run for each milestone in single PR mode.
 - The bench roles, and the on-call roles other than the Debugger.
 - The Librarian as a seat during execution.

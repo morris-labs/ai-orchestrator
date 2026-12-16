@@ -45,6 +45,10 @@ export const BuildStepSchema = z.enum([
    * the owner's brief, and the build passes them before its review.
    */
   "brief_tests",
+  /**
+   * Harden: the build must work as a product before its review. It must run
+   * from a fresh clone, and each UI check criterion gets a locked test.
+   */
   "harden",
   "simplify",
   "review",

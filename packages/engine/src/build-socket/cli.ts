@@ -148,20 +148,21 @@ Requests:
                         waits for with --decision, then retry.
               escalate  Hand the escalation to the owner, with the reason
                         in --note.
-              park      For a tests_first or release_ready escalation that
-                        names criteria the engine can't prove: park the
-                        criteria in --criteria, with --engine-defect and
-                        --note. The build goes on without a pause, and the
-                        push waits for the owner's acceptance.
+              park      For a tests_first, harden, or release_ready
+                        escalation that names criteria the engine can't
+                        prove: park the criteria in --criteria, with
+                        --engine-defect and --note. The build goes on
+                        without a pause, and the push waits for the owner's
+                        acceptance.
             A decision that changes the criteria, the scope, or the
             milestones is the owner's: name the changes with --changes, and
             the engine marks the escalation for the owner instead of
             resolving it. With retry or clarify, --own gives the
             escalation's task more files to change, such as a file that
             the build plan left out of every task. For a contracts,
-            tests_first, review, or release_ready escalation, --own gives
-            the step's seat the files, such as an existing catalog test
-            that the Contracts step must change. After a hand repair of a
+            tests_first, brief_tests, harden, review, or release_ready
+            escalation, --own gives the step's seat the files, such as an
+            existing catalog test that the Contracts step must change. After a hand repair of a
             preflight escalation, pass the repair's command with --setup.
             An escalation for the owner, such as a missing
             secret, takes only the owner's decision: ask the owner, then

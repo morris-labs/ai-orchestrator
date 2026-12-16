@@ -2,9 +2,10 @@
 // not only in the build worktree, whose ignored files, such as installed
 // dependencies and build output, can hide a missing step.
 //
-// The release ready step runs it before the criteria trace. The check clones
-// the build branch with `git clone --no-hardlinks` into a new temporary
-// folder and runs, in order:
+// The harden step runs it before the review, so the review reads its fixes,
+// and the release ready step runs it again before the criteria trace, because
+// the review's fixes can break it. The check clones the build branch with
+// `git clone --no-hardlinks` into a new temporary folder and runs, in order:
 //
 // 1. The plan's setup commands, in the environment of the plan's test
 //    commands, as preflight runs them. A failing setup command ends the
@@ -24,9 +25,11 @@
 //
 // A failure goes to a Developer fix call with the check's report, at most
 // `FRESH_CLONE_FIXES` times, and the check runs again after each one. A
-// failure past that, or a blocked check, escalates as `release_ready`. The
-// check saves each run in `release/fresh-clone.json`; a passed record ends
-// the part, so a restarted engine doesn't run it again.
+// failure past that, or a blocked check, escalates as the step that ran it,
+// `harden` or `release_ready`. The check saves each run in the step's own
+// directory, `harden/fresh-clone.json` or `release/fresh-clone.json`; a
+// passed record ends that step's part, so a restarted engine doesn't run it
+// again.
 import { connect } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -42,18 +45,25 @@ import { RunCancelled, describeError } from "../calls/index.js";
 import type { CommandRunner } from "../core.js";
 import { GATE_ENV, keptOutput, runGateCommand, type GateCommandKind } from "../gate/gate.js";
 import { untrusted } from "../prompts/templates.js";
+import { CHECK_DIRS, PASSED_BEFORE, checkGrants, type CheckStep } from "./check-steps.js";
 import type { BuildContext } from "./context.js";
 import { escalationForCallError } from "./escalations.js";
+import { developerFix } from "./fix-call.js";
 import type { RoleTask } from "./roles/index.js";
-import { stepGrants } from "./step-files.js";
 import { inTestEnvironment } from "./test-command.js";
 import { callTempPrefix } from "../process/temp-parent.js";
 
-/** The fresh-clone check's files, relative to the build directory. */
-export const FRESH_CLONE_FILES = {
-  record: "release/fresh-clone.json",
-  fixes: "release/fresh-clone-fixes.json",
-} as const;
+/** The files of the fresh-clone check that `step` runs, relative to the build directory. */
+export function freshCloneFiles(step: CheckStep): { record: string; fixes: string } {
+  const dir = CHECK_DIRS[step];
+  return { record: `${dir}/fresh-clone.json`, fixes: `${dir}/fresh-clone-fixes.json` };
+}
+
+/** The start of the fix calls' keys, by the step that runs the check. */
+const FIX_KEYS: Readonly<Record<CheckStep, string>> = {
+  harden: "harden-fresh-clone-fix",
+  release_ready: "fresh-clone-fix",
+};
 
 /** The most Developer calls that try to fix a failing fresh-clone check before the step escalates. */
 export const FRESH_CLONE_FIXES = 2;
@@ -86,7 +96,7 @@ export interface FreshCloneStep {
   outputTail: string;
 }
 
-/** One run of the check, as `release/fresh-clone.json` saves it. */
+/** One run of the check, as the step's `fresh-clone.json` file saves it. */
 export interface FreshCloneRecord {
   passed: boolean;
   /** True when the environment, not the branch, kept the check from running. */
@@ -98,7 +108,7 @@ export interface FreshCloneRecord {
   notes: string[];
 }
 
-/** The fresh-clone check's fix calls, as `release/fresh-clone-fixes.json` saves them. */
+/** The check's fix calls, as the step's `fresh-clone-fixes.json` file saves them. */
 interface FreshCloneFixes {
   /** Counts the escalations that a check failure resolved, so each round's call keys differ. */
   round: number;
@@ -554,19 +564,23 @@ export function freshCloneLine(record: FreshCloneRecord | null): string {
 }
 
 /** The Developer's task for fix `n` of a failing check. */
-async function fixTask(ctx: BuildContext, record: FreshCloneRecord, n: number): Promise<RoleTask> {
+async function fixTask(
+  ctx: BuildContext,
+  step: CheckStep,
+  record: FreshCloneRecord,
+  n: number,
+): Promise<RoleTask> {
   const owned = [
     ...new Set([
       ...ctx.plan.tasks.flatMap((t) => t.ownedFiles),
       ...(await ctx.worktree.changedSince(ctx.state.base)),
-      ...stepGrants(ctx.state.escalations, "release_ready"),
+      ...checkGrants(ctx.state.escalations, step),
     ]),
   ].sort();
   return {
     id: "fresh-clone",
     title: `Fresh-clone fix for ${ctx.plan.title}`,
-    description:
-      "Every task and the review run passed, and then the fresh-clone check failed: a step that works in the build worktree fails in an empty clone of the build branch, where nothing is installed or built beforehand. Make each failing step work from a fresh clone with the smallest change that does it, such as a missing dependency, a script that relies on build output, or a file that git ignores, and change nothing else about what the code does. Commit nothing that a build or an install writes.",
+    description: `${PASSED_BEFORE[step]} The fresh-clone check failed: a step that works in the build worktree fails in an empty clone of the build branch, where nothing is installed or built beforehand. Make each failing step work from a fresh clone with the smallest change that does it, such as a missing dependency, a script that relies on build output, or a file that git ignores, and change nothing else about what the code does. Commit nothing that a build or an install writes.`,
     repoPath: ctx.worktree.path,
     branch: ctx.state.branch,
     ownedFiles: owned,
@@ -580,9 +594,6 @@ async function fixTask(ctx: BuildContext, record: FreshCloneRecord, n: number): 
     ].join("\n"),
   };
 }
-
-/** A Developer fix call: the caller's, so the release ready step keeps one way to make them. */
-export type DeveloperFix = (task: RoleTask, key: string, n: number) => Promise<void>;
 
 /** Runs the check once in the build's context, comparing a failing gate command with the worktree. */
 export async function runFreshClone(ctx: BuildContext): Promise<FreshCloneRecord> {
@@ -609,19 +620,20 @@ export async function runFreshClone(ctx: BuildContext): Promise<FreshCloneRecord
 }
 
 /**
- * Runs the fresh-clone check, or returns its saved record when it already
- * passed. A failure goes to a Developer fix call through `fix`, and the
- * check runs again, up to `FRESH_CLONE_FIXES` calls. Returns `null` when the
- * step escalated.
+ * Runs the fresh-clone check for `step`, or returns the step's saved record
+ * when it already passed there. A failure goes to a Developer fix call, and
+ * the check runs again, up to `FRESH_CLONE_FIXES` calls. Returns `null` when
+ * the step escalated.
  */
 export async function freshCloneGate(
   ctx: BuildContext,
-  fix: DeveloperFix,
+  step: CheckStep,
 ): Promise<FreshCloneRecord | null> {
-  const path = ctx.store.path(FRESH_CLONE_FILES.record);
+  const files = freshCloneFiles(step);
+  const path = ctx.store.path(files.record);
   const saved = await ctx.store.readJson<FreshCloneRecord>(path);
   if (saved?.passed) return saved;
-  const fixesPath = ctx.store.path(FRESH_CLONE_FILES.fixes);
+  const fixesPath = ctx.store.path(files.fixes);
   for (;;) {
     const record = await runFreshClone(ctx);
     await ctx.store.writeJson(path, record);
@@ -630,7 +642,7 @@ export async function freshCloneGate(
     const summary = failed.map(stepLabel).join(", ");
     if (record.blocked) {
       await ctx.escalate({
-        kind: "release_ready",
+        kind: step,
         level: "project_manager",
         taskId: null,
         summary: `The fresh-clone check couldn't run: ${summary}.`,
@@ -648,7 +660,7 @@ export async function freshCloneGate(
     };
     if (fixes.attempts >= FRESH_CLONE_FIXES) {
       await ctx.escalate({
-        kind: "release_ready",
+        kind: step,
         level: "project_manager",
         taskId: null,
         summary: `The build branch doesn't work from a fresh clone: ${summary}.`,
@@ -663,10 +675,13 @@ export async function freshCloneGate(
     fixes.attempts += 1;
     await ctx.store.writeJson(fixesPath, fixes);
     try {
-      await fix(
-        await fixTask(ctx, record, fixes.attempts),
-        `fresh-clone-fix-${fixes.round}-${fixes.attempts}`,
+      await developerFix(
+        ctx,
+        await fixTask(ctx, step, record, fixes.attempts),
+        `${FIX_KEYS[step]}-${fixes.round}-${fixes.attempts}`,
         fixes.attempts,
+        "fix: make the build work from a fresh clone",
+        step,
       );
     } catch (error) {
       const draft = escalationForCallError(error, null);
@@ -678,15 +693,14 @@ export async function freshCloneGate(
 }
 
 /**
- * Starts a new round of fix calls while the check hasn't passed, so a retry
- * after its escalation doesn't only run the same failing check again.
+ * Starts a new round of `step`'s fix calls while its check hasn't passed, so
+ * a retry after its escalation doesn't only run the same failing check again.
  */
-export async function nextFreshCloneFixRound(ctx: BuildContext): Promise<void> {
-  const saved = await ctx.store.readJson<FreshCloneRecord>(
-    ctx.store.path(FRESH_CLONE_FILES.record),
-  );
+export async function nextFreshCloneFixRound(ctx: BuildContext, step: CheckStep): Promise<void> {
+  const files = freshCloneFiles(step);
+  const saved = await ctx.store.readJson<FreshCloneRecord>(ctx.store.path(files.record));
   if (saved?.passed) return;
-  const path = ctx.store.path(FRESH_CLONE_FILES.fixes);
+  const path = ctx.store.path(files.fixes);
   const fixes = await ctx.store.readJson<FreshCloneFixes>(path);
   if (!fixes || fixes.attempts === 0) return;
   await ctx.store.writeJson(path, {

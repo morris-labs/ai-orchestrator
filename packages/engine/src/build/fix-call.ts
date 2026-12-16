@@ -1,5 +1,5 @@
 // The Developer fix call of a step without a task, such as the release ready
-// step's final gate and fresh-clone check, and the brief tests: the
+// step's final gate, the fresh-clone check, and the brief tests: the
 // Developer seat gets a report of what fails and fixes the code. The engine
 // puts back each change outside the Developer's paths and each locked test
 // that it changed beyond formatting, commits the rest, and locks the locked
