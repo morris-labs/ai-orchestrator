@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.33.0] - 2026-12-17
+
 ### Added
 
 - `aio review start --codex-astra` runs a review's Codex calls on Astra
