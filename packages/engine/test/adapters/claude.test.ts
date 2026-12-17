@@ -521,7 +521,13 @@ describe("ClaudeAdapter.buildArgs", () => {
     }
   });
 
-  it("builds the same read-only review for the container user and the review user, but the tool lists", () => {
+  it("builds the same read-only review for the container user and the review user, but the tool lists and settings", () => {
+    // An account folder with no settings, so no carried settings either.
+    const adapter = new ClaudeAdapter({
+      account: "user@example.com",
+      bare: false,
+      env: { CLAUDE_CONFIG_DIR: tempDir("aio-acct-") },
+    });
     const request = req(VendorFindingsOutputSchema, {
       cwd: "/tmp/aio-1000/aio-tip-r1",
       addDirs: ["/tmp/aio-1000/aio-base-r1"],
@@ -574,9 +580,38 @@ describe("ClaudeAdapter.buildArgs", () => {
       "/tmp/aio-1000/aio-base-r1",
       "--json-schema",
       schema,
+      "--setting-sources",
+      "project,local",
       "--strict-mcp-config",
     ]);
     expect(shared[shared.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  });
+
+  it("runs a read-only or confined call as the container user on the account's carried settings and instructions", () => {
+    const dir = tempDir("aio-acct-");
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        effortLevel: "high",
+        outputStyle: "Concise",
+        permissions: { allow: ["Read(//home/**)"] },
+        hooks: { Stop: [] },
+      }),
+    );
+    const sealed = new ClaudeAdapter({ bare: false, env: { CLAUDE_CONFIG_DIR: dir } });
+    for (const tools of ["read-only", "confined"] as const) {
+      const args = sealed.buildArgs(req(z.object({}), { tools }), {}, { instructions: "/t/i.md" });
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(JSON.parse(args[args.indexOf("--settings") + 1] as string)).toEqual({
+        effortLevel: "high",
+        outputStyle: "Concise",
+      });
+      expect(args[args.indexOf("--append-system-prompt-file") + 1]).toBe("/t/i.md");
+    }
+    // A build's writing call keeps the account's own settings.
+    const write = sealed.buildArgs(req(z.object({}), { tools: "write" }));
+    expect(write).not.toContain("--setting-sources");
+    expect(write).not.toContain("--settings");
   });
 
   it("gives an isolated call no permission lists, even with a scratch folder and shell commands", () => {

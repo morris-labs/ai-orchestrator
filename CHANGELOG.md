@@ -19,10 +19,16 @@ section's heading must have the form `## [X.Y.Z]`.
   review.
 - Claude calls as the review user get the account's instructions, its
   `CLAUDE.md` with imports, and its output style when that is one of Claude
-  Code's own, as calls as the container user do.
+  Code's own. An import crosses only when it is a Markdown file in the
+  accounts folder.
 
 ### Fixed
 
+- A read-only or confined Claude call as the container user no longer
+  loads the account's user settings, whose permission rules could widen
+  its tool limits and whose hooks ran in it. It gets the account's model
+  settings, output style, and instructions, as a call as the review user
+  does.
 - A build's `events.jsonl` file keeps its events in the order the build sent
   them. Concurrent appends could write an earlier event after a later one.
 

@@ -865,11 +865,23 @@ chose the container user, every Claude call runs as the container user.
   model and effort still win, through `--model` and `--effort`.
 - **Instructions.** The launcher also writes `CLAUDE.md` in the review
   user's folder: the account's `CLAUDE.md` with each import line (`@PATH`
-  alone on its line) replaced by the file it names, up to five files deep,
-  as Claude Code reads it. A call as the review user can't read the account
-  folder, so without the copy it would run without the account's
-  instructions, which a call as the container user loads. Every call of the
-  account writes the same text, so concurrent calls never see each other's.
+  alone on its line, outside a code fence) replaced by the file it names, up
+  to five files deep, as Claude Code reads it. A call as the review user
+  can't read the account folder, so without the copy it would run without
+  the account's instructions. The text crosses a user boundary, so an
+  import is kept only when it is a `.md` file that, with every link
+  resolved, lies in the account folder or the accounts folder around it
+  (`accounts/AGENTS.md`). Every call of the account writes the same text,
+  so concurrent calls never see each other's.
+- **The container user's read-only calls.** A read-only or confined
+  Claude call that runs as the container user reads no user settings
+  (`--setting-sources project,local`), so the account's permission rules
+  can't widen its tool limits and the account's hooks don't run. It gets
+  what a call as the review user gets: the carried settings through
+  `--settings`, and the same instructions through
+  `--append-system-prompt-file`, from a file only the container user can
+  read that the call removes when it ends. A writing call keeps the
+  account's own settings.
 - **Account.** The call runs on the account whose folder the adapter chose,
   as `claude/ACCOUNT_NAME`, with
   `CLAUDE_CONFIG_DIR=/var/lib/aio-review/claude/ACCOUNT_NAME`. A call whose

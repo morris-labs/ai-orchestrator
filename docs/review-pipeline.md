@@ -128,11 +128,11 @@ session, and has the following parts:
 - **No ledger or continuations.** The reviewer makes one call and no ledger
   follow-ups or continuations, so its ledger records only the hunks that its
   findings touch. With `finderPasses: 2`, its second pass is a second brief.
-- **The account's setup.** Like every Claude call of a review run, the
-  reviewer runs with the account's instructions and output style and no MCP
-  servers. A call as the review user gets the account's `CLAUDE.md`, with
-  its imports, and the account's output style when it is one of Claude
-  Code's own.
+- **The account's setup.** The reviewer runs with the account's
+  instructions, output style, and model settings, and no MCP servers,
+  whichever user it runs as. See
+  [Claude calls as the review user](architecture.md#claude-calls-as-the-review-user)
+  for what crosses.
 
 On one benchmark group, Claude Opus found one flaw when it answered the
 brief through an answer schema, and two to six in eight runs that wrote the

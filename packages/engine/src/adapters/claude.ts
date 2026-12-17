@@ -63,6 +63,17 @@ export function claudeMcpConfig(team: TeamAttachment): Record<string, unknown> {
 export interface ClaudeCallFiles {
   /** The MCP config file of a call with `team`. */
   mcpConfig?: string;
+  /** The account's instructions for a read-only or confined call (`accountInstructions`). */
+  instructions?: string;
+}
+
+/**
+ * Whether a call as the container user runs on the account's carried
+ * settings only (`sealedSettingArgs`): a read-only or confined call, whose
+ * limits the account's own permission rules and hooks must not widen.
+ */
+function sealedCall(req: CliRequest<unknown>): boolean {
+  return req.tools === "read-only" || req.tools === "confined";
 }
 
 /** Tools a read-only Claude role gets. */
@@ -342,6 +353,29 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   /**
+   * The settings of a read-only or confined call as the container user. It
+   * reads no user settings (`--setting-sources project,local`), so the
+   * account's permission rules can't widen its tool limits and its hooks
+   * don't run. It gets what a call as the review user gets instead: the
+   * carried model settings and output style (`carriedClaudeSettings`), and
+   * the account's instructions from `files.instructions`, which a call
+   * without user settings doesn't load. A bare call loads no instructions.
+   */
+  private sealedSettingArgs(
+    req: CliRequest<unknown>,
+    files: ClaudeCallFiles,
+    bare: boolean,
+  ): string[] {
+    const carried = carriedClaudeSettings(this.configDir(req) ?? join(homedir(), ".claude"));
+    return [
+      "--setting-sources",
+      "project,local",
+      ...(Object.keys(carried).length > 0 ? ["--settings", JSON.stringify(carried)] : []),
+      ...(files.instructions && !bare ? ["--append-system-prompt-file", files.instructions] : []),
+    ];
+  }
+
+  /**
    * The arguments for one call. The prompt goes on stdin. `credentials` are
    * the ones the broker gave for this call: an API key among them means
    * `--bare`.
@@ -387,6 +421,7 @@ export class ClaudeAdapter extends CliAdapter {
       );
       return args;
     }
+    if (sealedCall(req)) args.push(...this.sealedSettingArgs(req, files, bare));
     // The bus comes from the config file only: `--strict-mcp-config` keeps
     // out every other MCP server, and the token stays off the command line.
     const team =
@@ -461,8 +496,12 @@ export class ClaudeAdapter extends CliAdapter {
       launcherError = isolated.launcherError;
     } else {
       // The bus's config holds the agent's token, so it goes in a file only
-      // this user can read, removed when the call ends.
-      const dir = req.team ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
+      // this user can read, removed when the call ends. A read-only or
+      // confined call's instructions go in the same folder.
+      const instructions = sealedCall(req)
+        ? accountInstructions(this.configDir(req) ?? join(homedir(), ".claude"))
+        : "";
+      const dir = req.team || instructions ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
       try {
         const files: ClaudeCallFiles = {};
         if (dir && req.team) {
@@ -470,6 +509,10 @@ export class ClaudeAdapter extends CliAdapter {
           writeFileSync(files.mcpConfig, JSON.stringify(claudeMcpConfig(req.team)), {
             mode: 0o600,
           });
+        }
+        if (dir && instructions) {
+          files.instructions = join(dir, "instructions.md");
+          writeFileSync(files.instructions, instructions, { mode: 0o600 });
         }
         result = await runProcess({
           command: this.command,

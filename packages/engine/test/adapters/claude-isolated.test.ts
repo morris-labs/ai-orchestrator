@@ -2,7 +2,14 @@
 // review runner, here with a fake sudo that runs the built launcher as the
 // test user, and a fake `claude` that records what it got. Every credential
 // is a fake.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -340,6 +347,30 @@ describe("The review user's model settings", () => {
     expect(written).toBe(
       "# Shared rules\nWrite in the active voice.\nAccount rule: cite file paths.\nInline rule.\n",
     );
+  });
+
+  it("keeps only Markdown imports from the accounts tree, and none inside a code fence", async () => {
+    const s = setup();
+    const outside = join(s.f.base, "outside.md");
+    writeFileSync(outside, "Outside the accounts tree.\n");
+    symlinkSync(outside, join(s.accountDir, "linked.md"));
+    writeFileSync(join(s.accountDir, "fenced.md"), "Fenced import.\n");
+    writeFileSync(
+      join(s.accountDir, "CLAUDE.md"),
+      [
+        "@.credentials.json",
+        `@${outside}`,
+        "@linked.md",
+        "```text",
+        "@fenced.md",
+        "```",
+        "Kept rule.",
+        "",
+      ].join("\n"),
+    );
+    await s.adapter().review(request(s.f));
+    const written = readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8");
+    expect(written).toBe("```text\n@fenced.md\n```\nKept rule.\n");
   });
 
   it("writes empty instructions for an account with no CLAUDE.md", async () => {

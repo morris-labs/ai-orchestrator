@@ -11,9 +11,9 @@
 // servers, plugins, status lines, `notify`, providers, or profiles. Every
 // value is checked, and a value that fails a check is dropped, so a bad
 // file means fewer carried keys, never a failed call.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { VENDOR_EFFORT_LEVELS } from "@aio/contracts";
 import { parse as parseToml } from "smol-toml";
 
@@ -223,39 +223,88 @@ export const MAX_INSTRUCTIONS_CHARS = 256 * 1024;
 /** An import line of a `CLAUDE.md` file: `@` and a path, alone on its line. */
 const IMPORT_LINE = /^@(\S+)\s*$/;
 
+/** A Markdown code fence line: three or more backticks or tildes. */
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/** `path` with every link resolved, or `undefined` when it doesn't exist. */
+function realPath(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The account's instructions for a Claude call as the review user: the
- * account folder `dir`'s `CLAUDE.md` with each import line (`@PATH`, alone
- * on its line) replaced by the file it names, as Claude Code reads it. A
- * relative path is relative to the importing file, and `~/` is the home
- * folder. An import that can't be read, nests deeper than five files, or
- * repeats a file it is inside of is dropped. The review user can't read
- * the account folder, so the engine writes the result in the review user's
- * folder. Empty when the account has no `CLAUDE.md`. Cut at
- * `MAX_INSTRUCTIONS_CHARS`.
+ * The folders an account's instructions may import from: the account
+ * folder, and the accounts tree around it when the folder is an account's
+ * (`ACCOUNTS/VENDOR/NAME`, where `ACCOUNTS/AGENTS.md` holds the global
+ * instructions).
+ */
+function importRoots(dir: string): string[] {
+  const own = realPath(dir);
+  if (own === undefined) return [];
+  const tree = dirname(dirname(own));
+  return basename(tree) === "accounts" ? [own, tree] : [own];
+}
+
+/** Whether `path` lies in one of `roots`. */
+function inside(path: string, roots: readonly string[]): boolean {
+  return roots.some((root) => {
+    const rel = relative(root, path);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+}
+
+/**
+ * The account's instructions for a Claude call that can't load them from
+ * the account folder itself: the account folder `dir`'s `CLAUDE.md` with
+ * each import line (`@PATH`, alone on its line and outside a code fence)
+ * replaced by the file it names, as Claude Code reads it. A relative path
+ * is relative to the importing file, and `~/` is the home folder.
+ *
+ * The text crosses to a user that can't read the account's files, so an
+ * import is kept only when it is a Markdown (`.md`) file that, with every
+ * link resolved, lies in the account folder or its accounts tree. An
+ * import that fails that check, can't be read, nests deeper than five
+ * files, or repeats a file it is inside of is dropped. Empty when the
+ * account has no `CLAUDE.md`. Cut at `MAX_INSTRUCTIONS_CHARS`.
  */
 export function accountInstructions(dir: string): string {
+  const roots = importRoots(dir);
   const expand = (file: string, depth: number, open: readonly string[]): string | undefined => {
     const text = readText(file);
     if (text === undefined) return undefined;
+    let fence: string | null = null;
     return text
       .split("\n")
       .flatMap((line) => {
+        const marker = FENCE.exec(line)?.[1];
+        if (marker !== undefined) {
+          if (fence === null) fence = marker[0] as string;
+          else if (marker[0] === fence) fence = null;
+          return [line];
+        }
+        if (fence !== null) return [line];
         const match = IMPORT_LINE.exec(line);
         if (!match) return [line];
         const target = match[1] as string;
-        const path = target.startsWith("~/")
+        const named = target.startsWith("~/")
           ? join(homedir(), target.slice(2))
           : isAbsolute(target)
             ? target
             : resolve(dirname(file), target);
+        const path = realPath(named);
+        if (path === undefined || extname(path).toLowerCase() !== ".md") return [];
+        if (!inside(path, roots)) return [];
         if (depth >= MAX_IMPORT_DEPTH || open.includes(path)) return [];
         const inner = expand(path, depth + 1, [...open, path]);
         return inner === undefined ? [] : [inner.replace(/\n+$/, "")];
       })
       .join("\n");
   };
-  const main = join(dir, "CLAUDE.md");
+  const main = realPath(join(dir, "CLAUDE.md"));
+  if (main === undefined || !inside(main, roots)) return "";
   const text = expand(main, 0, [main]) ?? "";
   return text.length > MAX_INSTRUCTIONS_CHARS ? text.slice(0, MAX_INSTRUCTIONS_CHARS) : text;
 }
