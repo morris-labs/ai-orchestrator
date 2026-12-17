@@ -254,6 +254,11 @@ export class BuildContext {
   /** Aborts the gate's commands when the engine stops; a new drive gets a new one. */
   private driveAbort = new AbortController();
   private writeChain: Promise<void> = Promise.resolve();
+  /**
+   * The appends to `events.jsonl`, one at a time, so the file keeps the order
+   * in which `emit` sent the events, even when callers don't wait for `emit`.
+   */
+  private eventChain: Promise<void> = Promise.resolve();
   /** The number of the last escalation ID taken, including one whose file is still being written. */
   private lastEscalation = 0;
   /** The status, step, and delete time that the last `build.changed` showed. */
@@ -455,7 +460,9 @@ export class BuildContext {
   /** Sends an event and records it in the build's `events.jsonl`. */
   async emit(draft: EventDraft): Promise<void> {
     const event = this.services.events.emit(draft);
-    await this.store.appendEvent(event);
+    const append = this.eventChain.then(() => this.store.appendEvent(event));
+    this.eventChain = append.catch(() => undefined);
+    await append;
   }
 
   async setStatus(status: BuildStatus, note?: string): Promise<void> {
