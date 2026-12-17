@@ -858,10 +858,18 @@ chose the container user, every Claude call runs as the container user.
   each value and drops one that fails; a missing, unreadable, or malformed
   file carries nothing. Nothing that runs code, reaches a server, or
   carries a secret crosses: no hooks, permissions, `env`, `apiKeyHelper`,
-  MCP servers, plugins, or status line. `outputStyle` stays behind, since
-  its custom styles are files the review user can't read, and so do
-  `fastMode`, `fallbackModel`, and `advisorModel`. A call's own model and
-  effort still win, through `--model` and `--effort`.
+  MCP servers, plugins, or status line. `outputStyle` crosses only as one
+  of Claude Code's own styles (`default`, `Explanatory`, `Learning`, or
+  `Concise`), since a custom style is a file the review user can't read.
+  `fastMode`, `fallbackModel`, and `advisorModel` stay behind. A call's own
+  model and effort still win, through `--model` and `--effort`.
+- **Instructions.** The launcher also writes `CLAUDE.md` in the review
+  user's folder: the account's `CLAUDE.md` with each import line (`@PATH`
+  alone on its line) replaced by the file it names, up to five files deep,
+  as Claude Code reads it. A call as the review user can't read the account
+  folder, so without the copy it would run without the account's
+  instructions, which a call as the container user loads. Every call of the
+  account writes the same text, so concurrent calls never see each other's.
 - **Account.** The call runs on the account whose folder the adapter chose,
   as `claude/ACCOUNT_NAME`, with
   `CLAUDE_CONFIG_DIR=/var/lib/aio-review/claude/ACCOUNT_NAME`. A call whose

@@ -9,6 +9,7 @@ import { ReviewOutputSchema, type AdapterRequest, type VendorAdapter } from "../
 import { runFind } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
+import { findingsInPrompt, isBriefCall, isConversionCall, reviewText } from "./brief-reviewer.js";
 
 const group: FileGroup = {
   id: "G01",
@@ -44,11 +45,17 @@ function reviewer(requests: AdapterRequest[]): VendorAdapter {
             kind: "product_bug",
           },
         ];
+    // A Claude reviewer answers the brief in prose, then a call turns it into findings.
+    const output = isConversionCall(request)
+      ? ReviewOutputSchema.parse({ findings: findingsInPrompt(request.prompt) })
+      : isBriefCall(request)
+        ? reviewText(findings)
+        : ReviewOutputSchema.parse({
+            findings,
+            ledger: [{ hunkId: "G01-H01", verdict: "findings", reason: "", areas: ["logic"] }],
+          });
     return {
-      output: ReviewOutputSchema.parse({
-        findings,
-        ledger: [{ hunkId: "G01-H01", verdict: "findings", reason: "", areas: ["logic"] }],
-      }),
+      output,
       model: "claude",
       sessionId: "session",
       tokens: { in: 1, out: 1 },
@@ -89,8 +96,11 @@ function repoWithDependencies(): string {
 describe("a file group reviewer's dependencies", () => {
   it("are linked into the checkout it reads, for every call of its session", async () => {
     const repo = repoWithDependencies();
-    const requests = await find(repo);
-    expect(requests.length).toBeGreaterThanOrEqual(2);
+    const all = await find(repo);
+    // The call that turns the review into findings reads no code.
+    const requests = all.filter((r) => !isConversionCall(r));
+    expect(all.length).toBeGreaterThan(requests.length);
+    expect(requests.length).toBeGreaterThanOrEqual(1);
     for (const request of requests) {
       expect((request as AdapterRequest & { linked: boolean }).linked).toBe(true);
       // The link points outside the checkout, so the call may read its target.

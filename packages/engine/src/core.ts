@@ -83,12 +83,6 @@ export type ToolPolicy = "read-only" | "write" | "confined";
 export interface AdapterRequest {
   /** The full prompt, from `src/prompts`. */
   prompt: string;
-  /**
-   * A system prompt in place of the CLI's own, where the CLI takes one
-   * (Claude Code's `--system-prompt`). A CLI without that option reads it
-   * before `prompt`. Absent, the CLI keeps its own system prompt.
-   */
-  systemPrompt?: string;
   /** The directory the agent works in. */
   repoPath: string;
   /** Extra directories the agent may read, such as the base worktree. */
@@ -99,11 +93,6 @@ export interface AdapterRequest {
   shellCommands?: string[];
   /** Folders a read-only agent may read through its shell, such as where linked dependency folders point. */
   readDirs?: string[];
-  /**
-   * The read-only call gets no shell tool: its prompt names no command, and
-   * the tool's definition takes room in every turn. Claude Code only.
-   */
-  noShell?: boolean;
   toolPolicy: ToolPolicy;
   /** With `toolPolicy` `confined`: folders that the agent must not read. */
   hiddenDirs?: string[];
@@ -117,12 +106,6 @@ export interface AdapterRequest {
   model?: string;
   /** True when the caller's run or build allows Codex Astra models (`codexAstra`). */
   codexAstra?: boolean;
-  /**
-   * The call runs with the project's settings only, and the account's model
-   * settings: no output style, instructions, plugins, or hooks from the
-   * account. Claude Code only.
-   */
-  projectSettingsOnly?: boolean;
   /** The reasoning effort, or absent for the vendor's default. */
   effort?: Effort;
   /** Aborted when the run is cancelled. The adapter must stop the CLI. */
@@ -138,6 +121,12 @@ export interface AdapterRequest {
    * such as a build role's report. Absent, the method's schema applies.
    */
   output?: AdapterOutput;
+  /**
+   * The agent answers in prose, as a person would: the CLI gets no answer
+   * schema, `output` doesn't apply, and the call's output is the text of
+   * its last message. The caller turns the text into data itself.
+   */
+  textAnswer?: boolean;
   /** The team chat bus to attach to this call only; see `src/team/`. */
   team?: TeamAttachment;
   /**

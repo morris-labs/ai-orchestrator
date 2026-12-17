@@ -8,7 +8,7 @@ import {
   type UsageSample,
   type Vendor,
 } from "@aio/contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   ClusterOutputSchema,
   ConfirmOutputSchema,
@@ -62,34 +62,34 @@ export const METHOD_SCHEMAS: Record<AdapterMethod, MethodSchema> = {
   cluster: { output: ClusterOutputSchema, json: CLUSTER_OUTPUT_JSON_SCHEMA },
 };
 
+/** The schema of a prose answer (`AdapterRequest.textAnswer`): any text. */
+const TEXT_ANSWER: MethodSchema = { output: z.string(), json: { type: "string" } };
+
 /** Maps a core request to a CLI request for `method`. */
 export function toCliRequest(
   method: AdapterMethod,
   request: AdapterRequest | ContinueRequest,
 ): CliRequest<unknown> {
-  const schema = request.output
-    ? { output: request.output.schema, json: request.output.json }
-    : METHOD_SCHEMAS[method];
+  const schema = request.textAnswer
+    ? TEXT_ANSWER
+    : request.output
+      ? { output: request.output.schema, json: request.output.json }
+      : METHOD_SCHEMAS[method];
   const addDirs = [
     ...(request.extraDirs ?? []),
     ...(request.scratchDir ? [request.scratchDir] : []),
   ];
   return {
     prompt: request.prompt,
-    ...(request.systemPrompt !== undefined
-      ? { systemPrompt: request.systemPrompt, replaceSystemPrompt: true }
-      : {}),
     cwd: request.repoPath,
     ...(addDirs.length > 0 ? { addDirs } : {}),
     ...(request.scratchDir ? { scratchDir: request.scratchDir } : {}),
     ...(request.shellCommands?.length ? { shellCommands: request.shellCommands } : {}),
     ...(request.readDirs?.length ? { readDirs: request.readDirs } : {}),
-    ...(request.noShell ? { noShell: true } : {}),
     tools: request.toolPolicy,
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,
     ...(request.maxTurns !== undefined ? { maxTurns: request.maxTurns } : {}),
-    ...(request.projectSettingsOnly ? { projectSettingsOnly: true } : {}),
     ...(request.model !== undefined ? { model: request.model } : {}),
     ...(request.effort !== undefined ? { effort: request.effort } : {}),
     ...(request.signal !== undefined ? { signal: request.signal } : {}),
@@ -101,6 +101,7 @@ export function toCliRequest(
     ...(request.callKey !== undefined ? { callKey: request.callKey } : {}),
     outputSchema: schema.output,
     jsonSchema: schema.json,
+    ...(request.textAnswer ? { textAnswer: true } : {}),
   };
 }
 

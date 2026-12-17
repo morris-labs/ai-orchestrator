@@ -12,7 +12,8 @@
 // value is checked, and a value that fails a check is dropped, so a bad
 // file means fewer carried keys, never a failed call.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { VENDOR_EFFORT_LEVELS } from "@aio/contracts";
 import { parse as parseToml } from "smol-toml";
 
@@ -30,6 +31,15 @@ const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,199}$/;
  * `effortLevel`, so the engine does too.
  */
 const CLAUDE_SETTINGS_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh"];
+
+/** The output styles that Claude Code 2.1.346 ships, as a settings file names them. */
+const CLAUDE_BUILT_IN_STYLES: readonly string[] = [
+  "default",
+  "Default",
+  "Explanatory",
+  "Learning",
+  "Concise",
+];
 
 /** The `maxEffortLevel` values: every level `--effort` takes. */
 const CLAUDE_MAX_EFFORTS: readonly string[] = VENDOR_EFFORT_LEVELS.claude;
@@ -62,13 +72,16 @@ const isWindow: Check = (v) => Number.isSafeInteger(v) && (v as number) >= MIN_C
  *   compacts.
  *
  * `modelSettings` carries the per-model forms of the same keys; see
- * `CLAUDE_MODEL_KEYS`. Left out on purpose: `outputStyle`, whose custom
- * styles are files the review user can't read and which rewrites the
- * system prompt; `fastMode`, which changes speed and price, not the
- * answer; and `fallbackModel` and `advisorModel`, which name other models
- * the call doesn't use for its answer.
+ * `CLAUDE_MODEL_KEYS`. `outputStyle` crosses only as one of Claude Code's
+ * own styles (`CLAUDE_BUILT_IN_STYLES`): a custom style is a file the
+ * review user can't read. A review call runs with the account's style, as
+ * the account's own sessions do. Left out on purpose: `fastMode`, which
+ * changes speed and price, not the answer; and `fallbackModel` and
+ * `advisorModel`, which name other models the call doesn't use for its
+ * answer.
  */
 const CLAUDE_KEYS: Readonly<Record<string, Check>> = {
+  outputStyle: oneOf(CLAUDE_BUILT_IN_STYLES),
   effortLevel: oneOf(CLAUDE_SETTINGS_EFFORTS),
   maxEffortLevel: oneOf(CLAUDE_MAX_EFFORTS),
   alwaysThinkingEnabled: (v) => typeof v === "boolean",
@@ -199,4 +212,50 @@ export function carriedCodexConfig(dir: string): string {
   return Object.entries(carried)
     .map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`)
     .join("");
+}
+
+/** How deep `@` imports in an account's `CLAUDE.md` nest, as Claude Code allows. */
+const MAX_IMPORT_DEPTH = 5;
+
+/** The most characters of instructions a review-user call carries. */
+export const MAX_INSTRUCTIONS_CHARS = 256 * 1024;
+
+/** An import line of a `CLAUDE.md` file: `@` and a path, alone on its line. */
+const IMPORT_LINE = /^@(\S+)\s*$/;
+
+/**
+ * The account's instructions for a Claude call as the review user: the
+ * account folder `dir`'s `CLAUDE.md` with each import line (`@PATH`, alone
+ * on its line) replaced by the file it names, as Claude Code reads it. A
+ * relative path is relative to the importing file, and `~/` is the home
+ * folder. An import that can't be read, nests deeper than five files, or
+ * repeats a file it is inside of is dropped. The review user can't read
+ * the account folder, so the engine writes the result in the review user's
+ * folder. Empty when the account has no `CLAUDE.md`. Cut at
+ * `MAX_INSTRUCTIONS_CHARS`.
+ */
+export function accountInstructions(dir: string): string {
+  const expand = (file: string, depth: number, open: readonly string[]): string | undefined => {
+    const text = readText(file);
+    if (text === undefined) return undefined;
+    return text
+      .split("\n")
+      .flatMap((line) => {
+        const match = IMPORT_LINE.exec(line);
+        if (!match) return [line];
+        const target = match[1] as string;
+        const path = target.startsWith("~/")
+          ? join(homedir(), target.slice(2))
+          : isAbsolute(target)
+            ? target
+            : resolve(dirname(file), target);
+        if (depth >= MAX_IMPORT_DEPTH || open.includes(path)) return [];
+        const inner = expand(path, depth + 1, [...open, path]);
+        return inner === undefined ? [] : [inner.replace(/\n+$/, "")];
+      })
+      .join("\n");
+  };
+  const main = join(dir, "CLAUDE.md");
+  const text = expand(main, 0, [main]) ?? "";
+  return text.length > MAX_INSTRUCTIONS_CHARS ? text.slice(0, MAX_INSTRUCTIONS_CHARS) : text;
 }

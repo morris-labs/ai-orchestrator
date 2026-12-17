@@ -314,9 +314,38 @@ describe("The review user's model settings", () => {
         "claude-opus-5-5": { effortLevel: "xhigh", autoCompactWindow: "auto" },
         "claude-haiku-5-5": { effortLevel: "medium" },
       },
+      outputStyle: "Concise",
       skipDangerousModePermissionPrompt: true,
     });
     expect(args).not.toContain("--effort");
+  });
+
+  it("carries only Claude Code's own output styles", async () => {
+    const { settings } = await reviewSettings(JSON.stringify({ outputStyle: "Team Style" }));
+    expect(settings).toEqual({ skipDangerousModePermissionPrompt: true });
+  });
+
+  it("writes the account's instructions, with their imports, in the review user's folder", async () => {
+    const s = setup();
+    const shared = join(s.accountDir, "..", "shared.md");
+    writeFileSync(shared, "# Shared rules\nWrite in the active voice.\n");
+    writeFileSync(join(s.accountDir, "own.md"), "Account rule: cite file paths.\n@own.md\n");
+    writeFileSync(
+      join(s.accountDir, "CLAUDE.md"),
+      "@../shared.md\n@own.md\n@missing.md\nInline rule.\n",
+    );
+    await s.adapter().review(request(s.f));
+    const written = readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8");
+    // The import of a file that imports itself stops there, and a missing one goes.
+    expect(written).toBe(
+      "# Shared rules\nWrite in the active voice.\nAccount rule: cite file paths.\nInline rule.\n",
+    );
+  });
+
+  it("writes empty instructions for an account with no CLAUDE.md", async () => {
+    const s = setup();
+    await s.adapter().review(request(s.f));
+    expect(readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8")).toBe("");
   });
 
   it("drops values Claude Code wouldn't take", async () => {

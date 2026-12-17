@@ -22,16 +22,8 @@ export function unconfinedMessage(vendor: Vendor): string {
 export interface CliRequest<T = unknown> {
   /** The user prompt. Adapters pass it on stdin where the CLI allows it. */
   prompt: string;
-  /**
-   * Extra instructions: appended to the CLI's own system prompt where it has
-   * one, or in its place with `replaceSystemPrompt`. A CLI without a system
-   * prompt option reads them before `prompt`.
-   */
+  /** Extra instructions; appended to the CLI's own system prompt where it has one. */
   systemPrompt?: string;
-  /** `systemPrompt` replaces the CLI's own system prompt (Claude Code's `--system-prompt`). */
-  replaceSystemPrompt?: boolean;
-  /** See `AdapterRequest.projectSettingsOnly`. A call as the review user ignores it. */
-  projectSettingsOnly?: boolean;
   /** The directory the CLI runs in, normally the run's worktree. */
   cwd: string;
   /**
@@ -58,8 +50,6 @@ export interface CliRequest<T = unknown> {
    * folder points. Adapters whose CLI checks shell paths grant them.
    */
   readDirs?: string[];
-  /** See `AdapterRequest.noShell`. */
-  noShell?: boolean;
   tools: ToolAccess;
   /**
    * Folders that a `confined` call must not read, such as the repository and
@@ -84,6 +74,12 @@ export interface CliRequest<T = unknown> {
   outputSchema: z.ZodType<T, z.ZodTypeDef, unknown>;
   /** A JSON Schema for the CLI. Absent means the adapter derives one from `outputSchema`. */
   jsonSchema?: Record<string, unknown>;
+  /**
+   * See `AdapterRequest.textAnswer`: the CLI gets no answer schema, and the
+   * result's `output` is the text of the last message. `outputSchema` then
+   * validates that text.
+   */
+  textAnswer?: boolean;
   /** Claude only: the most the call may spend, in US dollars. */
   maxBudgetUsd?: number;
   /**

@@ -5,9 +5,7 @@ import { ReviewOutputSchema } from "../../src/core.js";
 import {
   continuationPrompt,
   ledgerFollowUpPrompt,
-  CLAUDE_REVIEWER_SYSTEM,
   finderPrompt,
-  finderPromptParts,
   type FinderPromptInput,
 } from "../../src/prompts/templates.js";
 
@@ -157,42 +155,6 @@ describe("the checklist file group reviewer", () => {
     const current = finderPrompt({ ...base, template: "current" });
     expect(current).toContain("P1 or P2");
     expect(current).not.toContain("## Checklist");
-  });
-});
-
-describe("the checklist prompt split for a Claude reviewer", () => {
-  const diffFile = "/tmp/aio-1000/aio-diffs-r1/find-G07-claude.diff";
-  const parts = finderPromptParts({ ...base, diff: "", diffFile });
-
-  it("puts the method in the system prompt and the call's own part in the prompt", () => {
-    expect(parts.system).toContain(CLAUDE_REVIEWER_SYSTEM);
-    expect(parts.system).toContain("## Method");
-    expect(parts.system).toContain("## Checklist");
-    expect(parts.prompt).not.toContain("## Method");
-    expect(parts.prompt).toContain("## Hunks");
-    expect(parts.prompt).toContain("Schema: ");
-  });
-
-  it("names the diff file in place of the diff, and no shell command", () => {
-    expect(parts.prompt).not.toContain("```diff");
-    expect(parts.prompt).toContain(`is in the file \`${diffFile}\``);
-    expect(`${parts.system}\n${parts.prompt}`).not.toMatch(/git diff|Bash|[Rr]un `/);
-    expect(parts.shell).toBe(false);
-  });
-
-  it("joins back into the prompt that other vendors get", () => {
-    expect(`${parts.system.slice(CLAUDE_REVIEWER_SYSTEM.length + 2)}\n${parts.prompt}`).toBe(
-      finderPrompt({ ...base, diff: "", diffFile }),
-    );
-  });
-
-  it("keeps the whole prompt of another template as the prompt", () => {
-    const current = finderPromptParts({ ...base, template: "current" });
-    expect(current).toEqual({
-      system: CLAUDE_REVIEWER_SYSTEM,
-      prompt: finderPrompt({ ...base, template: "current" }),
-      shell: true,
-    });
   });
 });
 

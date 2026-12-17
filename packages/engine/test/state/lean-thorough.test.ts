@@ -36,7 +36,12 @@ const flaw = (title: string, reach = "unusual_input_or_timing", kind = "product_
   kind,
 });
 
-/** A reviewer that answers each pass in turn with `passes`, then with nothing. */
+/**
+ * A Codex reviewer that answers each pass in turn with `passes`, then with
+ * nothing. The structured finder's mechanics (the checklist template,
+ * ledgers, and continuations) apply to a Codex reviewer; a Claude reviewer
+ * of a code group takes the brief instead.
+ */
 function reviewer(
   passes: unknown[][],
   prompts: string[],
@@ -46,8 +51,7 @@ function reviewer(
 ): VendorAdapter {
   let pass = 0;
   const call = async (request: AdapterRequest) => {
-    // A Claude reviewer's method arrives as its system prompt.
-    prompts.push([request.systemPrompt, request.prompt].filter(Boolean).join("\n"));
+    prompts.push(request.prompt);
     models.push(request.model ?? "");
     requests.push(request);
     const findings = passes[pass] ?? [];
@@ -62,7 +66,7 @@ function reviewer(
     pass += 1;
     return {
       output: ReviewOutputSchema.parse({ findings, ledger }),
-      model: request.model ?? "claude",
+      model: request.model ?? "codex",
       sessionId: "session",
       tokens: { in: 1, out: 1 },
       usage: [],
@@ -71,7 +75,7 @@ function reviewer(
     };
   };
   return {
-    vendor: "claude" as Vendor,
+    vendor: "codex" as Vendor,
     review: call,
     continueReview: call,
     detectLimit: () => null,
@@ -87,13 +91,13 @@ async function find(
   const models: string[] = [];
   const requests: AdapterRequest[] = [];
   const made = await makeRun({
-    adapters: { claude: reviewer(passes, prompts, models, requests, options.ledgers) },
+    adapters: { codex: reviewer(passes, prompts, models, requests, options.ledgers) },
     // One finder pass, so the call counts below follow the first pass alone.
     request: { thoroughShape: "lean", modelTier: "auto", finderPasses: 1, ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;
-  ctx.state.roles.reviewer = ["claude"];
+  ctx.state.roles.reviewer = ["codex"];
   const out = await runFind(ctx, [options.group ?? group]);
   const tierOf = (key: string) =>
     (
@@ -101,7 +105,7 @@ async function find(
         tier?: { tier: string };
       }
     ).tier?.tier;
-  return { prompts, requests, out, ctx, tier: tierOf("find-G01-claude"), tierOf };
+  return { prompts, requests, out, ctx, tier: tierOf("find-G01-codex"), tierOf };
 }
 
 /** A group of only tests, which a yield rule once held to the medium tier. */
@@ -131,8 +135,8 @@ describe("the find stage of a lean thorough run", () => {
       { group: testsGroup },
     );
     expect(prompts.length).toBeGreaterThan(1);
-    expect(tierOf("find-G01-claude")).toBe("large");
-    expect(tierOf("find-G01-claude-more1")).toBe("large");
+    expect(tierOf("find-G01-codex")).toBe("large");
+    expect(tierOf("find-G01-codex-more1")).toBe("large");
   });
 
   it("has every checklist reviewer call's answer schema require the areas of each ledger entry", async () => {

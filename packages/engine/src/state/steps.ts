@@ -2,7 +2,7 @@
 // reads its inputs from the run context, writes its output file to the run
 // directory, and emits handoff events with counts.
 import { createHash } from "node:crypto";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import {
   adaptLegacyFinding,
@@ -67,6 +67,12 @@ import {
 import { isRiskPath, policyPromptSection } from "../policy/rules.js";
 import { checklistAreas } from "../prompts/checklist.js";
 import {
+  BRIEF_REVIEW_NAME,
+  briefFinderPrompt,
+  REVIEW_CONVERSION_JSON_SCHEMA,
+  reviewConversionPrompt,
+} from "../prompts/brief.js";
+import {
   REQUIREMENTS_FILE,
   REQUIREMENTS_OUTPUT_JSON_SCHEMA,
   RequirementsOutputSchema,
@@ -89,7 +95,6 @@ import {
   confirmerPrompt,
   continuationPrompt,
   finderPrompt,
-  finderPromptParts,
   fixerPrompt,
   ledgerFollowUpPrompt,
   missingVerdictsPrompt,
@@ -97,9 +102,10 @@ import {
   type ScriptEnvironmentPrompt,
   sweepPrompt,
   verifyClusterPrompt,
+  type FinderPromptInput,
   type SweepPromptInput,
 } from "../prompts/templates.js";
-import { diffForRanges, parseDiff } from "../range/diff.js";
+import { parseDiff } from "../range/diff.js";
 import {
   batchEffort,
   planVerifyBatches,
@@ -133,12 +139,7 @@ import {
 import { disproverSeverity } from "../verify/severity.js";
 import { ScriptEnvironment, ScriptEnvironmentError } from "../verify/environment.js";
 import { reviewUserWork, type ReviewUserWork } from "../verify/review-user.js";
-import {
-  removeCheckout,
-  reviewDiffsDir,
-  scriptCheckoutsDir,
-  type CheckoutState,
-} from "./checkout.js";
+import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
 import {
   AgentFailed,
   chooseCallModel,
@@ -154,13 +155,7 @@ import {
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
 import { EXCLUDED_FILE, SCRIPT_ENVIRONMENT_FILE } from "../coverage-statement/load.js";
-import {
-  CLAUDE_REVIEW_HUNK_CAP,
-  planFlowReviews,
-  planReviews,
-  splitLargeTasks,
-  type ReviewTask,
-} from "./profiles.js";
+import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
 import {
   batchesAtThorough,
   continuationSkipReason,
@@ -722,21 +717,6 @@ export async function inventoryRequirements(
   );
 }
 
-/**
- * Writes `text`, the diff of a Claude reviewer call named `name`, to the
- * run's diff folder (`reviewDiffsDir`) and returns its path. The folder sits
- * beside the read-only checkout, so a reviewer that runs as the review user
- * reads it too. Each call writes its file again, so a resumed run has it.
- */
-async function writeReviewDiff(ctx: RunContext, name: string, text: string): Promise<string> {
-  const dir = reviewDiffsDir(ctx.state.id);
-  await mkdir(dir, { recursive: true });
-  await chmod(dir, 0o755);
-  const path = join(dir, `${name}.diff`);
-  await writeFile(path, text, { mode: 0o644 });
-  return path;
-}
-
 /** The requirements that the inventory kept, or none when the run took no inventory. */
 async function savedRequirements(ctx: RunContext): Promise<Requirement[]> {
   if (!takesRequirementsInventory(ctx.state.request)) return [];
@@ -755,36 +735,27 @@ async function runReviewTask(
   // A flow reviewer reviews the changed lines of its flow's files, and its
   // prompt names every file of the flow, changed or not, to read as context.
   const flow = task.flow;
-  // A part of a split group reviews its own hunks, and the files they touch.
-  const part = task.part ? new Set(task.part.hunkIds) : null;
-  const hunks: Hunk[] = flow
-    ? groups.flatMap((g) => g.hunks).filter((h) => flow.changed.includes(h.file))
-    : group
-      ? group.hunks.filter((h) => !part || part.has(h.id))
-      : groups.flatMap((g) => g.hunks);
   const changed = flow
     ? flow.changed
     : group
-      ? group.files.filter((f) => !part || hunks.some((h) => h.file === f))
+      ? group.files
       : [...new Set(groups.flatMap((g) => g.files))];
   const files = flow ? [...new Set([...flow.changed, ...flow.review.files])] : changed;
+  const hunks: Hunk[] = flow
+    ? groups.flatMap((g) => g.hunks).filter((h) => flow.changed.includes(h.file))
+    : group
+      ? group.hunks
+      : groups.flatMap((g) => g.hunks);
   const standard = runDepth(ctx.state.request) === "standard";
   const reviewRange = await ctx.ensureReviewRange();
   const fixDiffOnly = reviewRange.fixDiffOnly;
   const diffBase = reviewRange.changeBase;
-  // A Claude reviewer gets the review method as its system prompt and reads
-  // the diff of its hunks from a file: given the whole diff in its prompt,
-  // it answers from the diff without reading the code around it.
-  const claude = task.vendor === "claude";
-  const fullDiff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
-  const diff = claude ? "" : fullDiff;
-  const diffFile = claude
-    ? await writeReviewDiff(
-        ctx,
-        `find-${task.key}`,
-        task.part ? diffForRanges(fullDiff, hunks) : fullDiff,
-      )
-    : undefined;
+  // A low-yield group's reviewer answers focused questions (yield rules).
+  const question = focusedKinds(ctx, group, flow);
+  // A Claude reviewer gets the brief (`runBriefReview`), which reads the
+  // diff with Git, so its prompt carries none.
+  const brief = task.vendor === "claude" && !question;
+  const diff = brief ? "" : await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
   const repoPath = await readOnlyRepo(ctx);
   const dependencies = await reviewerDependencies(ctx, repoPath);
   /** The dependency folders a call may read, linked again before each call. */
@@ -792,8 +763,6 @@ async function runReviewTask(
     const linked = await reviewerDependencies(ctx, repoPath);
     return linked.readDirs.length > 0 ? { readDirs: linked.readDirs } : {};
   };
-  // A low-yield group's reviewer answers focused questions (yield rules).
-  const question = focusedKinds(ctx, group, flow);
   // The checklist template applies to file group and flow reviewers at
   // either depth; a focused-question group keeps its own prompt. A second
   // finder pass takes the other template, so it reads the group another way.
@@ -811,7 +780,6 @@ async function runReviewTask(
     // keeps the group's order.
     hunks: task.pass === 2 ? [...hunks].reverse() : hunks,
     diff,
-    ...(diffFile ? { diffFile } : {}),
     focusAreas: task.focusAreas,
     findingsLog: findingsLog(ctx.findings),
     policySection: policyPromptSection(ctx.policy, files),
@@ -827,21 +795,20 @@ async function runReviewTask(
       broad: broad || flow !== undefined || task.groupId === null,
     }),
   };
-  const parts = claude ? finderPromptParts(promptInput) : null;
-  let prompt = parts ? parts.prompt : finderPrompt(promptInput);
-  // Every call of the session, follow-ups included, gets the same system
-  // prompt, folder, and tools: a resumed session takes them from its call.
-  const system = parts
-    ? {
-        systemPrompt: parts.system,
-        ...(diffFile ? { extraDirs: [dirname(diffFile)] } : {}),
-        ...(parts.shell ? {} : { noShell: true }),
-      }
-    : {};
+  if (brief) {
+    return runBriefReview(ctx, task, {
+      input: promptInput,
+      hunks,
+      repoPath,
+      readDirs: dependencies.readDirs,
+      tier: reviewerTier(ctx, groups, task),
+    });
+  }
+  let prompt = finderPrompt(promptInput);
   // A flow spans many groups, so its diff can outgrow a model's context
   // window; the reviewer then reads the diff with Git.
   let diffOmitted = false;
-  if (!claude && flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
+  if (flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
     prompt = finderPrompt({ ...promptInput, diff: "", diffOmitted: true });
     diffOmitted = true;
   }
@@ -866,14 +833,13 @@ async function runReviewTask(
     method: "review",
     request: {
       prompt,
-      ...system,
       repoPath,
       toolPolicy: "read-only",
       ...(dependencies.readDirs.length > 0 ? { readDirs: dependencies.readDirs } : {}),
       ...reviewerEffort,
       ...output,
     },
-    estimateTokens: estimateTokens(prompt) + estimateTokens(parts?.system ?? "") + 4000,
+    estimateTokens: estimateTokens(prompt) + 4000,
   });
   const vendor = first.vendor;
   const label = reviewerLabel(vendor, first.model);
@@ -926,7 +892,6 @@ async function runReviewTask(
         method: "continueReview",
         request: {
           prompt: followUp,
-          ...system,
           repoPath,
           toolPolicy: "read-only",
           sessionId,
@@ -970,7 +935,6 @@ async function runReviewTask(
         method: "continueReview",
         request: {
           prompt: more,
-          ...system,
           repoPath,
           toolPolicy: "read-only",
           sessionId,
@@ -1009,6 +973,121 @@ async function runReviewTask(
   };
 }
 
+/** Where a brief review's Markdown is kept in the run record. */
+function briefReviewFile(round: number, key: string): string {
+  return `rounds/${round}/reviews/${key}.md`;
+}
+
+/**
+ * A Claude reviewer's review under the brief (`briefFinderPrompt`). The
+ * reviewer gets the method and the task in one prompt, with Claude Code's
+ * own system prompt and no answer schema, and writes its review as Markdown
+ * to a file in its scratch folder. A second call, at the medium tier, turns
+ * the review into findings. The reviewer makes no ledger follow-ups or
+ * continuations, so its ledger records only the hunks its findings touch.
+ * The run record keeps the review at `briefReviewFile`.
+ */
+async function runBriefReview(
+  ctx: RunContext,
+  task: ReviewTask,
+  opts: {
+    input: FinderPromptInput;
+    hunks: readonly Hunk[];
+    repoPath: string;
+    readDirs: readonly string[];
+    tier: CallTier | undefined;
+  },
+): Promise<ReviewTaskResult> {
+  const { input, repoPath } = opts;
+  const key = `find-${task.key}`;
+  const scratchName = `round-${ctx.round}-${key}`;
+  const recordFile = briefReviewFile(ctx.round, key);
+  // The scratch folder is on the review volume when reviewers run as the
+  // review user, who writes the review there.
+  const work = await reviewUser(ctx);
+  let scratchDir: string;
+  if (work) scratchDir = await work.prepareScratch(scratchName);
+  else {
+    scratchDir = ctx.store.scratchDir(scratchName);
+    await mkdir(scratchDir, { recursive: true });
+  }
+  const prompt = briefFinderPrompt(input, join(scratchDir, BRIEF_REVIEW_NAME));
+  const effort = ctx.state.request.reviewerEffort;
+  const first = await ctx.callAgent<string>({
+    role: "reviewer",
+    groupId: task.groupId,
+    allowFallback: true,
+    ...(opts.tier ? { tier: opts.tier } : {}),
+    key,
+    vendor: task.vendor,
+    method: "review",
+    request: {
+      prompt,
+      repoPath,
+      toolPolicy: "read-only",
+      scratchDir,
+      ...(opts.readDirs.length > 0 ? { readDirs: [...opts.readDirs] } : {}),
+      ...(effort ? { effort } : {}),
+      textAnswer: true,
+    },
+    estimateTokens: estimateTokens(prompt) + 4000,
+  });
+  // A resumed run reads the review it kept. Otherwise the review is the
+  // file the reviewer wrote, or its last message when it wrote none.
+  let review = await ctx.store.readText(recordFile);
+  if (review === null) {
+    if (work) await work.keepScratch(scratchName, ctx.store.scratchDir(scratchName));
+    const written = await readFile(
+      join(ctx.store.scratchDir(scratchName), BRIEF_REVIEW_NAME),
+      "utf8",
+    ).catch(() => "");
+    review = written.trim() !== "" ? written : first.output;
+    await ctx.store.writeText(recordFile, review);
+  }
+  const label = reviewerLabel(first.vendor, first.model);
+  let findings: VendorFinding[] = [];
+  if (review.trim() !== "") {
+    const convertPrompt = reviewConversionPrompt({ review, files: input.files });
+    const converted = await ctx.callAgent<ReviewOutput>({
+      role: "reviewer",
+      groupId: task.groupId,
+      allowFallback: true,
+      ...(ctx.state.request.modelTier
+        ? {
+            tier: {
+              tier: "medium" as const,
+              reason: "Turning a review into findings",
+              fixed: true,
+            },
+          }
+        : {}),
+      key: `${key}-convert`,
+      vendor: first.vendor,
+      method: "review",
+      request: {
+        prompt: convertPrompt,
+        repoPath,
+        toolPolicy: "read-only",
+        effort: "low",
+        output: { schema: ReviewOutputSchema, json: REVIEW_CONVERSION_JSON_SCHEMA },
+      },
+      estimateTokens: estimateTokens(convertPrompt) + 4000,
+    });
+    findings = converted.output.findings;
+  }
+  return {
+    key: task.key,
+    vendor: first.vendor,
+    model: first.model,
+    groupId: task.groupId,
+    focusAreas: task.focusAreas,
+    findings,
+    ledger: recordVerdicts(newLedger(task.groupId, opts.hunks), opts.hunks, label, [], findings),
+    calls: review.trim() !== "" ? 2 : 1,
+    ...(task.pass ? { pass: task.pass } : {}),
+  };
+}
+
 /**
  * The second, independent finder pass of each file group reviewer, after
  * its first, when the run asks for two (`finderPasses`). A whole-diff or
@@ -1040,17 +1119,12 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
   const tasks = [
     ...withSecondPasses(
       ctx,
-      splitLargeTasks(
-        planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
-          depth: runDepth(ctx.state.request),
-          named: ctx.eng.manualRoles.reviewer,
-          groupsOnly: reviewsWholeProject(ctx),
-          oneReviewer: (g) => focusedKinds(ctx, g) !== null,
-        }),
-        groups,
-        CLAUDE_REVIEW_HUNK_CAP,
-        (g) => focusedKinds(ctx, g) !== null,
-      ),
+      planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
+        depth: runDepth(ctx.state.request),
+        named: ctx.eng.manualRoles.reviewer,
+        groupsOnly: reviewsWholeProject(ctx),
+        oneReviewer: (g) => focusedKinds(ctx, g) !== null,
+      }),
       groups,
     ),
     ...planFlowReviews(ctx.state.roles.reviewer, groups, flows),
@@ -1071,7 +1145,7 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
         key: `find-${t.key}`,
         role: "reviewer" as const,
         groupId: t.groupId,
-        label: `${taskLabel("reviewer", `find-${t.key}`, t.groupId)}${t.part ? ` (part ${t.part.index} of ${t.part.of})` : ""}${t.pass === 2 ? " (second pass)" : ""}`,
+        label: `${taskLabel("reviewer", `find-${t.key}`, t.groupId)}${t.pass === 2 ? " (second pass)" : ""}`,
         vendor: t.vendor,
         effort: resolveReviewEffort(effort, t.vendor, model).effort,
       };
@@ -1530,7 +1604,6 @@ export async function disposeCheckouts(
   scriptEnvironments.delete(ctx);
   await (await env?.catch(() => null))?.dispose();
   await removeCheckout(ctx.git, scriptCheckoutsDir(ctx.state.id));
-  await rm(reviewDiffsDir(ctx.state.id), { recursive: true, force: true }).catch(() => undefined);
   // A run that ends removes its session logs on the review volume too, so
   // its review-user work is needed even when the verify stage never made it.
   const ending = options.final === true && ctx.state.isolation?.effective === "review-user";

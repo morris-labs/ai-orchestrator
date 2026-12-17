@@ -26,7 +26,7 @@ import { parseStructured, parseStructuredText } from "./output.js";
 import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
 import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
 import { refuseScratchOnVolume } from "./isolation.js";
-import { carriedClaudeSettings } from "./account-settings.js";
+import { accountInstructions, carriedClaudeSettings } from "./account-settings.js";
 import type { ReviewPaths } from "../review-run/paths.js";
 import { credentialNamed, credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
@@ -120,8 +120,6 @@ export interface ClaudeReadOnlyAccess {
   checkouts?: readonly string[];
   /** Folders the call may read through `Bash`, such as where `node_modules` links point. */
   readDirs?: readonly string[];
-  /** False for a call with no shell tool (`CliRequest.noShell`): no `Bash`, and no rules for it. */
-  shell?: boolean;
 }
 
 /**
@@ -179,21 +177,17 @@ export function claudeReadOnlyPolicy(
   );
   const git = checkouts.flatMap((d) => CLAUDE_READ_ONLY_GIT.map((s) => `Bash(git -C ${d} ${s} *)`));
   const reads = (access.readDirs ?? []).filter(usable).map((d) => `Read(/${trim(d)}/**)`);
-  const shell = access.shell !== false;
-  const allowed = shell
-    ? [...CLAUDE_READ_ONLY_ALLOWED, ...git, ...reads]
-    : [...CLAUDE_READ_ONLY_ALLOWED.filter((r) => !r.startsWith("Bash(")), ...reads];
-  const tools = shell ? CLAUDE_READ_ONLY_TOOLS : CLAUDE_READ_ONLY_TOOLS.filter((t) => t !== "Bash");
+  const allowed = [...CLAUDE_READ_ONLY_ALLOWED, ...git, ...reads];
   if (!scratch) {
     return {
-      tools,
-      allowed: [...allowed, ...(shell ? run : [])],
+      tools: CLAUDE_READ_ONLY_TOOLS,
+      allowed: [...allowed, ...run],
       disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY,
     };
   }
   return {
-    tools: [...tools, "Write"],
-    allowed: [...allowed, `Edit(/${scratch}/**)`, ...(shell ? run : [])],
+    tools: [...CLAUDE_READ_ONLY_TOOLS, "Write"],
+    allowed: [...allowed, `Edit(/${scratch}/**)`, ...run],
     disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY.filter((t) => t !== "Write"),
   };
 }
@@ -348,22 +342,6 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   /**
-   * The settings of a review call that runs as the container user: the
-   * project's settings only, so the account's output style, instructions,
-   * plugins, and hooks stay out of a review, plus the account's model
-   * settings (`carriedClaudeSettings`), as a call as the review user gets.
-   */
-  private reviewSettingArgs(req: CliRequest<unknown>): string[] {
-    const dir = this.configDir(req) ?? join(homedir(), ".claude");
-    const carried = carriedClaudeSettings(dir);
-    return [
-      "--setting-sources",
-      "project,local",
-      ...(Object.keys(carried).length > 0 ? ["--settings", JSON.stringify(carried)] : []),
-    ];
-  }
-
-  /**
    * The arguments for one call. The prompt goes on stdin. `credentials` are
    * the ones the broker gave for this call: an API key among them means
    * `--bare`.
@@ -385,15 +363,11 @@ export class ClaudeAdapter extends CliAdapter {
     if (req.maxTurns !== undefined) args.push("--max-turns", String(req.maxTurns));
     if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd));
     if (req.sessionId) args.push("--resume", req.sessionId);
-    if (req.systemPrompt) {
-      args.push(
-        req.replaceSystemPrompt ? "--system-prompt" : "--append-system-prompt",
-        req.systemPrompt,
-      );
-    }
+    if (req.systemPrompt) args.push("--append-system-prompt", req.systemPrompt);
     // A confined call reads nothing outside its working folder.
     if (req.tools !== "confined") for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
-    args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
+    // A prose answer gets no schema: Claude Code then answers in a message.
+    if (!req.textAnswer) args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
     if (mode.isolated) {
       // The review user's uid is the boundary: it can't write the checkout
       // or reach the container user's secrets, so the call gets no tool
@@ -403,7 +377,7 @@ export class ClaudeAdapter extends CliAdapter {
       // tool set as a read-only call: without `--tools`, Claude Code also
       // offers web, agent, skill, and edit tools, whose definitions crowd
       // the context and which a review agent has no use for.
-      const { tools } = claudeReadOnlyPolicy(req.scratchDir, [], { shell: !req.noShell });
+      const { tools } = claudeReadOnlyPolicy(req.scratchDir);
       args.push(
         "--tools",
         tools.join(","),
@@ -425,7 +399,6 @@ export class ClaudeAdapter extends CliAdapter {
     // reviewer or disprover tries them. Checked against Claude Code 2.1.337.
     else if (req.tools === "read-only" || req.tools === "confined")
       args.push("--strict-mcp-config");
-    if (req.projectSettingsOnly) args.push(...this.reviewSettingArgs(req));
     if (req.tools === "confined") {
       // No team chat either: a message could carry what the folder hides.
       const policy = claudeConfinedPolicy(req.cwd, req.hiddenDirs);
@@ -445,7 +418,6 @@ export class ClaudeAdapter extends CliAdapter {
       const policy = claudeReadOnlyPolicy(req.scratchDir, req.shellCommands, {
         checkouts: [req.cwd, ...(req.addDirs ?? [])],
         ...(req.readDirs ? { readDirs: req.readDirs } : {}),
-        ...(req.noShell ? { shell: false } : {}),
       });
       args.push(
         "--tools",
@@ -726,7 +698,12 @@ export class ClaudeAdapter extends CliAdapter {
       account,
       env: allowed,
       secrets,
-      vendorFiles: { "settings.json": this.reviewSettings(req) },
+      vendorFiles: {
+        "settings.json": this.reviewSettings(req),
+        // Every call of the account writes the same instructions, so calls
+        // that share the review user's folder never see another's.
+        "CLAUDE.md": accountInstructions(this.configDir(req) ?? join(homedir(), ".claude")),
+      },
       input: req.prompt,
       nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
@@ -829,8 +806,9 @@ export class ClaudeAdapter extends CliAdapter {
       );
     }
 
-    const output =
-      res.structured_output !== undefined && res.structured_output !== null
+    const output = req.textAnswer
+      ? parseStructured("claude", req.outputSchema, resultText, stdout, sessionId)
+      : res.structured_output !== undefined && res.structured_output !== null
         ? parseStructured("claude", req.outputSchema, res.structured_output, stdout, sessionId)
         : parseStructuredText("claude", req.outputSchema, resultText, stdout, sessionId);
 

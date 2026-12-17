@@ -1,13 +1,14 @@
-// The checklist finder template in a run's find stage: the prompts that
-// reviewers get, the areas in the ledger, continuations, and the rendered
-// prompt that each call records in the run folder.
+// The finder templates in a run's find stage: the checklist prompt that a
+// Codex reviewer gets, the areas in the ledger, continuations, the rendered
+// prompt that each call records in the run folder, and the brief that a
+// Claude reviewer gets in their place.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
 import type { FileGroup, Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
-import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
-import { PROMPT_AFTER_SYSTEM } from "../../src/calls/agent-calls.js";
+import { ReviewOutputSchema, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
+import { REVIEW_CONVERSION_JSON_SCHEMA } from "../../src/prompts/brief.js";
 import { runFind } from "../../src/state/steps.js";
+import { briefAware, isBriefCall, isConversionCall } from "./brief-reviewer.js";
 import { makeRun } from "./harness.js";
 
 const group: FileGroup = {
@@ -38,23 +39,13 @@ const p3 = (title: string) => ({
   kind: "product_bug",
 });
 
-/** A reviewer whose first pass finds a P3 and whose continuation finds one more, then none. */
+/** A Codex reviewer whose first pass finds a P3 and whose continuation finds one more, then none. */
 function reviewer(prompts: string[]): VendorAdapter {
   let more = 0;
   const call =
     (continued: boolean) =>
-    async (request: {
-      prompt: string;
-      systemPrompt?: string;
-      model?: string;
-      sessionId?: string;
-    }) => {
-      // A Claude reviewer's first call carries the method as its system prompt.
-      prompts.push(
-        continued || !request.systemPrompt
-          ? request.prompt
-          : `${request.systemPrompt}\n\n${PROMPT_AFTER_SYSTEM}\n\n${request.prompt}`,
-      );
+    async (request: { prompt: string; model?: string; sessionId?: string }) => {
+      prompts.push(request.prompt);
       more += continued ? 1 : 0;
       const output = continued
         ? { findings: more === 1 ? [p3("Refunds count twice")] : [], ledger: [] }
@@ -72,7 +63,7 @@ function reviewer(prompts: string[]): VendorAdapter {
           };
       return {
         output: ReviewOutputSchema.parse(output),
-        model: request.model ?? "claude",
+        model: request.model ?? "codex",
         sessionId: "session",
         tokens: { in: 1, out: 1 },
         usage: [],
@@ -81,7 +72,7 @@ function reviewer(prompts: string[]): VendorAdapter {
       };
     };
   return {
-    vendor: "claude" as Vendor,
+    vendor: "codex" as Vendor,
     review: call(false),
     continueReview: call(true),
     detectLimit: () => null,
@@ -91,12 +82,12 @@ function reviewer(prompts: string[]): VendorAdapter {
 async function find(request: Record<string, unknown>) {
   const prompts: string[] = [];
   const made = await makeRun({
-    adapters: { claude: reviewer(prompts) },
+    adapters: { codex: reviewer(prompts) },
     request: { depth: "standard", modelTier: "large", ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;
-  ctx.state.roles.reviewer = ["claude"];
+  ctx.state.roles.reviewer = ["codex"];
   const out = await runFind(ctx, [group]);
   return { prompts, out, ctx };
 }
@@ -151,54 +142,55 @@ describe("the rendered prompt of each call", () => {
     const { prompts, ctx } = await find({ finderTemplate: "checklist" });
     const dir = ctx.store.path("rounds/1/calls");
     const files = readdirSync(dir).sort();
-    expect(files).toContain("find-G01-claude.json");
-    expect(files).toContain("find-G01-claude.prompt.txt");
-    expect(readFileSync(`${dir}/find-G01-claude.prompt.txt`, "utf8")).toBe(prompts[0]);
-    expect(existsSync(`${dir}/find-G01-claude.prompt.txt.json`)).toBe(false);
+    expect(files).toContain("find-G01-codex.json");
+    expect(files).toContain("find-G01-codex.prompt.txt");
+    expect(readFileSync(`${dir}/find-G01-codex.prompt.txt`, "utf8")).toBe(prompts[0]);
+    expect(existsSync(`${dir}/find-G01-codex.prompt.txt.json`)).toBe(false);
   });
 });
 
-describe("the find stage with a Claude reviewer", () => {
-  const large: FileGroup = {
-    ...group,
-    hunks: Array.from({ length: 20 }, (_, i) => ({
-      id: `G01-H${String(i + 1).padStart(2, "0")}`,
-      file: "src/orders.ts",
-      start: i * 10 + 1,
-      end: i * 10 + 5,
-    })),
-  };
-
-  it("splits a large group, sends the method as the system prompt, and leaves out the diff", async () => {
-    type Sent = { prompt: string; systemPrompt?: string; extraDirs?: string[]; noShell?: boolean };
-    const calls: Sent[] = [];
-    const adapter = reviewer([]);
-    const review = adapter.review.bind(adapter);
-    adapter.review = (async (request: Sent) => {
-      calls.push(request);
-      return review(request as never);
-    }) as typeof adapter.review;
-    const made = await makeRun({
+describe("a Claude reviewer of a code group", () => {
+  it("gets the brief, answers in prose, and has a second call turn the review into findings", async () => {
+    const requests: AdapterRequest[] = [];
+    const answer = briefAware(() => ({ findings: [p3("Empty cart totals NaN")], ledger: [] }));
+    const adapter = {
+      vendor: "claude" as Vendor,
+      review: async (request: AdapterRequest) => {
+        requests.push(request);
+        return {
+          output: await answer(request as never),
+          model: request.model ?? "claude",
+          sessionId: "session",
+          tokens: { in: 1, out: 1 },
+          usage: [],
+          premiumRequests: 0,
+          costEstimate: 0,
+        };
+      },
+      detectLimit: () => null,
+    } as unknown as VendorAdapter;
+    const { ctx } = await makeRun({
       adapters: { claude: adapter },
+      // A template the run names doesn't reach a Claude reviewer.
       request: { depth: "standard", modelTier: "large", finderTemplate: "checklist" },
     });
-    made.ctx.state.round = 1;
-    made.ctx.state.roles.reviewer = ["claude"];
-    const out = await runFind(made.ctx, [large]);
-    expect(out.tasks.map((t) => t.key)).toEqual(["G01-claude-part1", "G01-claude-part2"]);
-    expect(out.tasks.map((t) => t.ledger.entries.length)).toEqual([10, 10]);
-    for (const call of calls) {
-      expect(call.systemPrompt).toContain("## Method");
-      expect(call.prompt).not.toContain("## Method");
-      expect(call.prompt).not.toContain("```diff");
-      // Each part reads its own diff file, from a folder the call may read, with no shell.
-      const file = /is in the file `([^`]+)`/.exec(call.prompt)?.[1] ?? "";
-      expect(existsSync(file)).toBe(true);
-      expect(call.extraDirs).toEqual([dirname(file)]);
-      expect(call.noShell).toBe(true);
-    }
-    expect(calls[0]?.prompt).toContain("find-G01-claude-part1.diff");
-    expect(calls[1]?.prompt).toContain("G01-H11");
-    expect(calls[1]?.prompt).not.toContain("G01-H10:");
+    ctx.state.round = 1;
+    ctx.state.roles.reviewer = ["claude"];
+    const out = await runFind(ctx, [group]);
+
+    expect(requests).toHaveLength(2);
+    const [brief, conversion] = requests;
+    expect(isBriefCall(brief)).toBe(true);
+    expect(brief?.output).toBeUndefined();
+    expect(brief?.prompt).toContain("# Review a code change");
+    expect(brief?.prompt).toMatch(/`git diff \S+ \S+ -- PATH`/);
+    expect(brief?.prompt).not.toContain("## Coverage ledger");
+    expect(isConversionCall(conversion)).toBe(true);
+    expect(conversion?.output?.json).toBe(REVIEW_CONVERSION_JSON_SCHEMA);
+    const files = readdirSync(ctx.store.path("rounds/1/calls"));
+    expect(files).toContain("find-G01-claude.json");
+    expect(files).toContain("find-G01-claude-convert.json");
+    expect(out.tasks[0]?.findings.map((f) => f.title)).toEqual(["Empty cart totals NaN"]);
+    expect(out.tasks[0]?.calls).toBe(2);
   });
 });

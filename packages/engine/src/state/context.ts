@@ -217,9 +217,6 @@ export class RunContext {
       // The run's own accounts, from the stored request, so a resumed run keeps them.
       accounts: () => this.state.request.accounts,
       codexAstra: () => this.state.request.codexAstra === true,
-      // A review agent never takes the account's output style, instructions,
-      // plugins, or hooks, whichever user it runs as.
-      projectSettingsOnly: true,
       // The user the run chose at its start; a run from before the setting
       // ran as the container user and keeps it.
       isolation: () => this.state.isolation?.effective ?? "container-user",

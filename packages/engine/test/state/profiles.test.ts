@@ -1,12 +1,6 @@
 import type { FileGroup } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
-import {
-  assignRoles,
-  planReviews,
-  profileRoles,
-  splitLargeTasks,
-  type ReviewTask,
-} from "../../src/state/profiles.js";
+import { assignRoles, planReviews, profileRoles } from "../../src/state/profiles.js";
 import { runPerVendor } from "../../src/state/steps.js";
 
 const all = ["claude", "codex", "copilot"] as const;
@@ -128,42 +122,5 @@ describe("runPerVendor", () => {
     });
     expect(out).toEqual([0, 1, 2, 3, 4, 10, 11, 12]);
     expect(peak).toEqual({ claude: 2, codex: 2 });
-  });
-});
-
-describe("splitLargeTasks", () => {
-  const big: FileGroup = {
-    ...group("G04", "major"),
-    hunks: Array.from({ length: 32 }, (_, i) => ({
-      id: `G04-H${String(i + 1).padStart(2, "0")}`,
-      file: "a.ts",
-      start: i * 10,
-      end: i * 10 + 1,
-    })),
-  };
-  const task = (vendor: ReviewTask["vendor"], groupId: string | null = "G04"): ReviewTask => ({
-    key: `${groupId ?? "all"}-${vendor}`,
-    vendor,
-    groupId,
-    focusAreas: null,
-  });
-
-  it("splits a large group's Claude task into nearly equal parts in hunk order", () => {
-    const parts = splitLargeTasks([task("claude")], [big], 15);
-    expect(parts.map((t) => t.key)).toEqual([
-      "G04-claude-part1",
-      "G04-claude-part2",
-      "G04-claude-part3",
-    ]);
-    expect(parts.map((t) => t.part?.hunkIds.length)).toEqual([11, 11, 10]);
-    expect(parts.flatMap((t) => t.part?.hunkIds ?? [])).toEqual(big.hunks.map((h) => h.id));
-    expect(parts[1]?.part).toMatchObject({ index: 2, of: 3 });
-  });
-
-  it("keeps other vendors, small groups, whole-diff tasks, and named groups whole", () => {
-    const small: FileGroup = { ...big, id: "G01", hunks: big.hunks.slice(0, 15) };
-    const kept = [task("codex"), task("claude", "G01"), task("claude", null)];
-    expect(splitLargeTasks(kept, [big, small], 15)).toEqual(kept);
-    expect(splitLargeTasks([task("claude")], [big], 15, () => true)).toEqual([task("claude")]);
   });
 });

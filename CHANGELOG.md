@@ -6,6 +6,26 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- A Claude reviewer of a file group or flow gets one brief, as an engineer
+  asks for a review in a session: the assignment, the change, the project's
+  rules, the method, and a checklist, in its prompt, under Claude Code's own
+  system prompt. It reads the diff with Git and writes its review as
+  Markdown, and a second call at the medium tier turns the review into
+  findings. It makes no ledger follow-ups or continuations. The run record
+  keeps each review in `rounds/N/reviews/`. On a benchmark group, the same
+  model found one flaw through an answer schema and two to six in a written
+  review.
+- Claude calls as the review user get the account's instructions, its
+  `CLAUDE.md` with imports, and its output style when that is one of Claude
+  Code's own, as calls as the container user do.
+
+### Fixed
+
+- A build's `events.jsonl` file keeps its events in the order the build sent
+  them. Concurrent appends could write an earlier event after a later one.
+
 ## [3.33.0] - 2026-12-17
 
 ### Added

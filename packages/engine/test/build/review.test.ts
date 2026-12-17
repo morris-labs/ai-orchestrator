@@ -60,6 +60,8 @@ function reviewers(fix: MockResponse): MockResponse[] {
         evidence: "total() adds item.price and never reads item.quantity.",
       },
     },
+    // A Claude reviewer's first review in prose turns into the flaw.
+    { match: "Convert the code review below", times: 1, output: { findings: [FLAW] } },
     { match: "quantity", output: { findings: [] } },
     { times: 1, output: { findings: [FLAW] } },
     { output: { findings: [] } },

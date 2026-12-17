@@ -24,7 +24,12 @@ import {
   type CallContext,
   type CliAdapterOptions,
 } from "./base.js";
-import { NULL_FOR_ABSENT, parseStructuredText, toStrictJsonSchema } from "./output.js";
+import {
+  NULL_FOR_ABSENT,
+  parseStructured,
+  parseStructuredText,
+  toStrictJsonSchema,
+} from "./output.js";
 import { runProcess, type ProcessResult } from "./process.js";
 import { CALL_MARGIN_MS, codexAuthForCall } from "./codex-auth.js";
 import { carriedCodexConfig } from "./account-settings.js";
@@ -187,7 +192,9 @@ export class CodexAdapter extends CliAdapter {
     if (container) args.push("--sandbox", "danger-full-access");
     else args.push("--sandbox", req.tools === "write" || scratch ? "workspace-write" : "read-only");
     if (req.sessionId) args.push("resume", req.sessionId);
-    args.push("--json", "--skip-git-repo-check", "--output-schema", schemaFile);
+    args.push("--json", "--skip-git-repo-check");
+    // A prose answer (`textAnswer`) gets no schema.
+    if (!req.textAnswer) args.push("--output-schema", schemaFile);
     if (scratch && !container) {
       args.push(
         "-c",
@@ -288,13 +295,21 @@ export class CodexAdapter extends CliAdapter {
 
     let output: T;
     try {
-      output = parseStructuredText(
-        "codex",
-        req.outputSchema,
-        summary.lastMessage ?? "",
-        result.stdout,
-        sessionId,
-      );
+      output = req.textAnswer
+        ? parseStructured(
+            "codex",
+            req.outputSchema,
+            summary.lastMessage ?? "",
+            result.stdout,
+            sessionId,
+          )
+        : parseStructuredText(
+            "codex",
+            req.outputSchema,
+            summary.lastMessage ?? "",
+            result.stdout,
+            sessionId,
+          );
     } catch (error) {
       throw spent(error);
     }

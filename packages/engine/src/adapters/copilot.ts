@@ -13,7 +13,7 @@ import {
   type CallContext,
   type CliAdapterOptions,
 } from "./base.js";
-import { parseStructuredText } from "./output.js";
+import { parseStructured, parseStructuredText } from "./output.js";
 import { credentialsFor } from "../process/credentials.js";
 import { copilotTokenProblem } from "../process/env.js";
 import { planIsolation, type ReviewIsolationOptions } from "./isolation.js";
@@ -116,6 +116,8 @@ export class CopilotAdapter extends CliAdapter {
 
   /** The full prompt: the system prompt, the task, and the output instructions. */
   buildPrompt(req: CliRequest<unknown>): string {
+    // A prose answer (`textAnswer`) gets no output instructions.
+    if (req.textAnswer) return [req.systemPrompt, req.prompt].filter(Boolean).join("\n\n");
     const schema = JSON.stringify(this.jsonSchemaFor(req));
     return [
       req.systemPrompt,
@@ -226,13 +228,9 @@ export class CopilotAdapter extends CliAdapter {
         );
       }
 
-      const output = parseStructuredText(
-        "copilot",
-        req.outputSchema,
-        summary.text,
-        result.stdout,
-        session,
-      );
+      const output = req.textAnswer
+        ? parseStructured("copilot", req.outputSchema, summary.text, result.stdout, session)
+        : parseStructuredText("copilot", req.outputSchema, summary.text, result.stdout, session);
       const model = summary.model ?? req.model ?? null;
       const premiumRequests =
         summary.premiumRequests ??

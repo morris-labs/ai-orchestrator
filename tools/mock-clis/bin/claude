@@ -39,8 +39,6 @@ const VALUE_FLAGS = new Set([
   "--fallback-model",
   "--add-dir",
   "--mcp-config",
-  "--setting-sources",
-  "--settings",
 ]);
 const BOOL_FLAGS = new Set([
   "-p",

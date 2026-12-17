@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
 import { YIELD_QUESTIONS } from "../../src/prompts/templates.js";
 import { mergeInto, runFind, runSweep, toCandidates } from "../../src/state/steps.js";
+import { isBriefCall, isConversionCall, reviewText } from "./brief-reviewer.js";
 import { makeRun } from "./harness.js";
 
 function group(id: string, files: string[]): FileGroup {
@@ -50,7 +51,7 @@ interface Call {
  * A reviewer whose first pass finds a P3 product bug in `src/orders.ts`, a
  * P3 test gap in the test, and nothing in the Dockerfile group.
  */
-function reviewer(calls: Call[]): VendorAdapter {
+function reviewer(calls: Call[], vendor: Vendor): VendorAdapter {
   const answer = (prompt: string, continued: boolean) => {
     if (continued) return { findings: [], ledger: [] };
     if (prompt.includes("file group G01")) {
@@ -71,9 +72,16 @@ function reviewer(calls: Call[]): VendorAdapter {
       const continued = request.prompt.startsWith("Keep reviewing");
       calls.push({ model: request.model, prompt: request.prompt, continued });
       const group = /file group (G\d+)/.exec(request.prompt)?.[1] ?? "";
+      // A Claude reviewer of a product code group takes the brief: a prose
+      // review that finds nothing, and its conversion.
+      const output = isBriefCall(request)
+        ? reviewText([])
+        : isConversionCall(request)
+          ? { findings: [], ledger: [] }
+          : ReviewOutputSchema.parse(answer(request.prompt, continued || resumed));
       return {
-        output: ReviewOutputSchema.parse(answer(request.prompt, continued || resumed)),
-        model: request.model ?? "claude",
+        output,
+        model: request.model ?? vendor,
         sessionId: resumed ? request.sessionId : `session ${group}`,
         tokens: { in: 1, out: 1 },
         usage: [],
@@ -82,21 +90,26 @@ function reviewer(calls: Call[]): VendorAdapter {
       };
     };
   return {
-    vendor: "claude" as Vendor,
+    vendor,
     review: call(false),
     continueReview: call(true),
     detectLimit: () => null,
   } as unknown as VendorAdapter;
 }
 
-async function find(request: Record<string, unknown> = {}) {
+/**
+ * Runs the find stage with one reviewer of `vendor`. The structured finder's
+ * mechanics (the full brief, ledgers, and continuations) apply to a Codex
+ * reviewer; a Claude reviewer takes them only for a focused-question group.
+ */
+async function find(request: Record<string, unknown> = {}, vendor: Vendor = "codex") {
   const calls: Call[] = [];
   const { ctx } = await makeRun({
-    adapters: { claude: reviewer(calls) },
+    adapters: { [vendor]: reviewer(calls, vendor) },
     request: { modelTier: "large", continuationCap: 1, ...request },
   });
   ctx.state.round = 1;
-  ctx.state.roles.reviewer = ["claude"];
+  ctx.state.roles.reviewer = [vendor];
   const out = await runFind(ctx, groups);
   const first = (id: string) =>
     calls.find((c) => !c.continued && c.prompt.includes(`file group ${id}`));
@@ -106,7 +119,7 @@ async function find(request: Record<string, unknown> = {}) {
 
 describe("a group of only tests, config, or docs", () => {
   it("gets a medium-tier reviewer with one focused question at the thorough depth", async () => {
-    const { first } = await find();
+    const { first } = await find({}, "claude");
     expect(first("G02")?.model).toBe("claude-sonnet-5-5");
     expect(first("G02")?.prompt).toContain(YIELD_QUESTIONS.test);
     expect(first("G02")?.prompt).not.toContain("Cover every area");
@@ -117,13 +130,13 @@ describe("a group of only tests, config, or docs", () => {
 
   it("leaves a product code group with the full brief at its own tier", async () => {
     const { first } = await find();
-    expect(first("G01")?.model).toBe("claude-opus-5-5");
+    expect(first("G01")?.model).toBe("gpt-6.1-sol");
     expect(first("G01")?.prompt).toContain("Cover every area");
   });
 
   it("keeps the full brief and the group's tier when the request turns the rule off", async () => {
     const { first } = await find({ yieldRules: { lowYieldGroups: false } });
-    expect(first("G02")?.model).toBe("claude-opus-5-5");
+    expect(first("G02")?.model).toBe("gpt-6.1-sol");
     expect(first("G02")?.prompt).toContain("Cover every area");
   });
 

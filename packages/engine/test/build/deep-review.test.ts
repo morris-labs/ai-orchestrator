@@ -105,8 +105,10 @@ describe("the build review run's settings", () => {
       { output: { findings: [] } },
     ]);
     expect(run).toMatchObject({ status: "finished", stopReason: "clean" });
+    // A Claude reviewer's brief never carries the diff.
     const flow = prompts.find((p) => p.includes('Review the "Cart total" flow'));
-    expect(flow).toMatch(/The diff of the hunks above, .* is in the file `[^`]*aio-diffs-/);
+    expect(flow).toContain("# Review a code change");
+    expect(flow).toMatch(/Run `git diff \S+ \S+ -- PATH` in the checkout/);
     expect(flow).not.toContain("line 5999");
   });
 

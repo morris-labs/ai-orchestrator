@@ -2,6 +2,9 @@
 // independent reviewer call per file group under the other finder template,
 // with its own keys, continuations, and ledger, whose findings go through the
 // same merge as every other reviewer's.
+// The reviewer is Codex: a Claude reviewer of a code group takes the brief,
+// whose passes share one prompt and make no ledger follow-ups or
+// continuations.
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import type { FileGroup, Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
@@ -55,7 +58,7 @@ const isChecklist = (prompt: string) => prompt.includes("## Checklist");
 function reviewer(calls: Call[], answer: Answer): VendorAdapter {
   const reply = (output: unknown, request: { model?: string }, session: string) => ({
     output: ReviewOutputSchema.parse(output),
-    model: request.model ?? "claude",
+    model: request.model ?? "codex",
     sessionId: session,
     tokens: { in: 1, out: 1 },
     usage: [],
@@ -63,12 +66,10 @@ function reviewer(calls: Call[], answer: Answer): VendorAdapter {
     costEstimate: 0,
   });
   return {
-    vendor: "claude" as Vendor,
-    review: async (request: { prompt: string; systemPrompt?: string; model?: string }) => {
-      // A Claude reviewer's method arrives as its system prompt.
-      const prompt = [request.systemPrompt, request.prompt].filter(Boolean).join("\n");
-      calls.push({ method: "review", prompt });
-      return reply(answer(prompt), request, `session-${calls.length}`);
+    vendor: "codex" as Vendor,
+    review: async (request: { prompt: string; model?: string }) => {
+      calls.push({ method: "review", prompt: request.prompt });
+      return reply(answer(request.prompt), request, `session-${calls.length}`);
     },
     continueReview: async (request: { prompt: string; model?: string; sessionId?: string }) => {
       calls.push({ method: "continueReview", prompt: request.prompt });
@@ -100,7 +101,7 @@ const twoReports: Answer = (prompt) =>
 async function setup(request: Record<string, unknown>, answer: Answer = twoReports) {
   const calls: Call[] = [];
   const made = await makeRun({
-    adapters: { claude: reviewer(calls, answer) },
+    adapters: { codex: reviewer(calls, answer) },
     request: {
       depth: "standard",
       modelTier: "large",
@@ -111,7 +112,7 @@ async function setup(request: Record<string, unknown>, answer: Answer = twoRepor
   });
   const { ctx } = made;
   ctx.state.round = 1;
-  ctx.state.roles.reviewer = ["claude"];
+  ctx.state.roles.reviewer = ["codex"];
   return { ctx, calls };
 }
 
@@ -130,9 +131,9 @@ describe("one finder pass, the default", () => {
     const { ctx, calls } = await setup({});
     const out = await runFind(ctx, [group]);
     expect(calls.map((c) => c.method)).toEqual(["review"]);
-    expect(callFiles(ctx)).toEqual(["find-G01-claude.json"]);
-    expect(out.tasks.map((t) => t.key)).toEqual(["G01-claude"]);
-    expect(ctx.state.tasks?.map((t) => t.key)).toEqual(["find-G01-claude"]);
+    expect(callFiles(ctx)).toEqual(["find-G01-codex.json"]);
+    expect(out.tasks.map((t) => t.key)).toEqual(["G01-codex"]);
+    expect(ctx.state.tasks?.map((t) => t.key)).toEqual(["find-G01-codex"]);
   });
 });
 
@@ -141,15 +142,12 @@ describe("two finder passes", () => {
     const { ctx, calls } = await setup({ finderPasses: 2 });
     const out = await runFind(ctx, [group]);
     expect(calls.map((c) => c.method)).toEqual(["review", "review"]);
-    expect(callFiles(ctx)).toEqual(["find-G01-claude-pass2.json", "find-G01-claude.json"]);
-    expect(out.tasks.map((t) => t.key)).toEqual(["G01-claude", "G01-claude-pass2"]);
-    expect(ctx.state.tasks?.map((t) => t.key)).toEqual([
-      "find-G01-claude",
-      "find-G01-claude-pass2",
-    ]);
-    const first = readFileSync(ctx.store.path("rounds/1/calls/find-G01-claude.prompt.txt"), "utf8");
+    expect(callFiles(ctx)).toEqual(["find-G01-codex-pass2.json", "find-G01-codex.json"]);
+    expect(out.tasks.map((t) => t.key)).toEqual(["G01-codex", "G01-codex-pass2"]);
+    expect(ctx.state.tasks?.map((t) => t.key)).toEqual(["find-G01-codex", "find-G01-codex-pass2"]);
+    const first = readFileSync(ctx.store.path("rounds/1/calls/find-G01-codex.prompt.txt"), "utf8");
     const second = readFileSync(
-      ctx.store.path("rounds/1/calls/find-G01-claude-pass2.prompt.txt"),
+      ctx.store.path("rounds/1/calls/find-G01-codex-pass2.prompt.txt"),
       "utf8",
     );
     // The run's template is `current`, so the second pass gets the checklist.
@@ -162,9 +160,9 @@ describe("two finder passes", () => {
   it("gives a run under the checklist template a second pass under the current one", async () => {
     const { ctx } = await setup({ finderPasses: 2, finderTemplate: "checklist" });
     await runFind(ctx, [group]);
-    const first = readFileSync(ctx.store.path("rounds/1/calls/find-G01-claude.prompt.txt"), "utf8");
+    const first = readFileSync(ctx.store.path("rounds/1/calls/find-G01-codex.prompt.txt"), "utf8");
     const second = readFileSync(
-      ctx.store.path("rounds/1/calls/find-G01-claude-pass2.prompt.txt"),
+      ctx.store.path("rounds/1/calls/find-G01-codex-pass2.prompt.txt"),
       "utf8",
     );
     expect(isChecklist(first)).toBe(true);
@@ -188,7 +186,7 @@ describe("two finder passes", () => {
       ],
     ]);
     const saved = JSON.parse(readFileSync(ctx.store.path("rounds/1/ledger.json"), "utf8"));
-    expect(saved.map((l: { key: string }) => l.key)).toEqual(["G01-claude", "G01-claude-pass2"]);
+    expect(saved.map((l: { key: string }) => l.key)).toEqual(["G01-codex", "G01-codex-pass2"]);
   });
 
   it("gives each pass its own continuations", async () => {
@@ -196,10 +194,10 @@ describe("two finder passes", () => {
     await runFind(ctx, [group]);
     expect(calls.filter((c) => c.method === "continueReview")).toHaveLength(2);
     expect(callFiles(ctx)).toEqual([
-      "find-G01-claude-more1.json",
-      "find-G01-claude-pass2-more1.json",
-      "find-G01-claude-pass2.json",
-      "find-G01-claude.json",
+      "find-G01-codex-more1.json",
+      "find-G01-codex-pass2-more1.json",
+      "find-G01-codex-pass2.json",
+      "find-G01-codex.json",
     ]);
   });
 
@@ -215,7 +213,7 @@ describe("two finder passes", () => {
     expect(merge.duplicates).toHaveLength(1);
     // One reviewer raised two distinct issues; its second report of the
     // first is no second issue and no overlap between reviewers.
-    expect(merge.raisedByVendor).toEqual({ claude: 2 });
+    expect(merge.raisedByVendor).toEqual({ codex: 2 });
     expect(merge.overlapRate).toBe(0);
   });
 
@@ -225,8 +223,8 @@ describe("two finder passes", () => {
     expect(calls).toHaveLength(4);
     // A crash after the first pass's calls and before the second's.
     rmSync(ctx.store.path("rounds/1/find.json"));
-    rmSync(ctx.store.path("rounds/1/calls/find-G01-claude-pass2.json"));
-    rmSync(ctx.store.path("rounds/1/calls/find-G01-claude-pass2-more1.json"));
+    rmSync(ctx.store.path("rounds/1/calls/find-G01-codex-pass2.json"));
+    rmSync(ctx.store.path("rounds/1/calls/find-G01-codex-pass2-more1.json"));
     const resumed = await runFind(ctx, [group]);
     expect(calls).toHaveLength(6);
     expect(calls.slice(4).map((c) => c.method)).toEqual(["review", "continueReview"]);
@@ -236,6 +234,6 @@ describe("two finder passes", () => {
     rmSync(ctx.store.path("rounds/1/find.json"));
     const again = await runFind(ctx, [group]);
     expect(calls).toHaveLength(6);
-    expect(again.tasks.map((t) => t.key)).toEqual(["G01-claude", "G01-claude-pass2"]);
+    expect(again.tasks.map((t) => t.key)).toEqual(["G01-codex", "G01-codex-pass2"]);
   });
 });

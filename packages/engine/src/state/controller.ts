@@ -21,7 +21,6 @@ import {
   type Vendor,
   type IntentAnswer,
 } from "@aio/contracts";
-import { rm } from "node:fs/promises";
 import type { z } from "zod";
 import { EngineError } from "../api/core-interface.js";
 import type { EngineDeps } from "../core.js";
@@ -57,7 +56,6 @@ import {
   readOnlyCheckoutPath,
   removeCheckout,
   removeLegacyCheckouts,
-  reviewDiffsDir,
   scriptCheckoutsDir,
 } from "./checkout.js";
 import { drivePrePush } from "./prepush.js";
@@ -265,7 +263,6 @@ export class RunController {
     await removeBaseWorktree(git, baseWorktreePath(runId));
     await removeCheckout(git, readOnlyCheckoutPath(runId));
     await removeCheckout(git, scriptCheckoutsDir(runId));
-    await rm(reviewDiffsDir(runId), { recursive: true, force: true }).catch(() => undefined);
     await removeLegacyCheckouts(git, runId);
     // The review user's checkouts too; its scratch folders stay for the
     // resumed verify stage.
