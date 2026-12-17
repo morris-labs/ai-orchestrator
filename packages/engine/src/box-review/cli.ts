@@ -31,6 +31,7 @@ import { BrokerClient, BrokerError, type BrokerClientErrorCode } from "../secret
 export const BOX_REVIEW_USAGE = `Usage:
   aio-box-review start [--base REF] [--branch BRANCH] [--read-only]
                        [--profile PROFILE] [--depth DEPTH] [--vendor VENDOR]
+                       [--codex-astra]
                        [--budget-tokens N] [--budget-calls N]
                        [--budget-minutes N] [--stop-after STAGE]
                        [--intent TEXT | --intent-file FILE | --intent-pr]
@@ -58,6 +59,8 @@ Options:
   --depth DEPTH     standard (the default) or thorough.
   --vendor VENDOR   claude, codex, or copilot: run every agent call of the
                     run on this one vendor, with the cross-vendor rule off.
+  --codex-astra     Run Codex calls on Astra at the large tier and Sol at the
+                    medium tier, in place of Sol and Terra.
   --budget-tokens N Stop the run at a budget decision once it spends N
                     weighted tokens, where a cache read counts at its
                     discounted weight.
@@ -151,6 +154,7 @@ export function parseBoxReviewArgs(argv: readonly string[]): BoxReviewCommand {
     else if (first === "start" && arg === "--base") request.base = value();
     else if (first === "start" && arg === "--branch") request.branch = value();
     else if (first === "start" && arg === "--read-only") request.readOnly = true;
+    else if (first === "start" && arg === "--codex-astra") request.codexAstra = true;
     else if (first === "start" && arg === "--profile") {
       const v = value();
       const parsed = ProfileSchema.safeParse(v);

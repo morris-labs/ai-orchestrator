@@ -271,6 +271,35 @@ describe("the review step", () => {
     expect(new Set(started.map((e) => e.vendor))).toEqual(new Set(["claude"]));
   });
 
+  it("runs its Codex seats and its review on Astra and Sol when the plan asks", async () => {
+    const world = await buildWorld({ review: true });
+    const fix: MockResponse = {
+      output: { fixed: ["F-0001"], notFixed: [], summary: "Counted the quantity." },
+      writeFiles: { "src/cart.mjs": CART_FIXED },
+      commit: "fix(cart): count item quantity (F-1)",
+    };
+    world.script({ claude: reviewers(fix), codex: reviewers(fix) });
+
+    await world.start("cart-total", cartPlan({ singleVendor: "codex", codexAstra: true }));
+    await world.settle("cart-total");
+
+    const { runId } = JSON.parse(world.file("cart-total", "review/run.json")) as ReviewFile;
+    const run = await world.runs.get(runId);
+    expect(run?.request).toMatchObject({ singleVendor: "codex", codexAstra: true });
+    const started = world.events.ofType("agent.started");
+    const build = started.filter((e) => e.runId !== runId);
+    const review = started.filter((e) => e.runId === runId);
+    for (const calls of [build, review]) {
+      expect(calls.length).toBeGreaterThan(0);
+      for (const e of calls) {
+        expect([e.tier, e.model]).toEqual([
+          e.tier,
+          e.tier === "large" ? "gpt-6.3-astra" : e.tier === "medium" ? "gpt-6.1-sol" : "gpt-6-luna",
+        ]);
+      }
+    }
+  });
+
   it("starts its review run without a box, so no box gets a hold-edits message", async () => {
     const world = await buildWorld({ review: true });
     world.script({

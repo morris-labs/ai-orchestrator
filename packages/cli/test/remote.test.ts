@@ -452,6 +452,20 @@ describe("--machine", () => {
     });
   });
 
+  it("sends --codex-astra only to a server that honours it", async () => {
+    server.on("GET /api/v1/machines", { body: { machines: [MACHINES[0]] } });
+    server.on("POST /api/v1/runs", { status: 201, body: runState });
+    const args = ["--project", PROJECT_ID, "--repo", "/srv/site", "--codex-astra"];
+    expect(await cli(["review", "start", ...args])).toBe(2);
+    expect(err).toContain("too old to set --codex-astra");
+    expect(calls()).toEqual([]);
+    server.on("GET /api/v1/machines", {
+      body: { machines: [{ ...MACHINES[0], capabilities: ["runs.codex-astra.v1"] }] },
+    });
+    expect(await cli(["review", "start", ...args])).toBe(0);
+    expect(server.requests.at(-1)?.body).toMatchObject({ codexAstra: true });
+  });
+
   it("refuses --vendor with a role on another vendor, and an old server", async () => {
     server.on("GET /api/v1/machines", {
       body: { machines: [{ ...MACHINES[0], capabilities: ["runs.single-vendor.v1"] }] },

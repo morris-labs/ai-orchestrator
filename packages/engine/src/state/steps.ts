@@ -1005,6 +1005,7 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
         t.vendor,
         tier?.tier,
         "reviewer",
+        ctx.state.request.codexAstra,
       );
       return {
         key: `find-${t.key}`,

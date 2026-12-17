@@ -54,6 +54,7 @@ type ScannedVendor = Exclude<Vendor, "claude">;
 
 const VENDOR_MODELS: Record<ScannedVendor, readonly string[]> = {
   codex: [
+    "gpt-6.3-astra",
     "gpt-6-astra",
     ...Object.values(DEFAULT_TIER_MODELS.codex ?? {}),
     "gpt-6-sol",

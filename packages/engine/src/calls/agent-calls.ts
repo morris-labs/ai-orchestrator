@@ -718,12 +718,22 @@ export class AgentCalls {
     return guard;
   }
 
+  /** True when the caller's run or build allows Codex Astra models. */
+  private codexAstra(): boolean {
+    return this.host.codexAstra?.() ?? false;
+  }
+
+  /** True when a call must not have run on `model`. */
+  private blockedModel(vendor: Vendor, model: string): boolean {
+    return isBlockedReviewModel(vendor, model, this.codexAstra());
+  }
+
   private async runCall<T>(spec: AgentCallSpec): Promise<AgentOutcome<T>> {
     const host = this.host;
     const log = this.deps.log;
     const cached = await host.cache.read<T>(spec.key);
     if (cached) {
-      if (!cached.model || !isBlockedReviewModel(cached.vendor, cached.model)) return cached;
+      if (!cached.model || !this.blockedModel(cached.vendor, cached.model)) return cached;
       // A call saved before the rule. A read-only call can run again, but a
       // write call's commits are already part of the caller's history.
       if (spec.request.toolPolicy === "write") {
@@ -792,7 +802,10 @@ export class AgentCalls {
           tierReason = `${tierReason}; the last answer was malformed, so one tier up`;
         }
         const choice = host.routing.model(vendor, tier, spec.role);
-        if (choice.model !== undefined && isBlockedRequestedModel(vendor, choice.model)) {
+        if (
+          choice.model !== undefined &&
+          isBlockedRequestedModel(vendor, choice.model, this.codexAstra())
+        ) {
           await settleLease(ZERO_USE);
           throw new AgentFailed(spec.role, vendor, blockedModelMessage(vendor, choice.model));
         }
@@ -981,7 +994,7 @@ export class AgentCalls {
         unsettled = actual;
         // A CLI default or an alias can resolve to a blocked model; the call
         // stops here, before anything uses the answer.
-        const blocked = Boolean(result.model && isBlockedReviewModel(vendor, result.model));
+        const blocked = Boolean(result.model && this.blockedModel(vendor, result.model));
         await host.emit({
           type: "agent.finished",
           ...common,
@@ -1208,6 +1221,7 @@ export class AgentCalls {
       ...(account !== undefined ? { account } : {}),
       isolation: this.host.isolation?.() ?? ("container-user" as const),
       callKey: spec.key,
+      ...(this.codexAstra() ? { codexAstra: true } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),

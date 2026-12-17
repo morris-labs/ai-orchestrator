@@ -12,27 +12,42 @@ export type ModelTierChoice = z.infer<typeof ModelTierChoiceSchema>;
 
 /**
  * Text that a model name must not contain, per vendor, in any letter case.
- * Review runs never use these models. Change this list to change the rule.
+ * Review runs never use these models, other than the Astra models in a run
+ * that asks for them (`codexAstra`). Change this list to change the rule.
  */
 export const BLOCKED_REVIEW_MODELS: Partial<Record<Vendor, readonly string[]>> = {
   claude: ["fable"],
   codex: ["astra"],
 };
 
-/** True when review runs must not use `model` on `vendor`. */
-export function isBlockedReviewModel(vendor: Vendor, model: string): boolean {
+/** The blocked text that a run or build with `codexAstra` lifts, for Codex only. */
+const ASTRA = "astra";
+
+/**
+ * True when review runs must not use `model` on `vendor`. `codexAstra` is the
+ * run's or build's own setting, which lifts the block on Codex Astra models.
+ */
+export function isBlockedReviewModel(vendor: Vendor, model: string, codexAstra = false): boolean {
   const name = model.toLowerCase();
-  return (BLOCKED_REVIEW_MODELS[vendor] ?? []).some((text) => name.includes(text.toLowerCase()));
+  return (BLOCKED_REVIEW_MODELS[vendor] ?? []).some(
+    (text) =>
+      name.includes(text.toLowerCase()) && !(codexAstra && vendor === "codex" && text === ASTRA),
+  );
 }
 
 /**
  * True when a person or config must not ask for `model` on `vendor`. Stricter
  * than `isBlockedReviewModel`: Copilot's automatic selection is exempt, but
  * naming a blocked model through Copilot isn't, since Copilot serves other
- * vendors' models.
+ * vendors' models. `codexAstra` works as for `isBlockedReviewModel`, and
+ * lifts nothing for Copilot.
  */
-export function isBlockedRequestedModel(vendor: Vendor, model: string): boolean {
-  if (vendor !== "copilot") return isBlockedReviewModel(vendor, model);
+export function isBlockedRequestedModel(
+  vendor: Vendor,
+  model: string,
+  codexAstra = false,
+): boolean {
+  if (vendor !== "copilot") return isBlockedReviewModel(vendor, model, codexAstra);
   const name = model.toLowerCase();
   return Object.values(BLOCKED_REVIEW_MODELS)
     .flat()
@@ -88,6 +103,17 @@ export type TierModels = z.infer<typeof TierModelsSchema>;
 export const DEFAULT_TIER_MODELS: TierModels = {
   claude: { small: "claude-haiku-5-5", medium: "claude-sonnet-5-5", large: "claude-opus-5-5" },
   codex: { small: "gpt-6-luna", medium: "gpt-6.1-terra", large: "gpt-6.1-sol" },
+};
+
+/**
+ * The Codex models of a run or build with `codexAstra`: each tier here moves
+ * one model up from `DEFAULT_TIER_MODELS`. They win over the policy's
+ * `tierModels`, because the setting asks for these models by name. A tier
+ * left out keeps its model.
+ */
+export const CODEX_ASTRA_TIER_MODELS: Partial<Record<ModelTier, string>> = {
+  medium: "gpt-6.1-sol",
+  large: "gpt-6.3-astra",
 };
 
 /**

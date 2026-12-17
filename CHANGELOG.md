@@ -6,6 +6,20 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `aio review start --codex-astra` runs a review's Codex calls on Astra
+  (`gpt-6.3-astra`) at the large tier and Sol (`gpt-6.1-sol`) at the medium
+  tier, in place of Sol and Terra. The Review app's launcher, the
+  `aio-box-review start` and `aio-drive review start` commands, and the
+  `aio-build plan` command take the option too. It lifts the block on Astra
+  for that run or build only.
+
+### Fixed
+
+- Codex calls on `gpt-6.3` models get the reasoning effort levels that those
+  models support.
+
 ## [3.32.0] - 2026-12-15
 
 ### Added

@@ -207,6 +207,61 @@ describe("blocked models", () => {
   });
 });
 
+describe("a run with codexAstra", () => {
+  it("uses Sol and Astra for Codex, over the policy, and leaves Claude alone", async () => {
+    const codex = recording("codex");
+    const claude = recording("claude");
+    const { ctx } = await makeRun({
+      adapters: { codex: codex.adapter, claude: claude.adapter },
+      request: { codexAstra: true },
+    });
+    ctx.policy = { ...DEFAULT_POLICY, tierModels: { codex: { large: "gpt-6.1-terra" } } };
+    for (const tier of ["small", "medium", "large"] as const) {
+      await ctx.callAgent<ReviewOutput>(call("codex", tier));
+    }
+    await ctx.callAgent<ReviewOutput>(call("claude", "large"));
+    expect(codex.models).toEqual(["gpt-6-luna", "gpt-6.1-sol", "gpt-6.3-astra"]);
+    expect(claude.models).toEqual(["claude-opus-5-5"]);
+  });
+
+  it("reuses its saved Astra calls", async () => {
+    const codex = recording("codex");
+    const { ctx } = await makeRun({
+      adapters: { codex: codex.adapter },
+      request: { codexAstra: true },
+    });
+    await ctx.callAgent<ReviewOutput>(call("codex", "large"));
+    await ctx.callAgent<ReviewOutput>(call("codex", "large"));
+    expect(codex.models).toEqual(["gpt-6.3-astra"]);
+  });
+
+  it("still refuses a blocked Claude model", async () => {
+    const claude = recording("claude", "claude-fable-5-1");
+    const { ctx } = await makeRun({
+      adapters: { claude: claude.adapter },
+      request: { codexAstra: true },
+    });
+    await expect(ctx.callAgent<ReviewOutput>(call("claude", "large"))).rejects.toThrow(/can't use/);
+  });
+
+  it("passes the adapter bridge only with the setting", async () => {
+    const review = vi.fn().mockRejectedValue(new Error("reached the CLI"));
+    const bridged = new BridgedAdapter({ vendor: "codex", review } as never);
+    const request = {
+      prompt: "p",
+      repoPath: "/w",
+      toolPolicy: "read-only" as const,
+      timeoutMs: 1,
+      model: "gpt-6.3-astra",
+    };
+    await expect(bridged.review(request)).rejects.toThrow(/can't use/);
+    expect(review).not.toHaveBeenCalled();
+    await expect(bridged.review({ ...request, codexAstra: true })).rejects.toThrow(
+      "reached the CLI",
+    );
+  });
+});
+
 describe("call tiers and persisting findings", () => {
   const group = {
     id: "G01",

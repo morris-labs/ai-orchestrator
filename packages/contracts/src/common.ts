@@ -80,7 +80,7 @@ export function modelEffortLevels(vendor: Vendor, model?: string): readonly Effo
   const levels = VENDOR_EFFORT_LEVELS[vendor];
   if (vendor === "claude" || !model) return levels;
   if (
-    /^gpt-(?:6(?:\.[12])?-(?:astra|sol|terra|luna)|5\.6-(?:sol|terra|luna)|daybreak-(?:blue|red)-latest)$/.test(
+    /^gpt-(?:6(?:\.[1-3])?-(?:astra|sol|terra|luna)|5\.6-(?:sol|terra|luna)|daybreak-(?:blue|red)-latest)$/.test(
       model,
     )
   ) {

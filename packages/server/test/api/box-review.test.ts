@@ -134,11 +134,13 @@ describe("box review through the broker", () => {
     const res = await request(socket, "POST", BROKER_ROUTES.reviewStart, {
       boxId: box.id,
       vendor: "claude",
+      codexAstra: true,
     });
     expect(res.status).toBe(201);
     expect(created(h.engine)[0]!.input.body).toMatchObject({
       singleVendor: "claude",
       crossVendor: false,
+      codexAstra: true,
       roles: { reviewer: ["claude"], disprover: "claude", confirmer: "claude", fixer: "claude" },
     });
   });

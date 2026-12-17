@@ -313,6 +313,12 @@ export interface AgentCallHost {
    */
   accounts?(): RunAccounts | null | undefined;
   /**
+   * True when the caller's run or build allows Codex Astra models
+   * (`codexAstra`). Every call's request carries it, and the model checks
+   * before and after a call read it. Absent means the models stay blocked.
+   */
+  codexAstra?(): boolean;
+  /**
    * The user the caller's review roles run as (`RunState.isolation`), which
    * every call's request carries (`AdapterRequest.isolation`). Absent means
    * the container user, as for a build's own calls.

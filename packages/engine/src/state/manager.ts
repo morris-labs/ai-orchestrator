@@ -363,6 +363,7 @@ export class EngineRunManager implements RunManager {
           task.vendor,
           tier,
           "reviewer",
+          request.codexAstra,
         );
         const { effort, note } = resolveReviewEffort(request.reviewerEffort, task.vendor, model);
         reviewerEfforts.set(JSON.stringify([task.vendor, model]), {

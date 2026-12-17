@@ -302,6 +302,7 @@ export function createBoxDrive(deps: BoxDriveDeps, options: BoxDriveOptions = {}
         ...(request.profile !== undefined ? { profile: request.profile } : {}),
         ...(request.depth !== undefined ? { depth: request.depth } : {}),
         ...(request.vendor !== undefined ? { singleVendor: request.vendor } : {}),
+        ...(request.codexAstra !== undefined ? { codexAstra: request.codexAstra } : {}),
         ...(request.budget !== undefined ? { budget: request.budget } : {}),
         ...(request.stopAfter !== undefined ? { stopAfter: request.stopAfter } : {}),
         ...(request.intent !== undefined ? { intent: request.intent } : {}),

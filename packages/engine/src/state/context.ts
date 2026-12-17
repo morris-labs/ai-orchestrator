@@ -85,6 +85,7 @@ export function chooseCallModel(
   vendor: Vendor,
   tier: ModelTier | undefined,
   role: AgentRole,
+  codexAstra = false,
 ): { model: string | undefined; note: string | null } {
   // A large confirmer reads the round's whole fix diff.
   return chooseTierModel(
@@ -93,6 +94,7 @@ export function chooseCallModel(
     vendor,
     tier,
     role === "confirmer" && tier === "large",
+    codexAstra,
   );
 }
 
@@ -179,7 +181,14 @@ export class RunContext {
       assigned: (spec, vendor, limitOf) => this.assignedVendor(spec, vendor, limitOf),
       moved: (role, from, to, reason, announce) => this.reassign(role, from, to, reason, announce),
       model: (vendor, tier, role) =>
-        chooseCallModel(this.deps.models, this.policy.tierModels, vendor, tier, role),
+        chooseCallModel(
+          this.deps.models,
+          this.policy.tierModels,
+          vendor,
+          tier,
+          role,
+          this.state.request.codexAstra,
+        ),
       timeoutMs: (role) => this.timeouts[role],
       maxTurns: (role) => this.turnCaps[role],
     };
@@ -207,6 +216,7 @@ export class RunContext {
       },
       // The run's own accounts, from the stored request, so a resumed run keeps them.
       accounts: () => this.state.request.accounts,
+      codexAstra: () => this.state.request.codexAstra === true,
       // The user the run chose at its start; a run from before the setting
       // ran as the container user and keeps it.
       isolation: () => this.state.isolation?.effective ?? "container-user",

@@ -42,6 +42,7 @@ import {
   type ReviewIsolationMode,
   type ReviewLauncherProbe,
   RUN_SINGLE_VENDOR_CAPABILITY,
+  RUN_CODEX_ASTRA_CAPABILITY,
   singleVendorRoles,
   PlatformSchema,
   ProfileSchema,
@@ -563,6 +564,7 @@ function runDetail(r: RunState): string {
     ["Round", r.round],
     ["Profile", r.profile],
     ["Single vendor", r.request.singleVendor],
+    ["Codex models", r.request.codexAstra ? "Astra and Sol" : null],
     [
       "Review isolation",
       `${runIsolationText(r.isolation)}${r.isolation ? `: ${r.isolation.reason}` : ""}`,
@@ -1572,6 +1574,10 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       ).choices(VendorSchema.options),
     )
     .option(
+      "--codex-astra",
+      "Run Codex calls on Astra at the large tier and Sol at the medium tier, in place of Sol and Terra. It lifts the block on Astra for this run, and wins over the policy's tierModels.",
+    )
+    .option(
       "--root-causes",
       "End the run with one cheap call that groups confirmed findings by root cause and suggests a fix order.",
     )
@@ -1721,6 +1727,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       const needs: [string, string][] = [];
       if (o.concurrency !== undefined) needs.push(["--concurrency", RUN_CONCURRENCY_CAPABILITY]);
       if (single) needs.push(["--vendor", RUN_SINGLE_VENDOR_CAPABILITY]);
+      if (o.codexAstra) needs.push(["--codex-astra", RUN_CODEX_ASTRA_CAPABILITY]);
       const budget = budgetOf(o);
       if (budget) needs.push([budgetFlag(o), RUN_BUDGET_CAPABILITY]);
       if (o.stopAfter !== undefined) needs.push(["--stop-after", RUN_BUDGET_CAPABILITY]);
@@ -1783,6 +1790,7 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
           prNumber: o.pr,
           crossVendor: single ? false : o.crossVendor,
           ...(single ? { singleVendor: single } : {}),
+          ...(o.codexAstra ? { codexAstra: true } : {}),
           roundCap: o.roundCap,
           continuationCap: o.continuationCap,
           scope,

@@ -212,7 +212,9 @@ export class BuildPlanner {
         timeoutMs: 60 * 60_000,
         ...(services.call.models ? { models: services.call.models } : {}),
         ...(tierModels ? { tierModels } : {}),
+        codexAstra: () => this.planning.codexAstra === true,
       }),
+      codexAstra: () => this.planning.codexAstra === true,
       // With the single-vendor setting, no planning call leaves its vendor.
       vendors: () => {
         const single = this.planning.singleVendor;
@@ -632,6 +634,7 @@ export class BuildPlanner {
     }
     if (request.ownerBrief) this.planning.ownerBrief = request.ownerBrief;
     this.setSingleVendor(request.singleVendor);
+    if (request.codexAstra) this.planning.codexAstra = true;
     const expected = ANSWERS[request.seat];
     const { call, answer } = await this.seatTurn({
       seat: request.seat,
@@ -1118,6 +1121,7 @@ export class BuildPlanner {
         : {}),
       // The owner asked for one vendor at planning, so the build runs on it too.
       ...(single !== null ? { singleVendor: single } : {}),
+      ...(raw.codexAstra === undefined && this.planning.codexAstra ? { codexAstra: true } : {}),
     });
     if (!parsed.success) {
       throw new EngineError("validation", "The build plan isn't valid.", parsed.error.issues);

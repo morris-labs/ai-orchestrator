@@ -355,6 +355,21 @@ describe("router", () => {
 
 describe("buildRunRequest model tier", () => {
   const form = { ...DEFAULT_FORM, projectId: "p", repoPath: "/w" };
+  it("sends codexAstra only when chosen, and only to a server that takes it", () => {
+    const plain = buildRunRequest(form);
+    expect(plain.ok && "codexAstra" in plain.request).toBe(false);
+    const astra = buildRunRequest({ ...form, codexAstra: true });
+    expect(astra.ok && astra.request.codexAstra).toBe(true);
+    for (const codexAstra of ["no", "unknown"] as const) {
+      const refused = buildRunRequest(
+        { ...form, codexAstra: true },
+        { concurrency: "yes", codexAstra },
+      );
+      expect(refused.ok).toBe(false);
+      expect(buildRunRequest(form, { concurrency: "yes", codexAstra }).ok).toBe(true);
+    }
+  });
+
   it("sends auto by default and a fixed tier when chosen", () => {
     const auto = buildRunRequest(form);
     expect(auto.ok && auto.request.modelTier).toBe("auto");

@@ -186,7 +186,10 @@ export class BridgedAdapter implements VendorAdapter {
     request: AdapterRequest | ContinueRequest,
   ): Promise<AdapterResult<T>> {
     // The last gate before a CLI: no path reaches a vendor with a blocked model.
-    if (request.model !== undefined && isBlockedRequestedModel(this.vendor, request.model)) {
+    if (
+      request.model !== undefined &&
+      isBlockedRequestedModel(this.vendor, request.model, request.codexAstra)
+    ) {
       // A retry fails the same way, so the core must not spend a second attempt.
       throw new AdapterError(
         this.vendor,

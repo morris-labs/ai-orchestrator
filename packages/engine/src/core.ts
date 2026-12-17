@@ -104,6 +104,8 @@ export interface AdapterRequest {
   maxTurns?: number;
   /** A model name for the vendor's CLI, or absent for the vendor's default. */
   model?: string;
+  /** True when the caller's run or build allows Codex Astra models (`codexAstra`). */
+  codexAstra?: boolean;
   /** The reasoning effort, or absent for the vendor's default. */
   effort?: Effort;
   /** Aborted when the run is cancelled. The adapter must stop the CLI. */

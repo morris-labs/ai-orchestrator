@@ -541,10 +541,42 @@ GitHub Copilot has no mapping and keeps its automatic model selection
 (`--model auto`). To change a mapping, set `tierModels` in the
 [policy file](policy.md).
 
+### Use Astra and Sol for Codex
+
+To run a review's Codex calls on stronger models, pass `--codex-astra` to
+the start command:
+
+```bash
+aio review start --box BOX_ID --codex-astra
+
+```
+
+Replace `BOX_ID` with the box whose branch you want to review. The option
+moves the two upper Codex tiers up by one model:
+
+| Tier | Standard | With `--codex-astra` |
+|---|---|---|
+| Small | `gpt-6-luna` | `gpt-6-luna` |
+| Medium | `gpt-6.1-terra` | `gpt-6.1-sol` |
+| Large | `gpt-6.1-sol` | `gpt-6.3-astra` |
+
+The option changes only Codex calls, and only in the run that you start. It
+wins over the policy file's `tierModels` for the medium and large Codex
+tiers. A resumed run keeps it. In the Review app, select **Use Astra and Sol
+for Codex, in place of Sol and Terra** in the launcher. From a box session,
+pass the option to `aio-box-review start` or `aio-drive review start`. In a
+run request, set the `codexAstra` field. The `aio review start` command and
+the launcher refuse the option for a server that predates it.
+
+A build uses these models for its seats and its review run when its plan sets
+`codexAstra`. See [Planning](build-pipeline/planning.md).
+
 ### Blocked models
 
 Review runs never use a Claude model whose name contains `fable`, or a Codex
-model whose name contains `astra`, in any letter case. The
+model whose name contains `astra`, in any letter case, unless the run sets
+[`--codex-astra`](#use-astra-and-sol-for-codex). That option lifts the block
+for Codex models with `astra` in the name, in that run only. The
 `BLOCKED_REVIEW_MODELS` list in `packages/contracts/src/tiers.ts` holds these
 names. The engine enforces the rule in the following places:
 
