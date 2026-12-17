@@ -13,6 +13,7 @@ import {
   type Effort,
   MAX_CONCURRENCY,
   RUN_ACCOUNTS_CAPABILITY,
+  RUN_CODEX_ASTRA_CAPABILITY,
   RUN_CONCURRENCY_CAPABILITY,
   stageEfforts,
   type AccountView,
@@ -96,6 +97,7 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
   const target: BuildTarget = {
     concurrency: supports(RUN_CONCURRENCY_CAPABILITY),
     accounts: supports(RUN_ACCOUNTS_CAPABILITY),
+    codexAstra: supports(RUN_CODEX_ASTRA_CAPABILITY),
   };
   const [form, setForm] = useState<LauncherForm>({
     ...DEFAULT_FORM,
@@ -894,6 +896,14 @@ export function Launcher({ prefill }: { prefill: { project: string | null; box: 
                 <option value="large">Large</option>
               </select>
             </Field>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.codexAstra}
+                onChange={(e) => update({ codexAstra: e.target.checked })}
+              />{" "}
+              Use Astra and Sol for Codex, in place of Sol and Terra
+            </label>
           </fieldset>
 
           <fieldset>

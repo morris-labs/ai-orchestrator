@@ -124,6 +124,11 @@ export const BuildPlanningSchema = z.object({
    * agent on it instead. A freeze writes it into the build plan.
    */
   singleVendor: VendorSchema.nullable().default(null),
+  /**
+   * True once a planning request set `codexAstra`: Codex seats plan on Astra
+   * and Sol, and a freeze writes it into the build plan. Absent otherwise.
+   */
+  codexAstra: z.boolean().optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
@@ -161,6 +166,11 @@ export const BuildSeatRequestSchema = z
      * change.
      */
     singleVendor: VendorSchema.optional(),
+    /**
+     * True gives Codex seats the models of `CODEX_ASTRA_TIER_MODELS`, from
+     * this call on and in the build. Absent keeps what planning has.
+     */
+    codexAstra: z.boolean().optional(),
     /** The branch, tag, or commit the build starts from, which the planning seats read. Absent keeps the base planning has, or `HEAD` for the first call. */
     base: PlanningBaseSchema.optional(),
   })

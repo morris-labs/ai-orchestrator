@@ -40,7 +40,7 @@ export const MEETING_TIMEOUT_MS = 8 * 60 * 60_000;
 
 export const BUILD_USAGE = `Usage:
   aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR]
-                 [--owner-brief FILE] [--base REF] [--json]
+                 [--codex-astra] [--owner-brief FILE] [--base REF] [--json]
   aio-build meet SLUG BRIEF_FILE [--members SEAT,...] [--proposer SEAT] [--rounds N]
                  [--base REF] [--json]
   aio-build meeting-post SLUG MEETING POST_FILE [--json]
@@ -197,6 +197,10 @@ Options:
                  the Critic, runs as a fresh agent on it instead. The freeze
                  writes it into the build plan's singleVendor. Once set, it
                  can't change.
+  --codex-astra  Run Codex seats, in planning from this call on, in the build,
+                 and in its review run, on Astra at the large tier and Sol at
+                 the medium tier, in place of Sol and Terra. The freeze writes
+                 it into the build plan's codexAstra.
   --owner-brief FILE
                  The owner's brief, word for word: the request as the owner
                  wrote it ("-" reads standard input). The build plan keeps
@@ -295,6 +299,7 @@ export type BuildCommand =
       briefFile: string;
       issue: BuildIssueInput | null;
       singleVendor: Vendor | null;
+      codexAstra: boolean;
       ownerBriefFile: string | null;
       base: string | null;
       json: boolean;
@@ -367,7 +372,7 @@ const KINDS = new Set([
 
 /** The options each request takes, beyond `--json`. */
 const OPTIONS: Record<string, readonly string[]> = {
-  plan: ["--issue", "--single-vendor", "--owner-brief", "--base"],
+  plan: ["--issue", "--single-vendor", "--codex-astra", "--owner-brief", "--base"],
   meet: ["--members", "--proposer", "--rounds", "--base"],
   freeze: ["--push", "--flow"],
   start: ["--base"],
@@ -409,7 +414,7 @@ const VALUE_OPTIONS = [
 ];
 
 /** Options that take no value. */
-const FLAGS = ["--owner", "--all", "--engine-defect"];
+const FLAGS = ["--owner", "--all", "--engine-defect", "--codex-astra"];
 
 /** Splits a comma-separated list, dropping empty items. */
 function list(text: string): string[] {
@@ -553,6 +558,7 @@ export function parseBuildArgs(argv: readonly string[]): BuildCommand {
       briefFile: positional[2] as string,
       issue: issue === undefined ? null : parseIssue(issue),
       singleVendor: single === undefined ? null : (single as Vendor),
+      codexAstra: flags.has("--codex-astra"),
       ownerBriefFile: values.get("--owner-brief") ?? null,
       base: values.get("--base") ?? null,
       json,
@@ -929,6 +935,7 @@ export async function buildMain(argv: readonly string[], io: BuildCliIo): Promis
       brief: input,
       ...(command.issue ? { issue: command.issue } : {}),
       ...(command.singleVendor ? { singleVendor: command.singleVendor } : {}),
+      ...(command.codexAstra ? { codexAstra: true } : {}),
       ...(command.base !== null ? { base: command.base } : {}),
     };
     if (command.ownerBriefFile !== null) {

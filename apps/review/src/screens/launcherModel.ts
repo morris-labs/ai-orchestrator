@@ -46,6 +46,8 @@ export interface LauncherForm {
   /** When true, a vendor never disproves its own findings or confirms its own fixes. */
   crossVendor: boolean;
   modelTier: ModelTierChoice;
+  /** Run Codex calls on Astra and Sol in place of Sol and Terra. */
+  codexAstra: boolean;
   /** `default` takes the depth's floor; `all` checks every severity. */
   verifyFloor: Severity | "all" | "default";
   depth: RunDepth;
@@ -117,6 +119,7 @@ export const DEFAULT_FORM: LauncherForm = {
   roles: null,
   crossVendor: true,
   modelTier: "auto",
+  codexAstra: false,
   verifyFloor: "default",
   depth: "standard",
   reviewerEffort: "",
@@ -209,6 +212,8 @@ export interface BuildTarget {
    * default accounts. Absent means "yes".
    */
   accounts?: CapabilitySupport;
+  /** The same for `codexAstra`: an older server drops the field. Absent means "yes". */
+  codexAstra?: CapabilitySupport;
 }
 
 /** Validates the form and builds the request body; lists every problem at once. */
@@ -260,6 +265,14 @@ export function buildRunRequest(
     errors.push(
       "The app can't confirm that the selected machine's server can choose accounts, because the machine list hasn't loaded or the machine is unreachable. Wait for the machine to come online, or select each vendor's default account.",
     );
+  if (form.codexAstra && target.codexAstra === "no")
+    errors.push(
+      "The selected machine's server is too old to use Astra and Sol for Codex. Clear that option, or update that machine's server.",
+    );
+  else if (form.codexAstra && target.codexAstra === "unknown")
+    errors.push(
+      "The app can't confirm that the selected machine's server can use Astra and Sol for Codex, because the machine list hasn't loaded or the machine is unreachable. Wait for the machine to come online, or clear that option.",
+    );
   const draft = formRoles(form);
   if (draft.reviewer.length === 0) errors.push("Choose at least one reviewer.");
   if (errors.length > 0) return { ok: false, errors };
@@ -286,6 +299,7 @@ export function buildRunRequest(
     profile: form.profile,
     ...(Object.keys(overrides).length > 0 ? { roles: overrides } : {}),
     modelTier: form.modelTier,
+    ...(form.codexAstra ? { codexAstra: true } : {}),
     depth: form.depth,
     ...(form.reviewerEffort ? { reviewerEffort: form.reviewerEffort } : {}),
     // No severity ranks below `nit`, so that floor checks everything.

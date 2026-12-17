@@ -184,6 +184,8 @@ export const BrokerReviewStartRequestSchema = z
     depth: RunDepthSchema.optional(),
     /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
     vendor: VendorSchema.optional(),
+    /** The run's `codexAstra`: Astra and Sol for Codex calls. */
+    codexAstra: z.boolean().optional(),
     /** The run's `budget`. */
     budget: RunBudgetSchema.optional(),
     /** The run's `stopAfter`. */
@@ -351,6 +353,8 @@ export const BrokerDriveReviewStartRequestSchema = z
     depth: RunDepthSchema.optional(),
     /** The one vendor every agent call of the run goes to: the run's `singleVendor`. */
     vendor: VendorSchema.optional(),
+    /** The run's `codexAstra`: Astra and Sol for Codex calls. */
+    codexAstra: z.boolean().optional(),
     /** The run's `budget`. */
     budget: RunBudgetSchema.optional(),
     /** The run's `stopAfter`. */

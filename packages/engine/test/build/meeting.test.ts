@@ -388,8 +388,10 @@ describe("the Critic meeting", () => {
       brief: "Add a total to the cart.",
       ...extra,
     });
-    const first = await world.manager.plan(seat("analyst", { singleVendor: "claude" }));
-    expect(first.planning.singleVendor).toBe("claude");
+    const first = await world.manager.plan(
+      seat("analyst", { singleVendor: "claude", codexAstra: true }),
+    );
+    expect(first.planning).toMatchObject({ singleVendor: "claude", codexAstra: true });
     // A later request keeps the setting without naming it, and can't change it.
     await world.manager.plan(seat("architect"));
     await expect(
@@ -422,7 +424,7 @@ describe("the Critic meeting", () => {
       push: false,
       flow: "pipeline",
     });
-    expect(frozen.plan.singleVendor).toBe("claude");
+    expect(frozen.plan).toMatchObject({ singleVendor: "claude", codexAstra: true });
     // A plan that names another single vendor doesn't freeze.
     await expect(
       world.manager.freeze({

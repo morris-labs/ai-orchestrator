@@ -665,6 +665,12 @@ export const ResolvedRunRequestSchema = z.object({
    * vendor with an adapter.
    */
   singleVendor: VendorSchema.optional(),
+  /**
+   * Gives Codex calls the models of `CODEX_ASTRA_TIER_MODELS`: Astra at the
+   * large tier and Sol at the medium tier. It lifts the block on Astra for
+   * this run only. Absent or false keeps the standard models and the block.
+   */
+  codexAstra: z.boolean().optional(),
   /** The most the run may spend. Absent means no budget. */
   budget: RunBudgetSchema.optional(),
   /** Ends the run cleanly after this stage of round 1. Absent runs every stage. */
@@ -754,6 +760,13 @@ export const RUN_DERIVED_FLOWS_CAPABILITY = "runs.derived-flows.v1";
  * server that lists this.
  */
 export const RUN_SINGLE_VENDOR_CAPABILITY = "runs.single-vendor.v1";
+
+/**
+ * The link capability of a server that honours a run request's `codexAstra`.
+ * An older server drops the field, and the run uses the standard models, so
+ * a client sends the field only to a server that lists this.
+ */
+export const RUN_CODEX_ASTRA_CAPABILITY = "runs.codex-astra.v1";
 
 /** Every role on `vendor`, as a single-vendor run starts with. */
 export function singleVendorRoles(vendor: Vendor): RoleAssignment {

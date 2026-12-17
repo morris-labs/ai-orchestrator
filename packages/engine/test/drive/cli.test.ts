@@ -223,6 +223,7 @@ describe("parseDriveArgs", () => {
         "thorough",
         "--vendor",
         "claude",
+        "--codex-astra",
         "--wait",
       ]),
     ).toEqual({
@@ -237,6 +238,7 @@ describe("parseDriveArgs", () => {
         profile: "fast",
         depth: "thorough",
         vendor: "claude",
+        codexAstra: true,
       },
       wait: true,
       json: false,

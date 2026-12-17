@@ -208,6 +208,15 @@ The setting can't change once planning has it. When the owner asks for
 another vendor after that, ask whether to start a new build with another
 slug.
 
+### Use Astra and Sol for Codex when the owner asks
+
+When the owner asks for Astra, or for Codex's strongest models, pass
+`--codex-astra` to the first `aio-build plan` request, or set the plan's
+`codexAstra` field to `true` on the small path. Codex seats then use Astra at
+the large tier and Sol at the medium tier. Don't turn it on unless the owner
+asks. For a review outside a build, pass `--codex-astra` to
+`aio-box-review start` or `aio-drive review start`.
+
 The team path, in order:
 
 1. Analyst: write the brief in your own words, but paste the owner's

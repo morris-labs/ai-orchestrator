@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BLOCKED_DEFAULT_FALLBACK,
+  CODEX_ASTRA_TIER_MODELS,
   DEFAULT_TIER_MODELS,
   EngineRunCreateSchema,
   FileGroupSchema,
@@ -8,7 +9,9 @@ import {
   ResolvedRunRequestSchema,
   TierModelsSchema,
   assertReviewModelAllowed,
+  isBlockedRequestedModel,
   isBlockedReviewModel,
+  modelEffortLevels,
 } from "../src/index.js";
 
 describe("blocked review models", () => {
@@ -22,6 +25,22 @@ describe("blocked review models", () => {
     ["copilot", "gpt-6-astra", false],
   ] as const)("%s %s is %s", (vendor, model, blocked) => {
     expect(isBlockedReviewModel(vendor, model)).toBe(blocked);
+  });
+
+  it("lifts the block on Codex Astra models only for a run that asks for them", () => {
+    expect(isBlockedReviewModel("codex", "gpt-6.3-astra")).toBe(true);
+    expect(isBlockedReviewModel("codex", "gpt-6.3-astra", true)).toBe(false);
+    expect(isBlockedRequestedModel("codex", "gpt-6.3-Astra", true)).toBe(false);
+    expect(isBlockedRequestedModel("copilot", "gpt-6.3-astra", true)).toBe(true);
+    expect(isBlockedReviewModel("claude", "claude-fable-5-1", true)).toBe(true);
+    expect(isBlockedReviewModel("claude", "claude-astra", true)).toBe(false);
+  });
+
+  it("gives the Astra models the effort levels they support", () => {
+    for (const model of Object.values(CODEX_ASTRA_TIER_MODELS)) {
+      expect(modelEffortLevels("codex", model)).toContain("max");
+      expect(modelEffortLevels("codex", model)).not.toContain("minimal");
+    }
   });
 
   it("refuses an explicit blocked model with a clear error", () => {

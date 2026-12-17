@@ -277,6 +277,7 @@ describe("drive routes through the broker", () => {
       readOnly: true,
       profile: "fast",
       vendor: "claude",
+      codexAstra: true,
     });
     expect(res.status).toBe(201);
     expect(created(h.engine)[0]!.input.body).toMatchObject({
@@ -289,6 +290,7 @@ describe("drive routes through the broker", () => {
       profile: "fast",
       singleVendor: "claude",
       crossVendor: false,
+      codexAstra: true,
     });
     expect(created(h.engine)[0]!.input.body).not.toHaveProperty("boxId");
   });

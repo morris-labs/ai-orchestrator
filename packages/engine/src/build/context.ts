@@ -307,7 +307,9 @@ export class BuildContext {
         timeoutMs: 60 * 60_000,
         ...(services.call.models ? { models: services.call.models } : {}),
         ...(services.tierModels ? { tierModels: services.tierModels } : {}),
+        codexAstra: () => this.plan.codexAstra === true,
       }),
+      codexAstra: () => this.plan.codexAstra === true,
       // A single-vendor build's calls never leave its vendor.
       vendors: () => {
         const single = this.state.placements.singleVendor;

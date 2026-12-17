@@ -326,6 +326,7 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       tip: ctx.state.branch,
       roles: { fixer: placement.vendor },
       ...(single ? { singleVendor: single } : {}),
+      ...(ctx.plan.codexAstra ? { codexAstra: true } : {}),
       verifyFloor: BUILD_REVIEW_VERIFY_FLOOR,
       profile: settings.profile,
       depth: settings.depth,

@@ -39,7 +39,8 @@ export const DRIVE_USAGE = `Usage:
   aio-drive stop BOX_ID [--json]
   aio-drive review start PROJECT_ID (--repo PATH | --box BOX_ID) [--base REF]
                 [--tip BRANCH] [--exact-base] [--read-only] [--profile PROFILE]
-                [--depth DEPTH] [--vendor VENDOR] [--budget-tokens N]
+                [--depth DEPTH] [--vendor VENDOR] [--codex-astra]
+                [--budget-tokens N]
                 [--budget-calls N] [--budget-minutes N] [--stop-after STAGE]
                 [--intent TEXT | --intent-file FILE | --intent-pr]
                 [--finder-template TEMPLATE] [--wait] [--json]
@@ -89,6 +90,8 @@ Options:
   --vendor VENDOR         claude, codex, or copilot: run every agent call of
                           the review run on this one vendor, with the
                           cross-vendor rule off.
+  --codex-astra           Run Codex calls on Astra at the large tier and Sol
+                          at the medium tier, in place of Sol and Terra.
   --budget-tokens N       Stop the run at a budget decision once it spends N
                           weighted tokens, where a cache read counts at its
                           discounted weight.
@@ -319,6 +322,7 @@ export function parseDriveArgs(argv: readonly string[]): DriveCommand {
           else if (name === "--tip") request.tip = value();
           else if (name === "--exact-base") request.exactBase = true;
           else if (name === "--read-only") request.readOnly = true;
+          else if (name === "--codex-astra") request.codexAstra = true;
           else if (name === "--profile")
             request.profile = choice(name, ProfileSchema, value(), "offload, balanced, or fast");
           else if (name === "--depth")

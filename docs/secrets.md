@@ -229,6 +229,9 @@ command takes these options:
 - `--vendor VENDOR` to make every agent call of the run on one vendor,
   `claude`, `codex`, or `copilot`. See
   [Run on one vendor](review-pipeline.md#run-on-one-vendor).
+- `--codex-astra` to run Codex calls on Astra and Sol in place of Sol and
+  Terra. See [Use Astra and Sol for
+  Codex](review-pipeline.md#use-astra-and-sol-for-codex).
 - `--budget-tokens N`, `--budget-calls N`, and `--budget-minutes N` to stop
   the run at a `budget` decision at that limit, and `--stop-after STAGE` to
   end it after the `find` or `verify` stage of round 1. See

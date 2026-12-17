@@ -965,6 +965,9 @@ export function RunView({ runId }: { runId: string }) {
             cross-vendor rule off.
           </p>
         ) : null}
+        {run.request.codexAstra ? (
+          <p className="small">Codex models: Astra at the large tier and Sol at the medium tier.</p>
+        ) : null}
         {accountsNote(run.request.accounts)}
         <RoleEditor
           run={run}

@@ -11,7 +11,7 @@ To ask a planning seat for its answer, write a brief to a file and run the
 following command:
 
 ```bash
-aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR] [--owner-brief OWNER_BRIEF_FILE] [--base REF]
+aio-build plan SLUG SEAT BRIEF_FILE [--issue ISSUE] [--single-vendor VENDOR] [--codex-astra] [--owner-brief OWNER_BRIEF_FILE] [--base REF]
 
 ```
 
@@ -31,6 +31,12 @@ Replace the following:
   every call on that vendor. The planning record keeps the vendor in its
   `singleVendor` field, and the engine refuses another vendor once it's
   set.
+- `--codex-astra`: when the owner wants Astra and Sol for Codex, in place
+  of Sol and Terra. From that request on, Codex seats use `gpt-6.3-astra` at
+  the large tier and `gpt-6.1-sol` at the medium tier, in planning, in the
+  build, and in its review run. The planning record keeps the choice in its
+  `codexAstra` field. See [Use Astra and Sol for
+  Codex](../review-pipeline.md#use-astra-and-sol-for-codex).
 - `OWNER_BRIEF_FILE`: a file with the owner's request word for word, as
   the owner wrote it. The planning record and the build plan keep it in
   their `ownerBrief` field, every planning seat reads it, and the Brief
@@ -270,6 +276,10 @@ any seat.
 When planning has the single-vendor setting, the freeze writes its vendor
 into the plan's `singleVendor` field, and refuses a plan that names
 another vendor there. A plan for a small build sets the field itself.
+
+When planning has `--codex-astra`, the freeze writes `codexAstra: true` into
+a plan that doesn't set the field. A plan that sets the field keeps its own
+value, and a plan for a small build sets the field itself.
 
 The build size sets how deeply the build's review run reads the diff. To
 change it, such as to keep a large build's review cheaper, add a `review`

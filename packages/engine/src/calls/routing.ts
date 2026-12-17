@@ -2,6 +2,7 @@
 import {
   type AgentRole,
   BLOCKED_DEFAULT_FALLBACK,
+  CODEX_ASTRA_TIER_MODELS,
   DEFAULT_TIER_MODELS,
   type ModelTier,
   type PolicyFile,
@@ -13,7 +14,8 @@ import type { CallRouting } from "./types.js";
 /**
  * Chooses a model for `vendor` at `tier`: the policy's mapping, then the
  * built-in one. With no tier, the engine's model for the vendor. With
- * `preferBuiltIn`, the built-in mapping wins over the policy's.
+ * `preferBuiltIn`, the built-in mapping wins over the policy's. With
+ * `codexAstra`, the models it names win over both on Codex.
  */
 export function chooseTierModel(
   models: EngineDeps["models"],
@@ -21,9 +23,12 @@ export function chooseTierModel(
   vendor: Vendor,
   tier: ModelTier | undefined,
   preferBuiltIn = false,
+  codexAstra = false,
 ): { model: string | undefined; note: string | null } {
   const existing = models?.[vendor] ?? BLOCKED_DEFAULT_FALLBACK[vendor];
   if (!tier) return { model: existing, note: null };
+  const astra = codexAstra && vendor === "codex" ? CODEX_ASTRA_TIER_MODELS[tier] : undefined;
+  if (astra) return { model: astra, note: "the run uses Codex Astra and Sol" };
   const builtIn = DEFAULT_TIER_MODELS[vendor]?.[tier];
   const mapped = preferBuiltIn && builtIn ? builtIn : (tierModels?.[vendor]?.[tier] ?? builtIn);
   if (mapped) return { model: mapped, note: null };
@@ -43,6 +48,8 @@ export interface BasicRoutingOptions {
   models?: EngineDeps["models"];
   /** The policy's tier mapping. */
   tierModels?: PolicyFile["tierModels"];
+  /** Whether Codex calls use Astra and Sol. Read at each call. Absent means no. */
+  codexAstra?: () => boolean;
   /** The turn cap for a call in a role that names none. Absent means no cap. */
   maxTurns?: (role: AgentRole) => number | undefined;
 }
@@ -59,7 +66,15 @@ export function basicRouting(options: BasicRoutingOptions): CallRouting {
     movable: (spec) => spec.allowFallback !== false && spec.method !== "continueReview",
     assigned: (_spec, vendor) => vendor,
     moved: () => Promise.resolve(),
-    model: (vendor, tier) => chooseTierModel(options.models, options.tierModels, vendor, tier),
+    model: (vendor, tier) =>
+      chooseTierModel(
+        options.models,
+        options.tierModels,
+        vendor,
+        tier,
+        false,
+        options.codexAstra?.(),
+      ),
     timeoutMs: () => options.timeoutMs,
     ...(options.maxTurns ? { maxTurns: options.maxTurns } : {}),
   };

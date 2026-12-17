@@ -637,6 +637,13 @@ export const BuildPlanSchema = z
     commands: BuildCommandsSchema,
     /** Places every seat on this vendor. `null` leaves each seat on its own placement. */
     singleVendor: VendorSchema.nullable().default(null),
+    /**
+     * Gives the build's Codex calls, its review run included, the models of
+     * `CODEX_ASTRA_TIER_MODELS`: Astra at the large tier and Sol at the
+     * medium tier. Absent rather than false, so that a plan without it keeps
+     * its hash.
+     */
+    codexAstra: z.boolean().optional(),
     /** Placement overrides by seat, over the role defaults and the single-vendor setting. */
     placements: z.record(RoleNameSchema, PlacementOverrideSchema).default({}),
     /**

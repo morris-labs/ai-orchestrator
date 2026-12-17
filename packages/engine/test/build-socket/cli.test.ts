@@ -379,13 +379,15 @@ describe("aio-build", () => {
   it("passes a single vendor to a planning seat call", async () => {
     const { builds, briefFile, run } = await world();
     const args = ["plan", "cart-total", "analyst", briefFile, "--single-vendor", "claude"];
-    expect((await run(args)).code).toBe(0);
+    expect((await run([...args, "--codex-astra"])).code).toBe(0);
     expect(builds.plan.mock.calls[0]![0]).toMatchObject({
       seat: "analyst",
       singleVendor: "claude",
+      codexAstra: true,
     });
     expect((await run(["plan", "cart-total", "analyst", briefFile])).code).toBe(0);
     expect(builds.plan.mock.calls[1]![0]).not.toHaveProperty("singleVendor");
+    expect(builds.plan.mock.calls[1]![0]).not.toHaveProperty("codexAstra");
   });
 
   it("passes the base that the planning seats read", async () => {
