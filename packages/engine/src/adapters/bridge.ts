@@ -76,6 +76,9 @@ export function toCliRequest(
   ];
   return {
     prompt: request.prompt,
+    ...(request.systemPrompt !== undefined
+      ? { systemPrompt: request.systemPrompt, replaceSystemPrompt: true }
+      : {}),
     cwd: request.repoPath,
     ...(addDirs.length > 0 ? { addDirs } : {}),
     ...(request.scratchDir ? { scratchDir: request.scratchDir } : {}),
@@ -85,6 +88,7 @@ export function toCliRequest(
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,
     ...(request.maxTurns !== undefined ? { maxTurns: request.maxTurns } : {}),
+    ...(request.projectSettingsOnly ? { projectSettingsOnly: true } : {}),
     ...(request.model !== undefined ? { model: request.model } : {}),
     ...(request.effort !== undefined ? { effort: request.effort } : {}),
     ...(request.signal !== undefined ? { signal: request.signal } : {}),

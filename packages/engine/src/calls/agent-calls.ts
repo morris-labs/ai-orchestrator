@@ -59,6 +59,10 @@ const RATE_LIMIT_BLOCK_MS = 15 * 60_000;
 
 /** The shortest block after a limit, so a reset time in the past can't make a tight loop. */
 const MIN_LIMIT_BLOCK_MS = 60_000;
+
+/** The line between a kept prompt's system prompt and its prompt (`CallCache.prompt`). */
+export const PROMPT_AFTER_SYSTEM = "---- The system prompt ends here; the prompt follows. ----";
+
 /**
  * The shortest wait that counts as a wait for a usage-window reset, for the
  * host's `autoResume`. A shorter one, such as a rate limit's, doesn't count.
@@ -1222,6 +1226,9 @@ export class AgentCalls {
       isolation: this.host.isolation?.() ?? ("container-user" as const),
       callKey: spec.key,
       ...(this.codexAstra() ? { codexAstra: true } : {}),
+      ...(this.host.projectSettingsOnly && rest.toolPolicy === "read-only"
+        ? { projectSettingsOnly: true }
+        : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),
@@ -1232,7 +1239,10 @@ export class AgentCalls {
       ...(onUsage ? { onUsage } : {}),
     };
     if (this.host.cache.prompt) {
-      await this.host.cache.prompt(spec.key, request.prompt).catch((error: unknown) => {
+      const text = request.systemPrompt
+        ? `${request.systemPrompt}\n\n${PROMPT_AFTER_SYSTEM}\n\n${request.prompt}`
+        : request.prompt;
+      await this.host.cache.prompt(spec.key, text).catch((error: unknown) => {
         this.deps.log?.warn("Couldn't keep a call's prompt", {
           key: spec.key,
           error: describeError(error),

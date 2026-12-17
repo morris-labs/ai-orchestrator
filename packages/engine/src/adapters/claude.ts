@@ -342,6 +342,22 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   /**
+   * The settings of a review call that runs as the container user: the
+   * project's settings only, so the account's output style, instructions,
+   * plugins, and hooks stay out of a review, plus the account's model
+   * settings (`carriedClaudeSettings`), as a call as the review user gets.
+   */
+  private reviewSettingArgs(req: CliRequest<unknown>): string[] {
+    const dir = this.configDir(req) ?? join(homedir(), ".claude");
+    const carried = carriedClaudeSettings(dir);
+    return [
+      "--setting-sources",
+      "project,local",
+      ...(Object.keys(carried).length > 0 ? ["--settings", JSON.stringify(carried)] : []),
+    ];
+  }
+
+  /**
    * The arguments for one call. The prompt goes on stdin. `credentials` are
    * the ones the broker gave for this call: an API key among them means
    * `--bare`.
@@ -363,7 +379,12 @@ export class ClaudeAdapter extends CliAdapter {
     if (req.maxTurns !== undefined) args.push("--max-turns", String(req.maxTurns));
     if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd));
     if (req.sessionId) args.push("--resume", req.sessionId);
-    if (req.systemPrompt) args.push("--append-system-prompt", req.systemPrompt);
+    if (req.systemPrompt) {
+      args.push(
+        req.replaceSystemPrompt ? "--system-prompt" : "--append-system-prompt",
+        req.systemPrompt,
+      );
+    }
     // A confined call reads nothing outside its working folder.
     if (req.tools !== "confined") for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
     args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
@@ -398,6 +419,7 @@ export class ClaudeAdapter extends CliAdapter {
     // reviewer or disprover tries them. Checked against Claude Code 2.1.337.
     else if (req.tools === "read-only" || req.tools === "confined")
       args.push("--strict-mcp-config");
+    if (req.projectSettingsOnly) args.push(...this.reviewSettingArgs(req));
     if (req.tools === "confined") {
       // No team chat either: a message could carry what the folder hides.
       const policy = claudeConfinedPolicy(req.cwd, req.hiddenDirs);

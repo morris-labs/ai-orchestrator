@@ -89,6 +89,7 @@ import {
   confirmerPrompt,
   continuationPrompt,
   finderPrompt,
+  finderPromptParts,
   fixerPrompt,
   ledgerFollowUpPrompt,
   missingVerdictsPrompt,
@@ -148,7 +149,13 @@ import {
 import { placeCall } from "../build/placements/index.js";
 import { snapshotTree } from "./tree-guard.js";
 import { EXCLUDED_FILE, SCRIPT_ENVIRONMENT_FILE } from "../coverage-statement/load.js";
-import { planFlowReviews, planReviews, type ReviewTask } from "./profiles.js";
+import {
+  CLAUDE_REVIEW_HUNK_CAP,
+  planFlowReviews,
+  planReviews,
+  splitLargeTasks,
+  type ReviewTask,
+} from "./profiles.js";
 import {
   batchesAtThorough,
   continuationSkipReason,
@@ -728,22 +735,28 @@ async function runReviewTask(
   // A flow reviewer reviews the changed lines of its flow's files, and its
   // prompt names every file of the flow, changed or not, to read as context.
   const flow = task.flow;
-  const changed = flow
-    ? flow.changed
-    : group
-      ? group.files
-      : [...new Set(groups.flatMap((g) => g.files))];
-  const files = flow ? [...new Set([...flow.changed, ...flow.review.files])] : changed;
+  // A part of a split group reviews its own hunks, and the files they touch.
+  const part = task.part ? new Set(task.part.hunkIds) : null;
   const hunks: Hunk[] = flow
     ? groups.flatMap((g) => g.hunks).filter((h) => flow.changed.includes(h.file))
     : group
-      ? group.hunks
+      ? group.hunks.filter((h) => !part || part.has(h.id))
       : groups.flatMap((g) => g.hunks);
+  const changed = flow
+    ? flow.changed
+    : group
+      ? group.files.filter((f) => !part || hunks.some((h) => h.file === f))
+      : [...new Set(groups.flatMap((g) => g.files))];
+  const files = flow ? [...new Set([...flow.changed, ...flow.review.files])] : changed;
   const standard = runDepth(ctx.state.request) === "standard";
   const reviewRange = await ctx.ensureReviewRange();
   const fixDiffOnly = reviewRange.fixDiffOnly;
   const diffBase = reviewRange.changeBase;
-  const diff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
+  // A Claude reviewer gets the review method as its system prompt and reads
+  // the diff with Git: given the whole diff in its prompt, it answers from
+  // the diff without reading the code around it.
+  const claude = task.vendor === "claude";
+  const diff = claude ? "" : await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
   const repoPath = await readOnlyRepo(ctx);
   const dependencies = await reviewerDependencies(ctx, repoPath);
   /** The dependency folders a call may read, linked again before each call. */
@@ -770,6 +783,7 @@ async function runReviewTask(
     // keeps the group's order.
     hunks: task.pass === 2 ? [...hunks].reverse() : hunks,
     diff,
+    ...(claude ? { readDiff: true } : {}),
     focusAreas: task.focusAreas,
     findingsLog: findingsLog(ctx.findings),
     policySection: policyPromptSection(ctx.policy, files),
@@ -785,11 +799,13 @@ async function runReviewTask(
       broad: broad || flow !== undefined || task.groupId === null,
     }),
   };
-  let prompt = finderPrompt(promptInput);
+  const parts = claude ? finderPromptParts(promptInput) : null;
+  let prompt = parts ? parts.prompt : finderPrompt(promptInput);
+  const system = parts ? { systemPrompt: parts.system } : {};
   // A flow spans many groups, so its diff can outgrow a model's context
   // window; the reviewer then reads the diff with Git.
   let diffOmitted = false;
-  if (flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
+  if (!claude && flow && strictTokenCount(prompt) > FLOW_PROMPT_TOKEN_LIMIT) {
     prompt = finderPrompt({ ...promptInput, diff: "", diffOmitted: true });
     diffOmitted = true;
   }
@@ -814,13 +830,14 @@ async function runReviewTask(
     method: "review",
     request: {
       prompt,
+      ...system,
       repoPath,
       toolPolicy: "read-only",
       ...(dependencies.readDirs.length > 0 ? { readDirs: dependencies.readDirs } : {}),
       ...reviewerEffort,
       ...output,
     },
-    estimateTokens: estimateTokens(prompt) + 4000,
+    estimateTokens: estimateTokens(prompt) + estimateTokens(parts?.system ?? "") + 4000,
   });
   const vendor = first.vendor;
   const label = reviewerLabel(vendor, first.model);
@@ -873,6 +890,7 @@ async function runReviewTask(
         method: "continueReview",
         request: {
           prompt: followUp,
+          ...system,
           repoPath,
           toolPolicy: "read-only",
           sessionId,
@@ -916,6 +934,7 @@ async function runReviewTask(
         method: "continueReview",
         request: {
           prompt: more,
+          ...system,
           repoPath,
           toolPolicy: "read-only",
           sessionId,
@@ -985,12 +1004,17 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
   const tasks = [
     ...withSecondPasses(
       ctx,
-      planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
-        depth: runDepth(ctx.state.request),
-        named: ctx.eng.manualRoles.reviewer,
-        groupsOnly: reviewsWholeProject(ctx),
-        oneReviewer: (g) => focusedKinds(ctx, g) !== null,
-      }),
+      splitLargeTasks(
+        planReviews(ctx.state.roles.reviewer, groups, ctx.state.profile, {
+          depth: runDepth(ctx.state.request),
+          named: ctx.eng.manualRoles.reviewer,
+          groupsOnly: reviewsWholeProject(ctx),
+          oneReviewer: (g) => focusedKinds(ctx, g) !== null,
+        }),
+        groups,
+        CLAUDE_REVIEW_HUNK_CAP,
+        (g) => focusedKinds(ctx, g) !== null,
+      ),
       groups,
     ),
     ...planFlowReviews(ctx.state.roles.reviewer, groups, flows),
@@ -1011,7 +1035,7 @@ export async function runFind(ctx: RunContext, groups: readonly FileGroup[]): Pr
         key: `find-${t.key}`,
         role: "reviewer" as const,
         groupId: t.groupId,
-        label: `${taskLabel("reviewer", `find-${t.key}`, t.groupId)}${t.pass === 2 ? " (second pass)" : ""}`,
+        label: `${taskLabel("reviewer", `find-${t.key}`, t.groupId)}${t.part ? ` (part ${t.part.index} of ${t.part.of})` : ""}${t.pass === 2 ? " (second pass)" : ""}`,
         vendor: t.vendor,
         effort: resolveReviewEffort(effort, t.vendor, model).effort,
       };

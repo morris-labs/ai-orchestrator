@@ -83,6 +83,12 @@ export type ToolPolicy = "read-only" | "write" | "confined";
 export interface AdapterRequest {
   /** The full prompt, from `src/prompts`. */
   prompt: string;
+  /**
+   * A system prompt in place of the CLI's own, where the CLI takes one
+   * (Claude Code's `--system-prompt`). A CLI without that option reads it
+   * before `prompt`. Absent, the CLI keeps its own system prompt.
+   */
+  systemPrompt?: string;
   /** The directory the agent works in. */
   repoPath: string;
   /** Extra directories the agent may read, such as the base worktree. */
@@ -106,6 +112,12 @@ export interface AdapterRequest {
   model?: string;
   /** True when the caller's run or build allows Codex Astra models (`codexAstra`). */
   codexAstra?: boolean;
+  /**
+   * The call runs with the project's settings only, and the account's model
+   * settings: no output style, instructions, plugins, or hooks from the
+   * account. Claude Code only.
+   */
+  projectSettingsOnly?: boolean;
   /** The reasoning effort, or absent for the vendor's default. */
   effort?: Effort;
   /** Aborted when the run is cancelled. The adapter must stop the CLI. */

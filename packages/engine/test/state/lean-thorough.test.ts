@@ -46,7 +46,8 @@ function reviewer(
 ): VendorAdapter {
   let pass = 0;
   const call = async (request: AdapterRequest) => {
-    prompts.push(request.prompt);
+    // A Claude reviewer's method arrives as its system prompt.
+    prompts.push([request.systemPrompt, request.prompt].filter(Boolean).join("\n"));
     models.push(request.model ?? "");
     requests.push(request);
     const findings = passes[pass] ?? [];

@@ -513,6 +513,11 @@ export interface FinderPromptInput {
    * instead. `diff` is then empty.
    */
   diffOmitted?: boolean;
+  /**
+   * The reviewer reads the diff with Git by design, as a Claude reviewer
+   * does (`finderPromptParts`). `diff` is then empty.
+   */
+  readDiff?: boolean;
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
   /**
@@ -592,6 +597,12 @@ function focusedReportRules(kinds: readonly YieldKind[]): string[] {
 
 /** The prompt's diff, or how to read it when it's too large to include. */
 function diffSection(input: FinderPromptInput): string {
+  if (input.readDiff) {
+    return section(
+      "Diff",
+      `The diff isn't included here. For each file in the hunk list, run \`git diff ${input.range.baseSha} ${input.range.tipSha} -- PATH\` in ${input.range.repoPath}, where PATH is the file's path. Then read the changed code and the code around it in the checkout.`,
+    );
+  }
   if (input.diffOmitted) {
     return section(
       "Diff",
@@ -773,11 +784,13 @@ function introducedRule(range: RangeInfo): string {
  * rules, severity fields, and ledger), then the per-call part.
  */
 function checklistFinderPrompt(input: FinderPromptInput): string {
+  return join([checklistStaticPart(input), checklistTaskPart(input)]);
+}
+
+/** The checklist prompt's static part: scope, method, checklist, report rules, severity fields, and ledger. */
+function checklistStaticPart(input: FinderPromptInput): string {
   const flow = input.flow !== undefined;
   const areas = checklistAreas(flow);
-  const review = input.range.wholeProject
-    ? `Review ${finderScope(input)} in round ${input.round} of the project at ${input.range.tipSha} in ${input.range.repoPath}.`
-    : `Review ${finderScope(input)} in round ${input.round}: ${input.range.baseSha}..${input.range.tipSha} in ${input.range.repoPath}.`;
   return join([
     `${CHECKLIST_SCOPE}\n`,
     section(
@@ -801,6 +814,16 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
     ),
     section("Severity fields", [...severityFieldLines(), "", CHECKLIST_FIELD_RULE].join("\n")),
     section("Ledger", checklistLedgerText(flow)),
+  ]);
+}
+
+/** The checklist prompt's per-call part: this review, its hunks, and the answer's schema. */
+function checklistTaskPart(input: FinderPromptInput): string {
+  const areas = checklistAreas(input.flow !== undefined);
+  const review = input.range.wholeProject
+    ? `Review ${finderScope(input)} in round ${input.round} of the project at ${input.range.tipSha} in ${input.range.repoPath}.`
+    : `Review ${finderScope(input)} in round ${input.round}: ${input.range.baseSha}..${input.range.tipSha} in ${input.range.repoPath}.`;
+  return join([
     section(
       "This review",
       [
@@ -830,6 +853,34 @@ function checklistFinderPrompt(input: FinderPromptInput): string {
     diffSection(input),
     terseJsonInstruction(checklistReviewSchema(areas)),
   ]);
+}
+
+/**
+ * The system prompt of a Claude reviewer, in place of Claude Code's own: what
+ * Claude Code's prompt says about tools, for a call that no person watches.
+ */
+export const CLAUDE_REVIEWER_SYSTEM = [
+  "You are a code reviewer in an automated review pipeline. No person watches the call or answers questions: work from the repository, and finish with the answer that the task asks for.",
+  "Read with the Read, Grep, and Glob tools, using absolute paths. When reads don't depend on each other, make them in the same turn. Use Bash only for the read-only Git commands that the task names, run in the checkout.",
+  "Give your answer through the structured output tool, in the shape its schema sets.",
+].join("\n");
+
+/**
+ * A finder prompt split for a reviewer whose CLI takes a system prompt in
+ * place of its own (`AdapterRequest.systemPrompt`), as a Claude reviewer's
+ * does. Under the checklist template, the static part (scope, method,
+ * checklist, report rules, severity fields, and ledger) goes in the system
+ * prompt after `CLAUDE_REVIEWER_SYSTEM`, and the call's own part in the
+ * prompt. Other templates keep the whole finder prompt as the prompt.
+ */
+export function finderPromptParts(input: FinderPromptInput): { system: string; prompt: string } {
+  if (input.template === "checklist" && !input.question) {
+    return {
+      system: join([`${CLAUDE_REVIEWER_SYSTEM}\n`, checklistStaticPart(input)]),
+      prompt: checklistTaskPart(input),
+    };
+  }
+  return { system: CLAUDE_REVIEWER_SYSTEM, prompt: finderPrompt(input) };
 }
 
 /** The finder prompt of the current template at the `standard` depth. */

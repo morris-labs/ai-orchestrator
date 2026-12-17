@@ -64,9 +64,11 @@ function reviewer(calls: Call[], answer: Answer): VendorAdapter {
   });
   return {
     vendor: "claude" as Vendor,
-    review: async (request: { prompt: string; model?: string }) => {
-      calls.push({ method: "review", prompt: request.prompt });
-      return reply(answer(request.prompt), request, `session-${calls.length}`);
+    review: async (request: { prompt: string; systemPrompt?: string; model?: string }) => {
+      // A Claude reviewer's method arrives as its system prompt.
+      const prompt = [request.systemPrompt, request.prompt].filter(Boolean).join("\n");
+      calls.push({ method: "review", prompt });
+      return reply(answer(prompt), request, `session-${calls.length}`);
     },
     continueReview: async (request: { prompt: string; model?: string; sessionId?: string }) => {
       calls.push({ method: "continueReview", prompt: request.prompt });

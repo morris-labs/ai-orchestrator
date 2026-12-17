@@ -385,6 +385,32 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(args).not.toContain("--resume");
   });
 
+  it("puts a replacing system prompt in place of Claude Code's own", () => {
+    const args = adapter.buildArgs(
+      req(z.object({}), { systemPrompt: "Review.", replaceSystemPrompt: true }),
+    );
+    expect(args[args.indexOf("--system-prompt") + 1]).toBe("Review.");
+    expect(args).not.toContain("--append-system-prompt");
+  });
+
+  it("gives a review call the project's settings and the account's model settings only", () => {
+    const dir = tempDir("claude-settings-");
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ effortLevel: "high", outputStyle: "Concise", enabledPlugins: { x: true } }),
+    );
+    const own = new ClaudeAdapter({
+      account: "user@example.com",
+      bare: false,
+      env: { CLAUDE_CONFIG_DIR: dir },
+    });
+    const args = own.buildArgs(req(z.object({}), { projectSettingsOnly: true }));
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+    expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ effortLevel: "high" });
+    // A call that doesn't ask, such as a build's, keeps the account's settings.
+    expect(own.buildArgs(req(z.object({})))).not.toContain("--setting-sources");
+  });
+
   it("builds a write call with bypass permissions and resume", () => {
     const args = adapter.buildArgs(req(z.object({}), { tools: "write", sessionId: "abc" }));
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
@@ -511,6 +537,7 @@ describe("ClaudeAdapter.buildArgs", () => {
       effort: "high",
       maxTurns: 40,
       sessionId: "S-1",
+      projectSettingsOnly: true,
     });
     const schema = JSON.stringify(
       JSON.parse(adapter.buildArgs(request).find((a) => a.startsWith("{")) ?? "{}"),
@@ -557,6 +584,13 @@ describe("ClaudeAdapter.buildArgs", () => {
       "--json-schema",
       schema,
       "--strict-mcp-config",
+      // The container user's account settings stay out; the review user's
+      // folder holds only the carried model settings.
+      "--setting-sources",
+      "project,local",
+      ...(shared.includes("--settings")
+        ? ["--settings", shared[shared.indexOf("--settings") + 1]!]
+        : []),
     ]);
     expect(shared[shared.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   });

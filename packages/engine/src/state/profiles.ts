@@ -95,6 +95,48 @@ export interface ReviewTask {
    * (`finderPasses`). Absent for the first pass.
    */
   pass?: 2;
+  /**
+   * The hunks of the group that this task reviews, when the group is split
+   * across several calls (`splitLargeTasks`), with the part's place. Absent
+   * when the task reviews the whole group.
+   */
+  part?: { hunkIds: readonly string[]; index: number; of: number };
+}
+
+/** The most hunks one Claude reviewer call takes. A larger group splits (`splitLargeTasks`). */
+export const CLAUDE_REVIEW_HUNK_CAP = 15;
+
+/**
+ * Splits each Claude file group task whose group has more than `cap` hunks
+ * into parts of nearly equal size, in the group's hunk order, each with its
+ * own key (`G04-claude-part2`). A Claude reviewer given a large group
+ * answers from the diff without reading the code around it, so each call
+ * gets a share it can trace. Flow, whole-diff, and other vendors' tasks
+ * stay whole, as does a task that `keepWhole` names.
+ */
+export function splitLargeTasks(
+  tasks: readonly ReviewTask[],
+  groups: readonly FileGroup[],
+  cap = CLAUDE_REVIEW_HUNK_CAP,
+  keepWhole: (group: FileGroup) => boolean = () => false,
+): ReviewTask[] {
+  return tasks.flatMap((t) => {
+    const group = t.groupId && !t.flow ? groups.find((g) => g.id === t.groupId) : undefined;
+    if (t.vendor !== "claude" || !group || group.hunks.length <= cap || keepWhole(group)) {
+      return [t];
+    }
+    const of = Math.ceil(group.hunks.length / cap);
+    const size = Math.ceil(group.hunks.length / of);
+    return Array.from({ length: of }, (_, i) => ({
+      ...t,
+      key: `${t.key}-part${i + 1}`,
+      part: {
+        hunkIds: group.hunks.slice(i * size, (i + 1) * size).map((h) => h.id),
+        index: i + 1,
+        of,
+      },
+    }));
+  });
 }
 
 /**

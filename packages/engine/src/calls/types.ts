@@ -182,7 +182,8 @@ export interface CallCache {
    * Keeps the rendered prompt that a call under `key` sends, just before the
    * call starts, so that a person can read what was sent. A retry replaces
    * it. Optional: a caller without one keeps no prompt. A failure to keep it
-   * never fails the call.
+   * never fails the call. A call with its own system prompt keeps it first,
+   * then `PROMPT_AFTER_SYSTEM`, then the prompt.
    */
   prompt?(key: string, text: string): Promise<void>;
 }
@@ -287,6 +288,12 @@ export interface AgentCallHost {
    * its calls from the usage ceilings while it knows the build as live.
    */
   readonly owner?: CallOwner;
+  /**
+   * True when the caller's read-only calls run with the project's settings
+   * only (`AdapterRequest.projectSettingsOnly`), as a review run's do. A
+   * build's calls keep the account's settings.
+   */
+  readonly projectSettingsOnly?: boolean;
   /** The caller's round, for events; a caller without rounds returns 1. */
   round(): number;
   /** The caller's saved ledger. Read on every use, so the caller can swap it. */

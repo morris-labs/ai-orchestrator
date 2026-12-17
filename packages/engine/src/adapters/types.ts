@@ -22,8 +22,16 @@ export function unconfinedMessage(vendor: Vendor): string {
 export interface CliRequest<T = unknown> {
   /** The user prompt. Adapters pass it on stdin where the CLI allows it. */
   prompt: string;
-  /** Extra instructions; appended to the CLI's own system prompt where it has one. */
+  /**
+   * Extra instructions: appended to the CLI's own system prompt where it has
+   * one, or in its place with `replaceSystemPrompt`. A CLI without a system
+   * prompt option reads them before `prompt`.
+   */
   systemPrompt?: string;
+  /** `systemPrompt` replaces the CLI's own system prompt (Claude Code's `--system-prompt`). */
+  replaceSystemPrompt?: boolean;
+  /** See `AdapterRequest.projectSettingsOnly`. A call as the review user ignores it. */
+  projectSettingsOnly?: boolean;
   /** The directory the CLI runs in, normally the run's worktree. */
   cwd: string;
   /**
