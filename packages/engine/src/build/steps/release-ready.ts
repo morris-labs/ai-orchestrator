@@ -41,7 +41,11 @@
 //    failure past that escalates, and the escalation names the inherited
 //    failures. Only the owner can accept them, with a resolution that
 //    changes the scope; the gate then excuses the baseline's failures, and
-//    the pull request lists them as known failing tests.
+//    the pull request lists them as known failing tests. The gate also runs
+//    the test of each bug that harden found in use, by its own command,
+//    because the plan's commands can leave it out. Such a failure takes the
+//    same fix calls, and the escalation names the bugs, which only the owner
+//    can accept as known.
 // 4. The pull request description (`release/pull-request.md`): the Scribe's
 //    text, with the criteria, the owner checks, the known failing tests that
 //    still fail, the known failing tests that the build fixed, and the flaky
@@ -107,6 +111,7 @@ import {
 import {
   LOCKED_FORMAT_NOTE,
   gateReport,
+  listedPassed,
   outsideWritable,
   runTaskGate,
   type TaskGateResult,
@@ -122,6 +127,8 @@ import { CLEAN_REVIEW, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js"
 import type { StepCapabilities, StepOutcome } from "./types.js";
 import { reopenUiCheck, runUiCheck } from "./ui-check.js";
 import { briefTestsGate, briefTestsLine, reopenBriefTestsGate } from "./brief-tests.js";
+import { acceptBugs, bugTests, knownBugsSection, removeKnownBugs, useLines } from "./harden-use.js";
+import { stopLeftovers } from "../../process/strays.js";
 
 /** The seat that writes the record. */
 export const SCRIBE = "scribe";
@@ -638,6 +645,14 @@ function bullets(lines: readonly string[], none: string): string[] {
   return lines.length === 0 ? [none] : lines.map((line) => `- ${line}`);
 }
 
+/** What harden's use of the product found, as lines of a list and as a section of known bugs. */
+interface UseText {
+  lines: readonly string[];
+  known: readonly string[];
+}
+
+const NO_USE: UseText = { lines: [], known: [] };
+
 /** The pull request description: the Scribe's text and the engine's lists. */
 export function pullRequestBody(
   ctx: BuildContext,
@@ -648,6 +663,7 @@ export function pullRequestBody(
   followUps: readonly Finding[],
   nits: readonly Finding[] = [],
   review: { run: RunState; coverage: CoverageStatement } | null = null,
+  use: UseText = NO_USE,
 ): string {
   const questions = followUps.filter((f) => f.intentQuestion !== undefined);
   const unchecked = followUps.filter((f) => f.intentQuestion === undefined);
@@ -670,6 +686,7 @@ export function pullRequestBody(
     : bullets(traced, "No criterion has an automated check.");
   return [
     ...unprovenSection(ctx, trace, false),
+    ...use.known,
     scribe.body,
     "",
     "## Acceptance criteria",
@@ -682,6 +699,7 @@ export function pullRequestBody(
       ? ["None."]
       : ownerChecks(ctx).map((c) => `- [ ] ${c.id}: ${c.text}`)),
     "",
+    ...(use.lines.length > 0 ? ["## Use before the review", "", ...use.lines, ""] : []),
     "## Known failing tests",
     "",
     "These tests failed in every preflight run at the build's base, so the build doesn't count them as regressions.",
@@ -770,8 +788,10 @@ function inheritedAccepted(ctx: BuildContext): boolean {
       e.status === "resolved" &&
       e.resolution?.by === "owner" &&
       e.resolution.changes.includes("scope") &&
-      // The owner's acceptance of parked criteria accepts no failure.
-      !isParkAcceptance(e),
+      // The owner's acceptance of parked criteria, or of named bugs, accepts
+      // no failure of the base.
+      !isParkAcceptance(e) &&
+      e.resolution.bugs === undefined,
   );
 }
 
@@ -856,16 +876,20 @@ function inheritedLines(inherited: readonly InheritedFailure[]): string[] {
 
 /** Runs the plan's full test, type check, and lint commands once on the build branch. */
 async function runFinalGate(ctx: BuildContext): Promise<TaskGateResult> {
+  const bugs = await bugTests(ctx);
   const result = await runTaskGate({
     worktree: ctx.worktree,
     // Nothing changes in the final gate, so it checks no writable paths.
     base: await ctx.worktree.head(),
     writable: ["**"],
     commands: ctx.plan.commands,
-    shell: ctx.services.shell,
+    listed: bugs,
+    // A bug's test can start the product, which must not answer for the next test.
+    shell: bugs.length > 0 ? stopLeftovers(ctx.services.shell) : ctx.services.shell,
     baseline: await finalGateBaseline(ctx),
-    // The build exists to make its tasks' tests pass, so the baseline never excuses them.
-    protect: ctx.plan.tasks.flatMap((t) => t.tests),
+    // The build exists to make its tasks' and its bugs' tests pass, so the
+    // baseline never excuses them.
+    protect: [...ctx.plan.tasks.flatMap((t) => t.tests), ...bugs.map((t) => t.file)],
     signal: ctx.signal,
   });
   if (ctx.signal.aborted) throw new RunCancelled();
@@ -955,6 +979,7 @@ async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
   const path = ctx.store.path(RELEASE_FILES.gate);
   const saved = await ctx.store.readJson<FinalGateRecord>(path);
   if (saved) return saved;
+  await removeKnownBugs(ctx);
   const fixesPath = ctx.store.path(RELEASE_FILES.gateFixes);
   for (;;) {
     const result = await runFinalGate(ctx);
@@ -967,15 +992,27 @@ async function finalGate(ctx: BuildContext): Promise<FinalGateRecord | null> {
     if (fixes.attempts >= FINAL_GATE_FIXES) {
       const failed = result.commands.filter((c) => !c.passed);
       const inherited = inheritedFailures(result, await loadBaseline(ctx.store));
+      const open = (await bugTests(ctx)).filter((t) => !listedPassed(result, t, ctx.plan.commands));
+      const bugs = [...new Set(open.map((t) => t.criterion))];
       await ctx.escalate({
         kind: "release_ready",
         level: "project_manager",
         taskId: null,
+        ...(bugs.length > 0 ? { bugs } : {}),
         summary: `The final gate before release failed: ${failed.map((c) => `${c.kind} \`${c.command}\``).join(", ")}.${inherited.length > 0 ? " The base branch already had some of these failures, and CI fails on them too." : ""}`,
         details: [
           gateReport(result),
           "",
           `The Developer tried to fix it ${fixes.attempts} times, and the gate still fails. A retry gives the Developer ${FINAL_GATE_FIXES} more fix calls, and --own FILES gives the fix calls files outside their paths.`,
+          ...(open.length > 0
+            ? [
+                "",
+                "These failing tests show bugs that harden found in use and the build fixed, so a later change broke them:",
+                ...open.map((t) => `- ${t.criterion}: "${t.name}" in ${t.file}`),
+                "",
+                `Only the owner can accept one as known: retry --owner --changes scope --bugs ${bugs.join(",")}. Its test then leaves the build, and the pull request lists the bug under "Known bugs".`,
+              ]
+            : []),
           ...(inherited.length > 0
             ? [
                 "",
@@ -1154,12 +1191,14 @@ function digest(
   usage: readonly SeatStepUsage[] = [],
   fresh: FreshCloneRecord | null = null,
   brief = "",
+  use: UseText = NO_USE,
 ): string {
   const owner = ownerChecks(ctx);
   return [
     `# Build ${ctx.state.slug} is release ready`,
     "",
     ...unprovenSection(ctx, trace, true),
+    ...use.known,
     ...(singleSession(ctx)
       ? [
           "The build ran the single-session flow: one Developer session, one review run whose confirmed findings went back to that session, and no tests first, Contracts step, or Scribe.",
@@ -1191,6 +1230,7 @@ function digest(
     `- Owner checks for the owner: ${owner.map((c) => c.id).join(", ") || "none"}.`,
     freshCloneLine(fresh),
     ...(brief !== "" ? [brief] : []),
+    ...use.lines,
     `- Known failing tests: ${knownFailingLines(baseline, gate).length}. Fixed tests: ${knownFailingLines(baseline, gate, true).length}. Flaky tests: ${baseline.flaky.length}.`,
     `- Record: ${scribe.commit ? `commit \`${scribe.commit.slice(0, 12)}\`` : "no record changes"}.`,
     `- Pull request title: ${scribe.title}`,
@@ -1312,6 +1352,7 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
       await reviewFollowUps(ctx),
       await reviewNits(ctx),
       await reviewCoverage(ctx),
+      { lines: await useLines(ctx, false), known: await knownBugsSection(ctx) },
     );
   if (written === null) await ctx.store.writeText(bodyFile, body);
   await ctx.calls.checkpoint();
@@ -1351,6 +1392,7 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
       await usageBySeatAndStep(ctx),
       fresh,
       await briefTestsLine(ctx),
+      { lines: await useLines(ctx, true), known: await knownBugsSection(ctx) },
     ),
   );
   ctx.state.note = `Release ready. The digest is in ${RELEASE_FILES.digest}.`;
@@ -1380,6 +1422,7 @@ export async function reopenReleaseReady(
   request: EscalationResolve,
 ): Promise<void> {
   if (escalation.parkedCriteria) await reopenParkedHold(ctx, request);
+  await acceptBugs(ctx, escalation, request);
   // A final gate or a fresh-clone check that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
   await nextFreshCloneFixRound(ctx, "release_ready");

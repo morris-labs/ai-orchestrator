@@ -11,6 +11,7 @@ import {
   newId,
   pickResponse,
   readStdin,
+  runCommand,
   sleep,
   writeFiles,
 } from "../lib/scenario.mjs";
@@ -172,6 +173,7 @@ if (process.env.CODEX_HOME) {
     writeRollout(process.env.CODEX_HOME, id, {}, sub.tokens, sub.tokens);
   }
 }
+if (sandbox !== "read-only" || bypass) runCommand(response);
 if (response.delayMs) await sleep(response.delayMs);
 if (response.stderr) process.stderr.write(response.stderr);
 

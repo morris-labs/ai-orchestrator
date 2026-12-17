@@ -58,7 +58,8 @@ export const BUILD_USAGE = `Usage:
   aio-build resolve SLUG ESCALATION ACTION [--note TEXT] [--order TASKS]
                     [--decision OPTION] [--waive FINDINGS] [--push yes|no]
                     [--changes PARTS] [--own FILES] [--setup COMMAND]
-                    [--criteria IDS] [--engine-defect] [--owner] [--json]
+                    [--criteria IDS] [--bugs IDS] [--engine-defect] [--owner]
+                    [--json]
   aio-build help
 
 Plans and drives a build of this box's project through the AI Orchestrator
@@ -179,7 +180,9 @@ Requests:
             unless a test that mentions each criterion passes, or the owner
             parks it. The owner accepts parked criteria with retry --owner
             --changes scope --criteria IDS on the escalation that holds the
-            push.
+            push. The owner accepts bugs that harden found in use as known
+            with retry --owner --changes scope --bugs IDS. Nobody can park a
+            bug.
 
 A build that a box started takes pause, resume, and cancel requests only
 from that box. Any box of the project can read its status.
@@ -250,6 +253,10 @@ Options:
                  one that the escalation names. With the owner's retry
                  --changes scope of the escalation that holds the push: the
                  parked criteria that the owner accepts.
+  --bugs IDS     With the owner's retry --changes scope of an escalation that
+                 names bugs found in use: the bugs that the owner accepts as
+                 known, separated by commas, such as BUG:1,BUG:3. On a harden
+                 escalation, the default is every bug that it names.
   --engine-defect
                  Name an engine defect as the escalation's cause. Needs
                  --note, which describes the defect, and an action other
@@ -387,6 +394,7 @@ const OPTIONS: Record<string, readonly string[]> = {
     "--own",
     "--setup",
     "--criteria",
+    "--bugs",
     "--engine-defect",
     "--owner",
   ],
@@ -412,6 +420,7 @@ const VALUE_OPTIONS = [
   "--own",
   "--setup",
   "--criteria",
+  "--bugs",
 ];
 
 /** Options that take no value. */
@@ -463,6 +472,7 @@ function resolution(
   const own = values.get("--own");
   const setup = values.get("--setup");
   const criteria = values.get("--criteria");
+  const bugs = values.get("--bugs");
   if (waive !== undefined && option === undefined) throw new Error("--waive needs --decision.");
   return {
     escalation,
@@ -478,6 +488,7 @@ function resolution(
     ...(own !== undefined ? { own: list(own) } : {}),
     ...(setup !== undefined ? { setup } : {}),
     ...(criteria !== undefined ? { criteria: list(criteria) } : {}),
+    ...(bugs !== undefined ? { bugs: list(bugs) } : {}),
     ...(flags.has("--engine-defect") ? { cause: "engine_defect" } : {}),
   };
 }

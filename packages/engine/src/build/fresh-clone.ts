@@ -71,8 +71,8 @@ export const FRESH_CLONE_FIXES = 2;
 /** How long a ready probe waits when the plan gives no time. */
 export const DEFAULT_READY_SECONDS = 60;
 
-/** How long the check waits for a stopped command's port to close. */
-const PORT_FREE_MS = 10_000;
+/** How long the engine waits for a stopped command's port to close. */
+export const PORT_FREE_MS = 10_000;
 /** How often the check probes a starting command. */
 const PROBE_INTERVAL_MS = 250;
 
@@ -184,6 +184,22 @@ async function listening(hosts: readonly string[], port: number): Promise<boolea
   return (await Promise.all(tries)).some(Boolean);
 }
 
+/** The port of a start command's ready probe. */
+export function probePort(probe: ReadyProbe): number {
+  return probeTarget(probe).port;
+}
+
+/** True when a process listens where `probe` looks, after a wait of at most `waitMs` for it to stop. */
+export async function probePortInUse(probe: ReadyProbe, waitMs = 0): Promise<boolean> {
+  const target = probeTarget(probe);
+  const end = Date.now() + waitMs;
+  while (await listening(target.hosts, target.port)) {
+    if (Date.now() >= end) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
 /** One try of a ready probe: an HTTP answer below 500 from its URL, or a connection to its port. */
 async function probeOnce(probe: ReadyProbe): Promise<boolean> {
   if (!probe.url) return listening(probeTarget(probe).hosts, probe.port ?? 0);
@@ -283,18 +299,14 @@ export async function startAndProbe(
       outputTail,
     };
   }
-  const end = Date.now() + PORT_FREE_MS;
-  while (await listening(target.hosts, target.port)) {
-    if (Date.now() >= end) {
-      return {
-        passed: false,
-        exitCode: null,
-        timedOut: false,
-        reason: `Port ${target.port} was still in use after the check stopped the command's process group, so a process the command started left the group and still runs.`,
-        outputTail,
-      };
-    }
-    await sleep(200);
+  if (await probePortInUse(probe, PORT_FREE_MS)) {
+    return {
+      passed: false,
+      exitCode: null,
+      timedOut: false,
+      reason: `Port ${target.port} was still in use after the check stopped the command's process group, so a process the command started left the group and still runs.`,
+      outputTail,
+    };
   }
   return { passed: true, exitCode: null, timedOut: false, outputTail };
 }
@@ -365,6 +377,83 @@ async function runProof(
   };
 }
 
+/** A clone of a build branch, or the step that failed to make it. */
+export interface BranchClone {
+  /** The clone's folder. */
+  dir: string;
+  /** The commit the clone is at, or `null` when the clone failed. */
+  commit: string | null;
+  failed?: FreshCloneStep;
+}
+
+/** Clones `options.branch` of `options.source` into the folder `repo` in `options.holder`. */
+export async function cloneBranch(options: {
+  git: CommandRunner;
+  source: string;
+  branch: string;
+  holder: string;
+  signal?: AbortSignal;
+}): Promise<BranchClone> {
+  const { branch, holder, signal } = options;
+  const dir = join(holder, "repo");
+  const clone = await options.git.run(
+    "git",
+    ["clone", "--quiet", "--no-hardlinks", "--branch", branch, options.source, dir],
+    { cwd: holder, timeoutMs: 10 * 60_000, ...(signal ? { signal } : {}) },
+  );
+  if (signal?.aborted) throw new RunCancelled();
+  if (clone.exitCode !== 0) {
+    const failed: FreshCloneStep = {
+      stage: "clone",
+      command: `git clone --no-hardlinks --branch ${branch}`,
+      cwd: null,
+      passed: false,
+      exitCode: clone.exitCode,
+      timedOut: clone.timedOut,
+      reason: "Git couldn't clone the build branch.",
+      outputTail: tail(`${clone.stdout}\n${clone.stderr}`),
+    };
+    return { dir, commit: null, failed };
+  }
+  const head = await options.git.run("git", ["rev-parse", "HEAD"], { cwd: dir });
+  return { dir, commit: head.exitCode === 0 ? head.stdout.trim() : null };
+}
+
+/**
+ * Runs the plan's setup or build commands in the clone at `dir`, in the
+ * environment of the plan's test commands. Setup stops at its first failure:
+ * nothing after it can run.
+ */
+export async function runCloneCommands(
+  stage: "setup" | "build",
+  options: { dir: string; commands: BuildCommands; shell: CommandRunner; signal?: AbortSignal },
+): Promise<FreshCloneStep[]> {
+  const { dir, commands, shell, signal } = options;
+  const steps: FreshCloneStep[] = [];
+  for (const cmd of commands[stage] ?? []) {
+    const line = { ...cmd, command: inTestEnvironment(cmd.command, commands) };
+    const run = await runGateCommand("setup", line, {
+      repoPath: dir,
+      shell,
+      ...(signal ? { signal } : {}),
+    });
+    if (signal?.aborted) throw new RunCancelled();
+    const stops = stage === "setup" && !run.passed;
+    steps.push({
+      stage,
+      command: cmd.command,
+      cwd: cmd.cwd ?? null,
+      passed: run.passed,
+      exitCode: run.exitCode,
+      timedOut: run.timedOut,
+      ...(stops ? { reason: "The setup command failed, so the check stopped." } : {}),
+      outputTail: run.outputTail,
+    });
+    if (stops) break;
+  }
+  return steps;
+}
+
 /**
  * Clones `options.branch` into a new temporary folder and runs the check's
  * steps there (see the file comment). Deletes the clone before it returns.
@@ -372,7 +461,6 @@ async function runProof(
 export async function checkFreshClone(options: FreshCloneOptions): Promise<FreshCloneRecord> {
   const { commands, shell, signal } = options;
   const holder = await mkdtemp(callTempPrefix("fresh-clone", options.tmpRoot));
-  const dir = join(holder, "repo");
   const steps: FreshCloneStep[] = [];
   const notes: string[] = [];
   const record = (passed: boolean, commit: string | null, blocked = false): FreshCloneRecord => ({
@@ -386,46 +474,17 @@ export async function checkFreshClone(options: FreshCloneOptions): Promise<Fresh
     if (signal?.aborted) throw new RunCancelled();
   };
   try {
-    const clone = await options.git.run(
-      "git",
-      ["clone", "--quiet", "--no-hardlinks", "--branch", options.branch, options.source, dir],
-      { cwd: holder, timeoutMs: 10 * 60_000, ...(signal ? { signal } : {}) },
-    );
-    cancelled();
-    if (clone.exitCode !== 0) {
-      steps.push({
-        stage: "clone",
-        command: `git clone --no-hardlinks --branch ${options.branch}`,
-        cwd: null,
-        passed: false,
-        exitCode: clone.exitCode,
-        timedOut: clone.timedOut,
-        reason: "Git couldn't clone the build branch.",
-        outputTail: tail(`${clone.stdout}\n${clone.stderr}`),
-      });
+    const clone = await cloneBranch({ ...options, holder });
+    const { dir, commit } = clone;
+    if (clone.failed) {
+      steps.push(clone.failed);
       return record(false, null, true);
     }
-    const head = await options.git.run("git", ["rev-parse", "HEAD"], { cwd: dir });
-    const commit = head.exitCode === 0 ? head.stdout.trim() : null;
     const gate = { repoPath: dir, shell, ...(signal ? { signal } : {}) };
 
     // 1. Setup: nothing else can run without it.
-    for (const cmd of commands.setup) {
-      const line = { ...cmd, command: inTestEnvironment(cmd.command, commands) };
-      const run = await runGateCommand("setup", line, gate);
-      cancelled();
-      steps.push({
-        stage: "setup",
-        command: cmd.command,
-        cwd: cmd.cwd ?? null,
-        passed: run.passed,
-        exitCode: run.exitCode,
-        timedOut: run.timedOut,
-        ...(run.passed ? {} : { reason: "The setup command failed, so the check stopped." }),
-        outputTail: run.outputTail,
-      });
-      if (!run.passed) return record(false, commit);
-    }
+    steps.push(...(await runCloneCommands("setup", { ...options, dir })));
+    if (steps.some((s) => !s.passed)) return record(false, commit);
 
     // 2. Start, right after setup, as the owner runs it.
     const start = commands.start ?? [];
@@ -469,22 +528,8 @@ export async function checkFreshClone(options: FreshCloneOptions): Promise<Fresh
     }
 
     // 4. Build.
-    const build = commands.build ?? [];
-    if (build.length === 0) notes.push("The plan has no build commands.");
-    for (const cmd of build) {
-      const line = { ...cmd, command: inTestEnvironment(cmd.command, commands) };
-      const run = await runGateCommand("setup", line, gate);
-      cancelled();
-      steps.push({
-        stage: "build",
-        command: cmd.command,
-        cwd: cmd.cwd ?? null,
-        passed: run.passed,
-        exitCode: run.exitCode,
-        timedOut: run.timedOut,
-        outputTail: run.outputTail,
-      });
-    }
+    if ((commands.build ?? []).length === 0) notes.push("The plan has no build commands.");
+    steps.push(...(await runCloneCommands("build", { ...options, dir })));
 
     // 5. The gate commands. The final gate decides what fails in the worktree too.
     const gateCommands: Array<{ kind: "test" | "typecheck" | "lint"; cmd: PolicyCommand }> = [
@@ -531,7 +576,8 @@ export async function checkFreshClone(options: FreshCloneOptions): Promise<Fresh
   }
 }
 
-function stepLabel(step: FreshCloneStep): string {
+/** One step as words, such as `setup` and its command. */
+export function stepLabel(step: FreshCloneStep): string {
   const where = step.cwd ? ` in \`${step.cwd}\`` : "";
   const proof = step.criterion ? ` (proof of ${step.criterion})` : "";
   return `${step.stage}${proof} \`${step.command}\`${where}`;

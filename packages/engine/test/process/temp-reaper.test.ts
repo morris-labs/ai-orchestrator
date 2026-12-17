@@ -121,6 +121,7 @@ describe("reapEngineTempPaths", () => {
       `aio-brief-base-${dead}-AbC123`,
       `aio-brief-tests-${dead}-AbC123`,
       `aio-fresh-clone-${dead}-AbC123`,
+      `aio-harden-use-${dead}-AbC123`,
       `aio-index-call-${dead}-0b7c`,
       `aio-index-range-${dead}-0b7c`,
       `aio-base-${dead}-1765000000000`,
@@ -134,7 +135,7 @@ describe("reapEngineTempPaths", () => {
     writeFileSync(path.join(temp, `aio-call-patch-${live}-0b7c.patch`), "");
 
     expect(reapEngineTempPaths({ parent: temp })).toEqual(
-      [...made.slice(0, 9), `aio-call-patch-${dead}-0b7c.patch`].sort(),
+      [...made.slice(0, 10), `aio-call-patch-${dead}-0b7c.patch`].sort(),
     );
     expect(readdirSync(temp).sort()).toEqual(
       [

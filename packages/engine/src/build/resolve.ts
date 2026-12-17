@@ -24,6 +24,10 @@
 // `parked.ts`). The push then waits for the owner's acceptance of each
 // parked criterion: the owner's `retry --changes scope`, with `criteria`,
 // of the escalation that holds the push.
+//
+// A bug that harden found in use is work that fails, so nobody parks it. The
+// owner's `retry --changes scope` accepts it as known, with `bugs` (see
+// `steps/harden-use.ts`).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -143,6 +147,35 @@ function checkRequest(ctx: BuildContext, escalation: Escalation, request: Escala
   }
   if (request.action === "retry" && request.criteria !== undefined) {
     checkAcceptance(escalation, request.criteria, request);
+  }
+  if (request.bugs !== undefined) checkKnownBugs(escalation, request.bugs, request);
+}
+
+/**
+ * Checks an owner's acceptance of bugs as known: a decision that changes the
+ * scope, naming only bugs that the escalation names.
+ */
+function checkKnownBugs(
+  escalation: Escalation,
+  bugs: readonly string[],
+  request: EscalationResolve,
+): void {
+  const open = escalation.bugs;
+  if (!open) {
+    refuse(
+      `Escalation ${escalation.id} names no bugs found in use, so it has none to accept. --bugs goes with the harden or release ready escalation that names them.`,
+    );
+  }
+  if (!request.changes.includes("scope")) {
+    refuse(
+      "Accepting a bug as known changes the scope, which only the owner decides: add --changes scope to the owner's decision.",
+    );
+  }
+  const unknown = bugs.filter((id) => !open.includes(id));
+  if (unknown.length > 0) {
+    refuse(
+      `Escalation ${escalation.id} names ${open.join(", ")} only. It doesn't name ${unknown.join(", ")}.`,
+    );
   }
 }
 
@@ -477,6 +510,7 @@ async function resolveOne(ctx: BuildContext, request: EscalationResolve): Promis
     ...(request.setup !== undefined ? { setup: request.setup } : {}),
     ...(request.cause !== undefined ? { cause: request.cause } : {}),
     ...(request.criteria !== undefined ? { criteria: request.criteria } : {}),
+    ...(request.bugs !== undefined ? { bugs: request.bugs } : {}),
     changes: request.changes,
     resolvedAt: now,
   };

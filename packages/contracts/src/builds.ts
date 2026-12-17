@@ -956,8 +956,9 @@ export const EscalationKindSchema = z.enum([
   /**
    * The build doesn't work as a product before its review: the branch still
    * fails from a fresh clone after the Developer's fix calls, the
-   * environment blocks that check, or a UI check criterion has no passing
-   * test.
+   * environment blocks a check, a UI check criterion has no passing test, a
+   * bug found in use is still open after its fix calls, or the Developer
+   * disputes a bug's test, which the owner decides.
    */
   "harden",
   /**
@@ -1062,6 +1063,12 @@ export type PlanChange = z.infer<typeof PlanChangeSchema>;
  */
 export const OWNER_PLAN_CHANGES: readonly PlanChange[] = ["criteria", "scope", "milestones"];
 
+/**
+ * The ID of a bug that the harden step found by using the product, such as
+ * `BUG:2`. A plan ID can't hold a colon, so no bug ID names a criterion.
+ */
+export const BugIdSchema = z.string().regex(/^BUG:[1-9][0-9]*$/);
+
 const resolutionFields = {
   action: EscalationActionSchema,
   /** Who decided: the Project manager, or the owner, whose answer the Project manager relays. */
@@ -1109,6 +1116,13 @@ const resolutionFields = {
    * accepts. Absent there means every criterion that the escalation names.
    */
   criteria: z.array(PlanIdSchema).min(1).optional(),
+  /**
+   * With the owner's `retry` that changes the scope, for an escalation whose
+   * `bugs` names bugs that are still open: the bugs that the owner accepts
+   * as known. Absent on a `harden` escalation means every bug that it names.
+   * A `release_ready` escalation accepts only the bugs that this names.
+   */
+  bugs: z.array(BugIdSchema).min(1).optional(),
 };
 
 /** Adds an issue for each field that a resolution's action needs and lacks. */
@@ -1120,6 +1134,7 @@ export function checkEscalationResolve(
     decision?: unknown;
     cause?: EscalationCause;
     criteria?: string[];
+    bugs?: string[];
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -1135,6 +1150,13 @@ export function checkEscalationResolve(
       code: "custom",
       path: ["criteria"],
       message: `${r.action} takes no criteria: they go with park, or with the owner's retry that accepts parked criteria`,
+    });
+  }
+  if (r.bugs !== undefined && r.action !== "retry") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["bugs"],
+      message: `${r.action} takes no bugs: they go with the owner's retry that accepts them as known`,
     });
   }
   if (r.cause === "engine_defect" && r.note === undefined) {
@@ -1226,6 +1248,12 @@ export const EscalationSchema = z.object({
    * criteria that wait for the owner's acceptance.
    */
   parkedCriteria: z.array(PlanIdSchema).optional(),
+  /**
+   * For a harden or release ready escalation: the bugs found in use whose
+   * tests still fail, or whose test the Developer disputes. Only the owner
+   * can accept one as known, with the resolution's `bugs`.
+   */
+  bugs: z.array(BugIdSchema).optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type Escalation = z.infer<typeof EscalationSchema>;

@@ -35,7 +35,7 @@ import { parkedCriteria } from "../parked.js";
 import type { ListedTest } from "../red-check.js";
 import type { RoleTask } from "../roles/index.js";
 import { runListedTest, setupNote, testEnvironmentNote } from "../test-command.js";
-import { checkLock, lockFiles, readTestLock, writeTestLock } from "../test-lock.js";
+import { checkLock, joinLock, lockedBugTests, readTestLock } from "../test-lock.js";
 import { TEST_ENGINEER, checkCommands } from "./tests-first.js";
 
 /** The rounds the Test engineer gets in each run of the UI check before the step escalates. */
@@ -123,13 +123,24 @@ function uiCheckPaths(ctx: BuildContext, step: CheckStep): string[] {
   ]);
 }
 
-/** The files the build changed that mention each criterion's ID, by ID. */
+/**
+ * The test files of the bugs that harden found in use. One can mention a
+ * criterion that its bug breaks, and it proves only that the bug is gone, so
+ * it never proves the criterion.
+ */
+async function bugTestFiles(ctx: BuildContext): Promise<Set<string>> {
+  return new Set(lockedBugTests(await readTestLock(ctx.store)).map((t) => t.file));
+}
+
+/** The files the build changed that mention each criterion's ID, by ID, without the bugs' tests. */
 async function mentions(
   ctx: BuildContext,
   criteria: readonly BuildCriterion[],
 ): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>(criteria.map((c) => [c.id, []]));
+  const bugs = await bugTestFiles(ctx);
   for (const file of await ctx.worktree.changedSince(ctx.state.base)) {
+    if (bugs.has(file)) continue;
     const content = await readText(join(ctx.worktree.path, file));
     if (content === null) continue;
     for (const c of criteria) {
@@ -239,6 +250,7 @@ async function checkRound(
   const entries: unknown[] = Array.isArray(output.tests) ? output.tests : [];
   if (!Array.isArray(output.tests)) problems.push("The report has no list of tests.");
   const listed: ListedTest[] = [];
+  const bugs = await bugTestFiles(ctx);
   for (const [index, entry] of entries.entries()) {
     const fields =
       typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
@@ -260,6 +272,12 @@ async function checkRound(
     if (!known.has(criterion)) {
       problems.push(
         `${named} names criterion ${criterion}, which isn't one of the criteria to check: ${[...known].join(", ")}.`,
+      );
+      continue;
+    }
+    if (bugs.has(file)) {
+      problems.push(
+        `${named}: the file holds the test of a bug found in use, which proves only that the bug is gone.`,
       );
       continue;
     }
@@ -366,21 +384,18 @@ async function lock(ctx: BuildContext, step: CheckStep, record: CheckedRound): P
   if (await ctx.worktree.dirty()) {
     await ctx.worktree.commitAll(`test(build): add the UI checks for ${ctx.plan.title}`);
   }
-  const commit = await ctx.worktree.head();
   const tests = record.check.tests
     .filter((t) => t.passed)
     .map(({ file, name, criterion, command }) => ({ file, name, criterion, command }));
-  const current = await readTestLock(ctx.store);
-  const paths = [...(current?.files.map((f) => f.path) ?? []), ...tests.map((t) => t.file)];
-  await writeTestLock(ctx.store, {
-    ...(current ?? {
+  await joinLock(
+    ctx.store,
+    ctx.worktree,
+    { tests, files: tests.map((t) => t.file) },
+    {
       redCheck: uiCheckRoundFile(step, record.round),
       lockedAt: new Date(ctx.services.clock.now()).toISOString(),
-    }),
-    commit,
-    files: await lockFiles(ctx.worktree, paths),
-    tests: [...(current?.tests ?? []), ...tests],
-  });
+    },
+  );
 }
 
 /**

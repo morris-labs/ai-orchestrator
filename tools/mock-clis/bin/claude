@@ -13,6 +13,7 @@ import {
   newId,
   pickResponse,
   readStdin,
+  runCommand,
   sleep,
   writeFiles,
 } from "../lib/scenario.mjs";
@@ -181,6 +182,7 @@ const usageBlock = {
 };
 // The session's tokens so far, this turn's included, once the turn has used them.
 let sessionTotal;
+if (!readOnly && !confined) runCommand(response);
 if (response.delayMs) {
   // The real CLI streams each model response, with its usage, during the
   // turn, so a call stopped during `delayMs` has already reported its tokens,

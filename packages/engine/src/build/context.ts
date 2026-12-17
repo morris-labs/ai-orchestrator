@@ -175,6 +175,20 @@ export interface ConfinedCall {
   folder: string;
 }
 
+/** What a step asks a seat that writes to do in a clone of the build branch. */
+export interface CloneCall {
+  seat: RoleName;
+  /** Unique in the build; a finished call with this key is never made again. */
+  key: string;
+  step: BuildStep;
+  /** The task; its `repoPath` must be the clone. */
+  task: RoleTask;
+  /** Scratch space for the agent, outside the clone. */
+  scratchDir: string;
+  /** The most input tokens the call can read: see `SeatTurn.maxInputTokens`. */
+  maxInputTokens: number;
+}
+
 /** A seat call that `SeatCall.proceed` stopped before it started. */
 export class SeatCallSkipped extends Error {
   constructor(seat: string) {
@@ -517,6 +531,7 @@ export class BuildContext {
       ...(draft.runId ? { runId: draft.runId } : {}),
       ...(draft.criteria ? { criteria: draft.criteria } : {}),
       ...(draft.parkedCriteria ? { parkedCriteria: draft.parkedCriteria } : {}),
+      ...(draft.bugs ? { bugs: draft.bugs } : {}),
       step: this.state.step,
       summary: draft.summary,
       file: `escalations/${id}.json`,
@@ -879,6 +894,42 @@ export class BuildContext {
         scratchDir: input.folder,
         hiddenDirs: [...new Set([this.state.repoPath, this.worktree.path, this.store.path()])],
         timeoutMinutes: this.timeoutMinutes(role),
+      }),
+    );
+  }
+
+  /**
+   * Starts a fresh agent in a seat that writes, in a throwaway clone of the
+   * build branch instead of the worktree, and returns its answer. The agent
+   * hears the owner's decisions and the step's clarifications. It gets no
+   * team chat and no session that a message could resume, since its folder
+   * goes away with the call, and the engine records no patch of it. The
+   * drive keeps the worktree for the whole call, so nothing the caller read
+   * there changes meanwhile. A call that stops at a limit throws
+   * `AgentFailed` with the limit in `cap`, and isn't made again.
+   */
+  async callInClone(input: CloneCall): Promise<AgentOutcome<Record<string, unknown>>> {
+    const role = this.role(input.seat);
+    if (role.permission.access !== "write") {
+      throw new Error(`The ${input.seat} seat can't write, so it can't work in a clone.`);
+    }
+    const decisions = await this.decisionsText(this.plan.tasks.map((task) => task.id));
+    const clarifications = await this.clarificationsText(input.step);
+    return this.calls.call<Record<string, unknown>>(
+      seatCallSpec(role, this.seats.place(input.seat), {
+        seat: input.seat,
+        key: input.key,
+        step: input.step,
+        task: {
+          ...input.task,
+          ...this.ownerCriteria(),
+          ...(decisions !== "" ? { decisions } : {}),
+          ...(clarifications !== "" ? { clarifications } : {}),
+        },
+        repoPath: input.task.repoPath,
+        scratchDir: input.scratchDir,
+        timeoutMinutes: this.timeoutMinutes(role),
+        maxInputTokens: input.maxInputTokens,
       }),
     );
   }

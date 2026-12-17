@@ -30,6 +30,8 @@ Resolve anything the frozen plan already covers, with
 | A `brief_tests` escalation whose suite, adapter, or fix calls ran out of rounds | Read the round or run file that `details` names. `retry` gives the seat as many rounds again; `clarify --note "THE ANSWER"` adds your note for the Brief tester. A brief test that fails because the code misses the owner's words needs a code fix, not a changed test |
 | A `harden` escalation that says the build branch doesn't work from a fresh clone | The branch fails in an empty clone after two Developer fix calls, before the review. Read the report in `details`, then `retry`, with `--own FILE` for a file the fix calls can't change, such as a missing configuration file. It names no criteria, so it takes no `park` |
 | A `harden` or `release_ready` escalation that says the fresh-clone check couldn't run | The environment blocked the check, such as a port in use, and no fix call ran. Free the port or fix the clone, then `retry` |
+| A `harden` or `release_ready` escalation whose `bugs` field names bugs found in use | The Developer's fix calls ran out, so the bugs are still open. Read `details`, then `retry` for two more fix calls, with `--own FILE` for a file they can't change. It takes no `park`. To ship with a bug, ask the owner: see "Level `owner`: the owner decides" |
+| A `harden` escalation that says a process holds a port | Something outside the engine's clone uses the product's port. Stop it, then `retry`: the round goes on from its last finished part |
 | A `harden` escalation that names UI check criteria without a passing test | `retry`, with `--own FILE` when the test belongs outside the plan's test paths, such as an `e2e` folder. When the test passes and the engine refuses it, see the `park` row |
 | A `tests_first`, `brief_tests`, `harden`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
 | An `unowned_files` escalation for files that the task doesn't need | `clarify --note "WHY"` |
@@ -106,14 +108,22 @@ whether to accept each one, then relay the answer:
 ### Level `owner`: the owner decides
 
 `missing_secret`, `missing_service`, a test fix that changes what a
-criterion means, a brief test that the Developer disputes (`brief_tests`
-at the owner level), the push answer of `release_ready`, the push that
+criterion means, a brief test or the test of a bug found in use that the
+Developer disputes (`brief_tests` or `harden` at the owner level), the push answer of `release_ready`, the push that
 waits for parked criteria (`release_ready` with `parkedCriteria`), and every
 escalation you handed up. Tell the owner the summary and the choice in plain words,
 then relay the owner's answer word for word:
 
 - `aio-build resolve SLUG EN retry --owner --note "THE OWNER'S ANSWER"`
 - Accept a criterion change: add `--changes criteria`.
+- Known bug: ask whether the build can ship with the bugs in the `bugs`
+  field. To accept them, run `aio-build resolve SLUG EN retry --owner
+  --changes scope --bugs BUG:1,BUG:3 --note "THE OWNER'S ANSWER"`. Their tests
+  leave the build, and the pull request lists them under "Known bugs".
+- Disputed test of a bug found in use: ask whether it's a bug. To keep the
+  test, run `aio-build resolve SLUG EN retry --owner`. When the bug or its
+  test is wrong, run `aio-build resolve SLUG EN clarify --owner --note "THE
+  OWNER'S READING"`: the Test engineer changes the test or withdraws the bug.
 - Push answer: `aio-build resolve SLUG EN retry --owner --push yes|no`.
 - Disputed brief test: ask whether the test reads the brief right. To keep
   it, run `aio-build resolve SLUG EN retry --owner`. To change it, run
