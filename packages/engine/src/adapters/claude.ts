@@ -42,6 +42,7 @@ import {
   type TeamAttachment,
   type TokenCounts,
 } from "./types.js";
+import { InputTokenCap } from "./token-cap.js";
 import { callTempPrefix } from "../process/temp-parent.js";
 
 /**
@@ -506,13 +507,16 @@ export class ClaudeAdapter extends CliAdapter {
     const before = req.sessionId ? await this.totalBefore(req.sessionId, req, user) : undefined;
     const parser = new ClaudeStreamParser(this.accountFor(req), this.ceiling);
     const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
+    const cap = new InputTokenCap(req.maxInputTokens, req.signal);
     const onLine = (line: string) => {
       for (const sample of parser.push(line)) req.onUsage?.(sample);
+      const read = parser.inputRead();
+      cap.note(read.total, read.last);
     };
     let result: ProcessResult;
     let launcherError: string | null = null;
     if (user.isolated) {
-      const isolated = await this.runIsolated(req, credentials, user.account, onLine);
+      const isolated = await this.runIsolated(req, credentials, user.account, cap.signal, onLine);
       result = isolated;
       launcherError = isolated.launcherError;
     } else {
@@ -536,7 +540,7 @@ export class ClaudeAdapter extends CliAdapter {
           env: this.envFor(req),
           envProfile: `vendor:${this.vendor}`,
           timeoutMs: req.timeoutMs,
-          signal: req.signal,
+          signal: cap.signal,
           onLine,
         });
       } finally {
@@ -552,7 +556,7 @@ export class ClaudeAdapter extends CliAdapter {
         error.tokens = this.turnTokens(summary, before, req) ?? summary.streamTokens;
       return error;
     };
-    const failure = this.processFailure(result, req);
+    const failure = this.processFailure(result, req, cap);
     if (failure) throw spent(failure);
     if (launcherError !== null) {
       throw spent(
@@ -716,6 +720,7 @@ export class ClaudeAdapter extends CliAdapter {
     req: CliRequest<unknown>,
     credentials: Record<string, string>,
     account: string,
+    signal: AbortSignal | undefined,
     onLine: (line: string) => void,
   ) {
     const env = childEnv(`vendor:${this.vendor}`, { ...credentials, ...this.envFor(req) });
@@ -763,7 +768,7 @@ export class ClaudeAdapter extends CliAdapter {
       input: this.promptFor(req),
       nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
-      ...(req.signal ? { signal: req.signal } : {}),
+      ...(signal ? { signal } : {}),
       onLine,
     });
   }
@@ -950,6 +955,17 @@ export class ClaudeStreamParser {
       default:
         return [];
     }
+  }
+
+  /** The input tokens of the responses so far, and of the last one to arrive. */
+  inputRead(): { total: number; last: number } {
+    let total = 0;
+    let last = 0;
+    for (const counts of this.responses.values()) {
+      total += counts.input;
+      last = counts.input;
+    }
+    return { total, last };
   }
 
   summary(): ClaudeStreamSummary {

@@ -2,6 +2,7 @@
 // agent calls catches these: the review controller turns them into run
 // decisions and reports, and a build turns them into escalations.
 import type { AgentRole, Decision, Vendor } from "@aio/contracts";
+import type { CallCap } from "./limits.js";
 
 /** Thrown inside a step to stop the work and wait for a person. */
 export class DecisionNeeded extends Error {
@@ -40,6 +41,8 @@ export class AgentFailed extends Error {
     readonly role: AgentRole,
     readonly vendor: Vendor,
     message: string,
+    /** The limit the last attempt stopped at, or `null` for any other failure. */
+    readonly cap: CallCap | null = null,
   ) {
     super(message);
     this.name = "AgentFailed";

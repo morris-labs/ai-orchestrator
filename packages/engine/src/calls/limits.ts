@@ -10,6 +10,9 @@
 // names the limit, and the next call under the same key gets a note that
 // asks for a short answer, so the retry doesn't repeat the same unbounded
 // turn.
+//
+// A call with an input token cap (`AdapterRequest.maxInputTokens`) can stop
+// there too. It isn't made again: the calls under one key share one budget.
 import type { CallLimits, PolicyFile } from "@aio/contracts";
 import {
   DEFAULT_TIMEOUTS,
@@ -83,8 +86,11 @@ export function reviewTurnCaps(
   return caps;
 }
 
-/** The limit a call stopped at: its time limit, the model's output limit, or its turn cap. */
-export type CallCap = "time" | "output" | "turns";
+/**
+ * The limit a call stopped at: its time limit, the model's output limit, its
+ * turn cap, or its input token cap.
+ */
+export type CallCap = "time" | "output" | "turns" | "tokens";
 
 /** The limit that `error` reports the call stopped at, or `null` for any other failure. */
 export function callCap(error: unknown): CallCap | null {
@@ -93,6 +99,7 @@ export function callCap(error: unknown): CallCap | null {
   if (kind === "timeout") return "time";
   if (kind === "output_limit") return "output";
   if (kind === "turn_limit") return "turns";
+  if (kind === "token_limit") return "tokens";
   return null;
 }
 
@@ -106,7 +113,9 @@ export function shortAnswerNote(cap: CallCap): string {
       ? "the model's output limit, so its answer never ended"
       : cap === "turns"
         ? "its turn cap before it answered"
-        : "its time limit before it answered";
+        : cap === "tokens"
+          ? "its input token cap before it answered"
+          : "its time limit before it answered";
   return [
     SHORT_ANSWER_NOTE_START,
     `An earlier run of this call stopped at ${limit}.`,
