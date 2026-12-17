@@ -106,7 +106,7 @@ describe("the build review run's settings", () => {
     ]);
     expect(run).toMatchObject({ status: "finished", stopReason: "clean" });
     const flow = prompts.find((p) => p.includes('Review the "Cart total" flow'));
-    expect(flow).toContain("The diff isn't included here.");
+    expect(flow).toMatch(/The diff of the hunks above, .* is in the file `[^`]*aio-diffs-/);
     expect(flow).not.toContain("line 5999");
   });
 

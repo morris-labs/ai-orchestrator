@@ -84,6 +84,7 @@ export function toCliRequest(
     ...(request.scratchDir ? { scratchDir: request.scratchDir } : {}),
     ...(request.shellCommands?.length ? { shellCommands: request.shellCommands } : {}),
     ...(request.readDirs?.length ? { readDirs: request.readDirs } : {}),
+    ...(request.noShell ? { noShell: true } : {}),
     tools: request.toolPolicy,
     ...(request.hiddenDirs?.length ? { hiddenDirs: request.hiddenDirs } : {}),
     timeoutMs: request.timeoutMs,

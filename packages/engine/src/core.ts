@@ -99,6 +99,11 @@ export interface AdapterRequest {
   shellCommands?: string[];
   /** Folders a read-only agent may read through its shell, such as where linked dependency folders point. */
   readDirs?: string[];
+  /**
+   * The read-only call gets no shell tool: its prompt names no command, and
+   * the tool's definition takes room in every turn. Claude Code only.
+   */
+  noShell?: boolean;
   toolPolicy: ToolPolicy;
   /** With `toolPolicy` `confined`: folders that the agent must not read. */
   hiddenDirs?: string[];

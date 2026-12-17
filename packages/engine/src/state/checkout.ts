@@ -27,6 +27,14 @@ export function readOnlyCheckoutPath(runId: string): string {
   return join(engineTempDir(), `aio-tip-${runId}`);
 }
 
+/**
+ * The directory that holds the diff files of a run's Claude reviewer calls.
+ * It sits beside the read-only checkout, which the review user reads too.
+ */
+export function reviewDiffsDir(runId: string): string {
+  return join(engineTempDir(), `aio-diffs-${runId}`);
+}
+
 /** The directory that holds a run's reproduction-script checkouts. */
 export function scriptCheckoutsDir(runId: string): string {
   return join(engineTempDir(), `aio-scripts-${runId}`);

@@ -411,6 +411,17 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(own.buildArgs(req(z.object({})))).not.toContain("--setting-sources");
   });
 
+  it("gives a call with no shell the file tools only, isolated or not", () => {
+    const request = req(z.object({}), { noShell: true, readDirs: ["/deps"] });
+    const args = adapter.buildArgs(request);
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+    const allowed = args[args.indexOf("--allowedTools") + 1]!.split(",");
+    expect(allowed.some((r) => r.startsWith("Bash"))).toBe(false);
+    expect(allowed).toContain("Read(//deps/**)");
+    const isolated = adapter.buildArgs(request, {}, {}, { isolated: true });
+    expect(isolated[isolated.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+  });
+
   it("builds a write call with bypass permissions and resume", () => {
     const args = adapter.buildArgs(req(z.object({}), { tools: "write", sessionId: "abc" }));
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");

@@ -161,7 +161,8 @@ describe("the checklist file group reviewer", () => {
 });
 
 describe("the checklist prompt split for a Claude reviewer", () => {
-  const parts = finderPromptParts({ ...base, diff: "", readDiff: true });
+  const diffFile = "/tmp/aio-1000/aio-diffs-r1/find-G07-claude.diff";
+  const parts = finderPromptParts({ ...base, diff: "", diffFile });
 
   it("puts the method in the system prompt and the call's own part in the prompt", () => {
     expect(parts.system).toContain(CLAUDE_REVIEWER_SYSTEM);
@@ -172,14 +173,16 @@ describe("the checklist prompt split for a Claude reviewer", () => {
     expect(parts.prompt).toContain("Schema: ");
   });
 
-  it("names the Git command for the diff in place of the diff", () => {
+  it("names the diff file in place of the diff, and no shell command", () => {
     expect(parts.prompt).not.toContain("```diff");
-    expect(parts.prompt).toContain(`git diff ${range.baseSha} ${range.tipSha} -- PATH`);
+    expect(parts.prompt).toContain(`is in the file \`${diffFile}\``);
+    expect(`${parts.system}\n${parts.prompt}`).not.toMatch(/git diff|Bash|[Rr]un `/);
+    expect(parts.shell).toBe(false);
   });
 
   it("joins back into the prompt that other vendors get", () => {
     expect(`${parts.system.slice(CLAUDE_REVIEWER_SYSTEM.length + 2)}\n${parts.prompt}`).toBe(
-      finderPrompt({ ...base, diff: "", readDiff: true }),
+      finderPrompt({ ...base, diff: "", diffFile }),
     );
   });
 
@@ -188,6 +191,7 @@ describe("the checklist prompt split for a Claude reviewer", () => {
     expect(current).toEqual({
       system: CLAUDE_REVIEWER_SYSTEM,
       prompt: finderPrompt({ ...base, template: "current" }),
+      shell: true,
     });
   });
 });

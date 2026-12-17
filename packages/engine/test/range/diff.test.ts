@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDiff, unquote } from "../../src/range/diff.js";
+import { diffForRanges, parseDiff, unquote } from "../../src/range/diff.js";
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -130,5 +130,53 @@ describe("parseDiff paths that hold ` b/`", () => {
       ["x b/y.png", "x b/y.png", true],
       ["x b/run.sh", "x b/run.sh", false],
     ]);
+  });
+});
+
+describe("diffForRanges", () => {
+  const diff = [
+    "diff --git a/a.ts b/a.ts",
+    "index 1111111..2222222 100644",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -1,4 +1,4 @@",
+    " one",
+    "-two",
+    "+TWO",
+    " three",
+    "@@ -40,3 +40,4 @@",
+    " forty",
+    "+added",
+    " forty-one",
+    "diff --git a/b.ts b/b.ts",
+    "index 3333333..4444444 100644",
+    "--- a/b.ts",
+    "+++ b/b.ts",
+    "@@ -5,3 +5,3 @@",
+    " five",
+    "-six",
+    "+SIX",
+    "diff --git a/img.png b/img.png",
+    "Binary files a/img.png and b/img.png differ",
+    "",
+  ].join("\n");
+
+  it("keeps each file's header and only the hunks that overlap a range", () => {
+    const out = diffForRanges(diff, [{ file: "a.ts", start: 41, end: 41 }]);
+    expect(out).toContain("+++ b/a.ts");
+    expect(out).toContain("+added");
+    expect(out).not.toContain("+TWO");
+    expect(out).not.toContain("b.ts");
+    expect(parseDiff(out)[0]?.hunks).toHaveLength(1);
+  });
+
+  it("keeps a file without hunks when a range names it, and drops files that no range names", () => {
+    const out = diffForRanges(diff, [
+      { file: "b.ts", start: 6, end: 6 },
+      { file: "img.png", start: 1, end: 1 },
+    ]);
+    expect(out).toContain("+SIX");
+    expect(out).toContain("Binary files a/img.png and b/img.png differ");
+    expect(out).not.toContain("a/a.ts");
   });
 });

@@ -120,6 +120,8 @@ export interface ClaudeReadOnlyAccess {
   checkouts?: readonly string[];
   /** Folders the call may read through `Bash`, such as where `node_modules` links point. */
   readDirs?: readonly string[];
+  /** False for a call with no shell tool (`CliRequest.noShell`): no `Bash`, and no rules for it. */
+  shell?: boolean;
 }
 
 /**
@@ -177,17 +179,21 @@ export function claudeReadOnlyPolicy(
   );
   const git = checkouts.flatMap((d) => CLAUDE_READ_ONLY_GIT.map((s) => `Bash(git -C ${d} ${s} *)`));
   const reads = (access.readDirs ?? []).filter(usable).map((d) => `Read(/${trim(d)}/**)`);
-  const allowed = [...CLAUDE_READ_ONLY_ALLOWED, ...git, ...reads];
+  const shell = access.shell !== false;
+  const allowed = shell
+    ? [...CLAUDE_READ_ONLY_ALLOWED, ...git, ...reads]
+    : [...CLAUDE_READ_ONLY_ALLOWED.filter((r) => !r.startsWith("Bash(")), ...reads];
+  const tools = shell ? CLAUDE_READ_ONLY_TOOLS : CLAUDE_READ_ONLY_TOOLS.filter((t) => t !== "Bash");
   if (!scratch) {
     return {
-      tools: CLAUDE_READ_ONLY_TOOLS,
-      allowed: [...allowed, ...run],
+      tools,
+      allowed: [...allowed, ...(shell ? run : [])],
       disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY,
     };
   }
   return {
-    tools: [...CLAUDE_READ_ONLY_TOOLS, "Write"],
-    allowed: [...allowed, `Edit(/${scratch}/**)`, ...run],
+    tools: [...tools, "Write"],
+    allowed: [...allowed, `Edit(/${scratch}/**)`, ...(shell ? run : [])],
     disallowed: CLAUDE_WRITE_DENIED_FOR_READ_ONLY.filter((t) => t !== "Write"),
   };
 }
@@ -397,7 +403,7 @@ export class ClaudeAdapter extends CliAdapter {
       // tool set as a read-only call: without `--tools`, Claude Code also
       // offers web, agent, skill, and edit tools, whose definitions crowd
       // the context and which a review agent has no use for.
-      const { tools } = claudeReadOnlyPolicy(req.scratchDir);
+      const { tools } = claudeReadOnlyPolicy(req.scratchDir, [], { shell: !req.noShell });
       args.push(
         "--tools",
         tools.join(","),
@@ -439,6 +445,7 @@ export class ClaudeAdapter extends CliAdapter {
       const policy = claudeReadOnlyPolicy(req.scratchDir, req.shellCommands, {
         checkouts: [req.cwd, ...(req.addDirs ?? [])],
         ...(req.readDirs ? { readDirs: req.readDirs } : {}),
+        ...(req.noShell ? { shell: false } : {}),
       });
       args.push(
         "--tools",

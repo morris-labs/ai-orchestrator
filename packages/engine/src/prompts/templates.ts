@@ -514,10 +514,11 @@ export interface FinderPromptInput {
    */
   diffOmitted?: boolean;
   /**
-   * The reviewer reads the diff with Git by design, as a Claude reviewer
-   * does (`finderPromptParts`). `diff` is then empty.
+   * The file that holds the diff of the call's hunks, which the reviewer
+   * reads with its Read tool, as a Claude reviewer does. `diff` is then
+   * empty.
    */
-  readDiff?: boolean;
+  diffFile?: string;
   /** What the change is meant to do (`RunRequest.intent`). */
   intent?: RunIntent | undefined;
   /**
@@ -597,10 +598,10 @@ function focusedReportRules(kinds: readonly YieldKind[]): string[] {
 
 /** The prompt's diff, or how to read it when it's too large to include. */
 function diffSection(input: FinderPromptInput): string {
-  if (input.readDiff) {
+  if (input.diffFile) {
     return section(
       "Diff",
-      `The diff isn't included here. For each file in the hunk list, run \`git diff ${input.range.baseSha} ${input.range.tipSha} -- PATH\` in ${input.range.repoPath}, where PATH is the file's path. Then read the changed code and the code around it in the checkout.`,
+      `The diff of the hunks above, with three lines of context around each change, is in the file \`${input.diffFile}\`. Read it with the Read tool, a part at a time when it's long. Lines that start with \`-\` are the base version's. Then read the changed code and the code around it in the checkout at ${input.range.repoPath}.`,
     );
   }
   if (input.diffOmitted) {
@@ -861,7 +862,7 @@ function checklistTaskPart(input: FinderPromptInput): string {
  */
 export const CLAUDE_REVIEWER_SYSTEM = [
   "You are a code reviewer in an automated review pipeline. No person watches the call or answers questions: work from the repository, and finish with the answer that the task asks for.",
-  "Read with the Read, Grep, and Glob tools, using absolute paths. When reads don't depend on each other, make them in the same turn. Use Bash only for the read-only Git commands that the task names, run in the checkout.",
+  "Read with the Read, Grep, and Glob tools, using absolute paths. When reads don't depend on each other, make them in the same turn.",
   "Give your answer through the structured output tool, in the shape its schema sets.",
 ].join("\n");
 
@@ -872,15 +873,22 @@ export const CLAUDE_REVIEWER_SYSTEM = [
  * checklist, report rules, severity fields, and ledger) goes in the system
  * prompt after `CLAUDE_REVIEWER_SYSTEM`, and the call's own part in the
  * prompt. Other templates keep the whole finder prompt as the prompt.
+ * `shell` is false when the prompt names no shell command, so the call
+ * needs no shell tool (`AdapterRequest.noShell`).
  */
-export function finderPromptParts(input: FinderPromptInput): { system: string; prompt: string } {
+export function finderPromptParts(input: FinderPromptInput): {
+  system: string;
+  prompt: string;
+  shell: boolean;
+} {
   if (input.template === "checklist" && !input.question) {
     return {
       system: join([`${CLAUDE_REVIEWER_SYSTEM}\n`, checklistStaticPart(input)]),
       prompt: checklistTaskPart(input),
+      shell: false,
     };
   }
-  return { system: CLAUDE_REVIEWER_SYSTEM, prompt: finderPrompt(input) };
+  return { system: CLAUDE_REVIEWER_SYSTEM, prompt: finderPrompt(input), shell: true };
 }
 
 /** The finder prompt of the current template at the `standard` depth. */

@@ -2,8 +2,8 @@
 // reads its inputs from the run context, writes its output file to the run
 // directory, and emits handoff events with counts.
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, relative } from "node:path";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 import {
   adaptLegacyFinding,
   VENDOR_ROLES,
@@ -99,7 +99,7 @@ import {
   verifyClusterPrompt,
   type SweepPromptInput,
 } from "../prompts/templates.js";
-import { parseDiff } from "../range/diff.js";
+import { diffForRanges, parseDiff } from "../range/diff.js";
 import {
   batchEffort,
   planVerifyBatches,
@@ -133,7 +133,12 @@ import {
 import { disproverSeverity } from "../verify/severity.js";
 import { ScriptEnvironment, ScriptEnvironmentError } from "../verify/environment.js";
 import { reviewUserWork, type ReviewUserWork } from "../verify/review-user.js";
-import { removeCheckout, scriptCheckoutsDir, type CheckoutState } from "./checkout.js";
+import {
+  removeCheckout,
+  reviewDiffsDir,
+  scriptCheckoutsDir,
+  type CheckoutState,
+} from "./checkout.js";
 import {
   AgentFailed,
   chooseCallModel,
@@ -717,6 +722,21 @@ export async function inventoryRequirements(
   );
 }
 
+/**
+ * Writes `text`, the diff of a Claude reviewer call named `name`, to the
+ * run's diff folder (`reviewDiffsDir`) and returns its path. The folder sits
+ * beside the read-only checkout, so a reviewer that runs as the review user
+ * reads it too. Each call writes its file again, so a resumed run has it.
+ */
+async function writeReviewDiff(ctx: RunContext, name: string, text: string): Promise<string> {
+  const dir = reviewDiffsDir(ctx.state.id);
+  await mkdir(dir, { recursive: true });
+  await chmod(dir, 0o755);
+  const path = join(dir, `${name}.diff`);
+  await writeFile(path, text, { mode: 0o644 });
+  return path;
+}
+
 /** The requirements that the inventory kept, or none when the run took no inventory. */
 async function savedRequirements(ctx: RunContext): Promise<Requirement[]> {
   if (!takesRequirementsInventory(ctx.state.request)) return [];
@@ -753,10 +773,18 @@ async function runReviewTask(
   const fixDiffOnly = reviewRange.fixDiffOnly;
   const diffBase = reviewRange.changeBase;
   // A Claude reviewer gets the review method as its system prompt and reads
-  // the diff with Git: given the whole diff in its prompt, it answers from
-  // the diff without reading the code around it.
+  // the diff of its hunks from a file: given the whole diff in its prompt,
+  // it answers from the diff without reading the code around it.
   const claude = task.vendor === "claude";
-  const diff = claude ? "" : await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
+  const fullDiff = await ctx.git.diffForPrompt(diffBase, await diffTip(ctx), changed);
+  const diff = claude ? "" : fullDiff;
+  const diffFile = claude
+    ? await writeReviewDiff(
+        ctx,
+        `find-${task.key}`,
+        task.part ? diffForRanges(fullDiff, hunks) : fullDiff,
+      )
+    : undefined;
   const repoPath = await readOnlyRepo(ctx);
   const dependencies = await reviewerDependencies(ctx, repoPath);
   /** The dependency folders a call may read, linked again before each call. */
@@ -783,7 +811,7 @@ async function runReviewTask(
     // keeps the group's order.
     hunks: task.pass === 2 ? [...hunks].reverse() : hunks,
     diff,
-    ...(claude ? { readDiff: true } : {}),
+    ...(diffFile ? { diffFile } : {}),
     focusAreas: task.focusAreas,
     findingsLog: findingsLog(ctx.findings),
     policySection: policyPromptSection(ctx.policy, files),
@@ -801,7 +829,15 @@ async function runReviewTask(
   };
   const parts = claude ? finderPromptParts(promptInput) : null;
   let prompt = parts ? parts.prompt : finderPrompt(promptInput);
-  const system = parts ? { systemPrompt: parts.system } : {};
+  // Every call of the session, follow-ups included, gets the same system
+  // prompt, folder, and tools: a resumed session takes them from its call.
+  const system = parts
+    ? {
+        systemPrompt: parts.system,
+        ...(diffFile ? { extraDirs: [dirname(diffFile)] } : {}),
+        ...(parts.shell ? {} : { noShell: true }),
+      }
+    : {};
   // A flow spans many groups, so its diff can outgrow a model's context
   // window; the reviewer then reads the diff with Git.
   let diffOmitted = false;
@@ -1494,6 +1530,7 @@ export async function disposeCheckouts(
   scriptEnvironments.delete(ctx);
   await (await env?.catch(() => null))?.dispose();
   await removeCheckout(ctx.git, scriptCheckoutsDir(ctx.state.id));
+  await rm(reviewDiffsDir(ctx.state.id), { recursive: true, force: true }).catch(() => undefined);
   // A run that ends removes its session logs on the review volume too, so
   // its review-user work is needed even when the verify stage never made it.
   const ending = options.final === true && ctx.state.isolation?.effective === "review-user";

@@ -58,6 +58,8 @@ export interface CliRequest<T = unknown> {
    * folder points. Adapters whose CLI checks shell paths grant them.
    */
   readDirs?: string[];
+  /** See `AdapterRequest.noShell`. */
+  noShell?: boolean;
   tools: ToolAccess;
   /**
    * Folders that a `confined` call must not read, such as the repository and

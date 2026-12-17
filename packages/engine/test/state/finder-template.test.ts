@@ -2,6 +2,7 @@
 // reviewers get, the areas in the ledger, continuations, and the rendered
 // prompt that each call records in the run folder.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname } from "node:path";
 import type { FileGroup, Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
 import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
@@ -169,10 +170,11 @@ describe("the find stage with a Claude reviewer", () => {
   };
 
   it("splits a large group, sends the method as the system prompt, and leaves out the diff", async () => {
-    const calls: Array<{ prompt: string; systemPrompt?: string }> = [];
+    type Sent = { prompt: string; systemPrompt?: string; extraDirs?: string[]; noShell?: boolean };
+    const calls: Sent[] = [];
     const adapter = reviewer([]);
     const review = adapter.review.bind(adapter);
-    adapter.review = (async (request: { prompt: string; systemPrompt?: string }) => {
+    adapter.review = (async (request: Sent) => {
       calls.push(request);
       return review(request as never);
     }) as typeof adapter.review;
@@ -189,8 +191,13 @@ describe("the find stage with a Claude reviewer", () => {
       expect(call.systemPrompt).toContain("## Method");
       expect(call.prompt).not.toContain("## Method");
       expect(call.prompt).not.toContain("```diff");
-      expect(call.prompt).toContain("git diff ");
+      // Each part reads its own diff file, from a folder the call may read, with no shell.
+      const file = /is in the file `([^`]+)`/.exec(call.prompt)?.[1] ?? "";
+      expect(existsSync(file)).toBe(true);
+      expect(call.extraDirs).toEqual([dirname(file)]);
+      expect(call.noShell).toBe(true);
     }
+    expect(calls[0]?.prompt).toContain("find-G01-claude-part1.diff");
     expect(calls[1]?.prompt).toContain("G01-H11");
     expect(calls[1]?.prompt).not.toContain("G01-H10:");
   });
