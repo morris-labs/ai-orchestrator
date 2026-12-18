@@ -121,6 +121,12 @@ export interface AdapterRequest {
    * such as a build role's report. Absent, the method's schema applies.
    */
   output?: AdapterOutput;
+  /**
+   * The agent answers in prose, as a person would: the CLI gets no answer
+   * schema, `output` doesn't apply, and the call's output is the text of
+   * its last message. The caller turns the text into data itself.
+   */
+  textAnswer?: boolean;
   /** The team chat bus to attach to this call only; see `src/team/`. */
   team?: TeamAttachment;
   /**

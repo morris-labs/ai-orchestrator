@@ -27,6 +27,7 @@ import type {
   VerifyOutput,
 } from "../../src/core.js";
 import { tempDir } from "../tmp.js";
+import { findingsInPrompt, isBriefCall, isConversionCall, reviewText } from "./brief-reviewer.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const SAMPLE_DIR = resolve(here, "../../../../tools/sample-repo");
@@ -218,6 +219,22 @@ function parseFiles(prompt: string): string[] {
     : [...new Set(parseHunks(prompt).map((hunk) => hunk.file))];
 }
 
+/** The files of a brief (`briefFinderPrompt`): its entries under "The change". */
+function parseBriefFiles(prompt: string): string[] {
+  const m = /## The change\n\n[^\n]*\n\n([\s\S]*?)\n\n/.exec(prompt);
+  return m
+    ? (m[1] as string)
+        .split("\n")
+        .map((l) =>
+          l
+            .replace(/^- /, "")
+            .replace(/ \(changed lines .*\)$/, "")
+            .trim(),
+        )
+        .filter(Boolean)
+    : [];
+}
+
 function parseHunks(
   prompt: string,
 ): Array<{ id: string; file: string; start: number; end: number }> {
@@ -285,9 +302,20 @@ export class ScenarioAdapter implements VendorAdapter {
   ) {}
 
   async review(request: AdapterRequest): Promise<AdapterResult<ReviewOutput>> {
+    // The call that turns a brief review into findings gives back the
+    // findings that the review carries.
+    if (isConversionCall(request)) {
+      const findings = findingsInPrompt(request.prompt) as VendorFinding[];
+      return result(this.vendor, request.prompt, { findings, ledger: [] });
+    }
     await this.scenario.enter(this.vendor, "review", request.prompt);
+    // A brief names no round, but its scratch folder does.
+    const briefRound = /\/round-(\d+)-find-/.exec(request.prompt);
+    if (isBriefCall(request) && briefRound) this.scenario.currentRound = Number(briefRound[1]);
     const round = this.scenario.currentRound;
-    const files = parseFiles(request.prompt);
+    const files = isBriefCall(request)
+      ? parseBriefFiles(request.prompt)
+      : parseFiles(request.prompt);
     const hunks = parseHunks(request.prompt);
     const repo = request.repoPath;
     const found = this.scenario.bugs.filter(
@@ -319,6 +347,14 @@ export class ScenarioAdapter implements VendorAdapter {
       round,
       reported: new Set(found.map((b) => b.id)),
     });
+    if (isBriefCall(request)) {
+      return result(
+        this.vendor,
+        request.prompt,
+        reviewText(findings) as unknown as ReviewOutput,
+        sessionId,
+      );
+    }
     return result(this.vendor, request.prompt, { findings, ledger }, sessionId);
   }
 

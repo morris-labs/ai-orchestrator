@@ -858,10 +858,27 @@ chose the container user, every Claude call runs as the container user.
   each value and drops one that fails; a missing, unreadable, or malformed
   file carries nothing. Nothing that runs code, reaches a server, or
   carries a secret crosses: no hooks, permissions, `env`, `apiKeyHelper`,
-  MCP servers, plugins, or status line. `outputStyle` stays behind, since
-  its custom styles are files the review user can't read, and so do
-  `fastMode`, `fallbackModel`, and `advisorModel`. A call's own model and
+  MCP servers, plugins, or status line. `outputStyle`, `fastMode`,
+  `fallbackModel`, and `advisorModel` stay behind. A call's own model and
   effort still win, through `--model` and `--effort`.
+- **Effort.** Every Claude call passes `--effort`: the request's, else the
+  account's for the call's model, its `modelSettings` entry's
+  `effortLevel` or the top-level one. Claude Code 2.1.346 ignores a
+  top-level `effortLevel` from a user settings file for Sonnet, so without
+  the flag a Sonnet reviewer ran at medium, and at medium it answered from
+  its prompt without reading a file.
+- **No instructions.** The launcher writes an empty `CLAUDE.md` in the
+  review user's folder, which replaces any that an earlier engine wrote
+  there. The account's instructions and output style are written for the
+  owner's own sessions; a reviewer that had them followed the session
+  rules, such as reading notes files, in the middle of a review.
+- **The container user's read-only calls.** A read-only or confined
+  Claude call that runs as the container user reads no user settings
+  (`--setting-sources project,local`), so the account's permission rules
+  can't widen its tool limits, the account's hooks don't run, and its
+  instructions, output style, and plugins don't load. It gets what a call
+  as the review user gets: the carried settings, through `--settings`. A
+  writing call keeps the account's own settings.
 - **Account.** The call runs on the account whose folder the adapter chose,
   as `claude/ACCOUNT_NAME`, with
   `CLAUDE_CONFIG_DIR=/var/lib/aio-review/claude/ACCOUNT_NAME`. A call whose

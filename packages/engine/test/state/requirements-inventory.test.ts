@@ -7,6 +7,7 @@ import { ReviewOutputSchema, type AdapterRequest, type VendorAdapter } from "../
 import { REQUIREMENTS_OUTPUT_JSON_SCHEMA } from "../../src/prompts/requirements.js";
 import { inventoryRequirements, runFind } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
+import { isBriefCall, reviewText } from "./brief-reviewer.js";
 
 const brief = "Each member signs in with a 4 to 8 digit PIN.\nOne command starts the app.";
 
@@ -72,9 +73,13 @@ function vendor(calls: { method: string; request: AdapterRequest }[]): VendorAda
       calls.push({ method: "cluster", request });
       return reply(request.output ? request.output.schema.parse(answer) : answer, request);
     },
+    // A Claude reviewer answers the brief in prose, then a call turns it into findings.
     review: async (request: AdapterRequest) => {
       calls.push({ method: "review", request });
-      return reply(ReviewOutputSchema.parse({ findings: [], ledger: [] }), request);
+      return reply(
+        isBriefCall(request) ? reviewText([]) : ReviewOutputSchema.parse({ findings: [] }),
+        request,
+      );
     },
     continueReview: async (request: AdapterRequest) => {
       calls.push({ method: "continueReview", request });
@@ -96,8 +101,9 @@ async function run(request: Record<string, unknown>) {
   return { ...made, calls };
 }
 
+/** The brief of the reviewer whose files include `file`. */
 const reviewPrompt = (calls: { method: string; request: AdapterRequest }[], file: string): string =>
-  calls.find((c) => c.method === "review" && c.request.prompt.includes(`${file} lines`))?.request
+  calls.find((c) => isBriefCall(c.request) && c.request.prompt.includes(`- ${file} (`))?.request
     .prompt ?? "";
 
 describe("the requirements inventory", () => {

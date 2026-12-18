@@ -182,6 +182,12 @@ describe("CodexAdapter.buildArgs", () => {
   const adapter = new CodexAdapter();
   const ownSandbox = new CodexAdapter({ sandbox: "codex" });
 
+  it("gives a prose answer no output schema", () => {
+    const args = adapter.buildArgs({ ...base, textAnswer: true }, "/s.json");
+    expect(args).not.toContain("--output-schema");
+    expect(args).toContain("--json");
+  });
+
   it("builds an exec with the prompt on stdin and the container as the sandbox", () => {
     const args = adapter.buildArgs({ ...base, model: "gpt-5.3-codex", effort: "high" }, "/s.json");
     expect(args).toEqual([

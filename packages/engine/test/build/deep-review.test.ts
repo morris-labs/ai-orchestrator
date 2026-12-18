@@ -93,10 +93,28 @@ describe("the build review run's settings", () => {
     expect(vendors).toEqual(new Set(["claude"]));
   });
 
-  it("has a flow reviewer read a diff too large for its prompt with Git", async () => {
+  it("has a Claude flow reviewer read even a very large diff with Git", async () => {
     // About 300 KB of changed lines: more than a flow prompt holds inline.
     const big = Array.from({ length: 6000 }, (_, i) => `// line ${i} ${"x".repeat(40)}`);
     const { run, prompts } = await reviewRun(largePlan(), [
+      {
+        match: "Task T1",
+        output: REPORT,
+        writeFiles: { "src/cart.mjs": `${CART_DONE}${big.join("\n")}\n` },
+      },
+      { output: { findings: [] } },
+    ]);
+    expect(run).toMatchObject({ status: "finished", stopReason: "clean" });
+    // A Claude reviewer's brief never carries the diff.
+    const flow = prompts.find((p) => p.includes('Review the "Cart total" flow'));
+    expect(flow).toContain("# Review a code change");
+    expect(flow).toMatch(/Run `git diff \S+ \S+ -- PATH` in the checkout/);
+    expect(flow).not.toContain("line 5999");
+  });
+
+  it("has another vendor's flow reviewer read a diff too large for its prompt with Git", async () => {
+    const big = Array.from({ length: 6000 }, (_, i) => `// line ${i} ${"x".repeat(40)}`);
+    const { run, prompts } = await reviewRun(largePlan({ singleVendor: "codex" }), [
       {
         match: "Task T1",
         output: REPORT,

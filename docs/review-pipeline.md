@@ -107,10 +107,47 @@ takes as much space as the diff. The findings exports don't include the
 prompt files, and the coverage statement and token history read only the
 `.json` call records.
 
+### Claude reviewers
+
+A Claude file group or flow reviewer gets the brief, not a finder template.
+The brief asks for a review the way an engineer asks another for one in a
+session, and has the following parts:
+
+- **One prompt.** The assignment, the change, the project's rules and
+  limits from the policy file, the method, a checklist to choose from, the
+  severity levels, and what the review reports, all in the call's prompt.
+  Claude Code keeps its own system prompt.
+- **The diff through Git.** The brief lists each file with its changed lines
+  and has the reviewer run `git diff BASE TIP -- PATH` in the checkout, so
+  the prompt carries no diff.
+- **A written review.** The reviewer writes its review as Markdown to a
+  file in its scratch folder, with no answer schema. A second call, at the
+  medium tier and low effort, turns the review into findings for merge,
+  verification, and the fixer. The run record keeps the review in the
+  `rounds/N/reviews/find-KEY.md` file.
+- **No ledger or continuations.** The reviewer makes one call and no ledger
+  follow-ups or continuations, so its ledger records only the hunks that its
+  findings touch. With `finderPasses: 2`, its second pass is a second brief.
+- **The full checklist.** The brief carries the checklist template's
+  areas with all their questions, and asks the reviewer to answer each
+  question for the code it applies to and to list, for each area, what it
+  read. A brief with one short line per area never checked forced colors.
+- **The account's model settings only.** The reviewer runs at the
+  account's effort, passed with `--effort`, and with none of the account's
+  instructions, output style, plugins, skills, or MCP servers, whichever
+  user it runs as. See
+  [Claude calls as the review user](architecture.md#claude-calls-as-the-review-user)
+  for what crosses.
+
+On one benchmark group, Claude Opus found one flaw when it answered the
+brief through an answer schema, and two to six in eight runs that wrote the
+review as a document. A group of only tests, config, or docs keeps its focused
+question, and reviewers of other vendors keep the finder template.
+
 ### Finder templates
 
-A run's finder template sets the prompt that file group and flow reviewers
-get. You pick it when a run starts. The default at both depths is
+A run's finder template sets the prompt that Codex and Copilot file group
+and flow reviewers get. You pick it when a run starts. The default at both depths is
 `checklist`. It beat `current` in an A/B run on the benchmark case at
 `thorough`. At `standard`, the `current` prompt that
 [Reviewers at the standard depth](#reviewers-at-the-standard-depth)

@@ -252,6 +252,24 @@ describe("ClaudeAdapter.interpret", () => {
     expect(result.sessionId).toBe("s");
   });
 
+  it("returns a prose answer's text, and gives the call no answer schema", () => {
+    const parser = new ClaudeStreamParser("a", ceiling);
+    parser.push(
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "# Review\n\nNo findings.",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }),
+    );
+    const prose = req(z.string(), { textAnswer: true });
+    const result = adapter.interpret(prose, parser.summary(), "", "", 0, 1);
+    expect(result.output).toBe("# Review\n\nNo findings.");
+    expect(adapter.buildArgs(prose)).not.toContain("--json-schema");
+    expect(adapter.buildArgs(req(z.object({})))).toContain("--json-schema");
+  });
+
   it("reports a missing result line", () => {
     const parser = new ClaudeStreamParser("a", ceiling);
     expect(() => adapter.interpret(req(z.object({})), parser.summary(), "", "boom", 1, 1)).toThrow(
@@ -503,7 +521,13 @@ describe("ClaudeAdapter.buildArgs", () => {
     }
   });
 
-  it("builds the same read-only review for the container user and the review user, but the tool lists", () => {
+  it("builds the same read-only review for the container user and the review user, but the tool lists and settings", () => {
+    // An account folder with no settings, so no carried settings either.
+    const adapter = new ClaudeAdapter({
+      account: "user@example.com",
+      bare: false,
+      env: { CLAUDE_CONFIG_DIR: tempDir("aio-acct-") },
+    });
     const request = req(VendorFindingsOutputSchema, {
       cwd: "/tmp/aio-1000/aio-tip-r1",
       addDirs: ["/tmp/aio-1000/aio-base-r1"],
@@ -556,9 +580,65 @@ describe("ClaudeAdapter.buildArgs", () => {
       "/tmp/aio-1000/aio-base-r1",
       "--json-schema",
       schema,
+      "--setting-sources",
+      "project,local",
       "--strict-mcp-config",
     ]);
     expect(shared[shared.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  });
+
+  it("runs a read-only or confined call as the container user on the account's carried settings only", () => {
+    const dir = tempDir("aio-acct-");
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        effortLevel: "high",
+        outputStyle: "Concise",
+        permissions: { allow: ["Read(//home/**)"] },
+        hooks: { Stop: [] },
+      }),
+    );
+    const sealed = new ClaudeAdapter({ bare: false, env: { CLAUDE_CONFIG_DIR: dir } });
+    for (const tools of ["read-only", "confined"] as const) {
+      const args = sealed.buildArgs(req(z.object({}), { tools }));
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(JSON.parse(args[args.indexOf("--settings") + 1] as string)).toEqual({
+        effortLevel: "high",
+      });
+      expect(args).not.toContain("--append-system-prompt-file");
+    }
+    // A build's writing call keeps the account's own settings.
+    const write = sealed.buildArgs(req(z.object({}), { tools: "write" }));
+    expect(write).not.toContain("--setting-sources");
+    expect(write).not.toContain("--settings");
+  });
+
+  it("passes the account's effort for the call's model when the request gives none", () => {
+    const dir = tempDir("aio-acct-");
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        effortLevel: "high",
+        modelSettings: { "claude-haiku-5-5": { effortLevel: "medium" } },
+      }),
+    );
+    const own = new ClaudeAdapter({ bare: false, env: { CLAUDE_CONFIG_DIR: dir } });
+    const effort = (opts: Partial<CliRequest<unknown>>) => {
+      const args = own.buildArgs(req(z.object({}), opts));
+      return args.includes("--effort") ? args[args.indexOf("--effort") + 1] : undefined;
+    };
+    // Claude Code ignores the top-level level for Sonnet unless it comes as a flag.
+    expect(effort({ model: "claude-sonnet-5-5" })).toBe("high");
+    expect(effort({ model: "claude-haiku-5-5" })).toBe("medium");
+    expect(effort({ model: "claude-sonnet-5-5", effort: "low" })).toBe("low");
+    expect(effort({ model: "claude-sonnet-5-5", tools: "write" })).toBe("high");
+    const none = new ClaudeAdapter({
+      bare: false,
+      env: { CLAUDE_CONFIG_DIR: tempDir("aio-acct-") },
+    });
+    expect(none.buildArgs(req(z.object({}), { model: "claude-sonnet-5-5" }))).not.toContain(
+      "--effort",
+    );
   });
 
   it("gives an isolated call no permission lists, even with a scratch folder and shell commands", () => {

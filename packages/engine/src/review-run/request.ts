@@ -81,9 +81,9 @@ const RESERVED_ENV = new Set([
   "CODEX_HOME",
 ]);
 
-/** The one configuration file each vendor's call can have the launcher write. */
+/** The configuration files each vendor's call can have the launcher write. */
 const VENDOR_FILES: Record<CallKind, Set<string>> = {
-  claude: new Set(["settings.json"]),
+  claude: new Set(["settings.json", "CLAUDE.md"]),
   codex: new Set(["config.toml"]),
   command: new Set(),
 };

@@ -42,6 +42,7 @@ import {
 import { RunStore } from "../../src/run/store.js";
 import { makeRun, nextRunId } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
+import { briefAware } from "./brief-reviewer.js";
 
 const REFUSED = "This content was flagged for possible cybersecurity risk.";
 type Handler = (request: { prompt: string; model?: string; repoPath: string }) => unknown;
@@ -81,7 +82,10 @@ function overlapGate(width: number): { hold: () => Promise<void>; most: () => nu
 
 function adapter(vendor: Vendor, handlers: Record<string, Handler>): VendorAdapter {
   const call = (method: string) => async (request: never) => {
-    const handler = handlers[method];
+    // A Claude reviewer answers the brief's two calls (`briefAware`).
+    const own = handlers[method];
+    const handler =
+      own && method === "review" ? briefAware(own as Parameters<typeof briefAware>[0]) : own;
     if (!handler) throw new Error(`Unexpected ${method} call on ${vendor}.`);
     return {
       output: await handler(request),

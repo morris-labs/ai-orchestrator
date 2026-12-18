@@ -88,6 +88,16 @@ export class RunStore {
     await writeJsonAtomic(this.path(relative), value);
   }
 
+  /** The text of a file of the run folder, or `null` when it doesn't exist. */
+  async readText(relative: string): Promise<string | null> {
+    try {
+      return await readFile(this.path(relative), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   /** Writes text to a file of the run folder, atomically. */
   async writeText(relative: string, text: string): Promise<void> {
     await writeFileAtomic(this.path(relative), text);

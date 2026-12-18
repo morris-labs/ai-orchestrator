@@ -74,6 +74,12 @@ export interface CliRequest<T = unknown> {
   outputSchema: z.ZodType<T, z.ZodTypeDef, unknown>;
   /** A JSON Schema for the CLI. Absent means the adapter derives one from `outputSchema`. */
   jsonSchema?: Record<string, unknown>;
+  /**
+   * See `AdapterRequest.textAnswer`: the CLI gets no answer schema, and the
+   * result's `output` is the text of the last message. `outputSchema` then
+   * validates that text.
+   */
+  textAnswer?: boolean;
   /** Claude only: the most the call may spend, in US dollars. */
   maxBudgetUsd?: number;
   /**

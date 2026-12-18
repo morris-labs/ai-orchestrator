@@ -6,6 +6,34 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- A Claude reviewer of a file group or flow gets one brief, as an engineer
+  asks for a review in a session: the assignment, the change, the project's
+  rules, the method, and a checklist, in its prompt, under Claude Code's own
+  system prompt. It reads the diff with Git and writes its review as
+  Markdown, and a second call at the medium tier turns the review into
+  findings. It makes no ledger follow-ups or continuations. The run record
+  keeps each review in `rounds/N/reviews/`. The brief carries the checklist
+  template's areas with all their questions.
+- A Claude call with an answer schema is asked to call Claude Code's
+  `StructuredOutput` tool once, not to answer with a JSON object as text.
+  Told both, reviewers wrote most answers twice.
+
+### Fixed
+
+- Claude calls run at the account's effort. Claude Code ignores the
+  account's top-level `effortLevel` for Sonnet when it comes from the user
+  settings file, so Sonnet reviewers ran at medium and answered without
+  reading a file. Every Claude call now passes `--effort`: the request's,
+  else the account's for the call's model.
+- A read-only or confined Claude call as the container user no longer
+  loads the account's user settings, whose permission rules could widen
+  its tool limits and whose hooks ran in it. It gets the account's model
+  settings only, as a call as the review user does.
+- A build's `events.jsonl` file keeps its events in the order the build sent
+  them. Concurrent appends could write an earlier event after a later one.
+
 ## [3.33.0] - 2026-12-17
 
 ### Added

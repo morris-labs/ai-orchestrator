@@ -13,7 +13,7 @@
 // file means fewer carried keys, never a failed call.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { VENDOR_EFFORT_LEVELS } from "@aio/contracts";
+import { resolveReviewEffort, VENDOR_EFFORT_LEVELS, type Effort } from "@aio/contracts";
 import { parse as parseToml } from "smol-toml";
 
 /**
@@ -62,11 +62,11 @@ const isWindow: Check = (v) => Number.isSafeInteger(v) && (v as number) >= MIN_C
  *   compacts.
  *
  * `modelSettings` carries the per-model forms of the same keys; see
- * `CLAUDE_MODEL_KEYS`. Left out on purpose: `outputStyle`, whose custom
- * styles are files the review user can't read and which rewrites the
- * system prompt; `fastMode`, which changes speed and price, not the
- * answer; and `fallbackModel` and `advisorModel`, which name other models
- * the call doesn't use for its answer.
+ * `CLAUDE_MODEL_KEYS`. Left out on purpose: `outputStyle`, which shapes
+ * the owner's own sessions and kept reviewers short; `fastMode`, which
+ * changes speed and price, not the answer; and `fallbackModel` and
+ * `advisorModel`, which name other models the call doesn't use for its
+ * answer.
  */
 const CLAUDE_KEYS: Readonly<Record<string, Check>> = {
   effortLevel: oneOf(CLAUDE_SETTINGS_EFFORTS),
@@ -145,6 +145,22 @@ export function carriedClaudeSettings(dir: string): Record<string, unknown> {
     if (Object.keys(carried).length > 0) out.modelSettings = carried;
   }
   return out;
+}
+
+/**
+ * The effort the account folder `dir`'s settings give `model`: its
+ * `modelSettings` entry's `effortLevel`, else the top-level `effortLevel`,
+ * as a level the model takes (`resolveReviewEffort`). Undefined when the
+ * settings name none. Claude Code 2.1.346 ignores a top-level effort from
+ * the user settings file for Sonnet, so the adapter passes this with
+ * `--effort`.
+ */
+export function accountClaudeEffort(dir: string, model?: string): Effort | undefined {
+  const carried = carriedClaudeSettings(dir);
+  const models = carried.modelSettings as Record<string, Record<string, unknown>> | undefined;
+  const level = (model ? models?.[model]?.effortLevel : undefined) ?? carried.effortLevel;
+  if (typeof level !== "string") return undefined;
+  return resolveReviewEffort(level as Effort, "claude", model).effort;
 }
 
 /** The provider Codex uses when the account names none. */

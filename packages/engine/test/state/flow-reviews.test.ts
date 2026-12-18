@@ -12,6 +12,7 @@ import { planFlowReviews } from "../../src/state/profiles.js";
 import { computeGroups, deriveRunFlows, runFind } from "../../src/state/steps.js";
 import { makeRun } from "./harness.js";
 import { buildSampleRepo } from "./scenario.js";
+import { briefAware } from "./brief-reviewer.js";
 
 function group(id: string, files: string[]): FileGroup {
   return {
@@ -124,8 +125,12 @@ function adapter(
   vendor: Vendor,
   handlers: { review: (request: { prompt: string }) => unknown },
 ): VendorAdapter {
+  // A Claude reviewer answers the brief's two calls (`briefAware`).
+  const answer = briefAware(
+    handlers.review as (request: never) => { findings: readonly unknown[] },
+  );
   const review = async (request: { prompt: string; model?: string }) => ({
-    output: await handlers.review(request),
+    output: await answer(request as never),
     model: request.model ?? vendor,
     sessionId: "session",
     tokens: { in: 1, out: 1 },

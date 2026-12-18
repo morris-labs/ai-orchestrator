@@ -316,7 +316,17 @@ describe("The review user's model settings", () => {
       },
       skipDangerousModePermissionPrompt: true,
     });
-    expect(args).not.toContain("--effort");
+    // The account's effort goes as a flag too, which Claude Code applies to every model.
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
+  });
+
+  it("writes an empty CLAUDE.md in the review user's folder, whatever the account's instructions", async () => {
+    const s = setup();
+    writeFileSync(join(s.accountDir, "CLAUDE.md"), "Account rule: keep answers short.\n");
+    // An earlier engine's copy of the instructions goes too.
+    const written = join(s.f.root, "claude", "personal", "CLAUDE.md");
+    await s.adapter().review(request(s.f));
+    expect(readFileSync(written, "utf8")).toBe("");
   });
 
   it("drops values Claude Code wouldn't take", async () => {

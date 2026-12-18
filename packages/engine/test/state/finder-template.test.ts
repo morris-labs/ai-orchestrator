@@ -1,11 +1,14 @@
-// The checklist finder template in a run's find stage: the prompts that
-// reviewers get, the areas in the ledger, continuations, and the rendered
-// prompt that each call records in the run folder.
+// The finder templates in a run's find stage: the checklist prompt that a
+// Codex reviewer gets, the areas in the ledger, continuations, the rendered
+// prompt that each call records in the run folder, and the brief that a
+// Claude reviewer gets in their place.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import type { FileGroup, Vendor } from "@aio/contracts";
 import { describe, expect, it } from "vitest";
-import { ReviewOutputSchema, type VendorAdapter } from "../../src/core.js";
+import { ReviewOutputSchema, type AdapterRequest, type VendorAdapter } from "../../src/core.js";
+import { REVIEW_CONVERSION_JSON_SCHEMA } from "../../src/prompts/brief.js";
 import { runFind } from "../../src/state/steps.js";
+import { briefAware, isBriefCall, isConversionCall } from "./brief-reviewer.js";
 import { makeRun } from "./harness.js";
 
 const group: FileGroup = {
@@ -36,7 +39,7 @@ const p3 = (title: string) => ({
   kind: "product_bug",
 });
 
-/** A reviewer whose first pass finds a P3 and whose continuation finds one more, then none. */
+/** A Codex reviewer whose first pass finds a P3 and whose continuation finds one more, then none. */
 function reviewer(prompts: string[]): VendorAdapter {
   let more = 0;
   const call =
@@ -60,7 +63,7 @@ function reviewer(prompts: string[]): VendorAdapter {
           };
       return {
         output: ReviewOutputSchema.parse(output),
-        model: request.model ?? "claude",
+        model: request.model ?? "codex",
         sessionId: "session",
         tokens: { in: 1, out: 1 },
         usage: [],
@@ -69,7 +72,7 @@ function reviewer(prompts: string[]): VendorAdapter {
       };
     };
   return {
-    vendor: "claude" as Vendor,
+    vendor: "codex" as Vendor,
     review: call(false),
     continueReview: call(true),
     detectLimit: () => null,
@@ -79,12 +82,12 @@ function reviewer(prompts: string[]): VendorAdapter {
 async function find(request: Record<string, unknown>) {
   const prompts: string[] = [];
   const made = await makeRun({
-    adapters: { claude: reviewer(prompts) },
+    adapters: { codex: reviewer(prompts) },
     request: { depth: "standard", modelTier: "large", ...request },
   });
   const { ctx } = made;
   ctx.state.round = 1;
-  ctx.state.roles.reviewer = ["claude"];
+  ctx.state.roles.reviewer = ["codex"];
   const out = await runFind(ctx, [group]);
   return { prompts, out, ctx };
 }
@@ -139,9 +142,55 @@ describe("the rendered prompt of each call", () => {
     const { prompts, ctx } = await find({ finderTemplate: "checklist" });
     const dir = ctx.store.path("rounds/1/calls");
     const files = readdirSync(dir).sort();
+    expect(files).toContain("find-G01-codex.json");
+    expect(files).toContain("find-G01-codex.prompt.txt");
+    expect(readFileSync(`${dir}/find-G01-codex.prompt.txt`, "utf8")).toBe(prompts[0]);
+    expect(existsSync(`${dir}/find-G01-codex.prompt.txt.json`)).toBe(false);
+  });
+});
+
+describe("a Claude reviewer of a code group", () => {
+  it("gets the brief, answers in prose, and has a second call turn the review into findings", async () => {
+    const requests: AdapterRequest[] = [];
+    const answer = briefAware(() => ({ findings: [p3("Empty cart totals NaN")], ledger: [] }));
+    const adapter = {
+      vendor: "claude" as Vendor,
+      review: async (request: AdapterRequest) => {
+        requests.push(request);
+        return {
+          output: await answer(request as never),
+          model: request.model ?? "claude",
+          sessionId: "session",
+          tokens: { in: 1, out: 1 },
+          usage: [],
+          premiumRequests: 0,
+          costEstimate: 0,
+        };
+      },
+      detectLimit: () => null,
+    } as unknown as VendorAdapter;
+    const { ctx } = await makeRun({
+      adapters: { claude: adapter },
+      // A template the run names doesn't reach a Claude reviewer.
+      request: { depth: "standard", modelTier: "large", finderTemplate: "checklist" },
+    });
+    ctx.state.round = 1;
+    ctx.state.roles.reviewer = ["claude"];
+    const out = await runFind(ctx, [group]);
+
+    expect(requests).toHaveLength(2);
+    const [brief, conversion] = requests;
+    expect(isBriefCall(brief)).toBe(true);
+    expect(brief?.output).toBeUndefined();
+    expect(brief?.prompt).toContain("# Review a code change");
+    expect(brief?.prompt).toMatch(/`git diff \S+ \S+ -- PATH`/);
+    expect(brief?.prompt).not.toContain("## Coverage ledger");
+    expect(isConversionCall(conversion)).toBe(true);
+    expect(conversion?.output?.json).toBe(REVIEW_CONVERSION_JSON_SCHEMA);
+    const files = readdirSync(ctx.store.path("rounds/1/calls"));
     expect(files).toContain("find-G01-claude.json");
-    expect(files).toContain("find-G01-claude.prompt.txt");
-    expect(readFileSync(`${dir}/find-G01-claude.prompt.txt`, "utf8")).toBe(prompts[0]);
-    expect(existsSync(`${dir}/find-G01-claude.prompt.txt.json`)).toBe(false);
+    expect(files).toContain("find-G01-claude-convert.json");
+    expect(out.tasks[0]?.findings.map((f) => f.title)).toEqual(["Empty cart totals NaN"]);
+    expect(out.tasks[0]?.calls).toBe(2);
   });
 });

@@ -26,7 +26,8 @@ import { parseStructured, parseStructuredText } from "./output.js";
 import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
 import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
 import { refuseScratchOnVolume } from "./isolation.js";
-import { carriedClaudeSettings } from "./account-settings.js";
+import { accountClaudeEffort, carriedClaudeSettings } from "./account-settings.js";
+import { toolAnswerPrompt } from "../prompts/schema.js";
 import type { ReviewPaths } from "../review-run/paths.js";
 import { credentialNamed, credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
@@ -63,6 +64,15 @@ export function claudeMcpConfig(team: TeamAttachment): Record<string, unknown> {
 export interface ClaudeCallFiles {
   /** The MCP config file of a call with `team`. */
   mcpConfig?: string;
+}
+
+/**
+ * Whether a call as the container user runs on the account's carried
+ * settings only (`sealedSettingArgs`): a read-only or confined call, whose
+ * limits the account's own permission rules and hooks must not widen.
+ */
+function sealedCall(req: CliRequest<unknown>): boolean {
+  return req.tools === "read-only" || req.tools === "confined";
 }
 
 /** Tools a read-only Claude role gets. */
@@ -341,6 +351,50 @@ export class ClaudeAdapter extends CliAdapter {
     return ["--version"];
   }
 
+  /** The account folder whose settings a call reads. */
+  private settingsDir(req: CliRequest<unknown>): string {
+    return this.configDir(req) ?? join(homedir(), ".claude");
+  }
+
+  /**
+   * The settings of a read-only or confined call as the container user. It
+   * reads no user settings (`--setting-sources project,local`), so the
+   * account's permission rules can't widen its tool limits and its hooks
+   * don't run. It gets what a call as the review user gets instead: the
+   * carried model settings (`carriedClaudeSettings`), and none of the
+   * account's instructions, output style, plugins, or skills, which are
+   * written for the owner's own sessions.
+   */
+  private sealedSettingArgs(req: CliRequest<unknown>): string[] {
+    const carried = carriedClaudeSettings(this.settingsDir(req));
+    return [
+      "--setting-sources",
+      "project,local",
+      ...(Object.keys(carried).length > 0 ? ["--settings", JSON.stringify(carried)] : []),
+    ];
+  }
+
+  /**
+   * The effort a call runs at: the request's, else the account's for the
+   * call's model (`accountClaudeEffort`), passed with `--effort`. Claude
+   * Code 2.1.346 doesn't apply a top-level `effortLevel` from the user
+   * settings file to Sonnet, so without the flag a Sonnet call ran at
+   * medium whatever the account said, and a reviewer at medium answered
+   * from its prompt without reading a file.
+   */
+  private effortFor(req: CliRequest<unknown>): string | undefined {
+    return req.effort ?? accountClaudeEffort(this.settingsDir(req), req.model);
+  }
+
+  /**
+   * The prompt a call sends: with an answer schema, it asks for the
+   * `StructuredOutput` tool once instead of a JSON text answer
+   * (`toolAnswerPrompt`).
+   */
+  private promptFor(req: CliRequest<unknown>): string {
+    return req.textAnswer ? req.prompt : toolAnswerPrompt(req.prompt);
+  }
+
   /**
    * The arguments for one call. The prompt goes on stdin. `credentials` are
    * the ones the broker gave for this call: an API key among them means
@@ -359,14 +413,16 @@ export class ClaudeAdapter extends CliAdapter {
     if (bare) args.push("--bare");
     if (this.claudeOptions.persistSessions === false) args.push("--no-session-persistence");
     if (req.model) args.push("--model", req.model);
-    if (req.effort) args.push("--effort", req.effort);
+    const effort = this.effortFor(req);
+    if (effort) args.push("--effort", effort);
     if (req.maxTurns !== undefined) args.push("--max-turns", String(req.maxTurns));
     if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd));
     if (req.sessionId) args.push("--resume", req.sessionId);
     if (req.systemPrompt) args.push("--append-system-prompt", req.systemPrompt);
     // A confined call reads nothing outside its working folder.
     if (req.tools !== "confined") for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
-    args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
+    // A prose answer gets no schema: Claude Code then answers in a message.
+    if (!req.textAnswer) args.push("--json-schema", JSON.stringify(this.jsonSchemaFor(req)));
     if (mode.isolated) {
       // The review user's uid is the boundary: it can't write the checkout
       // or reach the container user's secrets, so the call gets no tool
@@ -386,6 +442,7 @@ export class ClaudeAdapter extends CliAdapter {
       );
       return args;
     }
+    if (sealedCall(req)) args.push(...this.sealedSettingArgs(req));
     // The bus comes from the config file only: `--strict-mcp-config` keeps
     // out every other MCP server, and the token stays off the command line.
     const team =
@@ -475,7 +532,7 @@ export class ClaudeAdapter extends CliAdapter {
           args: this.buildArgs(req, credentials, files),
           credentials,
           cwd: req.cwd,
-          input: req.prompt,
+          input: this.promptFor(req),
           env: this.envFor(req),
           envProfile: `vendor:${this.vendor}`,
           timeoutMs: req.timeoutMs,
@@ -697,8 +754,13 @@ export class ClaudeAdapter extends CliAdapter {
       account,
       env: allowed,
       secrets,
-      vendorFiles: { "settings.json": this.reviewSettings(req) },
-      input: req.prompt,
+      vendorFiles: {
+        "settings.json": this.reviewSettings(req),
+        // No instructions: the account's are written for the owner's own
+        // sessions. The empty file replaces any that an earlier engine wrote.
+        "CLAUDE.md": "",
+      },
+      input: this.promptFor(req),
       nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
       ...(req.signal ? { signal: req.signal } : {}),
@@ -800,8 +862,9 @@ export class ClaudeAdapter extends CliAdapter {
       );
     }
 
-    const output =
-      res.structured_output !== undefined && res.structured_output !== null
+    const output = req.textAnswer
+      ? parseStructured("claude", req.outputSchema, resultText, stdout, sessionId)
+      : res.structured_output !== undefined && res.structured_output !== null
         ? parseStructured("claude", req.outputSchema, res.structured_output, stdout, sessionId)
         : parseStructuredText("claude", req.outputSchema, resultText, stdout, sessionId);
 
