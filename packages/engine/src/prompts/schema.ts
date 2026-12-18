@@ -453,16 +453,41 @@ export const TERSE_CONFIRM_SCHEMA = {
   },
 } as const;
 
+/** The answer line of `terseJsonInstruction`, before its schema. */
+const TERSE_JSON_ANSWER = "Answer with one JSON object and nothing else, no code fence.";
+
+/** The answer line of `jsonInstruction`. */
+const JSON_ANSWER =
+  "Answer with exactly one JSON object and nothing else: no prose before or after it, no code fence.";
+
+/** The answer line for a call whose CLI enforces the schema through an answer tool. */
+const TOOL_ANSWER =
+  "When your work is done, give your answer by calling the StructuredOutput tool once. Don't print the answer as text.";
+
 /** The closing instruction of a compact prompt: the schema on one line. */
 export function terseJsonInstruction(schema: object): string {
-  return `Answer with one JSON object and nothing else, no code fence. Schema: ${JSON.stringify(schema)}`;
+  return `${TERSE_JSON_ANSWER} Schema: ${JSON.stringify(schema)}`;
 }
 
 /** The closing instruction of every prompt: answer with one JSON object of this schema. */
 export function jsonInstruction(schema: object): string {
-  return [
-    "Answer with exactly one JSON object and nothing else: no prose before or after it, no code fence.",
-    "It must match this JSON schema:",
-    JSON.stringify(schema, null, 2),
-  ].join("\n");
+  return [JSON_ANSWER, "It must match this JSON schema:", JSON.stringify(schema, null, 2)].join(
+    "\n",
+  );
+}
+
+/**
+ * `prompt` for a CLI that takes its answer through a `StructuredOutput`
+ * tool (Claude Code with `--json-schema`): the last answer line of
+ * `jsonInstruction` or `terseJsonInstruction` becomes a line that asks for
+ * the tool, and the schema stays. Told to answer in text, a Claude
+ * reviewer printed its whole answer, was told to call the tool, and wrote
+ * the answer again. A prompt without either line is returned unchanged.
+ */
+export function toolAnswerPrompt(prompt: string): string {
+  for (const line of [JSON_ANSWER, TERSE_JSON_ANSWER]) {
+    const at = prompt.lastIndexOf(line);
+    if (at >= 0) return `${prompt.slice(0, at)}${TOOL_ANSWER}${prompt.slice(at + line.length)}`;
+  }
+  return prompt;
 }

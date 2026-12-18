@@ -7,6 +7,11 @@ import {
   REVIEW_TEXT_LIMIT,
   reviewConversionPrompt,
 } from "../../src/prompts/brief.js";
+import {
+  jsonInstruction,
+  terseJsonInstruction,
+  toolAnswerPrompt,
+} from "../../src/prompts/schema.js";
 import type { FinderPromptInput } from "../../src/prompts/templates.js";
 
 const input: FinderPromptInput = {
@@ -58,6 +63,21 @@ describe("the brief", () => {
     );
     expect(prompt).toContain("Run `git diff aaa111 bbb222 -- PATH` in the checkout");
     expect(prompt).not.toContain("```diff");
+  });
+
+  it("asks the checklist template's questions, and offers nothing its tools deny", () => {
+    // The brief once cut these to one line each, and its reviewers then never checked forced colors.
+    expect(prompt).toContain("forced colors and high contrast");
+    expect(prompt).toContain("imperative handle");
+    expect(prompt).toContain("- `ui` (");
+    expect(prompt).not.toContain("It is a starting point.");
+    expect(prompt).not.toContain("run small scripts");
+    const flow = briefFinderPrompt(
+      { ...input, flow: { title: "Checkout", brief: "Follow an order." } } as FinderPromptInput,
+      "/a.md",
+    );
+    expect(flow).not.toContain("- `ui` (");
+    expect(flow).toContain("- `contract` (");
   });
 
   it("has no answer schema and no coverage ledger", () => {
@@ -134,5 +154,20 @@ describe("the conversion prompt", () => {
       files: [],
     });
     expect(prompt).toContain(`[cut at ${REVIEW_TEXT_LIMIT} characters]`);
+  });
+});
+
+describe("toolAnswerPrompt", () => {
+  it("asks for the answer tool in place of either JSON answer line, and keeps the schema", () => {
+    const schema = { type: "object" };
+    const full = toolAnswerPrompt(`Review this.\n\n${jsonInstruction(schema)}`);
+    expect(full).toContain("calling the StructuredOutput tool once");
+    expect(full).not.toContain("Answer with exactly one JSON object");
+    expect(full).toContain('It must match this JSON schema:\n{\n  "type": "object"\n}');
+    const terse = toolAnswerPrompt(`Check this.\n${terseJsonInstruction(schema)}`);
+    expect(terse).toMatch(
+      /StructuredOutput tool once\. Don't print the answer as text\. Schema: \{/,
+    );
+    expect(toolAnswerPrompt("Write the review to a file.")).toBe("Write the review to a file.");
   });
 });

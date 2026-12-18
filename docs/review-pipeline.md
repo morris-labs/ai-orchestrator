@@ -128,9 +128,14 @@ session, and has the following parts:
 - **No ledger or continuations.** The reviewer makes one call and no ledger
   follow-ups or continuations, so its ledger records only the hunks that its
   findings touch. With `finderPasses: 2`, its second pass is a second brief.
-- **The account's setup.** The reviewer runs with the account's
-  instructions, output style, and model settings, and no MCP servers,
-  whichever user it runs as. See
+- **The full checklist.** The brief carries the checklist template's
+  areas with all their questions, and asks the reviewer to answer each
+  question for the code it applies to and to list, for each area, what it
+  read. A brief with one short line per area never checked forced colors.
+- **The account's model settings only.** The reviewer runs at the
+  account's effort, passed with `--effort`, and with none of the account's
+  instructions, output style, plugins, skills, or MCP servers, whichever
+  user it runs as. See
   [Claude calls as the review user](architecture.md#claude-calls-as-the-review-user)
   for what crosses.
 

@@ -26,7 +26,8 @@ import { parseStructured, parseStructuredText } from "./output.js";
 import { ClaudeTokenSource, setupTokenName } from "./claude-token.js";
 import { reviewRunner as engineReviewRunner, type ReviewRunner } from "./review-runner.js";
 import { refuseScratchOnVolume } from "./isolation.js";
-import { accountInstructions, carriedClaudeSettings } from "./account-settings.js";
+import { accountClaudeEffort, carriedClaudeSettings } from "./account-settings.js";
+import { toolAnswerPrompt } from "../prompts/schema.js";
 import type { ReviewPaths } from "../review-run/paths.js";
 import { credentialNamed, credentialsFor } from "../process/credentials.js";
 import { childEnv } from "../process/env.js";
@@ -63,8 +64,6 @@ export function claudeMcpConfig(team: TeamAttachment): Record<string, unknown> {
 export interface ClaudeCallFiles {
   /** The MCP config file of a call with `team`. */
   mcpConfig?: string;
-  /** The account's instructions for a read-only or confined call (`accountInstructions`). */
-  instructions?: string;
 }
 
 /**
@@ -352,27 +351,48 @@ export class ClaudeAdapter extends CliAdapter {
     return ["--version"];
   }
 
+  /** The account folder whose settings a call reads. */
+  private settingsDir(req: CliRequest<unknown>): string {
+    return this.configDir(req) ?? join(homedir(), ".claude");
+  }
+
   /**
    * The settings of a read-only or confined call as the container user. It
    * reads no user settings (`--setting-sources project,local`), so the
    * account's permission rules can't widen its tool limits and its hooks
    * don't run. It gets what a call as the review user gets instead: the
-   * carried model settings and output style (`carriedClaudeSettings`), and
-   * the account's instructions from `files.instructions`, which a call
-   * without user settings doesn't load. A bare call loads no instructions.
+   * carried model settings (`carriedClaudeSettings`), and none of the
+   * account's instructions, output style, plugins, or skills, which are
+   * written for the owner's own sessions.
    */
-  private sealedSettingArgs(
-    req: CliRequest<unknown>,
-    files: ClaudeCallFiles,
-    bare: boolean,
-  ): string[] {
-    const carried = carriedClaudeSettings(this.configDir(req) ?? join(homedir(), ".claude"));
+  private sealedSettingArgs(req: CliRequest<unknown>): string[] {
+    const carried = carriedClaudeSettings(this.settingsDir(req));
     return [
       "--setting-sources",
       "project,local",
       ...(Object.keys(carried).length > 0 ? ["--settings", JSON.stringify(carried)] : []),
-      ...(files.instructions && !bare ? ["--append-system-prompt-file", files.instructions] : []),
     ];
+  }
+
+  /**
+   * The effort a call runs at: the request's, else the account's for the
+   * call's model (`accountClaudeEffort`), passed with `--effort`. Claude
+   * Code 2.1.346 doesn't apply a top-level `effortLevel` from the user
+   * settings file to Sonnet, so without the flag a Sonnet call ran at
+   * medium whatever the account said, and a reviewer at medium answered
+   * from its prompt without reading a file.
+   */
+  private effortFor(req: CliRequest<unknown>): string | undefined {
+    return req.effort ?? accountClaudeEffort(this.settingsDir(req), req.model);
+  }
+
+  /**
+   * The prompt a call sends: with an answer schema, it asks for the
+   * `StructuredOutput` tool once instead of a JSON text answer
+   * (`toolAnswerPrompt`).
+   */
+  private promptFor(req: CliRequest<unknown>): string {
+    return req.textAnswer ? req.prompt : toolAnswerPrompt(req.prompt);
   }
 
   /**
@@ -393,7 +413,8 @@ export class ClaudeAdapter extends CliAdapter {
     if (bare) args.push("--bare");
     if (this.claudeOptions.persistSessions === false) args.push("--no-session-persistence");
     if (req.model) args.push("--model", req.model);
-    if (req.effort) args.push("--effort", req.effort);
+    const effort = this.effortFor(req);
+    if (effort) args.push("--effort", effort);
     if (req.maxTurns !== undefined) args.push("--max-turns", String(req.maxTurns));
     if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd));
     if (req.sessionId) args.push("--resume", req.sessionId);
@@ -421,7 +442,7 @@ export class ClaudeAdapter extends CliAdapter {
       );
       return args;
     }
-    if (sealedCall(req)) args.push(...this.sealedSettingArgs(req, files, bare));
+    if (sealedCall(req)) args.push(...this.sealedSettingArgs(req));
     // The bus comes from the config file only: `--strict-mcp-config` keeps
     // out every other MCP server, and the token stays off the command line.
     const team =
@@ -496,12 +517,8 @@ export class ClaudeAdapter extends CliAdapter {
       launcherError = isolated.launcherError;
     } else {
       // The bus's config holds the agent's token, so it goes in a file only
-      // this user can read, removed when the call ends. A read-only or
-      // confined call's instructions go in the same folder.
-      const instructions = sealedCall(req)
-        ? accountInstructions(this.configDir(req) ?? join(homedir(), ".claude"))
-        : "";
-      const dir = req.team || instructions ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
+      // this user can read, removed when the call ends.
+      const dir = req.team ? mkdtempSync(callTempPrefix("claude-mcp")) : null;
       try {
         const files: ClaudeCallFiles = {};
         if (dir && req.team) {
@@ -510,16 +527,12 @@ export class ClaudeAdapter extends CliAdapter {
             mode: 0o600,
           });
         }
-        if (dir && instructions) {
-          files.instructions = join(dir, "instructions.md");
-          writeFileSync(files.instructions, instructions, { mode: 0o600 });
-        }
         result = await runProcess({
           command: this.command,
           args: this.buildArgs(req, credentials, files),
           credentials,
           cwd: req.cwd,
-          input: req.prompt,
+          input: this.promptFor(req),
           env: this.envFor(req),
           envProfile: `vendor:${this.vendor}`,
           timeoutMs: req.timeoutMs,
@@ -743,11 +756,11 @@ export class ClaudeAdapter extends CliAdapter {
       secrets,
       vendorFiles: {
         "settings.json": this.reviewSettings(req),
-        // Every call of the account writes the same instructions, so calls
-        // that share the review user's folder never see another's.
-        "CLAUDE.md": accountInstructions(this.configDir(req) ?? join(homedir(), ".claude")),
+        // No instructions: the account's are written for the owner's own
+        // sessions. The empty file replaces any that an earlier engine wrote.
+        "CLAUDE.md": "",
       },
-      input: req.prompt,
+      input: this.promptFor(req),
       nproc: CLAUDE_REVIEW_NPROC,
       timeoutMs: req.timeoutMs,
       ...(req.signal ? { signal: req.signal } : {}),

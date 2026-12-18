@@ -2,14 +2,7 @@
 // review runner, here with a fake sudo that runs the built launcher as the
 // test user, and a fake `claude` that records what it got. Every credential
 // is a fake.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -321,62 +314,19 @@ describe("The review user's model settings", () => {
         "claude-opus-5-5": { effortLevel: "xhigh", autoCompactWindow: "auto" },
         "claude-haiku-5-5": { effortLevel: "medium" },
       },
-      outputStyle: "Concise",
       skipDangerousModePermissionPrompt: true,
     });
-    expect(args).not.toContain("--effort");
+    // The account's effort goes as a flag too, which Claude Code applies to every model.
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
   });
 
-  it("carries only Claude Code's own output styles", async () => {
-    const { settings } = await reviewSettings(JSON.stringify({ outputStyle: "Team Style" }));
-    expect(settings).toEqual({ skipDangerousModePermissionPrompt: true });
-  });
-
-  it("writes the account's instructions, with their imports, in the review user's folder", async () => {
+  it("writes an empty CLAUDE.md in the review user's folder, whatever the account's instructions", async () => {
     const s = setup();
-    const shared = join(s.accountDir, "..", "shared.md");
-    writeFileSync(shared, "# Shared rules\nWrite in the active voice.\n");
-    writeFileSync(join(s.accountDir, "own.md"), "Account rule: cite file paths.\n@own.md\n");
-    writeFileSync(
-      join(s.accountDir, "CLAUDE.md"),
-      "@../shared.md\n@own.md\n@missing.md\nInline rule.\n",
-    );
+    writeFileSync(join(s.accountDir, "CLAUDE.md"), "Account rule: keep answers short.\n");
+    // An earlier engine's copy of the instructions goes too.
+    const written = join(s.f.root, "claude", "personal", "CLAUDE.md");
     await s.adapter().review(request(s.f));
-    const written = readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8");
-    // The import of a file that imports itself stops there, and a missing one goes.
-    expect(written).toBe(
-      "# Shared rules\nWrite in the active voice.\nAccount rule: cite file paths.\nInline rule.\n",
-    );
-  });
-
-  it("keeps only Markdown imports from the accounts tree, and none inside a code fence", async () => {
-    const s = setup();
-    const outside = join(s.f.base, "outside.md");
-    writeFileSync(outside, "Outside the accounts tree.\n");
-    symlinkSync(outside, join(s.accountDir, "linked.md"));
-    writeFileSync(join(s.accountDir, "fenced.md"), "Fenced import.\n");
-    writeFileSync(
-      join(s.accountDir, "CLAUDE.md"),
-      [
-        "@.credentials.json",
-        `@${outside}`,
-        "@linked.md",
-        "```text",
-        "@fenced.md",
-        "```",
-        "Kept rule.",
-        "",
-      ].join("\n"),
-    );
-    await s.adapter().review(request(s.f));
-    const written = readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8");
-    expect(written).toBe("```text\n@fenced.md\n```\nKept rule.\n");
-  });
-
-  it("writes empty instructions for an account with no CLAUDE.md", async () => {
-    const s = setup();
-    await s.adapter().review(request(s.f));
-    expect(readFileSync(join(s.f.root, "claude", "personal", "CLAUDE.md"), "utf8")).toBe("");
+    expect(readFileSync(written, "utf8")).toBe("");
   });
 
   it("drops values Claude Code wouldn't take", async () => {
