@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.34.0] - 2026-12-18
+
 ### Changed
 
 - A Claude reviewer of a file group or flow gets one brief, as an engineer
