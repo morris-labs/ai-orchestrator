@@ -59,6 +59,7 @@ const PROCEDURE = [
   "3. **Test the consequences on paper, and with code where that settles a question.** For each material action, work through the normal path and the highest-impact variations: values that start out restored, saved, or prefilled; a value or prop that changes after first use; a remount; a late or stale response; a double submission; a failure part way through; empty, boundary, and malformed input; other platforms and assistive technology. Work out the expected result for each. Check whether the change's tests would catch a wrong result: would each test fail if the behavior it names broke, and does the suite actually run it?",
   "4. **Apply the checklist.** Work through each area that applies, the highest-impact code first, and answer each of its questions.",
   "5. **Challenge each candidate finding.** Trace a plausible precondition to a specific wrong outcome. Look for upstream checks, guards, framework behavior, or settings that would disprove it, and compare with the base. Report flaws that the change introduced, made worse, or newly exposed. Mark a serious flaw that predates the change as such.",
+  "6. **Find every place each flaw appears.** For each finding, name the mistake that causes it, such as a missing check, a wrong assumption about a framework, or a state drawn only one way. Then search every file in scope, and the shared code they use, for the same mistake, including files that you already reviewed for other reasons. Report each place you find as its own finding, with its own file, lines, and failure case.",
 ].join("\n");
 
 /**
@@ -139,7 +140,7 @@ export function briefFinderPrompt(input: FinderPromptInput, answerFile: string):
     section(
       "Answer",
       [
-        "Report each finding with its title, file, lines, severity, confidence, whether the change introduced it, and a failure case: the actor and precondition, the actual behavior, the impact, and the expected behavior with its basis. List the most consequential first. Then, for each checklist area that applies, list the questions you answered and what you read to answer them, and any file or path in scope that you didn't review.",
+        "Report each finding with its title, file, lines, severity, confidence, whether the change introduced it, and a failure case: the actor and precondition, the actual behavior, the impact, and the expected behavior with its basis. Give each finding one place: when the same flaw appears in several files or functions, report each as its own finding. List the most consequential first. Then, for each finding, say where else you searched for its mistake. Then, for each checklist area that applies, list the questions you answered and what you read to answer them, and any file or path in scope that you didn't review.",
         "",
         `When you finish, write the whole review as Markdown to the file ${answerFile}.`,
       ].join("\n"),
@@ -228,7 +229,8 @@ export function reviewConversionPrompt(input: {
   return [
     "Convert the code review below into JSON findings. You don't need to read any file.",
     "",
-    "- Make one entry for each finding the review reports, in its order. Don't add, merge, split, or drop findings, and don't change what they claim.",
+    "- Make one entry for each finding the review reports, in its order. Don't add, merge, or drop findings, and don't change what they claim.",
+    "- When a finding names the same flaw in more than one place, such as several files or functions, make one entry for each place, each with that place's file and lines and a failure case for that place. Give them the finding's severity, and a title that names the place.",
     "- Leave out what the review checked and found sound, what it didn't review, and its overall verdict.",
     "- Copy each finding's facts in the review's words: its title, file, lines, severity, failure case, and evidence.",
     "- Give each file as a path relative to the repository root. The review's files are these:",

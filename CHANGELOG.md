@@ -6,6 +6,15 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Changed
+
+- A Claude reviewer searches every file in scope for each flaw it finds,
+  and reports each place the flaw appears as its own finding. The call that
+  turns its review into findings splits a finding that names several places
+  into one finding for each place, so verification and the fixer see every
+  file. Every finder template also asks for one finding for each place that
+  must change.
+
 ## [3.34.0] - 2026-12-18
 
 ### Changed

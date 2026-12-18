@@ -132,6 +132,14 @@ session, and has the following parts:
   areas with all their questions, and asks the reviewer to answer each
   question for the code it applies to and to list, for each area, what it
   read. A brief with one short line per area never checked forced colors.
+- **Every place a flaw appears.** After it challenges its findings, the
+  reviewer names the mistake behind each one and searches every file in
+  scope, and the shared code they use, for the same mistake. It reports
+  each place as its own finding and says where else it searched. The
+  conversion call also splits a finding that still names several places
+  into one finding for each place, so verification and the fixer see each
+  file. A finding filed against one of four files that share a flaw left
+  the other three unverified and unfixed.
 - **The account's model settings only.** The reviewer runs at the
   account's effort, passed with `--effort`, and with none of the account's
   instructions, output style, plugins, skills, or MCP servers, whichever
