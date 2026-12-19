@@ -14,6 +14,8 @@ section's heading must have the form `## [X.Y.Z]`.
   into one finding for each place, so verification and the fixer see every
   file. Every finder template also asks for one finding for each place that
   must change.
+- A Claude reviewer reports a minor flaw that has a failure case as a `nit`
+  instead of leaving it out, as the finder templates ask.
 
 ## [3.34.0] - 2026-12-18
 

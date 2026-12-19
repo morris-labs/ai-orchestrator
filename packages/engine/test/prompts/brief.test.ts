@@ -72,6 +72,9 @@ describe("the brief", () => {
       "when the same flaw appears in several files or functions, report each as its own finding.",
     );
     expect(prompt).toContain("for each finding, say where else you searched for its mistake.");
+    expect(prompt).toContain(
+      "Report a minor flaw that has a failure case as a `nit` instead of leaving it out",
+    );
   });
 
   it("asks the checklist template's questions, and offers nothing its tools deny", () => {

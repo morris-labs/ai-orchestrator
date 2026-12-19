@@ -140,6 +140,9 @@ session, and has the following parts:
   into one finding for each place, so verification and the fixer see each
   file. A finding filed against one of four files that share a flaw left
   the other three unverified and unfixed.
+- **Minor flaws as nits.** The brief asks the reviewer to report a minor
+  flaw that has a failure case as a `nit` instead of leaving it out, as the
+  finder templates do. Later stages decide which findings to fix.
 - **The account's model settings only.** The reviewer runs at the
   account's effort, passed with `--effort`, and with none of the account's
   instructions, output style, plugins, skills, or MCP servers, whichever

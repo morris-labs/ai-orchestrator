@@ -78,6 +78,8 @@ const SEVERITY = [
   "- P3: a small, demonstrable user or operational problem worth fixing.",
   "- nit: a minor issue that has no user or operational effect.",
   "",
+  "Report a minor flaw that has a failure case as a `nit` instead of leaving it out, such as one whose meaning another part of the screen or output still carries. Later stages decide which findings to fix.",
+  "",
   "Keep severity apart from certainty: give each finding a confidence of `high` for direct evidence or a complete trace, or `moderate` for a supported conclusion that rests on a stated assumption.",
 ].join("\n");
 
