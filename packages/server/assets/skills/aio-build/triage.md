@@ -25,10 +25,13 @@ Resolve anything the frozen plan already covers, with
 | A `contract_dispute` you rule on | `clarify --note "THE RULING"`: the Contracts step's Developer applies it to the contract. `retry` keeps the contract. A change that the architecture doesn't already imply needs a planning meeting first |
 | A task needs a file that the plan left out of its owned files, such as an `unowned_files` escalation, or a gate that put back its changes to a file no unfinished task owns | `retry --own FILE,FILE` or `clarify --note "WHY" --own FILE` |
 | A `contracts` escalation that names existing files the Contracts step can't change, such as a route catalog test that needs a case for a new route | `retry --own FILE,FILE`; the step may change them, test paths included, from its next attempt on |
-| A `tests_first` or `release_ready` escalation whose `criteria` field names criteria, where the work is done but an engine defect keeps the engine from proving it, such as a UI check that refuses a passing test | `park --criteria IDS --engine-defect --note "WHAT IS WRONG"`: see "Park proof that the engine can't trace" |
+| A `tests_first`, `harden`, or `release_ready` escalation whose `criteria` field names criteria, where the work is done but an engine defect keeps the engine from proving it, such as a UI check that refuses a passing test | `park --criteria IDS --engine-defect --note "WHAT IS WRONG"`: see "Park proof that the engine can't trace" |
 | A `release_ready` final gate escalation whose summary says that the base branch already had a failure | CI fails on it too, so the build isn't release ready: `retry`, with `--own FILE` for a file the fix calls can't change. When the build can't fix it, such as a test that fails only in the box, hand it to the owner, who accepts it with `retry --owner --changes scope` |
 | A `brief_tests` escalation whose suite, adapter, or fix calls ran out of rounds | Read the round or run file that `details` names. `retry` gives the seat as many rounds again; `clarify --note "THE ANSWER"` adds your note for the Brief tester. A brief test that fails because the code misses the owner's words needs a code fix, not a changed test |
-| A `tests_first`, `brief_tests`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
+| A `harden` escalation that says the build branch doesn't work from a fresh clone | The branch fails in an empty clone after two Developer fix calls, before the review. Read the report in `details`, then `retry`, with `--own FILE` for a file the fix calls can't change, such as a missing configuration file. It names no criteria, so it takes no `park` |
+| A `harden` or `release_ready` escalation that says the fresh-clone check couldn't run | The environment blocked the check, such as a port in use, and no fix call ran. Free the port or fix the clone, then `retry` |
+| A `harden` escalation that names UI check criteria without a passing test | `retry`, with `--own FILE` when the test belongs outside the plan's test paths, such as an `e2e` folder. When the test passes and the engine refuses it, see the `park` row |
+| A `tests_first`, `brief_tests`, `harden`, `review`, or `release_ready` escalation whose seat needs a file outside its paths, such as a test helper, or a helper that a review fix needs | `retry --own FILE` or `clarify --note "WHY" --own FILE` |
 | An `unowned_files` escalation for files that the task doesn't need | `clarify --note "WHY"` |
 | The build's review run waits for a decision (`review`) | `decide --decision resume`, `resume_waive --waive F-1,F-2`, or `cancel` |
 | The answer changes the acceptance criteria, the scope, or the milestones | ask the owner first; then `retry --owner --changes criteria,scope` with their answer |
@@ -81,8 +84,10 @@ digest and the pull request list the parked criteria first, under
 "Unproven criteria".
 
 The engine refuses a park unless a test that mentions each criterion
-passed in its last run at release ready; in tests first, the last round
-needs a test that names it. Don't park work that fails: when the code
+passed in its last run, at harden or at release ready; in tests first, the
+last round needs a test that names it. After a park at harden, a review fix
+can break that test: the trace at release ready then names the criterion
+again, and a `retry` ends the park and runs the UI check for it. Don't park work that fails: when the code
 doesn't do what a criterion says, retry. A defect in a step that writes
 the work, such as a task's attempts, still pauses the build: use `retry
 --engine-defect`. When the refusal names a criterion that only the owner

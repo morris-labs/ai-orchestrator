@@ -8,15 +8,18 @@
 //    pass its gate commands from an empty clone, and each `command`
 //    criterion's proof must pass there. A failure goes to a Developer fix
 //    call, as the final gate's does, and escalates past `FRESH_CLONE_FIXES`.
+//    The check passed at harden too, but the review's fixes came after it, so
+//    release ready runs it again with records of its own.
 //    Then the brief tests run again on the final branch, after the review's
 //    fixes (`release/brief-tests.json`, see `briefTestsGate()`), with the
 //    same Developer fix path.
 // 1. The criteria trace (`release/trace.json`): every test and UI check
 //    criterion needs a locked test that passes in the worktree. A test
-//    criterion's locked test passed the red check in tests first. Tests
-//    first doesn't cover the UI check criteria, so first the UI check (see
-//    `ui-check.ts`) locks a passing test for each one that no locked test
-//    names. Each `command` criterion traces to its proof in the fresh-clone
+//    criterion's locked test passed the red check in tests first, and a UI
+//    check criterion's passed the UI check at harden. A build that an older
+//    engine started can have a UI check criterion that no locked test names,
+//    so first the UI check (see `ui-check.ts`) locks a passing test for each
+//    such one. Each `command` criterion traces to its proof in the fresh-clone
 //    check. A criterion that no locked test or proof shows also gets the
 //    tests that the engine's records list for it and that mention its ID,
 //    run once (see `park.ts`). A criterion that a `park` resolution named
@@ -95,7 +98,7 @@ import { acceptedCriteria, isParkAcceptance, parkedCriteria, type Park } from ".
 import type { BuildContext, ReviewRuns } from "../context.js";
 import { escalationForCallError } from "../escalations.js";
 import {
-  FRESH_CLONE_FILES,
+  freshCloneFiles,
   freshCloneGate,
   freshCloneLine,
   nextFreshCloneFixRound,
@@ -117,7 +120,7 @@ import { reportProjectManagerUsage, type TranscriptUsage } from "../pm-usage.js"
 import { seatStepTable, usageBySeatAndStep, type SeatStepUsage } from "../usage-history.js";
 import { CLEAN_REVIEW, REVIEW_POLL_MS, ensureRun, reopenRun } from "./review.js";
 import type { StepCapabilities, StepOutcome } from "./types.js";
-import { reopenUiCheck, runUiCheck, uncheckedUiCriteria } from "./ui-check.js";
+import { reopenUiCheck, runUiCheck } from "./ui-check.js";
 import { briefTestsGate, briefTestsLine, reopenBriefTestsGate } from "./brief-tests.js";
 
 /** The seat that writes the record. */
@@ -232,18 +235,13 @@ async function planRecord(ctx: BuildContext): Promise<DoneScribe> {
 }
 
 /**
- * What release ready does for a plan: the UI check proves the UI check
- * criteria of a pipeline build in the plan's test paths, and the pull
- * request's checklist hands the owner checks to the owner. The fresh-clone
- * check runs the `command` criteria's proofs.
+ * What release ready does for a plan: the pull request's checklist hands the
+ * owner checks to the owner, and the fresh-clone check runs the `command`
+ * criteria's proofs on the final branch, which the criteria trace records.
+ * Harden proves the UI check criteria.
  */
 export const CAPABILITIES: StepCapabilities = {
-  proves: { pipeline: ["ui", "owner", "command"], single_session: ["owner", "command"] },
-  writes: "the tests of the UI check criteria, in the UI check",
-  writable: (plan) =>
-    plan.flow !== "single_session" && plan.criteria.some((c) => c.verification === "ui")
-      ? [...new Set(plan.tasks.flatMap((task) => task.tests))]
-      : null,
+  proves: { pipeline: ["owner", "command"], single_session: ["owner", "command"] },
 };
 
 /** The criteria that a test or a UI check verifies. */
@@ -1234,10 +1232,9 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
   // The fresh-clone check comes before the trace. A build whose trace an
   // engine from before the check saved has gone past it, so it skips it.
   let fresh: FreshCloneRecord | null = null;
-  if (!trace || (await ctx.store.readJson(ctx.store.path(FRESH_CLONE_FILES.record)))) {
-    fresh = await freshCloneGate(ctx, async (task, key, n) => {
-      await developerFix(ctx, task, key, n, "fix: make the build work from a fresh clone");
-    });
+  const { record } = freshCloneFiles("release_ready");
+  if (!trace || (await ctx.store.readJson(ctx.store.path(record)))) {
+    fresh = await freshCloneGate(ctx, "release_ready");
     if (!fresh) return "wait";
     await ctx.calls.checkpoint();
   }
@@ -1249,11 +1246,10 @@ export async function runReleaseReady(ctx: BuildContext): Promise<StepOutcome> {
     await ctx.store.writeJson(ctx.store.path(RELEASE_FILES.trace), trace);
   }
   if (!trace) {
+    // Harden locked the UI check criteria's tests. The UI check runs here only
+    // for one that still has no locked test.
+    if ((await runUiCheck(ctx, "release_ready")) === "wait") return "wait";
     const parks = parkedCriteria(ctx.state.escalations);
-    // A parked criterion's proof is what the engine can't lock, so the UI
-    // check doesn't try it again.
-    const unchecked = (await uncheckedUiCriteria(ctx)).filter((c) => !parks.has(c.id));
-    if (unchecked.length > 0 && (await runUiCheck(ctx, unchecked)) === "wait") return "wait";
     const results = new Map<string, boolean>();
     const criteria = await tidy(ctx, async () => {
       const traced = [...(await traceCriteria(ctx, results)), ...traceProofs(ctx, fresh)];
@@ -1386,11 +1382,11 @@ export async function reopenReleaseReady(
   if (escalation.parkedCriteria) await reopenParkedHold(ctx, request);
   // A final gate or a fresh-clone check that failed after its fix calls gets new ones.
   await nextGateFixRound(ctx);
-  await nextFreshCloneFixRound(ctx);
+  await nextFreshCloneFixRound(ctx, "release_ready");
   await reopenBriefTestsGate(ctx);
   // A UI check that escalated gets new rounds.
   if (!(await ctx.store.readJson<TraceRecord>(ctx.store.path(RELEASE_FILES.trace)))) {
-    await reopenUiCheck(ctx);
+    await reopenUiCheck(ctx, "release_ready");
   }
   // A run that ended or was cancelled after its push can't push again, so
   // the step starts a new one. A clean run that couldn't push tries again.

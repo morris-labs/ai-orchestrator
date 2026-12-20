@@ -241,6 +241,7 @@ describe("a one-task build", () => {
       "tests_first",
       "tasks",
       "brief_tests",
+      "harden",
       "review",
       "release_ready",
     ]);

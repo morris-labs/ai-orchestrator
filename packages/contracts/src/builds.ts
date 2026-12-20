@@ -61,7 +61,8 @@ export function normalizePlanId(raw: string): string {
 /**
  * How a criterion gets proven: an automated test, a UI check, a manual owner
  * check, or a command that the engine runs in a fresh clone of the build
- * branch at release ready (`command`, with the criterion's `proof`).
+ * branch, before the review and again at release ready (`command`, with the
+ * criterion's `proof`).
  */
 export const VerificationMethodSchema = z.enum(["test", "ui", "owner", "command"]);
 export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
@@ -953,6 +954,13 @@ export const EscalationKindSchema = z.enum([
    */
   "brief_tests",
   /**
+   * The build doesn't work as a product before its review: the branch still
+   * fails from a fresh clone after the Developer's fix calls, the
+   * environment blocks that check, or a UI check criterion has no passing
+   * test.
+   */
+  "harden",
+  /**
    * The build can't become release ready: a criterion without a passing
    * test, no recorded push answer, or a pull request whose checks don't pass.
    */
@@ -1014,11 +1022,11 @@ export type EscalationStatus = z.infer<typeof EscalationStatusSchema>;
  * - `decide`: answers the decision that the build's review run waits for,
  *   then retries.
  * - `escalate`: hands the escalation to the owner, with a note that says why.
- * - `park`: for an escalation of a proof step, tests first or release
- *   ready, whose work is done but whose proof the engine can't trace or
- *   lock because of an engine defect: marks the criteria in `criteria`
- *   parked and goes on without a pause. The push waits until the owner
- *   accepts each parked criterion.
+ * - `park`: for an escalation of a proof step, tests first, harden, or
+ *   release ready, whose work is done but whose proof the engine can't
+ *   trace or lock because of an engine defect: marks the criteria in
+ *   `criteria` parked and goes on without a pause. The push waits until the
+ *   owner accepts each parked criterion.
  */
 export const EscalationActionSchema = z.enum([
   "retry",
@@ -1072,9 +1080,10 @@ const resolutionFields = {
    * With `retry` or `clarify` for an escalation with a task: files or globs
    * that the task may change from now on, added to its owned files in the
    * build plan, such as a file that the plan left out of every task. For a
-   * `contracts`, `tests_first`, `review`, or `release_ready` escalation:
-   * files that the step's seat may change from its next run on, such as an
-   * existing catalog test that a contract change breaks.
+   * `contracts`, `tests_first`, `brief_tests`, `harden`, `review`, or
+   * `release_ready` escalation: files that the step's seat may change from
+   * its next run on, such as an existing catalog test that a contract change
+   * breaks.
    */
   own: z.array(RepoPathSchema).min(1).optional(),
   /**
@@ -1206,9 +1215,9 @@ export const EscalationSchema = z.object({
    */
   defectNote: z.string().min(1).optional(),
   /**
-   * For an escalation of a proof step, tests first or release ready: the
-   * criteria that the step can't prove, which a `park` resolution can name.
-   * Absent for any other escalation, and for one that an engine from before
+   * For an escalation of a proof step, tests first, harden, or release
+   * ready: the criteria that the step can't prove, which a `park` resolution
+   * can name. Absent for any other escalation, and for one that an engine from before
    * parking raised.
    */
   criteria: z.array(PlanIdSchema).optional(),

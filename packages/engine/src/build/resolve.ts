@@ -5,9 +5,9 @@
 // The Project manager resolves what the build plan already covers: retries,
 // task order, and clarifications, and can give an escalation's task more
 // files to change, such as a file that the plan left out of every task.
-// The Contracts step, tests first, the review run's fixer, and the final
-// gate fix can get files the same way through their own escalations (see
-// `step-files.ts`). A decision that changes the acceptance
+// The Contracts step, tests first, the brief tests, harden, the review run's
+// fixer, and release ready can get files the same way through their own
+// escalations (see `step-files.ts`). A decision that changes the acceptance
 // criteria, the scope, or the milestones belongs to the owner, so the engine
 // marks such an escalation for the owner instead of resolving it, and an
 // escalation for the owner takes only a decision that names the owner.
@@ -17,10 +17,10 @@
 // build directory, for a separate session that fixes the engine, and the
 // controller pauses the build until the owner resumes it.
 //
-// The `park` action names an engine defect in a proof step, tests first or
-// release ready, whose work is done but whose proof the engine can't trace
-// or lock. The engine writes the engine defect note, marks the criteria
-// parked, and the build goes on without a pause (see `park.ts` and
+// The `park` action names an engine defect in a proof step, tests first,
+// harden, or release ready, whose work is done but whose proof the engine
+// can't trace or lock. The engine writes the engine defect note, marks the
+// criteria parked, and the build goes on without a pause (see `park.ts` and
 // `parked.ts`). The push then waits for the owner's acceptance of each
 // parked criterion: the owner's `retry --changes scope`, with `criteria`,
 // of the escalation that holds the push.
@@ -40,6 +40,7 @@ import { isPathGlob, pathMatcher } from "./paths.js";
 import { globToRegExp } from "../policy/glob.js";
 import { reopenBriefTests } from "./steps/brief-tests.js";
 import { reopenContracts } from "./steps/contracts.js";
+import { reopenHarden } from "./steps/harden.js";
 import { RELEASE_FILES, reopenReleaseReady } from "./steps/release-ready.js";
 import { reopenReview } from "./steps/review.js";
 import { reopenTask } from "./steps/tasks.js";
@@ -64,6 +65,7 @@ const REOPEN: Partial<Record<EscalationKind, Reopen>> = {
   release_ready: reopenReleaseReady,
   tests_first: reopenTestsFirst,
   brief_tests: reopenBriefTests,
+  harden: reopenHarden,
 };
 
 function refuse(message: string): never {
@@ -272,7 +274,7 @@ async function checkOwn(
   const own = request.own;
   if (!own) return;
   const kinds =
-    "an escalation with a task, or of a contracts, tests first, review, or release ready escalation";
+    "an escalation with a task, or of a contracts, tests first, brief tests, harden, review, or release ready escalation";
   if (request.action !== "retry" && request.action !== "clarify") {
     refuse(`Only a retry or clarify of ${kinds}, can give files to change.`);
   }

@@ -5,6 +5,7 @@ import type { BuildFlow, BuildStep } from "@aio/contracts";
 import { runContracts } from "./contracts.js";
 import { runPreflight } from "./preflight.js";
 import { CAPABILITIES as BRIEF_TESTS, runBriefTests } from "./brief-tests.js";
+import { CAPABILITIES as HARDEN, runHarden } from "./harden.js";
 import { CAPABILITIES as RELEASE_READY, runReleaseReady } from "./release-ready.js";
 import { runReview } from "./review.js";
 import { CAPABILITIES as TASKS, runTasks } from "./tasks.js";
@@ -56,6 +57,7 @@ export const BUILD_PIPELINE: readonly BuildStep[] = [
   "tests_first",
   "tasks",
   "brief_tests",
+  "harden",
   "review",
   "release_ready",
 ];
@@ -85,6 +87,7 @@ export const STEP_HANDLERS: Partial<Record<BuildStep, StepHandler>> = {
   tests_first: runTestsFirst,
   tasks: runTasks,
   brief_tests: runBriefTests,
+  harden: runHarden,
   review: runReview,
   release_ready: runReleaseReady,
 };
@@ -98,6 +101,7 @@ export const STEP_CAPABILITIES: Partial<Record<BuildStep, StepCapabilities>> = {
   tests_first: TESTS_FIRST,
   tasks: TASKS,
   brief_tests: BRIEF_TESTS,
+  harden: HARDEN,
   release_ready: RELEASE_READY,
 };
 

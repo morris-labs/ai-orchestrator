@@ -20,6 +20,7 @@ import { tempDir } from "../tmp.js";
 import {
   CART_DONE,
   REPORT,
+  STEPS_BEFORE_HARDEN,
   buildWorld,
   cartPlan,
   type BuildWorld,
@@ -1137,7 +1138,7 @@ describe("the release ready step's UI check", () => {
     const env = join(tempDir("aio-container-"), "env");
     let identity = "boot-1/100";
     const world = await buildWorld({
-      steps: BUILD_PIPELINE,
+      steps: STEPS_BEFORE_HARDEN,
       review: true,
       release: true,
       containerStart: () => Promise.resolve(identity),
@@ -1205,7 +1206,7 @@ describe("the release ready step's UI check", () => {
   });
 
   it("locks a passing test that names a UI check criterion, which tests first doesn't cover", async () => {
-    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    const world = await buildWorld({ steps: STEPS_BEFORE_HARDEN, review: true, release: true });
     world.script({
       codex: [TEST_ENGINEER, uiCheck("e2e/checkout.spec.mjs"), SCRIBE, CLEAN_REVIEW],
       // The Developer writes the browser test, as a build's Developers do.
@@ -1253,7 +1254,7 @@ describe("the release ready step's UI check", () => {
   });
 
   it("escalates a UI check criterion with no passing test, and a retry with --own lets the Test engineer write one", async () => {
-    const world = await buildWorld({ steps: BUILD_PIPELINE, review: true, release: true });
+    const world = await buildWorld({ steps: STEPS_BEFORE_HARDEN, review: true, release: true });
     world.script({
       codex: [
         TEST_ENGINEER,

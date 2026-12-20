@@ -177,9 +177,9 @@ unclear, and settle the size first: it decides the path.
   When the product starts and keeps running, such as a server, add its
   start command to `commands.start` with a ready probe, such as
   `{"command": "pnpm start", "ready": {"port": 3000}}`, and its build
-  command to `commands.build`. At release ready the engine clones the
-  branch into an empty folder and runs setup, then start, then build and
-  the gate commands. Give a criterion that names a command the owner runs,
+  command to `commands.build`. At harden, before the review, and again at
+  release ready, the engine clones the branch into an empty folder and runs
+  setup, then start, then build and the gate commands. Give a criterion that names a command the owner runs,
   such as an install or a start, the `command` verification method and a
   `proof`, such as `{"command": "pnpm start", "expect": {"ready": {"port":
   3000}}}`; the engine runs it in that clone.
@@ -316,8 +316,9 @@ in your notes, and pass it to the freeze with `--flow` (section 4). Only
 the owner chooses the flow; never assume it.
 
 A single-session build runs preflight, then one Developer session against
-the approved criteria, with the task gate after each task, then one review
-run on the whole diff. The build starts that review run itself, so don't
+the approved criteria, with the task gate after each task, then the brief
+tests and harden's fresh-clone check, then one review run on the whole
+diff. The build starts that review run itself, so don't
 start one with `aio-box-review`. The review run has no verification
 floor, so it fixes every confirmed finding, P3 included. Its confirmed findings go
 back to that same Developer session, and the build ends release ready. It skips the

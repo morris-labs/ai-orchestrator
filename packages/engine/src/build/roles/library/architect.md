@@ -66,8 +66,8 @@ outputs:
               type: array
               description: >-
                 The commands that build the product, such as pnpm build. The
-                fresh-clone check at release ready runs them after the start
-                commands. Give an empty list when the product has no build.
+                fresh-clone check, before the review and again at release
+                ready, runs them after the start commands. Give an empty list when the product has no build.
               items:
                 type: string
             start:

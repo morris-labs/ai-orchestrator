@@ -114,11 +114,11 @@ criterion with your tests. You get one revision for the criteria that it
 reports, and the engine checks the revised tests the same way.
 
 Tests first covers the criteria that an automated test verifies. The UI
-check criteria need the running app, so you prove them at release, after
-every task and the review run passed: in the UI check, list a passing test
-for each UI check criterion, such as a headless browser test that a
-Developer wrote and that names the criterion's ID, or write one in the files
-you may change. The engine runs each test's command, which must pass, and
+check criteria need the running app, so you prove them in the UI check, once
+every task passed. It runs before the review, and at release for a criterion
+that still has no locked test. In the UI check, list a passing test for each
+UI check criterion, such as a headless browser test that a Developer wrote
+and that names the criterion's ID, or write one in the files you may change. The engine runs each test's command, which must pass, and
 locks the tests you list.
 
 During the tasks, a Developer can dispute one of your locked tests. The

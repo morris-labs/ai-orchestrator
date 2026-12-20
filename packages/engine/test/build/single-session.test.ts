@@ -171,9 +171,10 @@ describe("the single-session flow", () => {
       .ofType("build.changed")
       .filter((e) => e.build.id === state.id)
       .map((e) => e.build.step);
-    // A plan without owner's criteria passes through the brief tests, which skip.
+    // A plan without owner's criteria passes through the brief tests, which
+    // skip, and harden runs its fresh-clone check alone.
     expect(new Set(steps)).toEqual(
-      new Set(["preflight", "tasks", "brief_tests", "review", "release_ready"]),
+      new Set(["preflight", "tasks", "brief_tests", "harden", "review", "release_ready"]),
     );
     const dir = world.dir(SLUG);
     expect(existsSync(join(dir, "release", "scribe.json"))).toBe(false);

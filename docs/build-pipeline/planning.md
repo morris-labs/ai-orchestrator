@@ -232,8 +232,8 @@ problem starts with the name of its rule:
 
 - `unproven-method`: no step of the plan's flow proves a criterion's
   verification method. In the pipeline flow, tests first proves the `test`
-  criteria, and release ready proves the `ui` criteria with its UI check and
-  hands the `owner` criteria to the owner. In the single-session flow, the
+  criteria, harden proves the `ui` criteria with its UI check, and release
+  ready hands the `owner` criteria to the owner. In the single-session flow, the
   Developer writes the tests for the `test` and `ui` criteria. Release ready
   proves the `command` criteria in both flows.
 - `test-without-task`: no task serves a `test` criterion.

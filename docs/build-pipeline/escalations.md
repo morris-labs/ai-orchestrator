@@ -44,8 +44,9 @@ The file holds the following fields:
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `brief_tests` | The Brief tester's suite fails the engine's checks in three rounds, the Test engineer doesn't fill the adapter in two rounds, or the build still fails a brief test after two Developer fix calls; a retry gives as many again. Or the Developer disputes a brief test: the owner decides, with `retry` to keep the test, or `clarify` with a reading that the Brief tester applies. See [Brief tests](design.md#brief-tests). | Project manager; owner for a disputed test |
+| `harden` | Before the review, the build branch still fails from a fresh clone after two Developer fix calls, the environment keeps that check from running, or the UI check finds no passing test for a UI check criterion in two rounds. See [Harden](design.md#harden). | Project manager |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
-| `release_ready` | The UI check finds no passing test for a UI check criterion in two rounds, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, the plan has no push answer, or a parked criterion holds the push until the owner accepts it. | Project manager; owner for the push answer and parked criteria |
+| `release_ready` | After the review, the fresh-clone check or the UI check fails as at harden, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, the plan has no push answer, or a parked criterion holds the push until the owner accepts it. | Project manager; owner for the push answer and parked criteria |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
 | `missing_service` | A Developer reports an external service that it can't reach. | Owner |
 | `question_cap` | An agent asks more questions about a task than the plan's question cap allows. The question goes to the Project manager, and the details hold it. See [Questions](team-chat.md#questions). | Project manager |
@@ -53,9 +54,18 @@ The file holds the following fields:
 | `contract_dispute` | A second contract dispute about one contract file, or a third in one task, which the Project manager rules on. For details, see [Contract disputes](test-disputes.md#contract-disputes). | Project manager |
 | `set_aside` | A paused task's saved work no longer applies on top of the tasks that ran since. The patch stays in the task's directory. | Project manager |
 
-A single-session build runs no Contracts step, no tests first, and no
-criteria trace, so it raises no `contracts` or `tests_first` escalation and
-no `release_ready` escalation for a criterion without a passing locked test.
+A single-session build runs no Contracts step, no tests first, no UI check,
+and no criteria trace, so it raises no `contracts` or `tests_first`
+escalation, and no `harden` or `release_ready` escalation for a criterion
+without a passing locked test.
+
+When the fresh-clone check escalates, the details hold its report: each
+command that ran in the clone, and the output of each one that failed. A
+retry gives the Developer two more fix calls, and `--own FILES` gives them
+files outside their paths, such as a missing configuration file. When the
+summary says that the check couldn't run, the environment blocked it, such
+as a port in use, and no fix call ran. Free the port or fix the clone, and
+then retry.
 
 When the UI check escalates, the details list each criterion without a
 passing test and the output of each test that failed. A retry gives the
@@ -177,16 +187,17 @@ Replace the following:
     tasks it depends on.
   - `clarify`: adds the clarification in `--note` to the task's next
     attempt, and then retries. An escalation without a task, such as from
-    tests first, the brief tests, or release ready, gives the note to every
-    later agent call of the step that raised it, the Brief tester included.
+    tests first, the brief tests, harden, or release ready, gives the note
+    to every later agent call of the step that raised it, the Brief tester
+    included.
     Use it only for what the plan already implies.
   - `decide`: answers the decision that the build's review run waits for,
     with `--decision resume`, `--decision resume_waive --waive F-1,F-2`, or
     `--decision cancel`, and then retries.
   - `escalate`: hands the escalation to the owner, with the reason in
     `--note`.
-  - `park`: parks the criteria in `--criteria` of a `tests_first` or
-    `release_ready` escalation whose work is done but whose proof an
+  - `park`: parks the criteria in `--criteria` of a `tests_first`, `harden`,
+    or `release_ready` escalation whose work is done but whose proof an
     engine defect keeps the engine from tracing or locking. Needs
     `--engine-defect` and `--note`. The build goes on without a pause. For
     details, see [Park](#park).
@@ -215,9 +226,12 @@ escalation:
   covers the files the Test engineer changes.
 - `brief_tests`: the Developer fix calls for failing brief tests may change
   the files.
+- `harden`: the fresh-clone check's Developer fix calls and the UI check's
+  Test engineer may change the files. Release ready's runs of the same two
+  checks may change them too.
 - `release_ready`: the UI check's Test engineer, and the Developer fix calls
-  of the final gate and of the brief tests' second run, may change the
-  files.
+  of the fresh-clone check, the final gate, and the brief tests' second run,
+  may change the files.
 - `review`: the fixer of the next review run that the step starts may
   change the files, such as a helper that a confirmed finding's fix needs
   and that no task owns. The fixer's task context lists them. A retry of a
@@ -303,10 +317,11 @@ request.
 
 ### Park
 
-An engine defect in a proof step, tests first or the release ready step's
-UI check and criteria trace, can keep the engine from proving work that is
+An engine defect in a proof step can keep the engine from proving work that is
 done: for example, a UI check that refuses a round over an entry that names
-no test, though the criterion's test passes. A pause and an engine
+no test, though the criterion's test passes. The proof steps are tests
+first, the UI check at harden, and the UI check and the criteria trace at
+release ready. A pause and an engine
 reinstall for such a defect cost more than the defect. Park the criteria
 instead, and the build goes on.
 
@@ -332,17 +347,19 @@ The engine then does the following:
 2. For a `tests_first` escalation, locks the last checked round as it is:
    each test that passed the red check, and each test of a parked
    criterion. No new round runs, and the step skips the coverage check.
-3. At release ready, skips the UI check for the parked criteria, and runs
+3. For a `harden` escalation, goes on to the review, or first runs new UI
+   check rounds for the criteria that you didn't park.
+4. At release ready, skips the UI check for the parked criteria, and runs
    the criteria trace. For each criterion that no locked test proves, the
    trace also runs the tests that the engine's records list for it, from
-   the test lock, the UI check rounds, and the tests first rounds, whose
+   the test lock, both steps' UI check rounds, and the tests first rounds, whose
    file mentions the criterion's ID. A parked criterion counts as parked
    when one of those tests passes, or when the owner parked it. The
    `release/trace.json` file marks it `parked`, with those tests, and the
    `release/trace-run.json` file holds the trace's last run, pass or fail.
-4. Lists the parked criteria first in the pull request description and in
+5. Lists the parked criteria first in the pull request description and in
    the release ready digest, under "Unproven criteria".
-5. Holds the push while a parked criterion has no acceptance from the
+6. Holds the push while a parked criterion has no acceptance from the
    owner. The step raises a `release_ready` escalation for the owner,
    whose `parkedCriteria` field names those criteria. A build whose push
    answer is `no` finishes with the parked criteria listed.
@@ -353,11 +370,12 @@ The engine refuses a park in the following cases:
   `attempt_cap` or `agent_call` escalation. Its engine defect still pauses
   the build: resolve it with `retry --engine-defect`, as
   [Engine defects](#engine-defects) describes.
-- The escalation names no criteria, such as a final gate escalation, or an
+- The escalation names no criteria, such as a fresh-clone check or final
+  gate escalation, where the work itself fails, or an
   escalation that an engine from before parking raised. Retry it, and park
   the escalation that the step raises.
-- At release ready, no test that mentions the criterion passed in its last
-  run, in the last UI check round or the last trace run. Park is for proof
+- At harden and at release ready, no test that mentions the criterion passed
+  in its last run, in the last UI check round or the last trace run. Park is for proof
   that the engine can't trace, not for work that fails.
 - In tests first, no code exists yet, so no test can pass. The last round
   needs a test that names the criterion, in a file that mentions its ID,
@@ -366,6 +384,12 @@ The engine refuses a park in the following cases:
   a test there that passed the red check.
 
 The owner can park a criterion without a passing test, with `--owner`.
+
+A park at harden comes before the review, whose fixes can break the test
+that the park stands on. The criteria trace then names the criterion again
+in a `release_ready` escalation, and says that the park doesn't stand. A
+retry of that escalation ends the park, and the UI check tries the
+criterion again at release ready.
 
 Only the owner accepts a parked criterion, as only the owner accepts a
 failure that the base already had. Ask the owner, then relay the owner's
