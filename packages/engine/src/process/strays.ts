@@ -28,6 +28,13 @@ export const MARK_ENV = "AIO_COMMAND_MARK";
 /** How long a stop waits for killed processes to go away. */
 const GONE_MS = 5_000;
 
+/**
+ * How many searches in a row must find nothing before a stop ends. A process
+ * that is replacing its program, such as `setsid` starting `sleep`, shows no
+ * environment for a moment, so one empty search can miss it.
+ */
+const QUIET_SEARCHES = 3;
+
 function read(pid: number, file: "environ" | "cmdline"): string {
   try {
     return readFileSync(`/proc/${pid}/${file}`, "utf8");
@@ -75,11 +82,13 @@ function find(matches: (pid: number) => boolean): number[] {
 async function stop(matches: (pid: number) => boolean): Promise<number> {
   const stopped = new Set<number>();
   const end = Date.now() + GONE_MS;
+  let quiet = 0;
   for (;;) {
     // A process can start another one between the search and the kill, so
-    // the search repeats until it finds none.
+    // the search repeats until several in a row find none.
     const pids = find(matches);
-    if (pids.length === 0 || Date.now() > end) return stopped.size;
+    quiet = pids.length === 0 ? quiet + 1 : 0;
+    if (quiet >= QUIET_SEARCHES || Date.now() > end) return stopped.size;
     for (const pid of pids) {
       try {
         process.kill(pid, "SIGKILL");
