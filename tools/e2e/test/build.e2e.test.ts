@@ -374,8 +374,16 @@ describe("the attempt cap", () => {
     expect(escalation).toMatchObject({ id: "E1", kind: "attempt_cap", taskId: "T1" });
     expect(escalation.details).toContain("python3 -B -m unittest discover -s tests -q");
 
-    const text = readFileSync(path.join(buildDir("sales-tax-cap"), "STATUS.md"), "utf8");
-    expect(text).toContain("waiting_escalation");
+    // The engine's status shows the new state before its save rewrites the
+    // status file, so wait for the file to catch up.
+    const text = await waitFor(
+      "the status file to show the escalation",
+      async () => {
+        const t = readFileSync(path.join(buildDir("sales-tax-cap"), "STATUS.md"), "utf8");
+        return t.includes("waiting_escalation") ? t : undefined;
+      },
+      10_000,
+    );
     expect(text).toContain("escalations/E1.json");
     const human = await aioBuild("status", "sales-tax-cap");
     expect(human.code).toBe(0);
