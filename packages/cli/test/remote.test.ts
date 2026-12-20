@@ -287,8 +287,10 @@ describe("--machine", () => {
       intent: { source: "pull_request" },
       prNumber: 7,
     });
+    expect(err).not.toContain("no statement of intent");
     expect(await cli(args)).toBe(0);
     expect(server.requests.at(-1)?.body).not.toHaveProperty("intent");
+    expect(err).toContain("Warning: this run has no statement of intent");
   });
 
   it("sends the finder template to a server that forwards it, and refuses an older one", async () => {

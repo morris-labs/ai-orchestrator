@@ -6,6 +6,13 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- `aio review start` warns when a run has no statement of intent, and such a
+  run adds a notice that says so, whichever client started it. Without
+  intent, reviewers judge the change only against its own code, comments,
+  and tests.
+
 ## [3.35.0] - 2026-12-20
 
 ### Changed

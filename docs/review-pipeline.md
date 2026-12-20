@@ -1739,6 +1739,14 @@ to `aio review start`, `aio-box-review start`, or `aio-drive review start`:
   from the open pull request of the tip branch. When it finds none, the run
   goes on without intent and adds a notice.
 
+A run with no statement of intent judges the change only against its own
+code, comments, and tests, so it misses what the change was meant to do but
+doesn't. `aio review start` warns when it starts a run without one, and the
+run adds a notice that says so, whichever client started it. When you review
+a local copy of a pull request, such as a branch named `review/pr-34`, the
+tip branch has no open pull request: pass `--pr` with the number, or give
+the brief with `--intent-file`.
+
 For example, the following command reviews a box's branch against a brief:
 
 ```bash
