@@ -10,6 +10,7 @@ import {
 import type { AccountDirSource } from "./account-dirs.js";
 import { toJsonSchema } from "./output.js";
 import type { ProcessResult } from "./process.js";
+import type { InputTokenCap } from "./token-cap.js";
 import {
   AdapterError,
   METHOD_ROLES,
@@ -293,15 +294,28 @@ export abstract class CliAdapter implements CliVendorAdapter {
 
   /**
    * Turns a failed process into an `AdapterError`, or returns `null` when the
-   * process neither failed to start, timed out, nor was cancelled.
+   * process neither failed to start, timed out, nor was cancelled. A process
+   * that `cap` stopped failed at its input token cap.
    */
-  protected processFailure(result: ProcessResult, req: CliRequest<unknown>): AdapterError | null {
+  protected processFailure(
+    result: ProcessResult,
+    req: CliRequest<unknown>,
+    cap?: InputTokenCap,
+  ): AdapterError | null {
     if (result.spawnError) {
       return new AdapterError(
         this.vendor,
         "unavailable",
         `${this.command} could not start: ${result.spawnError.code ?? result.spawnError.message}`,
         { cause: result.spawnError },
+      );
+    }
+    if (result.cancelled && cap?.reached && !req.signal?.aborted) {
+      return new AdapterError(
+        this.vendor,
+        "token_limit",
+        `The ${this.vendor} call reached its cap of ${cap.limit} input tokens, and the engine stopped it.`,
+        { raw: result.stdout },
       );
     }
     if (result.cancelled) {

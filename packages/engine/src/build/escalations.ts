@@ -23,6 +23,8 @@ export interface EscalationDraft {
   criteria?: string[];
   /** For the escalation that holds the push: the parked criteria that wait for the owner. */
   parkedCriteria?: string[];
+  /** The bugs found in use that are still open, which the owner can accept as known. */
+  bugs?: string[];
 }
 
 /**

@@ -179,7 +179,9 @@ unclear, and settle the size first: it decides the path.
   `{"command": "pnpm start", "ready": {"port": 3000}}`, and its build
   command to `commands.build`. At harden, before the review, and again at
   release ready, the engine clones the branch into an empty folder and runs
-  setup, then start, then build and the gate commands. Give a criterion that names a command the owner runs,
+  setup, then start, then build and the gate commands. In a medium or large
+  pipeline build, harden also needs the start command to have an agent use
+  the product and find the bugs that the tests miss. Give a criterion that names a command the owner runs,
   such as an install or a start, the `command` verification method and a
   `proof`, such as `{"command": "pnpm start", "expect": {"ready": {"port":
   3000}}}`; the engine runs it in that clone.

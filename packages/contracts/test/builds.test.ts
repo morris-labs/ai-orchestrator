@@ -4,6 +4,8 @@ import {
   BuildPlanSchema,
   BuildStateSchema,
   BUILDS_DIR,
+  BugIdSchema,
+  EscalationResolveSchema,
   PlanIdSchema,
   normalizePlanId,
 } from "../src/index.js";
@@ -194,6 +196,22 @@ describe("BuildStateSchema", () => {
 
   it("keeps build files beside the run files", () => {
     expect(BUILDS_DIR).toBe(".aio/builds");
+  });
+});
+
+describe("the bugs of a resolution", () => {
+  const accept = { escalation: "E1", action: "retry", by: "owner", changes: ["scope"] };
+
+  it("go with a retry only", () => {
+    expect(EscalationResolveSchema.safeParse({ ...accept, bugs: ["BUG:1"] }).success).toBe(true);
+    const clarify = { ...accept, action: "clarify", note: "A reading.", bugs: ["BUG:1"] };
+    expect(EscalationResolveSchema.safeParse(clarify).success).toBe(false);
+  });
+
+  it("have IDs that no plan can use", () => {
+    expect(BugIdSchema.safeParse("BUG:1").success).toBe(true);
+    expect(PlanIdSchema.safeParse("BUG:1").success).toBe(false);
+    expect(EscalationResolveSchema.safeParse({ ...accept, bugs: ["AC1"] }).success).toBe(false);
   });
 });
 

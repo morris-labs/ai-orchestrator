@@ -48,6 +48,7 @@ import {
   type CliLimitInfo,
   type TokenCounts,
 } from "./types.js";
+import { InputTokenCap } from "./token-cap.js";
 import { callTempPrefix } from "../process/temp-parent.js";
 import { ulid } from "../build/ids.js";
 import { readOwnFile } from "../review-run/files.js";
@@ -78,7 +79,12 @@ export interface CodexAdapterOptions extends CliAdapterOptions {
    * `CliRequest.isolation` (the `reviewIsolation` setting).
    */
   reviewIsolation?: CodexIsolationOptions;
+  /** How often a call with an input token cap reads its rollout file. Default: `TOKEN_POLL_MS`. */
+  tokenPollMs?: number;
 }
+
+/** How often, in milliseconds, a call with an input token cap reads its tokens from its rollout file. */
+export const TOKEN_POLL_MS = 5_000;
 
 export interface CodexIsolationOptions extends ReviewIsolationOptions {
   /**
@@ -256,9 +262,23 @@ export class CodexAdapter extends CliAdapter {
     const prompt = req.systemPrompt ? `${req.systemPrompt}\n\n${asked}` : asked;
     const startedMs = Date.now();
     const onLine = (line: string) => parser.push(line);
-    const result = plan.isolated
-      ? await this.runIsolated(req, plan, strict, prompt, onLine)
-      : await this.runPlain(req, strict, prompt, onLine);
+    const cap = new InputTokenCap(req.maxInputTokens, req.signal);
+    const watch = this.watchTokens(
+      cap,
+      rollouts,
+      before,
+      startedMs,
+      () => req.sessionId ?? parser.summary().threadId,
+    );
+    let result: ProcessResult;
+    try {
+      const run = { ...req, signal: cap.signal };
+      result = plan.isolated
+        ? await this.runIsolated(run, plan, strict, prompt, onLine)
+        : await this.runPlain(run, strict, prompt, onLine);
+    } finally {
+      clearInterval(watch);
+    }
     const summary = parser.summary();
     const sessionId = summary.threadId ?? req.sessionId ?? null;
     // Read before any failure check: a failed or limited call's reading is
@@ -279,7 +299,7 @@ export class CodexAdapter extends CliAdapter {
         error.tokens = withSubagents(failedCallTokens(rollout, before, summary.tokens));
       return error;
     };
-    const failure = this.processFailure(result, req);
+    const failure = this.processFailure(result, req, cap);
     if (failure) throw spent(failure);
 
     // `turn.failed` and top-level `error` events are fatal; item-level errors aren't collected.
@@ -325,6 +345,35 @@ export class CodexAdapter extends CliAdapter {
       raw: result.stdout,
       durationMs: result.durationMs,
     };
+  }
+
+  /**
+   * Reads the call's tokens from its rollout file while it runs, for a call
+   * with an input token cap: `codex exec --json` reports tokens only when the
+   * turn ends, but Codex writes a `token_count` event to the rollout after
+   * each model response. Subagents count too. Returns the timer, or
+   * `undefined` for a call without a cap.
+   */
+  private watchTokens(
+    cap: InputTokenCap,
+    rollouts: RolloutSource,
+    before: CodexTotals | undefined,
+    sinceMs: number,
+    thread: () => string | null,
+  ): NodeJS.Timeout | undefined {
+    if (cap.limit === undefined) return undefined;
+    const timer = setInterval(() => {
+      const id = thread();
+      const rollout = id === null ? null : readRolloutIn(rollouts, id);
+      if (id === null || rollout === null) return;
+      const total = codexRolloutTotals(rollout);
+      if (!total) return;
+      const subagents = codexSubagentTokens(rollouts.sessions, id, sinceMs, rollouts.read);
+      const spent = Math.max(0, total.input - (before?.input ?? 0)) + (subagents?.input ?? 0);
+      cap.note(spent, total.last ?? 0);
+    }, this.codexOptions.tokenPollMs ?? TOKEN_POLL_MS);
+    timer.unref();
+    return timer;
   }
 
   /** Runs the CLI as the engine's user, with the schema in a temporary folder of its own. */
@@ -546,6 +595,8 @@ export interface CodexTotals {
   input: number;
   output: number;
   cached: number;
+  /** The input tokens of the thread's last model response, when the event gives them. */
+  last?: number;
 }
 
 /**
@@ -560,18 +611,26 @@ export function codexRolloutTotals(rollout: string, beforeMs?: number): CodexTot
     try {
       const entry = JSON.parse(line) as {
         timestamp?: unknown;
-        payload?: { type?: unknown; info?: { total_token_usage?: Record<string, unknown> } | null };
+        payload?: {
+          type?: unknown;
+          info?: {
+            total_token_usage?: Record<string, unknown>;
+            last_token_usage?: Record<string, unknown>;
+          } | null;
+        };
       };
       if (beforeMs !== undefined) {
         const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
         if (!(at < beforeMs)) continue;
       }
       const usage = entry.payload?.info?.total_token_usage;
+      const last = entry.payload?.info?.last_token_usage;
       if (entry.payload?.type === "token_count" && usage) {
         totals = {
           input: num(usage.input_tokens),
           output: num(usage.output_tokens),
           cached: num(usage.cached_input_tokens),
+          ...(typeof last?.input_tokens === "number" ? { last: num(last.input_tokens) } : {}),
         };
       }
     } catch {

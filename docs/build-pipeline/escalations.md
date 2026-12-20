@@ -44,7 +44,7 @@ The file holds the following fields:
 | `contracts` | The Contracts step's Developer fails the task gate on every attempt. The details list the attempt files. | Project manager |
 | `tests_first` | The Test engineer's tests fail the engine's checks in every round, a round after the third makes no progress, the revision after the coverage check fails the checks, or the plan lists no test paths. The round cap grows with the number of criteria; see [Tests first](design.md#tests-first). | Project manager |
 | `brief_tests` | The Brief tester's suite fails the engine's checks in three rounds, the Test engineer doesn't fill the adapter in two rounds, or the build still fails a brief test after two Developer fix calls; a retry gives as many again. Or the Developer disputes a brief test: the owner decides, with `retry` to keep the test, or `clarify` with a reading that the Brief tester applies. See [Brief tests](design.md#brief-tests). | Project manager; owner for a disputed test |
-| `harden` | Before the review, the build branch still fails from a fresh clone after two Developer fix calls, the environment keeps that check from running, or the UI check finds no passing test for a UI check criterion in two rounds. See [Harden](design.md#harden). | Project manager |
+| `harden` | Before the review, the build branch still fails from a fresh clone after two Developer fix calls, the environment keeps that check from running, the UI check finds no passing test for a UI check criterion in two rounds, or a bug found in use is still open after two Developer fix calls. Or the Developer disputes the test of a bug found in use: the owner decides, with `retry` to keep the test, or `clarify` with a reading that the Test engineer applies. See [Harden](design.md#harden). | Project manager; owner for a disputed test |
 | `review` | The build's review run doesn't report the diff clean. | Project manager |
 | `release_ready` | After the review, the fresh-clone check or the UI check fails as at harden, a criterion has no passing locked test, the brief tests or the final gate still fail after the Developer's fix calls, the push or CI loop stops, the plan has no push answer, or a parked criterion holds the push until the owner accepts it. | Project manager; owner for the push answer and parked criteria |
 | `missing_secret` | The project doesn't give the build a secret that the plan lists, which preflight checks with the secrets broker, or a Developer reports a secret it can't reach. | Owner |
@@ -226,9 +226,10 @@ escalation:
   covers the files the Test engineer changes.
 - `brief_tests`: the Developer fix calls for failing brief tests may change
   the files.
-- `harden`: the fresh-clone check's Developer fix calls and the UI check's
-  Test engineer may change the files. Release ready's runs of the same two
-  checks may change them too.
+- `harden`: the Developer fix calls of the fresh-clone check and of the bugs
+  found in use, and the Test engineer's calls, may change the files. Release
+  ready's runs of the fresh-clone check and the UI check may change them
+  too.
 - `release_ready`: the UI check's Test engineer, and the Developer fix calls
   of the fresh-clone check, the final gate, and the brief tests' second run,
   may change the files.
@@ -383,6 +384,9 @@ The engine refuses a park in the following cases:
   park locks the last round, so each criterion that it doesn't name needs
   a test there that passed the red check.
 
+- The escalation names bugs found in use in its `bugs` field. An open bug is
+  work that fails. See [Known bugs](#known-bugs).
+
 The owner can park a criterion without a passing test, with `--owner`.
 
 A park at harden comes before the review, whose fixes can break the test
@@ -420,6 +424,27 @@ answer on the escalation that holds the push:
   still can't prove escalates again.
 
 An owner's park with `--changes scope` also accepts the criteria it parks.
+
+### Known bugs
+
+A `harden` escalation names the bugs found in use that are still open in its
+`bugs` field, and so does a `release_ready` escalation when a review fix
+brought one back. The Project manager can retry the fix. Only the owner can
+accept a bug as known. Ask the owner, then run the following command:
+
+```bash
+aio-build resolve SLUG ESCALATION retry --owner --changes scope --bugs IDS --note "THE OWNER'S ANSWER"
+
+```
+
+Replace `IDS` with the bugs' IDs, separated by commas, such as
+`BUG:1,BUG:3`. Without `--bugs`, the owner accepts every bug that a `harden`
+escalation names. A `release_ready` escalation needs `--bugs`, because the
+same command without it accepts the failures that the base already had. A bug
+that you leave out gets new fix calls.
+
+The engine takes an accepted bug's test out of the branch and the test lock,
+and the digest and the pull request list the bug under "Known bugs".
 
 ### Decisions for the owner
 

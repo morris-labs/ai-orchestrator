@@ -524,7 +524,9 @@ Each milestone runs these steps in order:
    review. See [Brief tests](#brief-tests).
 6. **Harden.** The build must work as a product before its review: the build
    branch runs from a fresh clone, and the Test engineer locks a passing
-   test for each UI check criterion. See [Harden](#harden).
+   test for each UI check criterion. In a medium or large build with a start
+   command, an agent then uses the product, and the Developer fixes the bugs
+   it finds. See [Harden](#harden).
 7. **Simplify.** The Simplifier cleans up, and the tests must stay green.
 8. **Review.** The engine starts a review pipeline run, with the review lenses
    of every seated specialist as focus areas. The Developer seat fills the
@@ -555,7 +557,8 @@ Integrate and Simplify rows show the design for when those steps join:
 | Tasks | One task | Runs | Runs |
 | Integrate | Skipped | Runs | Runs |
 | Brief tests | Runs | Runs | Runs |
-| Harden | Runs | Runs | Runs |
+| Harden: the product runs | Runs | Runs | Runs |
+| Harden: use and fix | Skipped | One round | Up to two rounds |
 | Simplify | Skipped | Last milestone only | Each milestone |
 | Review | Runs | Runs | Runs |
 
@@ -866,29 +869,102 @@ passes them, with the code and the running app in view.
 Harden is the last part of build and test. It runs once, after the brief
 tests and before the review, in every flow and size, so the Developer's
 fixes and the tests that it leads to are part of what the review reads. It
-answers one question, whether the product runs, with two checks in order:
+has three parts, in order. The first two answer whether the product runs:
 
 1. The [fresh-clone check](#fresh-clone-check), with its Developer fix
    calls.
 2. The [UI check](#ui-check), for each UI check criterion that no locked
    test names. A single-session build locks no tests, so it skips this
    check.
+3. [Use and fix](#use-and-fix), which finds and fixes the bugs that the
+   build's tests miss.
 
-Each check saves its records under `harden/` as it goes, so a restarted
-engine continues from the last finished one. A check that runs out of fix
+Each part saves its records under `harden/` as it goes, so a restarted
+engine continues from the last finished one. A part that runs out of fix
 calls or rounds, or that the environment blocks, raises a `harden`
 escalation.
 
-[Release ready](#release-ready) runs both checks again, with records, call
+[Release ready](#release-ready) runs the two checks again, with records, call
 keys, and fix counts of its own under `release/`. The review's fixes can
 break a fresh clone that harden passed, so the fresh-clone check always
 runs again. The UI check's tests are in the test lock by then, and the
 criteria trace reruns them, so release ready runs the UI check only for a
 criterion that still has no locked test.
 
-Harden doesn't explore the product yet: an agent that uses it as a person
-does, across features, in an unusual order, and with bad input, and that
-turns each bug into a failing test, is a later addition.
+#### Use and fix
+
+An agent uses the finished product the way a person does and writes a
+failing test for each bug. The Developer then fixes the bugs against those
+tests. A medium pipeline build whose plan has a start command gets one
+round. A large one gets a second round when the first one locked the test of
+a high or medium bug. A small build, a single-session build, and a build
+without a start command skip it, and `harden/use.json` and the release ready
+digest say why. Each round has three parts.
+
+**Use.** A fresh Test engineer call starts in a throwaway clone of the build
+branch, where the engine ran the plan's setup and build commands. The prompt
+holds the owner's brief with line numbers, the criteria, the start commands
+and their ready probes, the brief tests that pass, and flows through the
+state that several files share. In a second round, it also holds the first
+round's bugs, the commits since, and the areas that the first round left
+out. The agent tries flows across features, unusual orders, undo and edit
+after completion, bad input, restarts, and restored data.
+
+- For each bug, the agent reports a title, a severity, the steps, the
+  expected and actual results, a basis, and a failing test in a file of its
+  own. A basis is a criterion, a line of the owner's brief, or one of
+  `crash`, `server_error`, `data_loss`, and `security`. The engine checks
+  that a named criterion or line exists. A bug without a valid basis moves to
+  the list of undefined behavior, and nobody changes code for it.
+- The engine takes only test files from the clone: a path that the plan's
+  test entries cover, a test file added to a folder that holds one of the
+  plan's test files, or a file that `--own` gave. It never takes a change to a
+  locked test.
+- A call stops at 3 million input tokens, cache reads included. The adapter
+  counts them while the call runs: Claude Code reports them after each model
+  response, and the engine reads Codex's rollout file every 5 seconds. The
+  engine stops a call when its next response would pass the cap, so the
+  responses in flight can take it past the cap. All attempts of one call
+  share the cap.
+- A call that stops at a limit on tokens, time, turns, or output isn't made
+  again. The agent saves its report after each bug, and the engine goes on
+  with the saved report and the test files. The record and the digest say
+  that the call stopped.
+- After the call, the engine stops every process that still runs in the clone
+  and deletes the clone, also after a failure or a cancel. When a process
+  from elsewhere holds the start command's port, the step escalates and
+  leaves the process alone.
+- An engine that restarts during the call stops what the call left running,
+  deletes its clone, and makes the call again in another clone. The attempts
+  that the engine recorded count against the token cap.
+
+**Check.** The engine runs each bug's test twice in the build worktree with
+the red check, and the plan's type check and lint commands with the tests in
+place. A test that passes, fails on an error instead of an assertion, or
+gives two different results goes back to the Test engineer once with the
+reason. A test that still doesn't hold is dropped, and the digest lists its
+bug as unproven. The rest are committed and join the test lock.
+
+Each bug gets an ID such as `BUG:1`, which the test lock holds in place of a
+criterion ID. A plan ID can't hold a colon, so the criteria trace, the UI
+check, and a park never take a bug's test as proof of a criterion, even when
+the test names one.
+
+**Fix.** One Developer call gets all of the open bugs. The engine then runs
+every bug's test and the plan's test, type check, and lint commands. A round
+gets at most two fix calls. A bug that is still open raises a `harden`
+escalation, and a retry gives two more. The Developer can dispute a bug's
+test, and the owner decides, as for a brief test.
+
+Only the owner can accept a bug as known. Its test then leaves the branch and
+the test lock, so the final gate and CI stay green, and the digest and the
+pull request list the bug under "Known bugs". Nobody can park a bug.
+
+The review run's intent lists the bugs that were found and fixed, and the
+areas that the agent tried and didn't try. Release ready's final gate runs
+each locked bug test by its own command, because the review's fixes can break
+one and the plan's test commands can leave its file out. A failure takes the
+final gate's fix calls.
 
 ### Build review
 
@@ -1427,8 +1503,8 @@ a gap that it closes:
 
 - Parallel Developers, with a worktree for each task.
 - The Simplify step, and the Integrate step that parallel Developers need.
-- The part of the Harden step that uses the product as a person does and
-  turns each bug into a failing test.
+- Use and fix in Harden for single-session builds, and for products without
+  a start command, such as a CLI or a library.
 - A review pipeline run for each milestone in single PR mode.
 - The bench roles, and the on-call roles other than the Debugger.
 - The Librarian as a seat during execution.

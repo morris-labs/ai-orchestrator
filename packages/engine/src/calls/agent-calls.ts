@@ -755,9 +755,23 @@ export class AgentCalls {
     // The limit an earlier call under this key stopped at, such as before an
     // escalation's retry, or this call's last attempt: the next one asks for
     // a short answer instead of repeating the same unbounded turn.
-    let capped: CallCap | null = await this.earlierCap(spec.key);
+    const earlier = await this.earlierFailures(spec.key);
+    let capped: CallCap | null =
+      [...earlier].reverse().find((r) => r.cap !== undefined)?.cap ?? null;
+    // Every attempt under this key shares the call's input token cap, the
+    // ones before a restart included.
+    let tokensRead = earlier.reduce((sum, r) => sum + r.tokens.in, 0);
     for (;;) {
       await this.callCheckpoint(spec);
+      const budget = spec.request.maxInputTokens;
+      if (budget !== undefined && tokensRead >= budget) {
+        throw new AgentFailed(
+          spec.role,
+          vendor,
+          `The ${spec.role} call read ${tokensRead} input tokens in earlier attempts, which reaches its cap of ${budget}.`,
+          "tokens",
+        );
+      }
       await host.admit?.(spec);
       vendor = await this.routeAroundLimits(route, vendor);
       if (!this.allowed(vendor)) {
@@ -878,6 +892,7 @@ export class AgentCalls {
             effort,
             capped,
             onUsage,
+            budget === undefined ? undefined : budget - tokensRead,
           );
           return produced;
         };
@@ -928,6 +943,7 @@ export class AgentCalls {
             costEstimate: spent.costEstimate,
           });
           await settleLease(spent);
+          tokensRead += spent.tokens.in;
           const cap = stopped ? null : callCap(error);
           await this.recordFailed({
             key: spec.key,
@@ -976,8 +992,13 @@ export class AgentCalls {
           failures += 1;
           malformed = isMalformedOutput(error);
           if (cap) capped = cap;
-          // One retry per call, unless the adapter knows a retry fails the same way.
-          if (failures >= 2 || adapter.isRetryable?.(error) === false) {
+          // One retry per call, unless the adapter knows a retry fails the
+          // same way, or the caller keeps what a capped call left behind.
+          if (
+            failures >= 2 ||
+            adapter.isRetryable?.(error) === false ||
+            (cap !== null && spec.keepCapped)
+          ) {
             const reason = (error as Error).message ?? String(error);
             throw new AgentFailed(
               spec.role,
@@ -985,6 +1006,7 @@ export class AgentCalls {
               failures >= 2
                 ? `The ${spec.role} call on ${vendor} failed twice: ${reason}`
                 : `The ${spec.role} call on ${vendor} failed: ${reason}`,
+              cap,
             );
           }
           continue;
@@ -1095,18 +1117,17 @@ export class AgentCalls {
     return to;
   }
 
-  /** The limit the last earlier call under `key` stopped at, or `null` when none did. */
-  private async earlierCap(key: string): Promise<CallCap | null> {
+  /** The records of the earlier calls under `key` that didn't finish. */
+  private async earlierFailures(key: string): Promise<FailedCallRecord[]> {
     try {
-      const records = (await this.host.cache.failures?.(key)) ?? [];
-      return [...records].reverse().find((r) => r.cap !== undefined)?.cap ?? null;
+      return (await this.host.cache.failures?.(key)) ?? [];
     } catch (error) {
       this.deps.log?.warn("Could not read a call's failed records", {
         runId: this.host.id,
         key,
         error: describeError(error),
       });
-      return null;
+      return [];
     }
   }
 
@@ -1164,6 +1185,7 @@ export class AgentCalls {
     effort: Effort | undefined,
     capped: CallCap | null = null,
     onUsage?: (sample: RawUsageSample) => void,
+    maxInputTokens?: number,
   ): Promise<AdapterResult<T>> {
     const controller = new AbortController();
     let rejectAborted: (error: Error) => void = () => undefined;
@@ -1223,6 +1245,7 @@ export class AgentCalls {
       callKey: spec.key,
       ...(this.codexAstra() ? { codexAstra: true } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
+      ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
       // A call after one that stopped at a limit asks for a short answer.
       ...(capped ? { prompt: `${rest.prompt}\n\n${shortAnswerNote(capped)}` } : {}),
       ...(effort ? { effort } : {}),

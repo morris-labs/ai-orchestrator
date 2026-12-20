@@ -87,6 +87,12 @@ export interface CliRequest<T = unknown> {
    * have no such cap. A call that reaches it fails with `turn_limit`.
    */
   maxTurns?: number;
+  /**
+   * The most input tokens the call may read, cache reads included. The
+   * adapter counts them while the call runs and stops the CLI, and the call
+   * fails with `token_limit` (see `token-cap.ts`).
+   */
+  maxInputTokens?: number;
   /** Cancels the call; the process is killed. */
   signal?: AbortSignal;
   /** Called for each usage sample as it arrives, before the call ends. */
@@ -198,6 +204,8 @@ export type AdapterErrorKind =
   | "output_limit"
   /** The CLI stopped the call at its turn cap (`maxTurns`), such as Claude Code's `error_max_turns`. */
   | "turn_limit"
+  /** The adapter stopped the call at its input token cap (`maxInputTokens`). */
+  | "token_limit"
   | "cancelled"
   | "output"
   | "process"

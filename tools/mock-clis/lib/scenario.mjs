@@ -194,6 +194,16 @@ export function writeFiles(response, confinement) {
   if (response.commit) commitAll(response.commit);
 }
 
+/**
+ * Runs `response.run`, a shell command, in the working directory, as an agent
+ * runs one: its output goes nowhere, and a process that it starts in the
+ * background keeps running. A command that fails fails the call.
+ */
+export function runCommand(response) {
+  if (typeof response.run !== "string") return;
+  execFileSync("sh", ["-c", response.run], { stdio: "ignore" });
+}
+
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

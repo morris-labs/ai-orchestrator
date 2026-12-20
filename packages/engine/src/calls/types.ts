@@ -62,6 +62,12 @@ export interface AgentCallSpec {
    * redirects to one stops the call for a decision instead.
    */
   avoid?: readonly Vendor[];
+  /**
+   * True for a call that isn't made again after it stopped at a limit,
+   * because its caller goes on with what the call left behind, such as a
+   * report file. The call throws `AgentFailed` with the limit in `cap`.
+   */
+  keepCapped?: boolean;
   /** Keep this vendor even when a person assigned the role to another one. */
   pinVendor?: boolean;
   /**
@@ -154,10 +160,10 @@ export interface FailedCallRecord {
   outcome: "error" | "timeout" | "limited" | "cancelled";
   /**
    * The limit the call stopped at: its time limit, the model's output
-   * limit, or its turn cap. The next call under the same key asks for a
-   * short answer.
+   * limit, its turn cap, or its input token cap. The next call under the
+   * same key asks for a short answer.
    */
-  cap?: "time" | "output" | "turns";
+  cap?: "time" | "output" | "turns" | "tokens";
   error: string;
   tokens: { in: number; out: number; fresh?: number; cacheWrite?: number; cacheRead?: number };
   elapsedMs: number;

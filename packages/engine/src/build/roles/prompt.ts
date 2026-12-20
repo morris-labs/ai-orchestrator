@@ -54,6 +54,14 @@ export interface RoleTask {
    * agent on the task gets their text, whatever its seat or vendor.
    */
   specialties?: ReadonlyArray<Pick<SpecialtyPack, "name" | "text">>;
+  /** What the agent hands over, for a job whose answer isn't the role's own. */
+  answer?: RoleAnswer;
+}
+
+/** The outputs and the answer's JSON schema of one job, in place of the role's. */
+export interface RoleAnswer {
+  outputs: ReadonlyArray<{ name: string; description: string }>;
+  schema: object;
 }
 
 /**
@@ -125,8 +133,10 @@ export function roleAnswerSchema(role: RoleDefinition): object | null {
 
 /** Builds the prompt for an agent that fills `role`'s seat for `task`. */
 export function rolePrompt(role: RoleDefinition, task: RoleTask): string {
-  const schema = roleAnswerSchema(role);
-  const outputs = role.outputs.map((output) => `${output.name}: ${output.description}`);
+  const schema = task.answer?.schema ?? roleAnswerSchema(role);
+  const outputs = (task.answer?.outputs ?? role.outputs).map(
+    (output) => `${output.name}: ${output.description}`,
+  );
   return [
     `You are the ${role.title} on a build team. ${role.purpose.trim()}`,
     role.instructions,

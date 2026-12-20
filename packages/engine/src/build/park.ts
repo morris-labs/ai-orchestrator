@@ -151,6 +151,11 @@ export async function checkPark(
     );
   }
   const named = request.criteria ?? [];
+  if (escalation.bugs) {
+    refuse(
+      `Escalation ${escalation.id} is about ${escalation.bugs.join(", ")}, found by using the product. An open bug is work that fails, not proof that the engine can't trace, so nobody can park it. Retry, or ask the owner, who can accept a bug as known with retry --owner --changes scope --bugs IDS.`,
+    );
+  }
   if (!escalation.criteria) {
     refuse(
       `Escalation ${escalation.id} names no criteria that the engine can't prove, so it has nothing to park. park takes an escalation of the criteria trace, the UI check, or tests first's rounds. An escalation that an earlier engine raised names none: retry it, and park the escalation that the step raises.`,

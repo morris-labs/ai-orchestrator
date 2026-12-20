@@ -64,6 +64,7 @@ export const MockResponseSchema = z.object({
         "timeout",
         "output_limit",
         "turn_limit",
+        "token_limit",
         "cancelled",
         "output",
         "process",

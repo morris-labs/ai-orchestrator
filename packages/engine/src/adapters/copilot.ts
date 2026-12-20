@@ -26,6 +26,7 @@ import {
   type CliLimitInfo,
   type TokenCounts,
 } from "./types.js";
+import { InputTokenCap } from "./token-cap.js";
 import { callTempPrefix } from "../process/temp-parent.js";
 
 /**
@@ -186,6 +187,8 @@ export class CopilotAdapter extends CliAdapter {
     try {
       writeFileSync(promptFile, prompt, { mode: 0o600 });
       const credentials = await credentialsFor(`vendor:${this.vendor}`, this.command);
+      const cap = new InputTokenCap(req.maxInputTokens, req.signal);
+      let read = 0;
       const result = await runProcess({
         command: this.command,
         args: this.buildArgs(req, promptFile, sessionId),
@@ -194,10 +197,20 @@ export class CopilotAdapter extends CliAdapter {
         env: this.envFor(req),
         envProfile: `vendor:${this.vendor}`,
         timeoutMs: req.timeoutMs,
-        signal: req.signal,
+        signal: cap.signal,
+        // Only the JSON output reports each response's tokens while the call runs.
+        onLine: (line) => {
+          if (cap.limit === undefined || !line.includes('"assistant.usage"')) return;
+          const last = parseCopilotJson(line).tokens.input;
+          read += last;
+          cap.note(read, last);
+        },
       });
-      const failure = this.processFailure(result, req);
-      if (failure) throw failure;
+      const failure = this.processFailure(result, req, cap);
+      if (failure) {
+        if (cap.reached) failure.tokens = parseCopilotJson(result.stdout, result.stderr).tokens;
+        throw failure;
+      }
 
       const summary =
         this.copilotOptions.outputFormat === "text"

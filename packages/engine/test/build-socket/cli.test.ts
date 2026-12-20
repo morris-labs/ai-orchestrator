@@ -216,6 +216,14 @@ describe("aio-build", () => {
     expect(
       await resolve(["retry", "--owner", "--changes", "scope", "--criteria", "AC3"]),
     ).toMatchObject({ action: "retry", by: "owner", changes: ["scope"], criteria: ["AC3"] });
+    expect(
+      await resolve(["retry", "--owner", "--changes", "scope", "--bugs", "BUG:1,BUG:3"]),
+    ).toMatchObject({
+      action: "retry",
+      by: "owner",
+      changes: ["scope"],
+      bugs: ["BUG:1", "BUG:3"],
+    });
     expect(builds.resolve.mock.calls[0]?.[0]).toBe("cart-total");
   });
 

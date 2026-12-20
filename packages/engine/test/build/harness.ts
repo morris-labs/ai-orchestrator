@@ -45,6 +45,8 @@ export interface MockResponse {
   times?: number;
   output?: unknown;
   writeFiles?: Record<string, string>;
+  /** A shell command that the mock runs in its working directory before `delayMs` and `writeFiles`. */
+  run?: string;
   /** Patches applied after `writeFiles`, in order, each committed when it names a message. */
   patches?: { file: string; commit: string | null }[];
   /** Commits every change after `writeFiles`, with this message. */

@@ -36,6 +36,7 @@ import { escalationForCallError } from "../escalations.js";
 import { ulid } from "../ids.js";
 import { ownerCriteriaText } from "../owner-criteria.js";
 import { briefTestsIntent } from "./brief-tests.js";
+import { useIntent } from "./harden-use.js";
 import { stepGrants } from "../step-files.js";
 import {
   amendLock,
@@ -275,7 +276,7 @@ export function milestoneFlowReviews(plan: BuildPlan): FlowReview[] {
  * `briefTests`, the brief tests' trace, comes last: it tells the reviewers
  * what behavior tests already cover.
  */
-export function buildReviewIntent(plan: BuildPlan, briefTests = ""): string {
+export function buildReviewIntent(plan: BuildPlan, briefTests = "", use = ""): string {
   const lines = [`The build "${plan.title}".`];
   const owner = ownerCriteriaText(plan.ownerCriteria);
   if (owner !== "") lines.push("", "Owner's criteria:", owner);
@@ -296,6 +297,7 @@ export function buildReviewIntent(plan: BuildPlan, briefTests = ""): string {
     ...plan.criteria.map((c) => `- ${c.id}: ${c.text}`),
   );
   if (briefTests !== "") lines.push("", briefTests);
+  if (use !== "") lines.push("", use);
   const text = lines.join("\n");
   return text.length > INTENT_TEXT_LIMIT
     ? `${text.slice(0, INTENT_TEXT_LIMIT - 40)}\n[cut at the intent limit]`
@@ -335,7 +337,10 @@ async function startRun(ctx: BuildContext, runs: ReviewRuns, runId: string): Pro
       ...(flows.length > 0 ? { flowReviews: flows } : {}),
       ...(deriveFlows !== undefined ? { deriveFlows } : {}),
       ...(settings.yieldRules ? { yieldRules: settings.yieldRules } : {}),
-      intent: { source: "build", text: buildReviewIntent(ctx.plan, await briefTestsIntent(ctx)) },
+      intent: {
+        source: "build",
+        text: buildReviewIntent(ctx.plan, await briefTestsIntent(ctx), await useIntent(ctx)),
+      },
       build: {
         buildId: ctx.state.id,
         fixer: {

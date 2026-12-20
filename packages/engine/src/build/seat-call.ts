@@ -55,7 +55,7 @@ export interface SeatTurn {
   specialties?: readonly SpecialtyPack[];
   /** The prompt, when the caller wrote one. Default: the role prompt for the task. */
   prompt?: string;
-  /** The answer's shape. Default: the role's answer schema. */
+  /** The answer's shape. Default: the task's answer, or the role's. */
   output?: AdapterOutput;
   /** The session to resume. Absent, the turn starts a fresh agent. */
   sessionId?: string;
@@ -63,6 +63,12 @@ export interface SeatTurn {
   sessionFolder?: string | null;
   /** How long the call can run. Default: the role's `turnTimeoutMinutes`. */
   timeoutMinutes?: number;
+  /**
+   * The most input tokens the call can read. A call that stops there, or at
+   * another limit, isn't made again: its caller goes on with what the call
+   * left behind (`AgentCallSpec.keepCapped`).
+   */
+  maxInputTokens?: number;
 }
 
 /** The agent call for one turn of `role`'s seat on `placement`. */
@@ -87,17 +93,20 @@ export function seatCallSpec(
           ...(turn.hiddenDirs?.length ? { hiddenDirs: [...turn.hiddenDirs] } : {}),
           scratchDir: turn.scratchDir,
           timeoutMs: (turn.timeoutMinutes ?? role.turnTimeoutMinutes) * 60_000,
+          ...(turn.maxInputTokens !== undefined ? { maxInputTokens: turn.maxInputTokens } : {}),
           output: turn.output ?? {
             schema: RoleAnswerSchema,
-            json: (roleAnswerSchema(role) as Record<string, unknown> | null) ?? {
-              type: "object",
-            },
+            json: ((turn.task.answer?.schema ?? roleAnswerSchema(role)) as Record<
+              string,
+              unknown
+            > | null) ?? { type: "object" },
           },
           ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}),
           ...(turn.sessionId !== undefined && turn.sessionFolder !== undefined
             ? { sessionFolder: turn.sessionFolder }
             : {}),
         },
+        ...(turn.maxInputTokens !== undefined ? { keepCapped: true } : {}),
         groupId: null,
         estimateTokens: SEAT_ESTIMATE_TOKENS,
         seat: turn.seat,

@@ -297,6 +297,76 @@ describe("AgentCalls for a caller that isn't a review run", () => {
     ]);
   });
 
+  it("gives every attempt under one key what is left of its input token cap", async () => {
+    const repo = buildSampleRepo();
+    const budgets: (number | undefined)[] = [];
+    const codex = {
+      vendor: "codex",
+      fix: (request: { maxInputTokens?: number }) => {
+        budgets.push(request.maxInputTokens);
+        const error = new AdapterError("codex", "timeout", "The codex call ran out of time.");
+        error.tokens = { input: 400, output: 1 };
+        return Promise.reject(error);
+      },
+      detectLimit: () => null,
+    } as unknown as Parameters<typeof makeCaller>[0]["codex"];
+    const failures: FailedCallRecord[] = [];
+    const cache = Object.assign(new MemoryCache(), {
+      failed: (record: FailedCallRecord) => {
+        failures.push(record);
+        return Promise.resolve();
+      },
+      failures: () => Promise.resolve(failures),
+    });
+    const { calls } = makeCaller({ codex }, cache);
+    const call = spec(repo);
+    call.request = { ...call.request, maxInputTokens: 1000 };
+
+    await expect(calls.call<Answer>(call)).rejects.toThrow();
+    const made = budgets.length;
+    expect(budgets.slice(0, 2)).toEqual([1000, 600]);
+
+    // A restarted engine's call goes on from the recorded failures.
+    const left = 1000 - 400 * made;
+    const again = makeCaller({ codex }, cache);
+    const failed = again.calls.call<Answer>(call);
+    if (left > 0) {
+      await expect(failed).rejects.toThrow();
+      expect(budgets[made]).toBe(left);
+    }
+    const last = makeCaller({ codex }, cache).calls.call<Answer>(call);
+    const before = budgets.length;
+    await expect(last).rejects.toMatchObject({ name: "AgentFailed", cap: "tokens" });
+    expect(budgets).toHaveLength(before);
+  });
+
+  it.each([
+    ["token_limit", "tokens"],
+    ["timeout", "time"],
+    ["output_limit", "output"],
+  ] as const)(
+    "doesn't repeat a call that stopped at its %s when its caller keeps what it left",
+    async (kind, cap) => {
+      const repo = buildSampleRepo();
+      let made = 0;
+      const codex = {
+        vendor: "codex",
+        fix: () => {
+          made += 1;
+          return Promise.reject(new AdapterError("codex", kind, "The codex call stopped."));
+        },
+        detectLimit: () => null,
+      } as unknown as Parameters<typeof makeCaller>[0]["codex"];
+      const { calls } = makeCaller({ codex });
+
+      await expect(calls.call<Answer>(spec(repo, { keepCapped: true }))).rejects.toMatchObject({
+        name: "AgentFailed",
+        cap,
+      });
+      expect(made).toBe(1);
+    },
+  );
+
   it("adds the short-answer note to a call whose key failed at a limit before, such as after an escalation's retry", async () => {
     const repo = buildSampleRepo();
     const prompts: string[] = [];

@@ -102,6 +102,11 @@ export interface AdapterRequest {
    * a cap. Absent, the caller's routing gives the role's cap, if any.
    */
   maxTurns?: number;
+  /**
+   * The most input tokens the call may read, cache reads included. The
+   * adapter stops the call there. See `CliRequest.maxInputTokens`.
+   */
+  maxInputTokens?: number;
   /** A model name for the vendor's CLI, or absent for the vendor's default. */
   model?: string;
   /** True when the caller's run or build allows Codex Astra models (`codexAstra`). */

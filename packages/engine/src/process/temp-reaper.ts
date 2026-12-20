@@ -17,7 +17,7 @@ const RUN_CHECKOUT = /^aio-(tip|base|scripts)-(.+)$/;
  * that made it. See `callTempPrefix` in `temp-parent.ts`.
  */
 const CALL_ENTRY =
-  /^aio-(?:claude-mcp|codex|copilot|brief-base|brief-tests|fresh-clone|index-call|index-range|call-patch|base)-([1-9][0-9]*)-./;
+  /^aio-(?:claude-mcp|codex|copilot|brief-base|brief-tests|fresh-clone|harden-use|index-call|index-range|call-patch|base)-([1-9][0-9]*)-./;
 
 /** Run statuses after which a run never uses its checkouts again. */
 const ENDED = new Set(["finished", "failed", "cancelled"]);

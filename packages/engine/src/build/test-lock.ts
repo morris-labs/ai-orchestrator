@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { BugIdSchema } from "@aio/contracts";
 import { formattingOnly } from "./format-only.js";
 import type { ListedTest } from "./red-check.js";
 import type { BuildStore } from "./store.js";
@@ -205,6 +206,65 @@ export function amendLock(
       amendment,
     ],
   };
+}
+
+/**
+ * An ID for a bug that the harden step found in use, such as `BUG:2`. The
+ * test lock and the trace keep it in `ListedTest.criterion`. The plan's IDs
+ * can't hold a colon, so no bug ID ever names a criterion.
+ */
+export function bugId(n: number): string {
+  return `BUG:${n}`;
+}
+
+/** The locked tests of the bugs that the harden step found in use. */
+export function lockedBugTests(lock: TestLock | null): ListedTest[] {
+  return (lock?.tests ?? []).filter((t) => BugIdSchema.safeParse(t.criterion).success);
+}
+
+/**
+ * Adds `tests` and the files they need to the build's test lock, at the
+ * worktree's commit. Every locked file gets its hash from the worktree, so
+ * the caller puts back any change to one first. A bug's test takes the place
+ * of the bug's earlier one.
+ */
+export async function joinLock(
+  store: BuildStore,
+  worktree: BuildWorktree,
+  added: { tests: readonly ListedTest[]; files: readonly string[] },
+  fresh: Pick<TestLock, "redCheck" | "lockedAt">,
+): Promise<void> {
+  const current = await readTestLock(store);
+  const bugs = new Set(
+    lockedBugTests(current)
+      .map((t) => t.criterion)
+      .filter((id) => added.tests.some((t) => t.criterion === id)),
+  );
+  await writeTestLock(store, {
+    ...(current ?? fresh),
+    commit: await worktree.head(),
+    files: await lockFiles(worktree, [
+      ...(current?.files.map((f) => f.path) ?? []),
+      ...added.files,
+    ]),
+    tests: [...(current?.tests ?? []).filter((t) => !bugs.has(t.criterion)), ...added.tests],
+  });
+}
+
+/** Takes `bugs` and `files` out of the build's test lock, at the worktree's commit. */
+export async function leaveLock(
+  store: BuildStore,
+  worktree: BuildWorktree,
+  removed: { bugs: readonly string[]; files: readonly string[] },
+): Promise<void> {
+  const current = await readTestLock(store);
+  if (!current) return;
+  await writeTestLock(store, {
+    ...current,
+    commit: await worktree.head(),
+    files: current.files.filter((f) => !removed.files.includes(f.path)),
+    tests: current.tests.filter((t) => !removed.bugs.includes(t.criterion)),
+  });
 }
 
 /** The build's test lock, or `null` before tests first locked any test. */

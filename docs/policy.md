@@ -246,6 +246,11 @@ calls:
 Build calls have no turn cap. The Codex and Copilot CLIs have no turn
 cap, so their calls are bounded by the time limit only.
 
+One build call also has a cap on its input tokens: the call that uses the
+finished product in the harden step stops at 3 million, cache reads
+included, on every vendor. See
+[Use and fix](build-pipeline/design.md#use-and-fix).
+
 The Codex CLI has no setting for the model's output limit, so the engine
 can't lower it; the time limit bounds a Codex call instead. For the CLI
 facts, see [Vendor CLI facts](build-pipeline/vendor-cli-facts.md).

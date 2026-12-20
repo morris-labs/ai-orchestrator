@@ -6,6 +6,24 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+### Added
+
+- In a medium or large pipeline build whose plan has a start command, the
+  `harden` step has an agent use the finished product in a throwaway clone
+  and write a failing test for each bug. The engine runs each test twice,
+  locks the ones that hold, and gives the bugs to the Developer, with at most
+  two fix calls in each round. A large build gets a second round after a high
+  or medium bug. The review's intent, the digest, and the pull request list
+  what the agent found, and release ready's final gate runs each bug's test
+  again.
+- The owner can accept a bug that is still open as known, with `aio-build
+  resolve SLUG ESCALATION retry --owner --changes scope --bugs IDS`. Its test
+  leaves the build, and the pull request lists it under "Known bugs".
+- An agent call can have a cap on its input tokens, which the engine enforces
+  while the call runs. Each call that uses the product stops at 3 million.
+- `tools/explore/explore.mjs` runs the call that uses the product alone,
+  against a repository and a build plan.
+
 ## [3.37.0] - 2026-12-20
 
 ### Added

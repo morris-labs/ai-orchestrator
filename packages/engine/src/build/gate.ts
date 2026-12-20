@@ -31,7 +31,7 @@ import {
   type TestBaseline,
 } from "./baseline.js";
 import { isPathGlob, pathMatcher } from "./paths.js";
-import { ASSERTION_PATTERNS, ERROR_PATTERNS } from "./red-check.js";
+import { ASSERTION_PATTERNS, ERROR_PATTERNS, type ListedTest } from "./red-check.js";
 import { listedTestCommand, requireTests } from "./test-command.js";
 import { checkLock, type LockCheck, type TestLock } from "./test-lock.js";
 import type { BuildWorktree } from "./worktree.js";
@@ -121,6 +121,8 @@ export interface TaskGateOptions {
   protect?: readonly string[];
   /** The tasks that finished before this one: their tests must still pass. */
   earlier?: readonly EarlierTask[];
+  /** More tests that must pass, each by its own command, unless a plan test command is the same. */
+  listed?: readonly ListedTest[];
   /** The test files of the tasks that haven't run yet: a test command that names only these waits. */
   pending?: readonly string[];
   signal?: AbortSignal;
@@ -351,6 +353,13 @@ export async function runTaskGate(options: TaskGateOptions): Promise<TaskGateRes
     const ran = new Set(commands.map((c) => commandKey(c)));
     for (const [key, { cmd }] of lockOwners) {
       if (options.signal?.aborted || ran.has(key)) continue;
+      ran.add(key);
+      commands.push(await runTestCommand(cmd, timed, baseline, protect, true));
+    }
+    for (const test of options.listed ?? []) {
+      const cmd = listedTestCommand(test.command, options.commands);
+      if (options.signal?.aborted || ran.has(commandKey(cmd))) continue;
+      ran.add(commandKey(cmd));
       commands.push(await runTestCommand(cmd, timed, baseline, protect, true));
     }
   } finally {
@@ -396,6 +405,16 @@ function outcome(c: GateCommandResult): string {
 /** The gate report's note on a lint failure in a build with locked tests. */
 export const LOCKED_FORMAT_NOTE =
   "When the lint fails on the formatting of a locked test, run the project's formatter on that test. The test lock accepts a change to a locked test that changes only its formatting: whitespace, line breaks, trailing commas, and quote style. The engine checks that, and locks the reformatted test when the gate passes.";
+
+/** True when the gate ran `test`'s command and it passed. */
+export function listedPassed(
+  result: TaskGateResult,
+  test: ListedTest,
+  commands: GateCommands,
+): boolean {
+  const key = commandKey(listedTestCommand(test.command, commands));
+  return result.commands.some((c) => c.kind === "test" && commandKey(c) === key && c.passed);
+}
 
 /** One line that says why the gate failed. */
 export function gateFailureLine(result: TaskGateResult): string {
