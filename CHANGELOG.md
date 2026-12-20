@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-12-20
+
 ### Changed
 
 - A Claude reviewer searches every file in scope for each flaw it finds,
