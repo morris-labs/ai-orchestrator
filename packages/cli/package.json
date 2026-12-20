@@ -1,6 +1,6 @@
 {
   "name": "@aio/cli",
-  "version": "3.35.0",
+  "version": "3.36.0",
   "description": "The aio command-line client for the AI Orchestrator server.",
   "private": true,
   "type": "module",

@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.36.0] - 2026-12-20
+
 ### Added
 
 - `aio review start` warns when a run has no statement of intent, and such a
