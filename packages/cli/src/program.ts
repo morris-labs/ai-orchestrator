@@ -1717,6 +1717,11 @@ export function buildProgram(deps: CliDeps, state: { code: number }): Command {
       // The file is on this machine, whichever machine runs the review.
       const flowReviews = o.flows === undefined ? undefined : readFlowsFile(absolute(o.flows));
       const intent = intentOf(o, absolute);
+      if (!intent) {
+        deps.err(
+          "Warning: this run has no statement of intent, so reviewers judge the change only against its own code, comments, and tests. Give one with --intent, --intent-file, or --intent-pr.\n",
+        );
+      }
       // Turning a rule off needs no capability: an older engine has none.
       const yieldRules = yieldRulesOff(o.yieldRulesOff as string | undefined);
       // An older server drops `concurrency` and runs at its defaults,

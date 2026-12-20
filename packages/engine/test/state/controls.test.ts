@@ -457,7 +457,11 @@ describe("run controls", () => {
     const repo = buildSampleRepo();
     const scenario = new Scenario();
     const { deps } = setup(scenario);
-    const run = await create(repo, deps, { base: "HEAD", profile: "balanced" });
+    const run = await create(repo, deps, {
+      base: "HEAD",
+      profile: "balanced",
+      intent: { source: "owner", text: "Review the change." },
+    });
     await run.start();
     const state = await run.settled();
     expect(state).toMatchObject({ status: "finished", stopReason: "clean", round: 1 });

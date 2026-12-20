@@ -4,7 +4,7 @@ import { FindingInputSchema, type Finding, type SeverityFields, type Vendor } fr
 import { describe, expect, it } from "vitest";
 import type { EngineDeps, VendorAdapter } from "../../src/core.js";
 import type { GitHubClient, PrInfo } from "../../src/postpush/github.js";
-import { resolveRunIntent } from "../../src/state/intent.js";
+import { NO_INTENT_NOTICE, resolveRunIntent } from "../../src/state/intent.js";
 import { finish, openFindings } from "../../src/state/prepush.js";
 import {
   fixTargets,
@@ -287,6 +287,15 @@ describe("a pull request as the source of intent", () => {
     const { ctx } = await makeRun({ request: { intent: { source: "owner", text: "Keep it." } } });
     await resolveRunIntent(ctx);
     expect(ctx.state.request.intent).toEqual({ source: "owner", text: "Keep it." });
+    expect(ctx.state.notices ?? []).toEqual([]);
+  });
+
+  it("says in a notice, once, that a run with no intent reviews without one", async () => {
+    const { ctx } = await makeRun({});
+    await resolveRunIntent(ctx);
+    await resolveRunIntent(ctx);
+    expect(ctx.state.request.intent).toBeUndefined();
+    expect(ctx.state.notices).toEqual([NO_INTENT_NOTICE]);
   });
 });
 

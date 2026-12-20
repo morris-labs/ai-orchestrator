@@ -12,14 +12,23 @@ async function addNotice(ctx: RunContext, notice: string): Promise<void> {
   await ctx.persist();
 }
 
+/** The notice of a run that starts with no statement of intent. */
+export const NO_INTENT_NOTICE =
+  "The run has no statement of intent, so reviewers judge the change only against its own code, comments, and tests, and miss what it was meant to do but doesn't. Give one with --intent, --intent-file, or --intent-pr.";
+
 /**
  * Fills a pull request intent's text from the request's `prNumber`, or from
  * the open pull request of the tip branch. When no pull request can be
- * read, the run goes on without intent and says so in a notice.
+ * read, the run goes on without intent and says so in a notice. A run with
+ * no intent at all says so in a notice too.
  */
 export async function resolveRunIntent(ctx: RunContext): Promise<void> {
   const intent = ctx.state.request.intent;
-  if (!intent || intent.source !== "pull_request" || intent.text !== undefined) return;
+  if (!intent) {
+    await addNotice(ctx, NO_INTENT_NOTICE);
+    return;
+  }
+  if (intent.source !== "pull_request" || intent.text !== undefined) return;
   const github = ctx.deps.github;
   const repo = ctx.state.request.repoPath;
   let pr: PrInfo | null = null;
