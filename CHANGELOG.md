@@ -6,6 +6,8 @@ section's heading must have the form `## [X.Y.Z]`.
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-12-20
+
 ### Added
 
 - In a medium or large pipeline build whose plan has a start command, the
